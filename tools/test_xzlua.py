@@ -46,6 +46,7 @@ class CandidateChecks(unittest.TestCase):
         for profile,meta in self.doc['profiles'].items():
             self.assertEqual(set(meta['runs']),{'editor','player'})
             for host,run in meta['runs'].items():
+                deliver.validate_demand(run["demand"])
                 deliver.validate(profile,host,run['raw'],run['counters'])
 
     def test_mixed_builds_are_rejected(self):
@@ -112,6 +113,33 @@ class CandidateChecks(unittest.TestCase):
                         bad[deliver.COUNTERS.index(name)]=int(host=='editor')
                         with self.assertRaisesRegex(ValueError,'native bindings'):
                             deliver.validate(profile,host,sample['raw'],bad)
+
+    def test_lingering_callback_blocks_export(self):
+        for profile, meta in self.doc['profiles'].items():
+            for host, run in meta['runs'].items():
+                raw = dict(run['raw'], close='InvalidOperationException try to dispose a LuaEnv with C# callback!')
+                with self.subTest(profile=profile, host=host), self.assertRaisesRegex(ValueError, 'environment.close'):
+                    deliver.validate(profile, host, raw, run['counters'])
+
+    def test_binding_must_be_deferred_and_prepared_once(self):
+        sample = self.doc['profiles']['D']['runs']['player']['demand']
+        deliver.validate_demand(sample)
+        for i, value in enumerate([1, 0, 2, 0, 0, 0]):
+            bad = sample.copy()
+            bad[i] = value
+            with self.subTest(field=i), self.assertRaisesRegex(ValueError, 'deferred binding'):
+                deliver.validate_demand(bad)
+        with self.assertRaises(ValueError):
+            deliver.validate_demand(sample[:-1])
+
+    def test_packed_reader_must_be_exercised_in_boxed_mode(self):
+        high = json.loads((ROOT/'reports/high.json').read_text('utf8'))
+        for profile in ('E1', 'E2'):
+            run = high['boxed'][profile]
+            bad = run['counters'].copy()
+            bad[deliver.COUNTERS.index('packedBuffers')] = 0
+            with self.assertRaisesRegex(ValueError, 'packed paths'):
+                deliver.validate(profile, 'player', run['raw'], bad, boxed=True)
 
     def test_race_rejects_bad_rows(self):
         lines=['ENGINE=Win64-IL2CPP LUA=Lua 5.3','METRIC|StartupMs|1','CHECK|OK|proxyOk=True']

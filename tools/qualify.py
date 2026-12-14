@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import zipfile
 import p0
-from deliver import read_counters, validate
+from deliver import read_counters, read_demand, validate
 from freeze import ROOT, sha, check
 from report import marker
 
@@ -49,6 +49,7 @@ def qualify(args):
     plugin=out/'bin/Control_Data/Plugins/x86_64/xlua.dll'
     check(sha(plugin.read_bytes())==manifest['plugin'],'unexpected plugin in player')
     evidence=dict(profile=args.profile,development=args.gc,settings=target,raw=raw,counters=counters,
+                  demand=read_demand(out/'player.log'),
                   summary=manifest['sha256'],plugin=manifest['plugin'],binary=sha((out/'bin/GameAssembly.dll').read_bytes()))
     if args.boxed:
         check(marker(out/'player.log','XZBOXED')=='alias', 'missing boxed alias proof')

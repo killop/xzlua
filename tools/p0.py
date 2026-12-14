@@ -9,6 +9,13 @@ ENGINES = {'A':'xlua','B':'xlua','B1':'xlua','C0':'lua-5.3.5','C1':'zluavm','C2'
 
 EDITOR_PROFILES = {'A','B','B1','C0'}
 
+def extractor_failure(log):
+    # Unity occasionally exits in the per-assembly extractor or its merge step.
+    return 'error CS' not in log and any(
+        '## Script Compilation Error for: ' + step + ' ' in log
+        for step in ('MovedFromExtractor', 'MovedFromExtractorCombine'))
+
+
 def archive_extractor_log(path):
     # Windows can keep Unity's output file open briefly after the process exits.
     # Keep the failed attempt as evidence without masking other file errors.
@@ -82,8 +89,7 @@ def run(args, *, fixture=FIXTURE, setup=stage, engine=None, editor_probe=None, l
         except RuntimeError:
             log = out/(name+'.log')
             data = log.read_text('utf8',errors='replace')
-            # Unity's metadata extractor sometimes exits before C# compilation on Win64.
-            if '## Script Compilation Error for: MovedFromExtractor ' not in data or 'error CS' in data:
+            if not extractor_failure(data):
                 raise
             archive_extractor_log(log)
             invoke(name,command,marker)

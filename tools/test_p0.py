@@ -31,6 +31,13 @@ class ControlTests(unittest.TestCase):
                 p0.archive_extractor_log(log)
             delay.assert_called_once()
 
+    def test_retry_only_extractor_failures(self):
+        for task in ('MovedFromExtractor', 'MovedFromExtractorCombine'):
+            log = '## Script Compilation Error for: ' + task + ' Library/Bee/Assembly.dll.mvfrm'
+            self.assertTrue(p0.extractor_failure(log))
+            self.assertFalse(p0.extractor_failure(log+'\nerror CS1234'))
+        self.assertFalse(p0.extractor_failure('## Script Compilation Error for: Csc file.cs'))
+
     def test_replay_observations(self):
         self.assertEqual(set(self.profiles), {'A','B','B1','C0','C1','C2'})
         self.assertEqual(report.files(report.FIXTURE), self.doc['inputs'])

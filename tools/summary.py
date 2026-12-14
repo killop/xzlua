@@ -63,7 +63,7 @@ def render(doc):
         verdict='阻止' if blocked else '通过'
         rows.append(f'| {pair} | {len(warnings)} | {len(blocks)} | {verdict} | {failures} |')
     rows+=['','## 构建和启动','',
-        '启动取 8 次进程报告 StartupMs 的中位数。构建秒数包含 Unity 构建步骤，有并发影响。Wrap 数仅统计 xLua 生成的逐类型业务文件。','',
+        '启动计时覆盖创建 LuaEnv 和执行基准脚本，取 8 个进程报告的 StartupMs 中位数。构建秒数包含 Unity 构建步骤，有并发影响。Wrap 数仅统计 xLua 生成的逐类型业务文件。','',
         '| 配置 | 启动 ms | 构建 s | 业务 Wrap |',
         '| --- | ---: | ---: | ---: |']
     for group in GROUPS:
@@ -75,7 +75,7 @@ def render(doc):
         '计时单位为 ns。第 38 项按递归调用任务计，第 39 项按帧计，第 40 项按一次命中计。其他项按原夹具每次迭代计。','',
         '| 用例 | '+' | '.join(GROUPS)+' |','| --- |'+' ---: |'*len(GROUPS)]
     for i,label in enumerate(doc['labels']):
-        rows.append('| '+label+' | '+' | '.join(f'{medians[p][i]:.4f}' for p in GROUPS)+' |')
+        rows.append('| `'+label+'` | '+' | '.join(f'{medians[p][i]:.4f}' for p in GROUPS)+' |')
     rows+=['','## 解释范围','',
         'A 为开启逐类型生成的原版 xLua。C0 是旧工程标准 Lua 的普通分发。C1、C2 使用旧工程 ZLuaVM。D、E1、E2 使用 xLua 的对象及引用管理。E1、E2 共用内联向量、受限字段布局和调用计划，E1 关闭 Native JIT，E2 开启。两者和旧工程的对象布局及签名覆盖范围不同。纯 Lua 循环与跨语言调用分别列出。',
         '',

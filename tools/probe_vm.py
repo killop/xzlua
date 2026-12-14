@@ -88,12 +88,18 @@ def verify(plugin, jit):
         api('lua_setfield', None, i32, c.c_char_p)(-2,b'__gc')
         meta = ref(registry)
         push = api('xlua_pushstruct', ptr, c.c_uint32, i32)
+        buffer = api('xzlua_packed_buffer', ptr, i32, i32, c.c_uint32)
+        # ObjectTranslator uses lua_pushnumber even for a registry index.
+        script(b'mt[1]='+str(meta).encode()+b'.0; return true')
         for size in (4,12,16,128):
             for _ in range(1000):
                 check(push(size,meta) and top()==1, 'packed allocation')
                 reset(0)
         script(b'collectgarbage(); collectgarbage(); assert(pool==0); return true')
-        check(push(12,meta), 'packed alias')
+        raw = push(12,meta)
+        check(raw and buffer(1,meta,12)==raw and buffer(-1,meta,12)==raw and
+              not buffer(1,meta+1,12) and not buffer(1,meta,13) and top()==1,
+              'packed return type, size or stack')
         api('lua_setglobal', None, c.c_char_p)(b'value')
         script(b'local alias=value; value=nil; collectgarbage(); assert(getmetatable(alias)==mt); '
                b'debug.setuservalue(alias,{marker=42}); local default=mt.__gc; hits=0; '

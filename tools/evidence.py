@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from deliver import COUNTERS, validate
+from deliver import COUNTERS, validate, validate_demand
 from freeze import check, sha
 from p0 import text
 from race import CANDIDATES, ORDER, GROUPS, PREFLIGHT, TEST, compare, parse
@@ -39,6 +39,7 @@ def verify(bench, manifest, high):
               profile + ' unmatched benchmark')
         check(set(product['runs']) == {'editor','player'}, 'missing validation run')
         for host, sample in product['runs'].items():
+            validate_demand(sample['demand'])
             validate(profile, host, sample['raw'], sample['counters'])
         binaries = {product['assembly']}
         for mode, versions in high.items():
@@ -52,6 +53,7 @@ def verify(bench, manifest, high):
                   profile + ' wrong package')
             check(sample['binary'] not in binaries, profile + ' repeated build')
             binaries.add(sample['binary'])
+            validate_demand(sample['demand'])
             validate(profile, 'player', sample['raw'], sample['counters'], profiled=sample['development'],
                      boxed=mode=='boxed')
 

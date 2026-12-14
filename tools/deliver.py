@@ -13,7 +13,18 @@ from package import assemble
 COUNTERS=['typed','reflected','sideEffects','jitEnabled','cachedCalls',
           'machineEntries','compiledCalls','fieldPlans','indexPlans',
           'vectorWrites','constructorPlans','methodPlans',
-          'packedReads','packedCollections','textHits','frameCalls','recordCalls']
+          'packedReads','packedCollections','textHits','frameCalls','recordCalls','packedBuffers']
+
+
+def validate_demand(data):
+    check(len(data)==6 and all(type(x) is int for x in data) and
+          data[:3]==[0,1,1] and min(data[3:])>0,'invalid deferred binding evidence')
+
+
+def read_demand(log):
+    data=[int(x) for x in marker(log,'XZDEMAND').split('|')]
+    validate_demand(data)
+    return data
 
 
 def read_counters(log):
@@ -31,8 +42,8 @@ def validate(profile, host, raw, counters, *, profiled=False, boxed=False):
     observations(profile, host, raw, numeric=numeric)
     check(len(counters)==len(COUNTERS) and all(type(n) is int and n>=0 for n in counters), 'invalid counters')
     typed, reflected, effects, jit, cached, entries, compiled = counters[:7]
-    fields, indices, vectors, constructors, methods, reads, collections, texts, frames, records = counters[7:]
-    check(all((value>0)==(profile!='D') for value in (reads,collections)), 'unexpected packed paths')
+    fields, indices, vectors, constructors, methods, reads, collections, texts, frames, records, buffers = counters[7:]
+    check(all((value>0)==(profile!='D') for value in (reads,collections,buffers)), 'unexpected packed paths')
     native = host=='player' and profile!='D'
     check(all((value>0)==native for value in (fields,indices,methods,texts,frames,records)), 'unexpected native bindings')
     inline=profile!='D' and not boxed
@@ -63,7 +74,7 @@ def capture(product, profile):
         raw=json.loads(marker(log,'XZRESULT'))
         counts=read_counters(log)
         validate(profile,host,raw,counts)
-        runs[host]=dict(raw=raw,counters=counts)
+        runs[host]=dict(raw=raw,counters=counts,demand=read_demand(log))
     for directory in (ROOT/'fixture',ROOT/'validation'):
         for name,digest in files(directory).items():
             check(sha((d/'project/Assets'/name).read_bytes())==digest, name)

@@ -31,9 +31,17 @@ namespace XZControl
     public static class ValidationTypes
     {
         [CSharpCallLua]
-        public static Type[] Callbacks = {typeof(Action<int>),typeof(Func<string,int>),typeof(Func<int,int,int>),typeof(Func<Vector3,Vector3>)};
+        public static Type[] Callbacks = {typeof(Func<Coordinates,Coordinates>),typeof(Action<int>),typeof(Func<string,int>),typeof(Func<int,int,int>),typeof(Func<Vector3,Vector3>)};
         [LuaCallCSharp]
         public static Type[] Exports = { typeof(List<int>), typeof(List<Vector3>), typeof(Vector2), typeof(Dictionary<string,int>) };
+    }
+
+    [LuaCallCSharp]
+    public sealed class DeferredSubject
+    {
+        public int Pick(int n) => n + 1;
+        public int Pick(int a, int b) => a - b;
+        public int Unused(int n) => -n;
     }
 
     [LuaCallCSharp]
@@ -139,6 +147,14 @@ namespace XZControl
                     catch (InvalidCastException) { }
                     Require(XLua.LuaDLL.Lua.lua_gettop(env.L) == initial, "table frame leaked");
                 }
+                table.Set(3, 51);
+                table.Set(3, 52);
+                Require(table.Get<int,int>(3)==52,"integer key");
+                table.Set("wide",1L<<39);
+                table.Set("wide",1L<<41);
+                table.Set("fraction",1.5);
+                table.Set("fraction",2.5);
+                Require(table.Get<long>("wide")==1L<<41 && table.Get<double>("fraction")==2.5,"typed table");
                 table.Set("decimal", 2.5m);
                 Require(table.Get<decimal>("decimal") == 2.5m, "translator-specific codec");
             }
@@ -186,6 +202,7 @@ namespace XZControl
             env.DoString(@"
                 opTable={factor=2,Eval=function(self,x,y) return self.factor*x+y end}
                 function textLength(v) return #v end
+                function recordIdentity(v) return v end
                 function vecIdentity(v) return v end");
             var op=env.Global.Get<IPair>("opTable");
             Require(op.Eval(2,5)==9,"interface receiver");
@@ -197,6 +214,17 @@ namespace XZControl
             Require(textLength("test")==4 && textLength("中文")==6 && textLength("xyz")==3,"text argument");
             var identity=env.Global.Get<Func<Vector3,Vector3>>("vecIdentity");
             Require(identity(Vector3.one)==Vector3.one && identity(Vector3.up)==Vector3.up,"vector argument");
+            for (int i=1;i<=512;++i)
+            {
+                var v=new Vector3(i,-i,0.125f);
+                Require(identity(v)==v,"warm vector buffers");
+            }
+            var pass=env.Global.Get<Func<Coordinates,Coordinates>>("recordIdentity");
+            for (int i=1;i<=100;++i)
+            {
+                var p=pass(new Coordinates(i,2,5));
+                Require(p.A==6 && p.B==i-2 && p.C==2,"packed return buffer");
+            }
             var instance = new Calls();
             env.Global.Set("instance", instance);
             env.Global.Set("list", new List<int> { 13, 17 });
@@ -471,6 +499,37 @@ namespace XZControl
             ");
         }
 
+        static void VerifyDemand(LuaEnv env)
+        {
+            env.Global.Set("deferredSubject",new DeferredSubject());
+            long before=XZDiagnostics.Prepared;
+            env.DoString(@"
+                local owner=deferredSubject
+                local pick=owner.Pick
+                assert(type(pick)=='function' and type(owner.Unused)=='function')
+                function deferredPick(n) return pick(owner,n) end
+            ");
+            using (var pick=env.Global.Get<LuaFunction>("deferredPick"))
+            {
+                long lookup=XZDiagnostics.Prepared-before;
+                long start=System.Diagnostics.Stopwatch.GetTimestamp();
+                int value=pick.Func<int,int>(4);
+                long first=System.Diagnostics.Stopwatch.GetTimestamp()-start;
+                long cold=XZDiagnostics.Prepared-before;
+                Require(value==5,"first delayed invocation");
+                start=System.Diagnostics.Stopwatch.GetTimestamp();
+                int sum=0;
+                for (int i=0; i<1000; ++i) sum+=pick.Func<int,int>(i);
+                long repeat=System.Diagnostics.Stopwatch.GetTimestamp()-start;
+                env.DoString(@"assert(deferredSubject:Pick(11,4)==7)
+                    assert(not pcall(deferredSubject.Pick,deferredSubject))
+                    assert(deferredSubject:Pick(4)==5)");
+                long after=XZDiagnostics.Prepared-before;
+                Require(sum==500500 && lookup==0 && cold==1 && after==1,"delayed group count");
+                Debug.Log($"XZDEMAND|{lookup}|{cold}|{after}|{first}|{repeat}|{System.Diagnostics.Stopwatch.Frequency}");
+            }
+        }
+
         public static void Run()
         {
             Calls.Count=Calls.FailAt=0;
@@ -479,8 +538,9 @@ namespace XZControl
             {
                 var env = new LuaEnv();
                 RunCalls(env);
+                VerifyDemand(env);
                 VerifyLayout(env);
-                ulong fields=0, indices=0, vectors=0, constructors=0, methods=0, packedReads=0, packedCollections=0, textHits=0, frameCalls=0, recordCalls=0;
+                ulong fields=0, indices=0, vectors=0, constructors=0, methods=0, packedReads=0, packedCollections=0, textHits=0, frameCalls=0, recordCalls=0, packedBuffers=0;
 #if XZLUA_VM
                 fields=XZDiagnostics.xzlua_layout_count(env.L,0);
                 indices=XZDiagnostics.xzlua_layout_count(env.L,1);
@@ -492,9 +552,10 @@ namespace XZControl
                 textHits=XZDiagnostics.xzlua_layout_count(env.L,7);
                 frameCalls=XZDiagnostics.xzlua_layout_count(env.L,8);
                 recordCalls=XZDiagnostics.xzlua_layout_count(env.L,9);
-                Require(packedReads>0 && packedCollections>0,"missing packed paths");
+                packedBuffers=XZDiagnostics.xzlua_layout_count(env.L,10);
+                Require(packedBuffers>0 && packedReads>0 && packedCollections>0,"missing packed paths");
 #endif
-                Debug.Log($"XZLAYOUT|{fields}|{indices}|{vectors}|{constructors}|{methods}|{packedReads}|{packedCollections}|{textHits}|{frameCalls}|{recordCalls}");
+                Debug.Log($"XZLAYOUT|{fields}|{indices}|{vectors}|{constructors}|{methods}|{packedReads}|{packedCollections}|{textHits}|{frameCalls}|{recordCalls}|{packedBuffers}");
                 env.FullGc();
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
