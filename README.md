@@ -2,7 +2,7 @@
 
 基于腾讯 xLua v2.1.16 的可安装 Unity 实现。运行时采用原版 LuaEnv、ObjectTranslator、注册表和委托桥，改造了方法选择、共享签名执行、字段绑定和事件清理。可在构建时使用标准 Lua 5.3.5，或使用支持对象布局、向量和原生调用的 ZLuaVM。用 GCOptimize 打包的自定义结构体可以直接读取受支持的基础字段，原有构造函数、运算符和别名语义保留。
 
-**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [本轮迁移](reports/Migration.md) · [前三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
+**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [与 ZXLua 的性能对照](reports/Parity.md) · [第三至五轮](reports/Migration.md) · [前三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
 
 ## 使用
 
@@ -40,7 +40,9 @@ using (var env = new XLua.LuaEnv())
 - [事件](runtime/EventPlan.cs) 使用相同的委托转换器，每个 ObjectTranslator 独立持有弱订阅记录。可显式调用 `env.DetachEvents()`，无参 Dispose 也会清理。外部存储的自定义事件可以实现 `XLua.ILuaEventSource` 提供列表。宿主持有的委托仍受 xLua 的关闭约束，不提供 ZXLua 的全局换域 API。
 - E1 和 E2 通过[布局适配](native/Layout.cs)将当前环境已注册的字段、自动属性和受支持的索引器交给 VM。受限方法签名在托管层选中并成功调用后才能发布。解释器和机器码使用相同的调用目标、参数范围和异常出口。详见[绑定与回退](docs/binding.md)。
 - **向量兼容性**　E1、E2 的 UnityEngine.Vector2 和 Vector3 在启用生成的紧凑读写器时按值复制。Lua 中执行 `local b=a; b.x=9` 后，内联模式的 `a.x` 保持原值。依赖原版别名行为的项目应定义 `XZLUA_BOXED_VECTORS` 后重新编译。正式计时采用默认内联模式。
-- 在 Unity 2022.3 Win64 IL2CPP 以外，或启用 HOTFIX_ENABLE 时，托管对象字段和方法不使用直接地址。UnityEngine.Object 实例、虚方法、泛型方法及自定义属性保留托管访问。运行时仍需 xLua 原有的线程约束。
+- 在 Unity 2022.3 Win64 IL2CPP 以外，或启用 HOTFIX_ENABLE 时，托管对象字段和方法不使用直接地址。UnityEngine.Object 的字段不走偏移访问。Transform 的 Vector3 属性仍调用真实的 getter 和 setter。仅精确封闭的 Dictionary<string,int> 索引读取可调用已选定的最终虚方法。运行时仍需 xLua 原有的线程约束。
+- **字符串身份**　在 Win64 IL2CPP 上，E1 和 E2 允许受支持的方法复用当前环境的短 ASCII 字符串。需要每次转换都创建新对象的代码可定义 `XZLUA_FRESH_STRINGS`，正式计时采用默认复用策略。
+- **自定义结构体**　生成的 CopyByValue 布局与 IL2CPP 元数据一致时，三浮点结构体可以直接调用真实构造器、静态二元方法和实例方法。结果仍为独立的 xLua 打包值。Lua 本地别名、元表替换和自定义终结器继续生效。
 - 验证覆盖 Win64 的 Minimal 和 High 裁剪。移动设备、业务补丁或长期内存趋势尚未验证。Editor 和 High Development Player 的分配事件及净堆差值不能证明非开发版 Player 零分配。
 
 ## 复现实测

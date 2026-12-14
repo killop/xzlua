@@ -6,7 +6,7 @@
 
 ## 同机计时
 
-第三轮来自 `git show af9dad9:reports/bench.json`。第四轮来自 `git show 6b99ab7:reports/bench.json`。第五轮见[原始结果](bench.json)和[全部 40 项中位数](Win64.md)。三轮的负载文件、顺序和四个对照构建指纹相同。每轮有 56 个计时进程。胜项要求耗时严格更低。耗时比为 40 项候选耗时除以同轮对照耗时的几何平均，低于 1 表示整体耗时更低。
+第三轮来自 `git show af9dad9:reports/bench.json`。第四轮来自 `git show 6b99ab7:reports/bench.json`。第五轮来自 `git show d19395c:reports/bench.json` 和同一提交的 `reports/Win64.md`。后续对照见[第六轮](Parity.md)。三轮的负载文件、顺序和四个对照构建指纹相同。每轮有 56 个计时进程。胜项要求耗时严格更低。耗时比为 40 项候选耗时除以同轮对照耗时的几何平均，低于 1 表示整体耗时更低。
 
 | 对照 | 第三轮胜项 | 第四轮胜项 | 第五轮胜项 | 第三轮耗时比 | 第四轮耗时比 | 第五轮耗时比 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -61,7 +61,7 @@
 
 ## 验证和兼容边界
 
-运行[原始记录](validation.json)包含 Editor Mono 和 Win64 IL2CPP Minimal 各三组。另有[八个独立 High 构建](high.json)，覆盖常规和 Development 各三组，以及关闭内联向量的 E1、E2 各一组。两份兼容构建验证了 Lua 别名共享。默认向量模式为值复制，切换方式见[安装说明](../README.md)。
+第五轮的 `d19395c:reports/validation.json` 包含 Editor Mono 和 Win64 IL2CPP Minimal 各三组。另有八个独立 High 构建，见 `d19395c:reports/high.json`，覆盖常规和 Development 各三组，以及关闭内联向量的 E1、E2 各一组。两份兼容构建验证了 Lua 别名共享。默认向量模式为值复制，切换方式见[安装说明](../README.md)。
 
 | High Development | 空循环 | 分配正例 | 强类型回调 | 动态调用 | 纯 Lua | 标量 | 向量 | 缓存调用 | 机器码入口 | 编译路径调用 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
