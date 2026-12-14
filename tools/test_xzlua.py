@@ -5,10 +5,11 @@ import unittest
 from pathlib import Path
 
 import deliver
+import evidence
 import package
 import race
-import report
 import summary
+from freeze import sha
 
 ROOT = package.ROOT
 
@@ -22,6 +23,12 @@ class CandidateChecks(unittest.TestCase):
             target = Path(temp)
             package.assemble(target)
             src = target/'Assets/XLua/Src'
+            stamps=json.loads((ROOT/'reports/bench.json').read_text('utf8'))['stamps']
+            scripts={p.relative_to(target/'Assets').as_posix():sha(p.read_bytes()) for p in src.rglob('*.cs')}
+            self.assertEqual(stamps['D']['source'],scripts)
+            scripts['XLua/Src/XZLua/ScalarHost.cs']=sha((ROOT/'native/ScalarHost.cs').read_bytes())
+            for engine in ('E1','E2'):
+                self.assertEqual(stamps[engine]['source'],scripts)
             self.assertFalse((src.parent/'Gen').exists())
             self.assertTrue((src/'XZLua/Binding.cs').exists())
             self.assertIn('RegisterScalar', (src/'ObjectTranslator.cs').read_text('utf-8-sig'))
@@ -37,22 +44,12 @@ class CandidateChecks(unittest.TestCase):
             for host,run in meta['runs'].items():
                 deliver.validate(profile,host,run['raw'],run['counters'])
 
-    def test_exported_players(self):
-        builds=json.loads((ROOT/'reports/high.json').read_text('utf8'))
-        self.assertEqual(set(builds),{'high','profiled'})
-        for mode,versions in builds.items():
-            self.assertEqual(set(versions),set(race.CANDIDATES))
-            for profile,sample in versions.items():
-                with self.subTest(mode=mode,profile=profile):
-                    product=self.doc['profiles'][profile]
-                    self.assertEqual(sample['profile'],profile)
-                    self.assertIs(sample['development'],mode=='profiled')
-                    self.assertEqual(sample['summary'],product['sha256'])
-                    self.assertEqual(sample['plugin'],product['plugin'])
-                    self.assertEqual(sample['settings'],['IL2CPP','Release','High'])
-                    self.assertNotEqual(sample['binary'],product['assembly'])
-                    deliver.validate(profile,'player',sample['raw'],sample['counters'],
-                                     profiled=sample['development'])
+    def test_mixed_builds_are_rejected(self):
+        bench=json.loads((ROOT/'reports/bench.json').read_text('utf8'))
+        high=json.loads((ROOT/'reports/high.json').read_text('utf8'))
+        high['profiled']['D']['summary']=self.doc['profiles']['E2']['sha256']
+        with self.assertRaisesRegex(ValueError, 'wrong package'):
+            evidence.verify(bench,self.doc,high)
 
     def test_missing_recorder_cannot_prove_zero_allocations(self):
         run=self.doc['profiles']['D']['runs']['player']
@@ -90,6 +87,9 @@ class CandidateChecks(unittest.TestCase):
         self.assertEqual(observed['slower'],[14])
         with self.assertRaises(ValueError):
             race.compare(runs[:-1])
+        runs[0]['D']['ns'][0]=float('nan')
+        with self.assertRaises(ValueError):
+            race.compare(runs)
 
     def test_budget_is_separate_from_wins(self):
         self.assertEqual(summary.budget([10.5,10.6,11,12,0.4],[10,10,10,10,0.1],1.0),
@@ -100,19 +100,9 @@ class CandidateChecks(unittest.TestCase):
     def test_full_race(self):
         doc=json.loads((ROOT/'reports/bench.json').read_text('utf8'))
         self.assertEqual(summary.render(doc),(ROOT/'reports/Win64.md').read_text('utf8'))
-        self.assertEqual([tuple(k) for k in doc['order']],race.ORDER)
-        self.assertEqual(doc['workload'],report.files(race.TEST))
         self.assertEqual(len(set(doc['labels'])),40)
-        for order,row in zip(race.ORDER,doc['runs']):
-            self.assertEqual(list(row),list(order))
-        for p in race.CANDIDATES:
-            self.assertEqual(doc['stamps'][p]['assembly'],self.doc['profiles'][p]['benchmarkAssembly'])
-            self.assertEqual(doc['stamps'][p]['dll'],self.doc['profiles'][p]['plugin'])
-            self.assertFalse(doc['stamps'][p]['wraps'])
-        medians,pairs=race.compare(doc['runs'])
-        self.assertEqual(medians,doc['medians'])
-        self.assertEqual(pairs,doc['comparisons'])
-        self.assertEqual(doc['allFaster'],all(p['wins']==40 for p in pairs.values()))
+        high=json.loads((ROOT/'reports/high.json').read_text('utf8'))
+        evidence.verify(doc,self.doc,high)
 
 
 if __name__=='__main__':

@@ -44,7 +44,8 @@ def compare(samples):
     medians={}
     for group in GROUPS:
         data=[s[group]['ns'] for s in samples]
-        check(all(len(row)==40 for row in data), group+' missing row')
+        check(all(len(row)==40 and all(math.isfinite(value) and value>0 for value in row)
+                  for row in data), group+' missing or invalid row')
         medians[group]=[statistics.median(col) for col in zip(*data)]
     results={}
     for candidate,control in PAIRS:

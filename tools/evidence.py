@@ -1,0 +1,83 @@
+"""Cross-check the three exports, raw trials and rebuilds before writing a report."""
+import argparse
+import json
+from pathlib import Path
+
+from deliver import validate
+from freeze import check, sha
+from p0 import text
+from race import CANDIDATES, ORDER, GROUPS, TEST, compare, parse
+from report import files, UNITY
+from summary import render
+
+
+def verify(bench, manifest, high):
+    check(bench['unity'] == UNITY and bench['build'] == 'Win64 IL2CPP Release Minimal', 'build')
+    check(bench['workload'] == files(TEST), 'benchmark source mismatch')
+    check([tuple(order) for order in bench['order']] == ORDER, 'benchmark schedule')
+    check(set(bench['stamps']) == set(GROUPS), 'incomplete binaries')
+    for order, row in zip(ORDER, bench['runs'], strict=True):
+        check(tuple(row) == order, 'wrong run order')
+    medians, results = compare(bench['runs'])
+    check(medians == bench['medians'] and results == bench['comparisons'], 'incorrect medians or ratios')
+    check(bench['allFaster'] is all(row['wins'] == 40 for row in results.values()), 'incorrect verdict')
+    products = manifest['profiles']
+    check(set(products) == set(CANDIDATES), 'missing export')
+    check(set(high) == {'high','profiled'}, 'missing High mode')
+    for mode in high.values():
+        check(set(mode) == set(CANDIDATES), 'missing High player')
+    for profile, product in products.items():
+        build = bench['stamps'][profile]
+        check(not build['wraps'] and build['signatures'] > 0, profile + ' generated code')
+        check(build['assembly'] == product['benchmarkAssembly'] and build['dll'] == product['plugin'],
+              profile + ' unmatched benchmark')
+        check(set(product['runs']) == {'editor','player'}, 'missing validation run')
+        for host, sample in product['runs'].items():
+            validate(profile, host, sample['raw'], sample['counters'])
+        binaries = {product['assembly']}
+        for mode, versions in high.items():
+            sample = versions[profile]
+            check(sample['profile'] == profile and sample['development'] is (mode == 'profiled')
+                  and sample['settings'] == ['IL2CPP','Release','High'], 'wrong High player')
+            check(sample['summary'] == product['sha256'] and sample['plugin'] == product['plugin'],
+                  profile + ' wrong package')
+            check(sample['binary'] not in binaries, profile + ' repeated build')
+            binaries.add(sample['binary'])
+            validate(profile, 'player', sample['raw'], sample['counters'], profiled=sample['development'])
+
+
+def load(path):
+    return json.loads(path.read_text('utf8'))
+
+
+def collect(results, dist, rebuilds, destination):
+    bench = load(results/'bench.json')
+    manifest = load(dist/'validation.json')
+    high = {mode:{p:load(rebuilds/mode/p/'result.json') for p in CANDIDATES}
+            for mode in ('high','profiled')}
+    verify(bench, manifest, high)
+    for profile, product in manifest['profiles'].items():
+        check(sha((dist/product['zip']).read_bytes()) == product['sha256'], 'package ' + profile)
+        for mode in high:
+            dll = rebuilds/mode/profile/'bin/GameAssembly.dll'
+            check(sha(dll.read_bytes()) == high[mode][profile]['binary'], str(dll))
+    for index, row in enumerate(bench['runs'],1):
+        for profile, sample in row.items():
+            source = results/f'run{index}-{profile}.txt'
+            labels, values = parse(source.read_text('utf-8-sig').strip())
+            check(labels == bench['labels'] and values == sample, str(source))
+    destination.mkdir(parents=True, exist_ok=True)
+    for name, data in [('validation',manifest),('bench',bench),('high',high)]:
+        text(destination/(name + '.json'), json.dumps(data,indent=2) + '\n')
+    text(destination/'Win64.md', render(bench))
+    print('Benchmark, exports and High builds match')
+    return bench['allFaster']
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ('results','dist','rebuilds','destination'):
+        parser.add_argument(arg,type=Path)
+    if not collect(**vars(parser.parse_args())):
+        print('PERFORMANCE GATE FAILED')
+        raise SystemExit(2)
