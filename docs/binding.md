@@ -25,6 +25,12 @@
 
 [验证夹具](../validation/Verify.cs)分别检查字段回写、List 枚举器版本、扩容、越界、协程、释放后的再次访问、向量复制、函数替换和异常后栈顶。报告中 fieldPlans、indexPlans、constructorPlans 和 methodPlans 是创建缓存条目的次数，vectorWrites 统计经过适配器的显式写入。它们不能当成热路径总命中次数。compiledCalls 则统计编译代码进入跨语言调用边界的次数。
 
+## xLua 打包的自定义值类型
+
+[生成补丁](../patches/004-native-layout.patch)让读写器模板与 CopyByValue 使用相同的有序字段清单和打包尺寸。对启用 GCOptimize 且通过签名过滤的 Int32、Single、Double 字段，E1 和 E2 复用 [xLua 现有的原生读函数](../native/xlua/xlua.c)。读取时核对实际内存长度、打包头、元表身份和字段边界。托管布局中的填充字节不参与偏移计算。装箱对象仍由原 getter 处理，赋值、构造和运算符沿用原绑定。
+
+只对默认对象池清理器检查打包头。打包值没有对象池索引，因而可以跳过托管清理。替换的 Lua 终结器照常执行。packedReads 和 packedCollections 分别统计直接读取和跳过无用对象池清理的次数。验证类型依次存放 int、double 和 float，并定义了自有的加法运算符。测试同时检查第 4 字节的 double、别名写回和自定义终结器。
+
 ## P0 与 B1 历史记录
 
 范围为 [固定上游版本](../baselines/xlua.json)和 [P0 业务夹具](../fixture/Actor.cs)。行号对应未打补丁的上游。B1 只改变事件参数转换。下表区分已验证入口与待实施边界。

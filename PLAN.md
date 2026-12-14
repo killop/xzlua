@@ -2,7 +2,7 @@
 
 **决策目标**　验证以腾讯 xLua 为行为基准和代码基础，能否在保留 ZLuaVM、Native JIT 与 IL2CPP 调用能力的同时，取消逐类型 C# Wrap，把高频跨语言调用的托管分配降到零，并减少长期维护的规则数量。
 
-**当前状态**　2026-12-14，D、E1、E2 均已产出独立可安装的 Win64 实验版。三个版本使用同一份绑定代码，已实测 Editor Mono 与 IL2CPP Release。完整记录见[性能对照](reports/Win64.md)、[执行路径数据](reports/validation.json)和[安装与复现](README.md)。[前三轮](reports/Iterations.md)与[当前迁移](reports/Migration.md)分别保留。三种配置均未通过第 5 节替换预算。已验证 Win64 High 裁剪及 Development Player 的分配事件，业务实际版本、非开发版累计分配和移动平台验收仍未完成。保留原工程。
+**当前状态**　2026-12-14，D、E1、E2 均已产出独立可安装的 Win64 实验版。三个版本使用同一份绑定代码，已实测 Editor Mono 与 IL2CPP Release。完整记录见[性能对照](reports/Win64.md)、[执行路径数据](reports/validation.json)和[安装与复现](README.md)。[前三轮](reports/Iterations.md)与[第四、五轮迁移](reports/Migration.md)分别保留。三种配置均未通过第 5 节替换预算。已验证 Win64 High 裁剪及 Development Player 的分配事件，业务实际版本、非开发版累计分配和移动平台验收仍未完成。保留原工程。
 
 | 优先级 | 要交付的结果 | 验收依据 |
 | --- | --- | --- |
@@ -156,7 +156,7 @@
 
 ### P5　业务兼容与发布
 
-- [x] 三个 Win64 包从压缩包独立解压，重新执行代码生成，构建 High 裁剪的常规及 Development Player。核对压缩包、插件、执行路径和错误退出后状态。该项只覆盖 Win64。
+- [x] 三个 Win64 包从压缩包独立解压，重新执行代码生成，构建 High 裁剪的常规及 Development Player。核对压缩包、插件、执行路径和错误退出后状态。E1、E2 另做独立的关闭内联向量构建，核对引用别名。该项只覆盖 Win64。
 
 - [ ] 扩展覆盖 `CS.*`、`typeof`、`cast`、`xlua.*`、`uint64`、模块加载、数组与字典、泛型、接口代理、多返回值和表导入。逐项核对上游可选功能、Hotfix 和 HybridCLR 的实际项目需求。
 - [ ] 迁移测试时优先复用输入和断言，隔离依赖旧工程内部结构的测试适配器。保留缺日志、错配置、生成头过期、安装文件缺失、事务中断与恢复的负例。

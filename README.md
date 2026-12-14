@@ -1,6 +1,6 @@
 # XZLua · Win64 实验版
 
-基于腾讯 xLua v2.1.16 的可安装 Unity 实现。运行时采用原版 LuaEnv、ObjectTranslator、注册表和委托桥，改造了方法选择、共享签名执行、字段绑定和事件清理。可在构建时使用标准 Lua 5.3.5，或使用支持对象布局、向量和原生调用的 ZLuaVM。
+基于腾讯 xLua v2.1.16 的可安装 Unity 实现。运行时采用原版 LuaEnv、ObjectTranslator、注册表和委托桥，改造了方法选择、共享签名执行、字段绑定和事件清理。可在构建时使用标准 Lua 5.3.5，或使用支持对象布局、向量和原生调用的 ZLuaVM。用 GCOptimize 打包的自定义结构体可以直接读取受支持的基础字段，原有构造函数、运算符和别名语义保留。
 
 **状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [本轮迁移](reports/Migration.md) · [前三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
 
@@ -57,6 +57,10 @@ python -B tools/native.py "$product\aot"
 if ($LASTEXITCODE) { throw 'AOT' }
 python -B tools/native.py "$product\jit" --jit
 if ($LASTEXITCODE) { throw 'JIT' }
+python -B tools/probe_vm.py "$product\aot\xlua.dll"
+if ($LASTEXITCODE) { throw 'AOT probe' }
+python -B tools/probe_vm.py "$product\jit\xlua.dll" --jit
+if ($LASTEXITCODE) { throw 'JIT probe' }
 foreach ($group in 'A','C0','C1','C2') {
     python -B tools/matrix.py $group --work $base --unity $unity
     if ($LASTEXITCODE) { throw $group }
