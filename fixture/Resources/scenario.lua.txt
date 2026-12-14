@@ -1,0 +1,52 @@
+-- Shared verbatim across upstream generated/reflection and current controls.
+local a = population[1]
+function positions(n)
+    local sum = 0
+    for i = 1,n do
+        local obj = population[i]
+        local v = obj:Shift(obj.Position)
+        obj.Position = v
+        sum = sum + v.x + 2*v.y + 3*v.z
+    end
+    return sum
+end
+function scalar(n)
+    local sum = 0
+    for i = 1,n do sum = sum + a:Add(i, 1) end
+    return sum
+end
+function vectors(n)
+    local v = a.Position
+    for i = 1,n do v = a:Shift(v) end
+    return v.x
+end
+function pure(n)
+    local sum = 0
+    for i = 1,n do sum = sum + i + 1 end
+    return sum
+end
+function plus(n) return n + 1 end
+local function add(x,y) return a:Add(x,y) end
+function observe()
+    local int = add(2,3)
+    local frac = add(1.25,2.5)
+    local ret,ref,out = a:Adjust(5)
+    return int,frac,ret,ref,out,rawequal(a,alias),a:Again(plus)
+end
+function faults()
+    local ok1,e1 = pcall(function() a.Reject=4 end)
+    local ok2,e2 = pcall(function() a:Fail() end)
+    return not ok1 and tostring(e1):find('reject-set',1,true)~=nil,
+           not ok2 and tostring(e2):find('reject-call',1,true)~=nil,plus(8),type(e1),type(e2)
+end
+function registry()
+    local n = 0
+    for k,v in pairs(debug.getregistry()) do
+        if type(k)=='number' and rawequal(v,receipt) then n=n+1 end
+    end
+    return n
+end
+receipt = {id=41}
+function onA() events=events+1 end
+function onB() events=events+10 end
+events=0
