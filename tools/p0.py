@@ -13,10 +13,13 @@ def text(path, data):
     path.parent.mkdir(exist_ok=True, parents=True)
     path.write_text(data,encoding='utf8',newline='\n')
 
-def stage(base, profile, out):
+def stage(base, profile, out, source=None):
     project = out/'project'
     assets = project/'Assets'
-    assets.mkdir(parents=True)
+    if source:
+        source(project)
+    else:
+        assets.mkdir(parents=True)
     deps = {'com.unity.modules.jsonserialize':'1.0.0'}
     if profile.startswith('C'):
         snapshot = base/'baseline/restored'
@@ -25,25 +28,26 @@ def stage(base, profile, out):
         deps['com.code-philosophy.zlua'] = 'file:../../package'
         flags = ['XZ_CURRENT']
     else:
-        upstream.verify()
-        shutil.copytree(upstream.VENDOR/'Assets', assets, dirs_exist_ok=True)
+        if not source:
+            upstream.verify()
+            shutil.copytree(upstream.VENDOR/'Assets', assets, dirs_exist_ok=True)
         if profile == 'B1':
             subprocess.run(['git','apply',ROOT/'patches/001-event-caster.patch'], cwd=project, check=True)
-        flags = ['XZ_UPSTREAM'] + (['XZ_WRAP'] if profile == 'A' else [])
+        flags = ['XZ_UPSTREAM'] + (['XZ_WRAP'] if profile == 'A' or source else [])
     text(assets/'csc.rsp', ''.join('-define:'+flag+'\n' for flag in flags))
     text(assets/'link.xml', '<linker><assembly fullname="Assembly-CSharp" preserve="all"/></linker>\n')
     text(project/'ProjectSettings/ProjectVersion.txt','m_EditorVersion: 2022.3.62f2\n')
     text(project/'Packages/manifest.json',json.dumps(dict(dependencies=deps)))
-    (assets/'Editor').mkdir()
+    (assets/'Editor').mkdir(exist_ok=True)
     shutil.copy2(FIXTURE/'Editor/ControlBuild.cs',assets/'Editor')
 
-def run(args):
+def run(args, *, fixture=FIXTURE, setup=stage, engine=None, editor_probe=None, launch=True, generate="ControlBuild.Generate", probe_method="ControlProbe.Run"):
     base, profile = args.work.resolve(), args.profile
     out = base/profile
     check(not base.is_relative_to(ROOT), 'use a separate work directory')
     project = out/'project'
     player = out/'bin/Control.exe'
-    env = dict(os.environ, XZ_PROFILE=profile, XZ_OUTPUT=str(player), ZLUA_LUA_VERSION_ID=ENGINES[profile])
+    env = dict(os.environ, XZ_PROFILE=profile, XZ_OUTPUT=str(player), ZLUA_LUA_VERSION_ID=engine or ENGINES[profile])
     def invoke(name, command, marker):
         print(profile,name,flush=True)
         path = out/(name+'.log')
@@ -58,11 +62,21 @@ def run(args):
             raise RuntimeError(f'{path} exit={code}, expected {marker}\n'+'\n'.join(messages[:10]))
         text(out/(name+'.seconds'),str(round(time.monotonic()-start,3)))
     def editor(name,method,marker):
-        invoke(name,[args.unity.resolve(),'-quit','-job-worker-count','3','-projectPath',project,
-                     '-buildTarget','Win64','-executeMethod',method],marker)
+        command = [args.unity.resolve(),'-quit','-job-worker-count','3','-projectPath',project,
+                   '-buildTarget','Win64','-executeMethod',method]
+        try:
+            invoke(name,command,marker)
+        except RuntimeError:
+            log = out/(name+'.log')
+            data = log.read_text('utf8',errors='replace')
+            # Unity's metadata extractor sometimes exits before C# compilation on Win64.
+            if '## Script Compilation Error for: MovedFromExtractor ' not in data or 'error CS' in data:
+                raise
+            log.replace(out/(name+'.extractor.log'))
+            invoke(name,command,marker)
     if args.step in ('all','install'):
         check(not out.exists(), f'choose a fresh directory, already exists: {out}')
-        stage(base,profile,out)
+        setup(base,profile,out)
         editor('install','ControlBuild.Install','XZINSTALL|2022.3.62f2')
     if args.step in ('all','finish'):
         check('XZINSTALL|2022.3.62f2' in (out/'install.log').read_text('utf8',errors='replace'),'installation incomplete')
@@ -75,13 +89,13 @@ def run(args):
             on, off = b'#define ZLUA_FAST_METATABLE 1', b'#define ZLUA_FAST_METATABLE 0'
             check(data.count(on)+data.count(off)==1, 'unexpected Lua configuration')
             conf.write_bytes(data.replace(on,off))
-        shutil.copytree(FIXTURE,project/'Assets',dirs_exist_ok=True)
-        editor('generate','ControlBuild.Generate','XZGENERATE|done')
-        if profile in EDITOR_PROFILES:
-            editor('editor','ControlProbe.Run','XZRESULT|')
+        shutil.copytree(fixture,project/'Assets',dirs_exist_ok=True)
+        editor('generate',generate,'XZGENERATE|done')
+        if (profile in EDITOR_PROFILES if editor_probe is None else editor_probe):
+            editor('editor',probe_method,'XZRESULT|')
         player.parent.mkdir(exist_ok=True)
         editor('build','ControlBuild.Build','XZBUILD|')
-    if args.step in ('all','finish','player'):
+    if launch and args.step in ('all','finish','player'):
         invoke('player',[player],'XZRESULT|')
 
 if __name__ == '__main__':

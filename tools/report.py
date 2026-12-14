@@ -35,7 +35,7 @@ def marker(path, name):
           f'{path}: expected one successful {name}')
     return entries[0].split('|',1)[1]
 
-def observations(profile, host, r):
+def observations(profile, host, r, *, numeric=None):
     current = profile.startswith('C')
     editor = host == 'editor'
     check(r['unity']==UNITY and r['lua']=='Lua 5.3', 'wrong runtime')
@@ -57,10 +57,10 @@ def observations(profile, host, r):
         else:
             record(key,expected)
     types, selected = ('Int64/Double','12') if current else ('Int64/Int64','11')
-    record('call.numeric', dict(coldTypes=types, warmTypes=types, coldOverloads=selected,
+    record('call.numeric', numeric or dict(coldTypes=types, warmTypes=types, coldOverloads=selected,
            warmOverloads=selected, warmMatchesCold=True, integerResult=5.0,
            fractionalResult=3.75 if current else 0.0, integerSignature=1 if current else 2,
-           fractionalSignature=1 if current else 0), 'decision-pending')
+           fractionalSignature=1 if current else 0), 'matched' if numeric else 'decision-pending')
     if current:
         record('event.reset',RESET)
         record('call.stack',dict(topBefore=-1,topAfter=-1),'unmeasured')
