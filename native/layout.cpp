@@ -17,6 +17,7 @@
 #include "zlua_ic.h"
 #include "object.h"
 #include "frame.h"
+#include "packed.h"
 #include <deque>
 
 TValue *zlua_index2value(lua_State *, int);
@@ -150,7 +151,7 @@ struct XZLayouts {
     } strings[64];
     std::deque<XZRecord> records;
     std::deque<XZFrame> frames;
-    uint64_t textHits = 0, frameCalls = 0, recordCalls = 0;
+    uint64_t textHits = 0, frameCalls = 0, recordCalls = 0, packedBuffers = 0;
     ~XZLayouts() {
         for (auto &s : strings) if (s.root) runtime().release(s.root);
         for (auto *p : types) delete p;
@@ -208,7 +209,7 @@ LUA_API uint64_t xzlua_layout_count(lua_State *L, int kind) {
     return !p ? 0 : kind == 0 ? p->fields : kind == 1 ? p->indices :
            kind == 2 ? p->vectorOps : kind == 3 ? p->constructors : kind == 4 ? p->methods :
            kind == 5 ? p->packedReads : kind == 6 ? p->packedCollections :
-           kind == 7 ? p->textHits : kind == 8 ? p->frameCalls : kind == 9 ? p->recordCalls : 0;
+           kind == 7 ? p->textHits : kind == 8 ? p->frameCalls : kind == 9 ? p->recordCalls : kind == 10 ? p->packedBuffers : 0;
 }
 
 // typeHandle exists only for this call. The class metadata, unlike a managed
@@ -563,6 +564,22 @@ LUA_API XZRecord *xzlua_record(lua_State *L, uint32_t type, const char *a, const
     try { p->records.push_back({G(L),klass}); }
     catch (...) { return nullptr; }
     return &p->records.back();
+}
+
+// Equivalent to xLua's userdata/type-id checks on a packed return. Leave
+// boxes, tables, custom conversion and errors to the ordinary reader.
+LUA_API void *xzlua_packed_buffer(lua_State *L, int index, int reference, unsigned size) {
+    if (reference <= 0) return nullptr;
+    const TValue *v = zlua_index2value(L,index);
+    if (!ttisfulluserdata(v)) return nullptr;
+    Udata *u = uvalue(v);
+    if (u->len != 8ull + size || !u->metatable) return nullptr;
+    const TValue *id = luaH_getint(u->metatable,1);
+    void *p = getudatamem(u);
+    // ObjectTranslator writes the registry reference with lua_pushnumber.
+    if (!ttisnumber(id) || nvalue(id) != reference || !xzlua_is_packed(p,u->len)) return nullptr;
+    if (auto *plans = G(L)->xzLayouts) ++plans->packedBuffers;
+    return p;
 }
 
 LUA_API void xzlua_record_ready(lua_State *L, XZRecord *record, int ref) {

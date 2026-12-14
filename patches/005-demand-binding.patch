@@ -1,0 +1,135 @@
+--- a/Assets/XLua/Src/MethodWarpsCache.cs
++++ b/Assets/XLua/Src/MethodWarpsCache.cs
+@@ -242,7 +242,7 @@
+     public partial class MethodWrap
+     {
+         private string methodName;
+-        private List<OverloadMethodWrap> overloads = new List<OverloadMethodWrap>();
++        private List<OverloadMethodWrap> overloads;
+         private bool forceCheck;
+ 
+         public MethodWrap(string methodName, List<OverloadMethodWrap> overloads, bool forceCheck)
+@@ -271,7 +271,7 @@
+         }
+     }
+ 
+-    public class MethodWrapsCache
++    public partial class MethodWrapsCache
+     {
+         ObjectTranslator translator;
+         ObjectCheckers objCheckers;
+@@ -506,10 +506,9 @@
+                     continue;
+ 
+                 var overload = new OverloadMethodWrap(translator, type, mb);
+-                overload.Init(objCheckers, objCasters);
+                 overloads.Add(overload);
+             }
+-            return new MethodWrap(methodName, overloads, forceCheck);
++            return new MethodWrap(methodName, overloads, forceCheck) { pending = this };
+         }
+ 
+         private static bool tryMakeGenericMethod(ref MethodBase method)
+--- a/Assets/XLua/Src/ObjectTranslator.cs
++++ b/Assets/XLua/Src/ObjectTranslator.cs
+@@ -195,7 +195,7 @@
+         {
+             foreach(var assemblie in assemblies_usorted)
+             {
+-                if (assemblie.FullName.StartsWith(name) && !assemblies.Contains(assemblie))
++                if (assemblie.FullName.StartsWith(name, StringComparison.Ordinal) && !assemblies.Contains(assemblie))
+                 {
+                     assemblies.Add(assemblie);
+                     break;
+@@ -1395,7 +1395,11 @@
+             {
+                 LuaAPI.xlua_pushinteger(L, fix_cs_functions.Count);
+                 fix_cs_functions.Add(func);
++                #if USE_UNI_LUA || XLUA_GENERAL || (UNITY_WSA && !UNITY_EDITOR)
+                 LuaAPI.lua_pushstdcallcfunction(L, metaFunctions.FixCSFunctionWraper, 1);
++#else
++                LuaAPI.xlua_push_csharp_function(L, metaFunctions.FixedPointer, 1);
++#endif
+                 if (func.Target is MethodWrap plan)
+                     RegisterScalar(L, fix_cs_functions.Count - 1, plan);
+             }
+--- a/Assets/XLua/Src/StaticLuaCallbacks.cs
++++ b/Assets/XLua/Src/StaticLuaCallbacks.cs
+@@ -30,6 +30,11 @@
+ 
+         internal LuaCSFunction DelegateCtor;
+ 
++#if !USE_UNI_LUA && !XLUA_GENERAL && (!UNITY_WSA || UNITY_EDITOR)
++        internal readonly System.IntPtr FixedPointer;
++#endif
++        readonly int fixedIndex;
++
+         public StaticLuaCallbacks()
+         {
+             GcMeta = new LuaCSFunction(StaticLuaCallbacks.LuaGC);
+@@ -39,6 +44,10 @@
+             StaticCSFunctionWraper = new LuaCSFunction(StaticLuaCallbacks.StaticCSFunction);
+             FixCSFunctionWraper = new LuaCSFunction(StaticLuaCallbacks.FixCSFunction);
+             DelegateCtor = new LuaCSFunction(DelegateConstructor);
++            fixedIndex = LuaAPI.xlua_upvalueindex(1);
++#if !USE_UNI_LUA && !XLUA_GENERAL && (!UNITY_WSA || UNITY_EDITOR)
++            FixedPointer = System.Runtime.InteropServices.Marshal.GetFunctionPointerForDelegate(FixCSFunctionWraper);
++#endif
+         }
+ 
+         [MonoPInvokeCallback(typeof(LuaCSFunction))]
+@@ -106,7 +115,7 @@
+             try
+             {
+                 ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+-                int idx = LuaAPI.xlua_tointeger(L, LuaAPI.xlua_upvalueindex(1));
++                int idx = LuaAPI.xlua_tointeger(L, translator.metaFunctions.fixedIndex);
+                 LuaCSFunction func = (LuaCSFunction)translator.GetFixCSFunction(idx);
+                 return func(L);
+             }
+--- a/Assets/XLua/Src/Utils.cs
++++ b/Assets/XLua/Src/Utils.cs
+@@ -291,3 +291,3 @@
+ 
+-		struct MethodKey
++		struct MethodKey : IEquatable<MethodKey>
+ 		{
+@@ -295,3 +295,7 @@
+ 			public bool IsStatic;
+-		}
++
++            public bool Equals(MethodKey other) => IsStatic == other.IsStatic && Name == other.Name;
++            public override bool Equals(object other) => other is MethodKey key && Equals(key);
++            public override int GetHashCode() => (Name == null ? 0 : Name.GetHashCode()) ^ (IsStatic ? -1 : 0);
++        }
+ 
+@@ -312,3 +316,3 @@
+ 				// skip hotfix inject field
+-				if (field.IsStatic && (field.Name.StartsWith("__Hotfix") || field.Name.StartsWith("_c__Hotfix")) && typeof(Delegate).IsAssignableFrom(field.FieldType))
++				if (field.IsStatic && (field.Name.StartsWith("__Hotfix", StringComparison.Ordinal) || field.Name.StartsWith("_c__Hotfix", StringComparison.Ordinal)) && typeof(Delegate).IsAssignableFrom(field.FieldType))
+ 				{
+@@ -390,3 +394,3 @@
+ 
+-				if ((method_name.StartsWith("add_") || method_name.StartsWith("remove_")) && method.IsSpecialName)
++				if ((method_name.StartsWith("add_", StringComparison.Ordinal) || method_name.StartsWith("remove_", StringComparison.Ordinal)) && method.IsSpecialName)
+ 				{
+@@ -395,3 +399,3 @@
+ 
+-				if (method_name.StartsWith("op_") && method.IsSpecialName) // 操作符
++				if (method.IsSpecialName && method_name.StartsWith("op_", StringComparison.Ordinal)) // 操作符
+ 				{
+@@ -408,3 +412,3 @@
+ 				}
+-				else if (method_name.StartsWith("get_") && method.IsSpecialName && method.GetParameters().Length != 1) // getter of property
++				else if (method_name.StartsWith("get_", StringComparison.Ordinal) && method.IsSpecialName && method.GetParameters().Length != 1) // getter of property
+ 				{
+@@ -415,3 +419,3 @@
+ 				}
+-				else if (method_name.StartsWith("set_") && method.IsSpecialName && method.GetParameters().Length != 2) // setter of property
++				else if (method_name.StartsWith("set_", StringComparison.Ordinal) && method.IsSpecialName && method.GetParameters().Length != 2) // setter of property
+ 				{
+@@ -460,3 +464,3 @@
+ 			{
+-				if (kv.Key.Name.StartsWith("op_")) // 操作符
++				if (kv.Key.Name.StartsWith("op_", StringComparison.Ordinal)) // 操作符
+ 				{

@@ -807,7 +807,8 @@ LUA_API int zlua_fast_pcall_prepared (lua_State *L, int errIdx, int expectedRetT
 
 ZLUA_FAST_INLINE int pcall_prim (lua_State *L, int errRef, int funcRef,
                                   int nargs, const ZLuaFastVal *args,
-                                  int expectedRetTag, ZLuaFastVal *outRet) {
+                                  int expectedRetTag, ZLuaFastVal *outRet,
+                                  const XZVector *input = nullptr, XZVector *result = nullptr) {
   Table *reg = hvalue(&G(L)->l_registry);
   StkId base = L->top;
   ptrdiff_t baseOff = savestack(L, base);
@@ -846,7 +847,10 @@ ZLUA_FAST_INLINE int pcall_prim (lua_State *L, int errRef, int funcRef,
       else if (csig == ZLUA_JIT_CSIG_V3_RV3 && nargs == 1 &&
                args[0].tag == 4 && expectedRetTag == 6 &&
                args[0].u.v3.fullTt == outRet->u.v3.fullTt) {
-        ((ZLuaJitFnV3_RV3)entry)(&args[0].u.v3.x, &outRet->u.v3.x);
+        // A typed caller already owns two contiguous buffers. Forward them
+        // without copying through the generic argument and return unions.
+        ((ZLuaJitFnV3_RV3)entry)(input ? &input->x : &args[0].u.v3.x,
+                                  result ? &result->x : &outRet->u.v3.x);
         return LUA_OK;
       }
 #endif
@@ -885,12 +889,18 @@ ZLUA_FAST_INLINE int pcall_prim (lua_State *L, int errRef, int funcRef,
     else if (t == 2) { setfltvalue(base + 2 + i, args[i].u.n); }
     else if (t == 5) { setsvalue2s(L, base + 2 + i, args[i].u.key); }
 #if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
-    else if (t == 4) { setzvec3value(base + 2 + i, args[i].u.v3.fullTt, args[i].u.v3.x, args[i].u.v3.y, args[i].u.v3.z); }
+    else if (t == 4) {
+      const auto &v = args[i].u.v3;
+      if (input) { setzvec3value(base + 2 + i, v.fullTt, input->x, input->y, input->z); }
+      else { setzvec3value(base + 2 + i, v.fullTt, v.x, v.y, v.z); }
+    }
 #endif
     else { setbvalue(base + 2 + i, args[i].u.b); }
   }
   L->top = base + 2 + nargs;
-  return zlua_finish_call(L, base, expectedRetTag, outRet);
+  int status = zlua_finish_call(L, base, expectedRetTag, outRet);
+  if (result && status == LUA_OK) *result = {outRet->u.v3.x,outRet->u.v3.y,outRet->u.v3.z};
+  return status;
 }
 
 LUA_API int zlua_fast_pcall_prim (lua_State *L, int errRef, int funcRef,
@@ -941,11 +951,8 @@ LUA_API int xzlua_call_pair(lua_State *L, int err, int fn, int a, int b, int *re
 LUA_API int xzlua_call_vector(lua_State *L, int err, int fn, int tag, XZVector *input, XZVector *result) {
     ZLuaFastVal arg{}, out{};
     arg.tag = 4;
-    arg.u.v3 = {tag,input->x,input->y,input->z};
-    out.u.v3.fullTt = tag;
-    int status = pcall_prim(L,err,fn,1,&arg,6,&out);
-    if (status == LUA_OK) *result = {out.u.v3.x,out.u.v3.y,out.u.v3.z};
-    return status;
+    arg.u.v3.fullTt = out.u.v3.fullTt = tag;
+    return pcall_prim(L,err,fn,1,&arg,6,&out,input,result);
 }
 }
 

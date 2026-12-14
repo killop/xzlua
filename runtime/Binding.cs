@@ -6,7 +6,9 @@ namespace XLua
 {
     public static partial class XZDiagnostics
     {
-        public static long Selections, Typed, Reflected;
+        public static long Selections, Typed, Reflected, Prepared;
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void PreparedGroup() { Prepared++; }
         [System.Diagnostics.Conditional("XZLUA_TRACE")]
         internal static void Selected(bool direct)
         {
@@ -120,12 +122,42 @@ namespace XLua
         int argumentCount;
     }
 
+    public partial class MethodWrapsCache
+    {
+        internal void PrepareGroup(System.Collections.Generic.List<OverloadMethodWrap> group)
+        {
+            foreach (var candidate in group) candidate.Init(objCheckers, objCasters);
+        }
+    }
+
     public partial class MethodWrap
     {
+        // Snapshot all candidates at registration, but construct converters
+        // and open delegates only if this group is actually selected from Lua.
+        // Public callers supplying initialized overloads have no pending owner.
+        internal MethodWrapsCache pending;
+        bool preparing;
+        partial void OnPrepared(IntPtr state);
+
+        void PrepareGroup(IntPtr state)
+        {
+            if (preparing) throw new InvalidOperationException("Recursive binding of " + methodName);
+            preparing = true;
+            try
+            {
+                pending.PrepareGroup(overloads);
+                OnPrepared(state);
+                pending = null;
+                XZDiagnostics.PreparedGroup();
+            }
+            finally { preparing = false; }
+        }
+
         internal Func<int, int, int> Scalar => overloads.Count == 1 ? overloads[0].Scalar : null;
 
         OverloadMethodWrap Select(IntPtr L)
         {
+            if (pending != null) PrepareGroup(L);
             int top = Lua.lua_gettop(L);
             // Only compare conversion costs if two shapes can consume this
             // stack. The sole remaining candidate still checks every input.

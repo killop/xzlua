@@ -9,16 +9,18 @@ namespace XLua
     internal sealed partial class EventPlan
     {
         [DllImport("xlua")]
-        static extern int xzlua_event_handler(IntPtr state, int offset);
+        static extern int xzlua_event_handler(IntPtr state, int offset, out int owner);
 
         // A warm Lua function already has a typed bridge. Read the existing
         // weak entry once. A miss still uses ObjectCasters, including composites.
-        internal bool TryBoundHandler(IntPtr state, ObjectTranslator translator, object owner, int offset, Type handlerType)
+        internal bool TryBoundHandler(IntPtr state, ObjectTranslator translator, int offset, Type handlerType)
         {
-            int token = xzlua_event_handler(state,offset);
+            int token = xzlua_event_handler(state,offset,out int index);
             if (token == 0 || (token > 0 ? add : remove) == null) return false;
             Delegate handler = translator.BoundHandler(Math.Abs(token),handlerType);
             if (handler == null) return false;
+            object owner = offset == 0 ? null : translator.PooledObject(index);
+            if (offset != 0 && owner == null) return false;
             Apply(owner,handler,token > 0,false);
             return true;
         }
@@ -26,6 +28,12 @@ namespace XLua
 
     public partial class ObjectTranslator
     {
+        internal object PooledObject(int index)
+        {
+            object value = objects.Get(index);
+            return value is RawObject raw ? raw.Target : value;
+        }
+
         internal Delegate BoundHandler(int reference, Type type)
         {
             if (delegate_bridges.TryGetValue(reference, out var weak) &&
@@ -60,19 +68,15 @@ namespace XLua
     internal delegate int VmRead<T>(IntPtr state, int id, IntPtr key, out T value);
     internal delegate int VmWrite<T>(IntPtr state, int id, IntPtr key, T value);
 
-    // Do not box a struct key merely to test whether it is a string.
-    internal static class VmKey<T>
-    {
-        internal static readonly bool IsValue = typeof(T).IsValueType;
-    }
-
-    internal static class VmTable<T>
+    internal static class VmTable<TKey,T>
     {
         internal static readonly VmRead<T> Read;
         internal static readonly VmWrite<T> Write;
 
         static VmTable()
         {
+            // Classify the key once, before the generic string test can box it.
+            if (typeof(TKey).IsValueType) return;
             if (typeof(T)==typeof(int))
             {
                 Read=(VmRead<T>)(object)(VmRead<int>)VmCalls.zlua_fast_tbl_get_i32_ts;

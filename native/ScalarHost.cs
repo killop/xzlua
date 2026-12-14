@@ -27,18 +27,20 @@ namespace XLua
 #endif
         static readonly ScalarCallback callback = InvokeScalar;
 
+        [DllImport("xlua", CallingConvention = CallingConvention.Cdecl)]
+        static extern void xzlua_enable_scalar(IntPtr state, int slot, ScalarCallback callback);
+
+        internal static void EnableScalar(IntPtr state, int slot) => xzlua_enable_scalar(state,slot,callback);
+
         partial void RegisterScalar(IntPtr L, int slot, MethodWrap method)
         {
+            bool native = false;
 #if ENABLE_IL2CPP && UNITY_STANDALONE_WIN && !UNITY_EDITOR && !HOTFIX_ENABLE
-            if (allowNativeCalls && method.ObserveFirstCall(L,slot))
-            {
-                if (xzlua_bind(L,slot,null) != 1)
-                    throw new InvalidOperationException("Could not attach the selected call");
-                return;
-            }
+            native = allowNativeCalls;
 #endif
-            if (method.Scalar != null && xzlua_bind(L, slot, callback) != 1)
-                throw new InvalidOperationException("Could not attach the selected scalar call");
+            bool direct = method.RegisterSlot(L,slot,native);
+            if (xzlua_bind(L,slot,direct ? callback : null) != 1)
+                throw new InvalidOperationException("Could not register the method closure");
         }
 
         [MonoPInvokeCallback(typeof(ScalarCallback))]

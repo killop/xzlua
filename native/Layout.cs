@@ -111,7 +111,29 @@ namespace XLua
     {
         internal Func<IntPtr,int> defaultConstruct;
         int observeSlot = -1;
-        internal bool ObserveFirstCall(IntPtr state, int slot)
+        int registeredSlot = -1;
+        bool nativeAllowed;
+
+        internal bool RegisterSlot(IntPtr state, int slot, bool native)
+        {
+            registeredSlot = slot;
+            nativeAllowed = native;
+            return pending == null && UseScalar(state);
+        }
+
+        partial void OnPrepared(IntPtr state)
+        {
+            if (registeredSlot >= 0 && UseScalar(state))
+                ObjectTranslator.EnableScalar(state,registeredSlot);
+        }
+
+        bool UseScalar(IntPtr state)
+        {
+            if (nativeAllowed && ObserveFirstCall(state,registeredSlot)) return false;
+            return Scalar != null;
+        }
+
+        bool ObserveFirstCall(IntPtr state, int slot)
         {
             bool observe = false;
             foreach (var candidate in overloads)
@@ -160,6 +182,8 @@ namespace XLua
             new Dictionary<(Type,string),(int,int)>();
         [DllImport("xlua",EntryPoint="xzlua_wrap_pool_gc")]
         internal static extern void WrapPoolFinalizer(IntPtr state);
+        [DllImport("xlua")]
+        static extern IntPtr xzlua_packed_buffer(IntPtr state, int index, int reference, int size);
         [DllImport("xlua")]
         static extern void xzlua_packed_getter(IntPtr state, int mt, int offset, int size, Element kind);
 

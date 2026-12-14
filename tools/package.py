@@ -22,6 +22,7 @@ def assemble(folder, vm=None):
         patches = ['001-event-caster.patch','002-signature-plans.patch','003-shared-codecs.patch']
         if vm:
             patches.append('004-native-layout.patch')
+        patches.append('005-demand-binding.patch')
         for name in patches:
             subprocess.run(['git','apply','--whitespace=nowarn',ROOT/'patches'/name],
                            cwd=tree,check=True)

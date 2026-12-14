@@ -111,7 +111,9 @@ LUA_API int xzlua_jit_enabled() { return ZLUA_VM_NATIVE_JIT; }
 
 // The xLua registry remains authoritative. Read both directions of the
 // mapping without pushing, creating references or caching event lifetimes.
-LUA_API int xzlua_event_handler(lua_State *L, int offset) {
+int xlua_tocsobj_safe(lua_State *,int);
+LUA_API int xzlua_event_handler(lua_State *L, int offset, int *owner) {
+    *owner = -1;
     if (offset < 0 || offset > 1 || L->top - L->ci->func != offset+3) return 0;
     const auto *op = L->ci->func + offset + 1;
     if (!ttisshrstring(op) || tsvalue(op)->shrlen != 1 || !ttisfunction(op+1)) return 0;
@@ -122,6 +124,7 @@ LUA_API int xzlua_event_handler(lua_State *L, int offset) {
     if (!ttisnumber(ref) || !(nvalue(ref) > 0 && nvalue(ref) <= INT32_MAX)) return 0;
     int id = (int)nvalue(ref);
     if (id != nvalue(ref) || !luaV_rawequalobj(luaH_getint(registry,id),op+1)) return 0;
+    if (offset && (*owner = xlua_tocsobj_safe(L,1)) == -1) return 0;
     return sign == '+' ? id : -id;
 }
 
@@ -137,6 +140,14 @@ LUA_API int xzlua_bind(lua_State *L, int slot, XZScalar invoke) {
     c->xzSlot = slot;
     c->xzInvoke = invoke;
     return 1;
+}
+
+// A delayed plan may only activate its own still-intact closure. The top
+// of the current stack now holds arguments, not the closure being registered.
+LUA_API void xzlua_enable_scalar(lua_State *L, int slot, XZScalar invoke) {
+    if (!ttisCclosure(L->ci->func)) return;
+    auto *c = clCvalue(L->ci->func);
+    if (slot >= 0 && c->xzSlot == slot && !c->xzMethod) c->xzInvoke = invoke;
 }
 
 int xzlua_method_ic(lua_State *, const CClosure *, int, const TValue *, ZLuaICSlot *);
