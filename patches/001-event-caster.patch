@@ -1,0 +1,19 @@
+--- a/Assets/XLua/Src/MethodWarpsCache.cs
++++ b/Assets/XLua/Src/MethodWarpsCache.cs
+@@ -480,6 +480,7 @@
+                     bool is_static = add != null ? add.IsStatic : remove.IsStatic;
+                     if (!is_static) start_idx = 1;
+ 
++                    ObjectCast castHandler = objCasters.GetCaster(eventInfo.EventHandlerType);
+                     methodsOfType[eventName] = (L) =>
+                     {
+                         object obj = null;
+@@ -495,7 +496,7 @@
+ 
+                         try
+                         {
+-                            object handlerDelegate = translator.CreateDelegateBridge(L, eventInfo.EventHandlerType, start_idx + 2);
++                            object handlerDelegate = castHandler(L, start_idx + 2, null);
+                             if (handlerDelegate == null)
+                             {
+                                 return LuaAPI.luaL_error(L, "invalid #" + (start_idx + 2) + ", needed:" + eventInfo.EventHandlerType);

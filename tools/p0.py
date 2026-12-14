@@ -5,7 +5,9 @@ sys.dont_write_bytecode = True
 import upstream
 from freeze import ROOT, EXPECTED, check, verify_snapshot
 FIXTURE = ROOT / 'fixture'
-ENGINES = {'A':'xlua','B':'xlua','C0':'lua-5.3.5','C1':'zluavm','C2':'zluavm'}
+ENGINES = {'A':'xlua','B':'xlua','B1':'xlua','C0':'lua-5.3.5','C1':'zluavm','C2':'zluavm'}
+
+EDITOR_PROFILES = {'A','B','B1','C0'}
 
 def text(path, data):
     path.parent.mkdir(exist_ok=True, parents=True)
@@ -25,6 +27,8 @@ def stage(base, profile, out):
     else:
         upstream.verify()
         shutil.copytree(upstream.VENDOR/'Assets', assets, dirs_exist_ok=True)
+        if profile == 'B1':
+            subprocess.run(['git','apply',ROOT/'patches/001-event-caster.patch'], cwd=project, check=True)
         flags = ['XZ_UPSTREAM'] + (['XZ_WRAP'] if profile == 'A' else [])
     text(assets/'csc.rsp', ''.join('-define:'+flag+'\n' for flag in flags))
     text(assets/'link.xml', '<linker><assembly fullname="Assembly-CSharp" preserve="all"/></linker>\n')
@@ -43,6 +47,8 @@ def run(args):
     def invoke(name, command, marker):
         print(profile,name,flush=True)
         path = out/(name+'.log')
+        # A failed rerun must not inherit a success marker from a prior invocation.
+        (out/(name+'.seconds')).unlink(missing_ok=True)
         start = time.monotonic()
         code = subprocess.run([*command,'-batchmode','-nographics','-logFile',path],
                               env=env,cwd=out,timeout=1800).returncode
@@ -71,7 +77,7 @@ def run(args):
             conf.write_bytes(data.replace(on,off))
         shutil.copytree(FIXTURE,project/'Assets',dirs_exist_ok=True)
         editor('generate','ControlBuild.Generate','XZGENERATE|done')
-        if profile in ('A','B','C0'):
+        if profile in EDITOR_PROFILES:
             editor('editor','ControlProbe.Run','XZRESULT|')
         player.parent.mkdir(exist_ok=True)
         editor('build','ControlBuild.Build','XZBUILD|')
