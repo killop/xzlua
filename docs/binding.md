@@ -2,11 +2,11 @@
 
 ### Win64 版本
 
-[打包脚本](../tools/package.py)在固定上游的临时副本中依次应用[事件转换](../patches/001-event-caster.patch)和[签名计划](../patches/002-signature-plans.patch)。D、E1、E2 使用以下相同的托管入口。
+[打包脚本](../tools/package.py)在固定上游的临时副本中依次应用[事件转换](../patches/001-event-caster.patch)、[签名计划](../patches/002-signature-plans.patch)和[转换与表访问](../patches/003-shared-codecs.patch)。D、E1、E2 使用以下相同的托管入口。
 
 1. 上游负责发现成员和维持对象身份。方法、属性访问器、构造器和[非字符串索引器](../runtime/Indexer.cs)通过 `_GenMethodWrap` 建立候选。在[绑定阶段](../runtime/Binding.cs)准备输入、输出和参数方向，执行前通过 `Select` 和 `Match` 一次确定实际成员。数值优先级只适用于 `int`、`float`、`double`，同分保留候选顺序。索引器在返回值前补入 xLua 元表所需的成功标志。
 2. [生成器](../runtime/Editor/SignatureGenerator.cs)按开放签名生成 AOT 注册。普通签名用[开放委托](../runtime/SignatureCalls.cs)，纯 out 的专用双返回与 ref 分离。没有匹配的执行器时由原版反射调用已选成员，重入时另取参数数组，返回前清空引用。调用已开始后不重试。
-3. [读写器](../runtime/Accessors.cs)优先使用同一 ObjectTranslator 的类型化转换。字段、三参构造和事件需要生成成员访问表达式。未生成逐类型 Wrap，但新增成员仍可能改变生成文件。[事件访问器](../runtime/EventPlan.cs)仅在访问器成功后更新当前环境的[弱订阅记录](../runtime/LuaEventSubscriptions.cs)。
+3. [读写器](../runtime/Accessors.cs)优先使用同一 ObjectTranslator 的类型化转换。基础类型委托按泛型实参缓存，decimal 和自定义读写器仍留在当前环境。表键与路径的读取共享空值检查，五个公开入口在异常时均通过 TableFrame 恢复栈顶。字段、三参构造和事件需要生成成员访问表达式。未生成逐类型 Wrap，但新增成员仍可能改变生成文件。[事件访问器](../runtime/EventPlan.cs)仅在访问器成功后更新当前环境的[弱订阅记录](../runtime/LuaEventSubscriptions.cs)。
 4. E1、E2 的[原生适配](../native/ScalarHost.cs)仅向[虚拟机](../native/host.cpp)提供已经唯一确定的静态双整数签名。缓存按闭包身份校验，不向原生代码提供 xLua 对象的字段偏移或内联向量布局。
 5. [调用断言](../validation/Verify.cs)覆盖同一调用点替换函数、异常后的调用次数、重入、索引器、参数方向和退订。[运行证据](../reports/validation.json)区分强类型、反射、缓存及机器码命中。完整业务兼容、其他 ABI 和长时间换域仍需单独验收。
 

@@ -2,9 +2,11 @@
 
 基于腾讯 xLua v2.1.16 的可安装 Unity 实现。运行时采用原版 LuaEnv、ObjectTranslator、注册表和委托桥，改造了方法选择、共享签名执行、字段绑定和事件清理。可在构建时使用标准 Lua 5.3.5，或使用带原生标量调用接口的 ZLuaVM。
 
-**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
+**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
 
 ## 使用
+
+A 是启用逐类型生成的原版 xLua。C0 是原 ZXLua 在标准 Lua 下的普通分发。C1 和 C2 是原 ZXLua 搭配 ZLuaVM，分别关闭和开启 Native JIT。
 
 三个本地产物在 `dist` 目录。每个压缩包提供一套 Assets，应用时选择其中一个。在独立 Unity 2022.3.62f2 工程中导入，避免与已有 XLua 或同名插件共存。用 LuaCallCSharp 声明需要为其保留签名的类型，用 CSharpCallLua 声明所需的委托和接口，用 GCOptimize 指定可打包值类型。执行 Unity 菜单 **XLua → Generate Code**，再构建 Win64 IL2CPP。
 
@@ -32,8 +34,9 @@ using (var env = new XLua.LuaEnv())
 
 ### 调用约定
 
-- [绑定入口](runtime/Binding.cs) 让单候选和多候选经过相同的参数检查。整数标签且值在 Int32 范围时优先 int，小数和超出该范围的输入优先 double，其次 float。同分保留上游候选顺序。这是本次采用的兼容取舍，原版将样例小数算成 0，候选返回 3.75。没有为全部数值类型重定优先级。
+- [绑定入口](runtime/Binding.cs) 让单候选和多候选经过相同的参数检查。整数标签且值在 Int32 范围时优先 int，小数和超出该范围的输入优先 double，其次 float。同分保留上游候选顺序。固定参数数量先过滤不可能的候选，只有多个候选可能消费当前栈时才比较转换代价。这是本次采用的兼容取舍，原版将样例小数算成 0，候选返回 3.75。没有为全部数值类型重定优先级。
 - [生成器](runtime/Editor/SignatureGenerator.cs) 输出共享的开放委托签名以及可直接访问的字段、构造函数和事件绑定。生成文件仍随成员清单变化。支持最多三个输入槽，含实例接收者。闭合泛型可以保留开放委托。单键非字符串索引器接入方法选择流程。实例方法的一个输入加一个纯 out 参数在有返回值时可用强类型双返回。可选参数、params、ref、其他 out 及无法绑定的签名使用原反射调用，重入时隔离参数帧。执行后不重试。
+- [转换和表操作](patches/003-shared-codecs.patch) 缓存与环境无关的基础读写委托。decimal 和自定义类型仍按 ObjectTranslator 隔离。LuaTable 对键和路径的读写在退出时恢复栈顶，包括 nil 转值类型失败和元方法异常。
 - [事件](runtime/EventPlan.cs) 使用相同的委托转换器，每个 ObjectTranslator 独立持有弱订阅记录。可显式调用 `env.DetachEvents()`，无参 Dispose 也会清理。外部存储的自定义事件可以实现 `XLua.ILuaEventSource` 提供列表。宿主持有的委托仍受 xLua 的关闭约束，不提供 ZXLua 的全局换域 API。
 - [原生适配](native/host.cpp) 只注册已确定的单候选静态 int(int,int)。普通调用、IC 和机器码共用该成员。入口校验闭包身份，调用抛错后沿错误出口返回。其他签名使用 xLua 的普通转换。未启用 ZXLua 的原始对象偏移、内联向量和直接字段访问。
 - 验证覆盖 Win64 的 Minimal 和 High 裁剪。移动设备、业务补丁或长期内存趋势尚未验证。Editor 和 High Development Player 的分配事件及净堆差值不能证明非开发版 Player 零分配。
@@ -80,6 +83,12 @@ foreach ($group in 'D','E1','E2') {
     python -B tools/qualify.py $group --work C:\xr-verify --unity $unity --gc
     if ($LASTEXITCODE) { throw $group }
 }
+```
+
+核对全部 56 份计时文件、三份压缩包、插件和六个高裁剪二进制后，生成独立报告。出现平局或落后仍返回 2，记录保留。
+
+```powershell
+python -B tools/evidence.py C:\xr-results dist C:\xr-verify C:\xr-report
 ```
 
 ## 最初的 P0 对照
