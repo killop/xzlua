@@ -19,7 +19,7 @@ def assemble(folder, vm=None):
     with tempfile.TemporaryDirectory(prefix='xzlua-source-') as temp:
         tree = Path(temp)
         shutil.copytree(upstream.VENDOR/'Assets',tree/'Assets')
-        for name in ('001-event-caster.patch','002-signature-plans.patch'):
+        for name in ('001-event-caster.patch','002-signature-plans.patch','003-shared-codecs.patch'):
             subprocess.run(['git','apply','--whitespace=nowarn',ROOT/'patches'/name],
                            cwd=tree,check=True)
         if 'var selected = Select(L)' not in (tree/'Assets/XLua/Src/MethodWarpsCache.cs').read_text('utf-8-sig'):

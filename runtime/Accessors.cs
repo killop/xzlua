@@ -9,7 +9,7 @@ namespace XLua
     {
         internal Func<IntPtr, int, T> Reader<T>(bool receiver = false)
         {
-            if (tryGetGetFuncByType(typeof(T), out Func<IntPtr,int,T> read))
+            if (tryGetGetFuncByType(out Func<IntPtr,int,T> read))
                 return read;
             if (receiver)
                 return (s, i) => SafeGetCSObj(s, i) is T value ? value :
@@ -19,7 +19,7 @@ namespace XLua
 
         internal Action<IntPtr, T> Writer<T>()
         {
-            if (tryGetPushFuncByType(typeof(T), out Action<IntPtr,T> write))
+            if (tryGetPushFuncByType(out Action<IntPtr,T> write))
                 return write;
             return (s, v) => PushAny(s, v);
         }

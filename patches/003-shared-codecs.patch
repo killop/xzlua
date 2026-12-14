@@ -1,0 +1,400 @@
+--- a/Assets/XLua/Src/ObjectTranslator.cs
++++ b/Assets/XLua/Src/ObjectTranslator.cs
+@@ -897,7 +897,7 @@
+         public void Get<T>(RealStatePtr L, int index, out T v)
+         {
+             Func<RealStatePtr, int, T> get_func;
+-            if (tryGetGetFuncByType(typeof(T), out get_func))
++            if (tryGetGetFuncByType(out get_func))
+             {
+                 v = get_func(L, index);
+             }
+@@ -910,7 +910,7 @@
+         public void PushByType<T>(RealStatePtr L,  T v)
+         {
+             Action<RealStatePtr, T> push_func;
+-            if (tryGetPushFuncByType(typeof(T), out push_func))
++            if (tryGetPushFuncByType(out push_func))
+             {
+                 push_func(L, v);
+             }
+@@ -924,7 +924,7 @@
+         public T GetByType<T>(RealStatePtr L, int index)
+         {
+             Func<RealStatePtr, int, T> get_func;
+-            if (tryGetGetFuncByType(typeof(T), out get_func))
++            if (tryGetGetFuncByType(out get_func))
+             {
+                 return get_func(L, index);
+             }
+@@ -1509,90 +1509,96 @@
+             return custom_push_funcs.ContainsKey(type);
+         }
+ 
+-        private Dictionary<Type, Delegate> push_func_with_type = null;
+-        
+-        bool tryGetPushFuncByType<T>(Type type, out T func) where T : class
+-        {
++
++        // Only the environment-independent builtins can be shared. Decimal,
++        // registered structs and conversion callbacks belong to the translator.
++        static class Builtins
++        {
++            internal static readonly Dictionary<Type, Delegate> Push = new Dictionary<Type, Delegate>()
++            {
++                {typeof(int),  new Action<RealStatePtr, int>(LuaAPI.xlua_pushinteger) },
++                {typeof(double), new Action<RealStatePtr, double>(LuaAPI.lua_pushnumber) },
++                {typeof(string), new Action<RealStatePtr, string>(LuaAPI.lua_pushstring) },
++                {typeof(byte[]), new Action<RealStatePtr, byte[]>(LuaAPI.lua_pushstring) },
++                {typeof(bool), new Action<RealStatePtr, bool>(LuaAPI.lua_pushboolean) },
++                {typeof(long), new Action<RealStatePtr, long>(LuaAPI.lua_pushint64) },
++                {typeof(ulong), new Action<RealStatePtr, ulong>(LuaAPI.lua_pushuint64) },
++                {typeof(IntPtr), new Action<RealStatePtr, IntPtr>(LuaAPI.lua_pushlightuserdata) },
++                {typeof(byte),  new Action<RealStatePtr, byte>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
++                {typeof(sbyte),  new Action<RealStatePtr, sbyte>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
++                {typeof(char),  new Action<RealStatePtr, char>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
++                {typeof(short),  new Action<RealStatePtr, short>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
++                {typeof(ushort),  new Action<RealStatePtr, ushort>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
++                {typeof(uint),  new Action<RealStatePtr, uint>(LuaAPI.xlua_pushuint) },
++                {typeof(float),  new Action<RealStatePtr, float>((L, v) => LuaAPI.lua_pushnumber(L, v)) },
++            };
++            internal static readonly Dictionary<Type, Delegate> Read = new Dictionary<Type, Delegate>()
++            {
++                {typeof(int), new Func<RealStatePtr, int, int>(LuaAPI.xlua_tointeger) },
++                {typeof(double), new Func<RealStatePtr, int, double>(LuaAPI.lua_tonumber) },
++                {typeof(string), new Func<RealStatePtr, int, string>(LuaAPI.lua_tostring) },
++                {typeof(byte[]), new Func<RealStatePtr, int, byte[]>(LuaAPI.lua_tobytes) },
++                {typeof(bool), new Func<RealStatePtr, int, bool>(LuaAPI.lua_toboolean) },
++                {typeof(long), new Func<RealStatePtr, int, long>(LuaAPI.lua_toint64) },
++                {typeof(ulong), new Func<RealStatePtr, int, ulong>(LuaAPI.lua_touint64) },
++                {typeof(IntPtr), new Func<RealStatePtr, int, IntPtr>(LuaAPI.lua_touserdata) },
++                {typeof(byte), new Func<RealStatePtr, int, byte>((L, idx) => (byte)LuaAPI.xlua_tointeger(L, idx) ) },
++                {typeof(sbyte), new Func<RealStatePtr, int, sbyte>((L, idx) => (sbyte)LuaAPI.xlua_tointeger(L, idx) ) },
++                {typeof(char), new Func<RealStatePtr, int, char>((L, idx) => (char)LuaAPI.xlua_tointeger(L, idx) ) },
++                {typeof(short), new Func<RealStatePtr, int, short>((L, idx) => (short)LuaAPI.xlua_tointeger(L, idx) ) },
++                {typeof(ushort), new Func<RealStatePtr, int, ushort>((L, idx) => (ushort)LuaAPI.xlua_tointeger(L, idx) ) },
++                {typeof(uint), new Func<RealStatePtr, int, uint>(LuaAPI.xlua_touint) },
++                {typeof(float), new Func<RealStatePtr, int, float>((L, idx) => (float)LuaAPI.lua_tonumber(L, idx) ) },
++            };
++        }
++
++        static class Codec<T>
++        {
++            internal static readonly Action<RealStatePtr, T> Push =
++                Builtins.Push.TryGetValue(typeof(T), out var pusher) ? (Action<RealStatePtr, T>)pusher : null;
++            internal static readonly Func<RealStatePtr, int, T> Read =
++                Builtins.Read.TryGetValue(typeof(T), out var reader) ? (Func<RealStatePtr, int, T>)reader : null;
++        }
++
++        private Dictionary<Type, Delegate> push_func_with_type;
++
++        bool tryGetPushFuncByType<T>(out Action<RealStatePtr, T> func)
++        {
++            func = Codec<T>.Push;
++            if (func != null) return true;
+             if (push_func_with_type == null)
+             {
+                 push_func_with_type = new Dictionary<Type, Delegate>()
+                 {
+-                    {typeof(int),  new Action<RealStatePtr, int>(LuaAPI.xlua_pushinteger) },
+-                    {typeof(double), new Action<RealStatePtr, double>(LuaAPI.lua_pushnumber) },
+-                    {typeof(string), new Action<RealStatePtr, string>(LuaAPI.lua_pushstring) },
+-                    {typeof(byte[]), new Action<RealStatePtr, byte[]>(LuaAPI.lua_pushstring) },
+-                    {typeof(bool), new Action<RealStatePtr, bool>(LuaAPI.lua_pushboolean) },
+-                    {typeof(long), new Action<RealStatePtr, long>(LuaAPI.lua_pushint64) },
+-                    {typeof(ulong), new Action<RealStatePtr, ulong>(LuaAPI.lua_pushuint64) },
+-                    {typeof(IntPtr), new Action<RealStatePtr, IntPtr>(LuaAPI.lua_pushlightuserdata) },
+                     {typeof(decimal), new Action<RealStatePtr, decimal>(PushDecimal) },
+-                    {typeof(byte),  new Action<RealStatePtr, byte>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
+-                    {typeof(sbyte),  new Action<RealStatePtr, sbyte>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
+-                    {typeof(char),  new Action<RealStatePtr, char>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
+-                    {typeof(short),  new Action<RealStatePtr, short>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
+-                    {typeof(ushort),  new Action<RealStatePtr, ushort>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
+-                    {typeof(uint),  new Action<RealStatePtr, uint>(LuaAPI.xlua_pushuint) },
+-                    {typeof(float),  new Action<RealStatePtr, float>((L, v) => LuaAPI.lua_pushnumber(L, v)) },
+                 };
+             }
+-
+-            Delegate obj;
+-            if (push_func_with_type.TryGetValue(type, out obj))
+-            {
+-                func = obj as T;
+-                return true;
+-            }
+-            else
+-            {
+-                func = null;
+-                return false;
+-            }
+-        }
+-
+-        private Dictionary<Type, Delegate> get_func_with_type = null;
+-
+-        bool tryGetGetFuncByType<T>(Type type, out T func) where T : class
+-        {
++            if (!push_func_with_type.TryGetValue(typeof(T), out var custom)) return false;
++            func = (Action<RealStatePtr, T>)custom;
++            return true;
++        }
++
++        private Dictionary<Type, Delegate> get_func_with_type;
++
++        bool tryGetGetFuncByType<T>(out Func<RealStatePtr, int, T> func)
++        {
++            func = Codec<T>.Read;
++            if (func != null) return true;
+             if (get_func_with_type == null)
+             {
+                 get_func_with_type = new Dictionary<Type, Delegate>()
+                 {
+-                    {typeof(int), new Func<RealStatePtr, int, int>(LuaAPI.xlua_tointeger) },
+-                    {typeof(double), new Func<RealStatePtr, int, double>(LuaAPI.lua_tonumber) },
+-                    {typeof(string), new Func<RealStatePtr, int, string>(LuaAPI.lua_tostring) },
+-                    {typeof(byte[]), new Func<RealStatePtr, int, byte[]>(LuaAPI.lua_tobytes) },
+-                    {typeof(bool), new Func<RealStatePtr, int, bool>(LuaAPI.lua_toboolean) },
+-                    {typeof(long), new Func<RealStatePtr, int, long>(LuaAPI.lua_toint64) },
+-                    {typeof(ulong), new Func<RealStatePtr, int, ulong>(LuaAPI.lua_touint64) },
+-                    {typeof(IntPtr), new Func<RealStatePtr, int, IntPtr>(LuaAPI.lua_touserdata) },
+                     {typeof(decimal), new Func<RealStatePtr, int, decimal>((L, idx) => {
+                         decimal ret;
+                         Get(L, idx, out ret);
+                         return ret;
+                     }) },
+-                    {typeof(byte), new Func<RealStatePtr, int, byte>((L, idx) => (byte)LuaAPI.xlua_tointeger(L, idx) ) },
+-                    {typeof(sbyte), new Func<RealStatePtr, int, sbyte>((L, idx) => (sbyte)LuaAPI.xlua_tointeger(L, idx) ) },
+-                    {typeof(char), new Func<RealStatePtr, int, char>((L, idx) => (char)LuaAPI.xlua_tointeger(L, idx) ) },
+-                    {typeof(short), new Func<RealStatePtr, int, short>((L, idx) => (short)LuaAPI.xlua_tointeger(L, idx) ) },
+-                    {typeof(ushort), new Func<RealStatePtr, int, ushort>((L, idx) => (ushort)LuaAPI.xlua_tointeger(L, idx) ) },
+-                    {typeof(uint), new Func<RealStatePtr, int, uint>(LuaAPI.xlua_touint) },
+-                    {typeof(float), new Func<RealStatePtr, int, float>((L, idx) => (float)LuaAPI.lua_tonumber(L, idx) ) },
+                 };
+             }
+-
+-            Delegate obj;
+-            if (get_func_with_type.TryGetValue(type, out obj))
+-            {
+-                func = obj as T;
+-                return true;
+-            }
+-            else
+-            {
+-                func = null;
+-                return false;
+-            }
+-        }
+-
++            if (!get_func_with_type.TryGetValue(typeof(T), out var custom)) return false;
++            func = (Func<RealStatePtr, int, T>)custom;
++            return true;
++        }
+ 
+         public delegate void GetFunc<T>(RealStatePtr L, int idx,  out T val);
+ 
+@@ -1601,7 +1607,7 @@
+             Type type = typeof(T);
+             Action<RealStatePtr, T> org_push;
+             Func<RealStatePtr, int, T> org_get;
+-            if (tryGetPushFuncByType(type, out org_push) || tryGetGetFuncByType(type, out org_get))
++            if (tryGetPushFuncByType(out org_push) || tryGetGetFuncByType(out org_get))
+             {
+                 throw new InvalidOperationException("push or get of " + type + " has register!");
+             }
+--- a/Assets/XLua/Src/LuaTable.cs
++++ b/Assets/XLua/Src/LuaTable.cs
+@@ -29,6 +29,33 @@
+         {
+         }
+ 
++        readonly struct TableFrame : IDisposable
++        {
++            readonly RealStatePtr state;
++            internal readonly int Top;
++            internal TableFrame(RealStatePtr state)
++            {
++                this.state = state;
++                Top = LuaAPI.lua_gettop(state);
++            }
++            public void Dispose() => LuaAPI.lua_settop(state, Top);
++        }
++
++        void ReadValue<T>(RealStatePtr state, out T value)
++        {
++            if (LuaAPI.lua_type(state, -1) == LuaTypes.LUA_TNIL && typeof(T).IsValueType())
++                throw new InvalidCastException("can not assign nil to " + typeof(T).GetFriendlyName());
++            luaEnv.translator.Get(state, -1, out value);
++        }
++
++        void Lookup<TKey>(RealStatePtr state, TKey key)
++        {
++            LuaAPI.lua_getref(state, luaReference);
++            luaEnv.translator.PushByType(state, key);
++            if (LuaAPI.xlua_pgettable(state, -2) != 0)
++                throw new Exception("get field [" + key + "] error:" + LuaAPI.lua_tostring(state, -1));
++        }
++
+         // no boxing version get
+         public void Get<TKey, TValue>(TKey key, out TValue value)
+         {
+@@ -37,36 +64,10 @@
+             {
+ #endif
+                 var L = luaEnv.L;
+-                var translator = luaEnv.translator;
+-                int oldTop = LuaAPI.lua_gettop(L);
+-                LuaAPI.lua_getref(L, luaReference);
+-                translator.PushByType(L, key);
+-
+-                if (0 != LuaAPI.xlua_pgettable(L, -2))
+-                {
+-                    string err = LuaAPI.lua_tostring(L, -1);
+-                    LuaAPI.lua_settop(L, oldTop);
+-                    throw new Exception("get field [" + key + "] error:" + err);
+-                }
+-
+-                LuaTypes lua_type = LuaAPI.lua_type(L, -1);
+-                Type type_of_value = typeof(TValue);
+-                if (lua_type == LuaTypes.LUA_TNIL && type_of_value.IsValueType())
+-                {
+-                    throw new InvalidCastException("can not assign nil to " + type_of_value.GetFriendlyName());
+-                }
+-
+-                try
+-                {
+-                    translator.Get(L, -1, out value);
+-                }
+-                catch (Exception e)
+-                {
+-                    throw e;
+-                }
+-                finally
+-                {
+-                    LuaAPI.lua_settop(L, oldTop);
++                using (var frame = new TableFrame(L))
++                {
++                    Lookup(L, key);
++                    ReadValue(L, out value);
+                 }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+@@ -81,24 +82,11 @@
+             {
+ #endif
+                 var L = luaEnv.L;
+-                var translator = luaEnv.translator;
+-                int oldTop = LuaAPI.lua_gettop(L);
+-                LuaAPI.lua_getref(L, luaReference);
+-                translator.PushByType(L, key);
+-
+-                if (0 != LuaAPI.xlua_pgettable(L, -2))
+-                {
+-                    string err = LuaAPI.lua_tostring(L, -1);
+-                    LuaAPI.lua_settop(L, oldTop);
+-                    throw new Exception("get field [" + key + "] error:" + err);
+-                }
+-
+-                bool ret =  LuaAPI.lua_type(L, -1) != LuaTypes.LUA_TNIL;
+-
+-                LuaAPI.lua_settop(L, oldTop);
+-
+-                return ret;
+-
++                using (var frame = new TableFrame(L))
++                {
++                    Lookup(L, key);
++                    return LuaAPI.lua_type(L, -1) != LuaTypes.LUA_TNIL;
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -112,18 +100,14 @@
+             {
+ #endif
+                 var L = luaEnv.L;
+-                int oldTop = LuaAPI.lua_gettop(L);
+-                var translator = luaEnv.translator;
+-
+-                LuaAPI.lua_getref(L, luaReference);
+-                translator.PushByType(L, key);
+-                translator.PushByType(L, value);
+-
+-                if (0 != LuaAPI.xlua_psettable(L, -3))
+-                {
+-                    luaEnv.ThrowExceptionFromError(oldTop);
+-                }
+-                LuaAPI.lua_settop(L, oldTop);
++                using (var frame = new TableFrame(L))
++                {
++                    LuaAPI.lua_getref(L, luaReference);
++                    luaEnv.translator.PushByType(L, key);
++                    luaEnv.translator.PushByType(L, value);
++                    if (LuaAPI.xlua_psettable(L, -3) != 0)
++                        luaEnv.ThrowExceptionFromError(frame.Top);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -137,33 +121,14 @@
+             {
+ #endif
+                 var L = luaEnv.L;
+-                var translator = luaEnv.translator;
+-                int oldTop = LuaAPI.lua_gettop(L);
+-                LuaAPI.lua_getref(L, luaReference);
+-                if (0 != LuaAPI.xlua_pgettable_bypath(L, -1, path))
+-                {
+-                    luaEnv.ThrowExceptionFromError(oldTop);
+-                }
+-                LuaTypes lua_type = LuaAPI.lua_type(L, -1);
+-                if (lua_type == LuaTypes.LUA_TNIL && typeof(T).IsValueType())
+-                {
+-                    throw new InvalidCastException("can not assign nil to " + typeof(T).GetFriendlyName());
+-                }
+-
+-                T value;
+-                try
+-                {
+-                    translator.Get(L, -1, out value);
+-                }
+-                catch (Exception e)
+-                {
+-                    throw e;
+-                }
+-                finally
+-                {
+-                    LuaAPI.lua_settop(L, oldTop);
+-                }
+-                return value;
++                using (var frame = new TableFrame(L))
++                {
++                    LuaAPI.lua_getref(L, luaReference);
++                    if (LuaAPI.xlua_pgettable_bypath(L, -1, path) != 0)
++                        luaEnv.ThrowExceptionFromError(frame.Top);
++                    ReadValue(L, out T value);
++                    return value;
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -176,15 +141,13 @@
+             {
+ #endif
+                 var L = luaEnv.L;
+-                int oldTop = LuaAPI.lua_gettop(L);
+-                LuaAPI.lua_getref(L, luaReference);
+-                luaEnv.translator.PushByType(L, val);
+-                if (0 != LuaAPI.xlua_psettable_bypath(L, -2, path))
+-                {
+-                    luaEnv.ThrowExceptionFromError(oldTop);
+-                }
+-
+-                LuaAPI.lua_settop(L, oldTop);
++                using (var frame = new TableFrame(L))
++                {
++                    LuaAPI.lua_getref(L, luaReference);
++                    luaEnv.translator.PushByType(L, val);
++                    if (LuaAPI.xlua_psettable_bypath(L, -2, path) != 0)
++                        luaEnv.ThrowExceptionFromError(frame.Top);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif

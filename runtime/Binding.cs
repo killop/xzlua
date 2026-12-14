@@ -20,6 +20,8 @@ namespace XLua
     // No signature factory or VM entry selects an overload.
     public partial class OverloadMethodWrap
     {
+        // -1 also covers optional arguments and params whose arity varies.
+        internal int FixedTop { get; private set; } = -1;
         Type[] inputTypes;
         bool[] packed;
         SignatureCalls.Invoke direct;
@@ -38,6 +40,7 @@ namespace XLua
             }
 
             if (HasDefalutValue || paramsType != null) return;
+            FixedTop = luaStackPosStart - 1 + inputTypes.Length;
             // ref and out can have the same CLR parameter type, but only a
             // pure output consumes no input slot. Never share those layouts.
             if (outPosArray.Length != 0 && (method.IsStatic || parameters.Length != 2 ||
@@ -124,12 +127,21 @@ namespace XLua
         OverloadMethodWrap Select(IntPtr L)
         {
             int top = Lua.lua_gettop(L);
+            // Only compare conversion costs if two shapes can consume this
+            // stack. The sole remaining candidate still checks every input.
+            int compatible = 0;
+            for (int i = 0; overloads.Count > 1 && i < overloads.Count && compatible < 2; ++i)
+            {
+                int fixedTop = overloads[i].FixedTop;
+                if (fixedTop < 0 || fixedTop == top) ++compatible;
+            }
             int best = int.MaxValue;
             OverloadMethodWrap selected = null;
             for (int i = 0; i < overloads.Count; ++i)
             {
                 var candidate = overloads[i];
-                int score = candidate.Match(L, top, overloads.Count > 1);
+                if (candidate.FixedTop >= 0 && candidate.FixedTop != top) continue;
+                int score = candidate.Match(L, top, compatible > 1);
                 if (score >= 0 && score < best)
                 {
                     selected = candidate;

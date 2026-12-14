@@ -35,6 +35,9 @@ namespace XZControl
         }
 
         public static int Sub(int a, int b) => a - b;
+        public int Shape(int a) => 10;
+        public int Shape(int a, int b) => 20;
+        public int Shape(int a, double b) => 30;
         public int Choose(int n) => 1;
         public int Choose(double n) => 2;
         public int Choose(Calls obj) => 3;
@@ -73,6 +76,27 @@ namespace XZControl
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static void RunCalls(LuaEnv env)
         {
+            int initial = XLua.LuaDLL.Lua.lua_gettop(env.L);
+            using (var table = env.NewTable())
+            {
+                table.Set("score", 9);
+                table.SetInPath("score", 13);
+                Require(table.ContainsKey("score") && table.Get<int>("score") == 13 &&
+                        table.GetInPath<int>("score") == 13, "table codecs");
+                for (int i = 0; i < 2; ++i)
+                {
+                    try
+                    {
+                        if (i == 0) table.Get<int>("missing");
+                        else table.GetInPath<int>("missing");
+                        throw new Exception("nil accepted");
+                    }
+                    catch (InvalidCastException) { }
+                    Require(XLua.LuaDLL.Lua.lua_gettop(env.L) == initial, "table frame leaked");
+                }
+                table.Set("decimal", 2.5m);
+                Require(table.Get<decimal>("decimal") == 2.5m, "translator-specific codec");
+            }
             var instance = new Calls();
             env.Global.Set("instance", instance);
             env.Global.Set("list", new List<int> { 13, 17 });
@@ -92,6 +116,9 @@ namespace XZControl
             other.Fire();
             Require(instance.Removes==1 && other.Removes==3 && hosts==2, "event ownership");
             var r = env.DoString(@"
+                assert(instance:Shape(3)==10 and instance:Shape(3,4)==20 and instance:Shape(3,4.5)==30)
+                assert(not pcall(function() instance:Shape({}) end))
+                assert(not pcall(function() instance:Shape(1,2,3) end))
                 assert(list[0]==13 and list[1]==17)
                 list[0]=41
                 assert(list[0]==41 and list[1]==17 and dict:get_Item('key')==9)
