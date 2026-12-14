@@ -1,0 +1,493 @@
+// Win64 xLua adapter. Only metadata from the current Unity runtime may describe
+// fields. IC reads/writes and JIT guards are shared with the VM interpreter.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <cstring>
+#include <new>
+#include <string>
+#include <vector>
+#include "lua.h"
+#include "lauxlib.h"
+#include "lstate.h"
+#include "ltable.h"
+#include "lgc.h"
+#include "ltm.h"
+#include "zlua_fastmt.h"
+#include "zlua_ic.h"
+#include "object.h"
+
+TValue *zlua_index2value(lua_State *, int);
+static_assert(XZ_OBJECT_MAGIC == ZLUA_UD_OBJ_MAGIC && sizeof(void*) == 8);
+static_assert(sizeof(XZObject) == offsetof(XZObject, receiver) + 2 * sizeof(void*));
+
+namespace {
+struct Metadata {
+    HMODULE module = GetModuleHandleW(L"GameAssembly.dll");
+    template<class F> F resolve(const char *name) {
+        return module ? reinterpret_cast<F>(GetProcAddress(module, name)) : nullptr;
+    }
+    using Query = void *(*)(const void *);
+    using Size = uint32_t (*)();
+    auto target(uint32_t id) const { return id && handle ? handle(id) : nullptr; }
+    void *(*handle)(uint32_t) =
+        resolve<void *(*)(uint32_t)>("il2cpp_gchandle_get_target");
+    bool text = module && GetProcAddress(module,"il2cpp_string_new_len");
+    Query method = resolve<Query>("il2cpp_method_get_from_reflection");
+    Query declaring = resolve<Query>("il2cpp_method_get_declaring_type");
+    Query type = resolve<Query>("il2cpp_class_from_system_type");
+    Query klass = resolve<Query>("il2cpp_object_get_class");
+    Query parent = resolve<Query>("il2cpp_field_get_parent");
+    Query statics = resolve<Query>("il2cpp_class_get_static_field_data");
+    void *(*field)(void*,const char*) =
+        resolve<decltype(field)>("il2cpp_class_get_field_from_name");
+    size_t (*offset)(void*) = resolve<decltype(offset)>("il2cpp_field_get_offset");
+    int (*flags)(void*) = resolve<decltype(flags)>("il2cpp_field_get_flags");
+    int (*instanceSize)(void*) = resolve<decltype(instanceSize)>("il2cpp_class_instance_size");
+    int (*elementSize)(void*) = resolve<decltype(elementSize)>("il2cpp_array_element_size");
+    Size length = resolve<Size>("il2cpp_offset_of_array_length_in_array_object_header");
+    Size header = resolve<Size>("il2cpp_array_object_header_size");
+
+    bool available() const {
+        return handle && type && klass && field && parent && flags && offset && instanceSize &&
+               length && header && elementSize && length() + sizeof(uintptr_t) <= header();
+    }
+    uint32_t member(void *owner, const char *name, bool shared, size_t width) const {
+        void *f = field(owner, name);
+        if (!f || parent(f) != owner || !!(flags(f) & 0x10) != shared) return UINT32_MAX;
+        size_t n = offset(f);
+        if (n >= INT32_MAX || (!shared && (n < sizeof(void*)*2 || n + width > (size_t)instanceSize(owner))))
+            return UINT32_MAX;
+        return (uint32_t)n;
+    }
+};
+
+const Metadata &runtime() {
+    static const Metadata api;
+    static const bool configured = [] {
+        // The xLua packed-struct header is not a ZLua by-value header.
+        zlua_ic_set_runtime_layout(offsetof(XZObject,receiver), 0, 0,
+            api.available() ? api.length() : 0, api.available() ? api.header() : 0);
+        return true;
+    }();
+    (void)configured;
+    return api;
+}
+
+struct Member {
+    std::string name;
+    unsigned offset;
+    uint8_t kind;
+    bool shared, writable;
+};
+struct Layout {
+    global_State *owner;
+    void *klass;
+    Table *mt, *type;
+    const CClosure *read = nullptr, *write = nullptr;
+    std::vector<Member> fields;
+    ZLuaICSlot index{};
+};
+
+Table *table(lua_State *L, int idx) {
+    if (!idx) return nullptr;
+    auto *v = zlua_index2value(L,idx);
+    return ttistable(v) ? hvalue(v) : nullptr;
+}
+
+bool watch(Table *mt) {
+    if (!mt || (mt->zlua_ic_cached & ZLUA_WATCH_REVOKED)) return false;
+    mt->zlua_ic_cached |= ZLUA_WATCH_XLUA | ZLUA_WATCH_MUTATION;
+    return true;
+}
+
+// Follow the same private upvalue tables read by xLua's obj_indexer,
+// obj_newindexer and cls_indexer. Rebinding any entry revokes the plan.
+const CClosure *binding(lua_State *L, Table *owner, TMS event) {
+    const TValue *fn = luaH_getshortstr(owner,G(L)->tmname[event]);
+    return ttisCclosure(fn) ? clCvalue(fn) : nullptr;
+}
+
+void dependency(lua_State *L, Table *owner, TMS event, int index) {
+    const TValue *fn = luaH_getshortstr(owner,G(L)->tmname[event]);
+    if (!ttisCclosure(fn) || clCvalue(fn)->nupvalues <= index) return;
+    const TValue *v = &clCvalue(fn)->upvalue[index];
+    if (!ttistable(v)) return;
+    Table *source = hvalue(v);
+    if (source == owner || zlua_ic_dispatchable(source)) return;
+    source->zlua_ic_cached |= ZLUA_WATCH_SOURCE | ZLUA_WATCH_MUTATION;
+    sethvalue(L,&source->zlua_newindex,owner);
+    luaC_barrierback(L,source,&source->zlua_newindex);
+}
+
+XZObject *object(lua_State *L, int index) {
+    const TValue *v = zlua_index2value(L,index);
+    if (!ttisfulluserdata(v) || uvalue(v)->len != sizeof(XZObject)) return nullptr;
+    auto *o = reinterpret_cast<XZObject *>(getudatamem(uvalue(v)));
+    return o->magic == XZ_OBJECT_MAGIC ? o : nullptr;
+}
+}
+
+struct XZLayouts {
+    std::vector<Layout*> types;
+    Table *vectorClass[2]{};
+    Table *vectorMeta[2]{};
+    const CClosure *ctor[2]{};
+    int tags[2]{};
+    uint64_t fields = 0, indices = 0, vectorOps = 0, constructors = 0, methods = 0;
+    ~XZLayouts() { for (auto *p : types) delete p; }
+};
+
+static XZLayouts *layouts(lua_State *L) {
+    auto *&p = G(L)->xzLayouts;
+    if (!p) p = new(std::nothrow) XZLayouts;
+    return p;
+}
+
+void xzlua_close_layouts(global_State *g) {
+    delete g->xzLayouts;
+    g->xzLayouts = nullptr;
+}
+
+extern "C" {
+LUA_API uint64_t xzlua_layout_count(lua_State *L, int kind) {
+    const auto *p = G(L)->xzLayouts;
+    return !p ? 0 : kind == 0 ? p->fields : kind == 1 ? p->indices :
+           kind == 2 ? p->vectorOps : kind == 3 ? p->constructors : p->methods;
+}
+
+// typeHandle exists only for this call. The class metadata, unlike a managed
+// object, is stable for the lifetime of the IL2CPP player.
+LUA_API Layout *xzlua_layout(lua_State *L, uint32_t typeHandle, int mt, int cls) {
+    const auto &api = runtime();
+    if (!api.available()) return nullptr;
+    void *type = api.target(typeHandle);
+    void *klass = type ? api.type(type) : nullptr;
+    XZLayouts *all = layouts(L);
+    if (!klass || !all) return nullptr;
+    auto *plan = new(std::nothrow) Layout{G(L),klass,table(L,mt),table(L,cls)};
+    if (!plan) return nullptr;
+    try { all->types.push_back(plan); }
+    catch (...) { delete plan; return nullptr; }
+    return plan;
+}
+
+LUA_API int xzlua_keep_text(lua_State *L, uint32_t handle) {
+    auto *text = runtime().target(handle);
+    if (!text || !ttisshrstring(L->top-1)) return -1;
+    zlua_fast_store_cs_str_top(L,text);
+    return (int)zlua_cs_str_slot(text);
+}
+
+LUA_API void xzlua_field(Layout *p, const char *name, const char *field, int element,
+                         int shared, int writable) {
+    static const uint8_t fields[] = {0,ZLUA_IC_OBJ_FIELD_I32,ZLUA_IC_OBJ_FIELD_I64,
+        ZLUA_IC_OBJ_FIELD_BOOL,ZLUA_IC_OBJ_FIELD_F32,ZLUA_IC_OBJ_FIELD_F64,
+        ZLUA_IC_OBJ_FIELD_ZVEC2,ZLUA_IC_OBJ_FIELD_ZVEC3,ZLUA_IC_OBJ_FIELD_STRING};
+    static const uint8_t sizes[] = {0,4,8,1,4,8,8,12,sizeof(void*)};
+    if (!p || !name || !field || element < 1 || element > 8 || (shared && element > 5)) return;
+    const auto &api = runtime();
+    unsigned offset = api.member(p->klass, field, shared != 0, sizes[element]);
+    if (offset == UINT32_MAX) return;
+    uint8_t kind = fields[element];
+    if (kind == ZLUA_IC_OBJ_FIELD_STRING) writable = 0;  // preserve GC write barriers
+    if (shared) {
+        if (!api.statics || !p->type) return;
+        kind += ZLUA_IC_STATIC_FIELD_I32 - ZLUA_IC_OBJ_FIELD_I32;
+    }
+    try { p->fields.push_back({name,offset,kind,shared!=0,writable!=0}); }
+    catch (...) { /* retain the ordinary xLua accessor */ }
+}
+
+LUA_API void xzlua_publish_class(lua_State *L, Layout *p, int methods) {
+    if (p->mt && methods && table(L,methods)) {
+        // GetTypeId still has to install __pairs and the type id. Seal at
+        // first attachment, after verifying both original dispatch closures.
+        p->read = binding(L,p->mt,TM_INDEX);
+        p->write = binding(L,p->mt,TM_NEWINDEX);
+        dependency(L,p->mt,TM_INDEX,0);
+        dependency(L,p->mt,TM_INDEX,1);
+        dependency(L,p->mt,TM_NEWINDEX,0);
+        const auto *v = zlua_index2value(L,methods);
+        setobj(L,&p->mt->zlua_index,v);
+        luaC_barrierback(L,p->mt,v);
+    }
+    for (const auto &m : p->fields)
+        if (m.shared && watch(p->type->metatable)) {
+            dependency(L,p->type->metatable,TM_INDEX,0);
+            break;
+        }
+}
+
+LUA_API void xzlua_index(Layout *p, int element, int list, int tag) {
+    static const uint8_t arrays[] = {0,ZLUA_IC_SZARRAY_I32,0,0,ZLUA_IC_SZARRAY_F32,
+        ZLUA_IC_SZARRAY_F64,ZLUA_IC_SZARRAY_ZVEC2,ZLUA_IC_SZARRAY_ZVEC3};
+    static const uint8_t lists[] = {0,ZLUA_IC_LIST_I32,0,0,ZLUA_IC_LIST_F32,
+        ZLUA_IC_LIST_F64,ZLUA_IC_LIST_ZVEC2,ZLUA_IC_LIST_ZVEC3};
+    static const int widths[] = {0,4,0,0,4,8,8,12};
+    if (!p || element < 1 || element > 7 || !arrays[element] || (element >= 6 && !tag)) return;
+    const auto &api = runtime();
+    ZLuaICSlot slot{};
+    slot.kind = list ? lists[element] : arrays[element];
+    slot.ptrF = p->klass;
+    if (list) {
+        const auto items = api.member(p->klass,"_items",false,sizeof(void*));
+        const auto size = api.member(p->klass,"_size",false,4);
+        const auto version = api.member(p->klass,"_version",false,4);
+        if (items == UINT32_MAX || size == UINT32_MAX || version >= UINT16_MAX) return;
+        slot.u32A = items;
+        slot.u32B = size;
+        slot.aux16 = (uint16_t)version;
+        slot.ptrC = (void *)(uintptr_t)tag;
+    } else {
+        if (api.elementSize(p->klass) != widths[element]) return;
+        slot.u32B = tag;
+    }
+    p->index = slot;
+}
+
+// Only the xLua pool owns the object. A borrowed pointer is valid for the
+// exact pool slot on Unity's non-moving IL2CPP GC, never on Editor Mono.
+LUA_API void xzlua_attach(lua_State *L, Layout *p, uint32_t handle, int key) {
+    XZObject *o = object(L,-1);
+    if (!p || p->owner != G(L) || !o || o->index != key) return;
+    Table *mt = uvalue(L->top-1)->metatable;
+    if (!mt || (p->mt && p->mt != mt)) return;
+    if (p->read && (binding(L,mt,TM_INDEX) != p->read || binding(L,mt,TM_NEWINDEX) != p->write))
+        return;
+    const auto &api = runtime();
+    void *receiver = api.target(handle);
+    if (!receiver || api.klass(receiver) != p->klass || !watch(mt)) return;
+    p->mt = mt;
+    o->layout = p;
+    o->receiver = receiver;
+}
+
+LUA_API void xzlua_detach(lua_State *L, int index, int finalizing) {
+    XZObject *o = object(L,index);
+    if (!o) return;
+    if (o->receiver) zlua_ic_invalidate_if_in_jit(L);
+    o->receiver = nullptr;
+    o->layout = nullptr;
+    if (finalizing) o->index = -1;
+}
+
+static int accessPlan(lua_State *L, const void *tablePtr, const void *ud, const void *key,
+                      bool shared, bool integer, bool writing, ZLuaICSlot *slot) {
+    XZLayouts *all = G(L)->xzLayouts;
+    if (!all) return 0;
+    const Layout *plan = nullptr;
+    if (shared) {
+        if (writing || integer) return 0;
+        const Table *cls = static_cast<const Table *>(tablePtr);
+        if (!cls->metatable || !(cls->metatable->zlua_ic_cached & ZLUA_WATCH_XLUA)) return 0;
+        for (auto *p : all->types)
+            if (p->type == cls) { plan = p; break; }
+    } else {
+        const auto *o = static_cast<const XZObject *>(ud);
+        if (!o || o->magic != XZ_OBJECT_MAGIC || !o->receiver || !o->layout) return 0;
+        plan = static_cast<const Layout *>(o->layout);
+        if (plan->mt != tablePtr || !(plan->mt->zlua_ic_cached & ZLUA_WATCH_XLUA)) return 0;
+    }
+    if (!plan || plan->owner != G(L)) return 0;
+    if (integer) {
+        if (!plan->index.kind) return 0;
+        *slot = plan->index;
+        slot->ptrA = tablePtr;
+        ++all->indices;
+        return 1;
+    }
+    if (!key) return 0;
+    const auto *str = static_cast<const TString *>(key);
+    if (!shared && !writing && ttistable(&plan->mt->zlua_index)) {
+        auto *methods = hvalue(&plan->mt->zlua_index);
+        const auto *value = luaH_getshortstr(methods,const_cast<TString *>(str));
+        if (ttisCclosure(value)) {
+            slot->kind = ZLUA_IC_OBJ_METHOD;
+            slot->ptrA = tablePtr;
+            slot->ptrB = value;
+            return 1;
+        }
+        if (!ttisnil(value)) return 0;
+    }
+    for (const Member &m : plan->fields) {
+        if (m.shared != shared || (writing && !m.writable) ||
+            m.name.size() != str->shrlen || memcmp(m.name.data(),getstr(str),str->shrlen)) continue;
+        if (shared) {
+            // The class accessor has already run, including .cctor.
+            auto *base = static_cast<uint8_t *>(runtime().statics(plan->klass));
+            if (!base) return 0;
+            slot->ptrB = base + m.offset;
+        } else {
+            slot->u32A = m.offset;
+        }
+        if (m.kind == ZLUA_IC_OBJ_FIELD_ZVEC2 || m.kind == ZLUA_IC_OBJ_FIELD_ZVEC3) {
+            const int tag = all->tags[m.kind == ZLUA_IC_OBJ_FIELD_ZVEC3];
+            if (!tag) return 0;
+            slot->u32B = tag;
+        }
+        slot->kind = m.kind;
+        slot->ptrA = tablePtr;
+        slot->ptrF = plan->klass;
+        if (!m.writable) slot->flags |= 2;
+        ++all->fields;
+        return 1;
+    }
+    return 0;
+}
+
+int zlua_rt_populate_get_ic(lua_State *L, const void *t, const void *o, const void *k,
+                             int shared, int integer, ZLuaICSlot *slot) {
+    return accessPlan(L,t,o,k,shared,integer,false,slot);
+}
+int zlua_rt_populate_set_ic(lua_State *L, const void *t, const void *o, const void *k,
+                             int shared, int integer, ZLuaICSlot *slot) {
+    return accessPlan(L,t,o,k,shared,integer,true,slot);
+}
+
+// Only Unity's known component-wise math types opt into value semantics.
+// Other structs, including user types of identical size, keep their own operators.
+LUA_API void xzlua_vector_class(lua_State *L, int cls, int dims) {
+    XZLayouts *p = layouts(L);
+    Table *h = table(L,cls);
+    if (!p || !h || dims < 2 || dims > 3 || !watch(h->metatable)) return;
+    const TValue *tm = luaH_getshortstr(h->metatable,G(L)->tmname[TM_CALL]);
+    if (!ttisCclosure(tm)) return;
+    p->vectorClass[dims-2] = h;
+    p->ctor[dims-2] = clCvalue(tm);
+}
+
+LUA_API int xzlua_vector_tag(lua_State *L, int ref, int dims) {
+    runtime();
+    XZLayouts *p = layouts(L);
+    if (!p || dims < 2 || dims > 3) return 0;
+    int i = dims - 2;
+    if (!p->vectorClass[i]) return 0;
+    const TValue *mt = luaH_getint(hvalue(&G(L)->l_registry),ref);
+    if (!ttistable(mt) || !watch(hvalue(mt))) return 0;
+    p->vectorMeta[i] = hvalue(mt);
+    p->tags[i] = zlua_vtype_register(L,&p->tags[i],ref,dims,
+        ZLUA_VTYPE_COMP_ADD | ZLUA_VTYPE_COMP_SUB | ZLUA_VTYPE_COMP_NEG |
+        ZLUA_VTYPE_TRIVIAL_CTOR,'x','y','z');
+    return p->tags[i];
+}
+
+LUA_API int xzlua_read_vector(lua_State *L, int index, int dims, float *x, float *y, float *z) {
+    const XZLayouts *p = G(L)->xzLayouts;
+    const TValue *v = zlua_index2value(L,index);
+    if (!p || dims < 2 || dims > 3 || !ttis_zvec(v) || rttype(v) != p->tags[dims-2]) return 0;
+    *x = v->value_.v2.x;
+    *y = v->value_.v2.y;
+    *z = dims == 3 ? v->z_ : 0;
+    return 1;
+}
+
+LUA_API int xzlua_write_vector(lua_State *L, int index, int tag, float x, float y, float z) {
+    XZLayouts *p = G(L)->xzLayouts;
+    if (!p || !tag || (tag != p->tags[0] && tag != p->tags[1])) return 0;
+    if (!index) {
+        if (tag == p->tags[1]) zlua_push_zvec3(L,tag,x,y,z);
+        else zlua_push_zvec2(L,tag,x,y);
+    } else {
+        TValue *v = zlua_index2value(L,index);
+        if (rttype(v) != tag) return 0;
+        v->value_.v2.x = x;
+        v->value_.v2.y = y;
+        if (tag == p->tags[1]) v->z_ = z;
+    }
+    ++p->vectorOps;
+    return 1;
+}
+
+int xzlua_constructor_ic(lua_State *L, const void *fn, int n, const void *raw, ZLuaICSlot *slot) {
+    XZLayouts *p = G(L)->xzLayouts;
+    const auto *args = static_cast<const TValue *>(raw);
+    if (!p || !p->tags[1] || p->ctor[1] != fn || !raw || n != 4 ||
+        !ttistable(args) || hvalue(args) != p->vectorClass[1] ||
+        !(zlua_vtype_get_flags(L,p->tags[1]) & ZLUA_VTYPE_TRIVIAL_CTOR)) return 0;
+    slot->kind = ZLUA_IC_CALL_CTOR_F3;
+    slot->flags = 4;
+    slot->aux16 = ZLUA_VTYPE_TRIVIAL_CTOR;
+    slot->u32A = 3 * sizeof(float);
+    slot->u32B = p->tags[1];
+    ++p->constructors;
+    return 1;
+}
+
+// Validate the same concrete input shape on first exposure and on IC fill.
+// The interpreter and generated code enforce tags, ranges and classes on hits.
+static bool callShape(lua_State *L, int kind, const void *owner, int n, const TValue *args,
+                      ZLuaICSlot *slot) {
+    const auto integer = [](const TValue *v) {
+        return ttisinteger(v) && ivalue(v) >= INT32_MIN && ivalue(v) <= INT32_MAX;
+    };
+    if (kind == ZLUA_IC_CALL_STATIC_I4_I4_R4)
+        return n == 2 && integer(args) && integer(args+1);
+    if (n != (kind == ZLUA_IC_CALL_INST_I4_I4_R4 ? 3 : 2)) return false;
+    const auto match = [owner](const TValue *v) -> const Table * {
+        if (!ttisfulluserdata(v) || uvalue(v)->len != sizeof(XZObject)) return nullptr;
+        const auto *o = reinterpret_cast<const XZObject *>(getudatamem(uvalue(v)));
+        if (o->magic != XZ_OBJECT_MAGIC || !o->layout || !o->receiver) return nullptr;
+        auto *p = static_cast<const Layout *>(o->layout);
+        if (p->klass != owner || p->mt != uvalue(v)->metatable ||
+            !(p->mt->zlua_ic_cached & ZLUA_WATCH_XLUA)) return nullptr;
+        return p->mt;
+    };
+    slot->ptrD = match(args);
+    if (!slot->ptrD) return false;
+    slot->ptrF = owner;
+    switch (kind) {
+    case ZLUA_IC_CALL_INST_STR_R4:
+        if (!runtime().text || !ttisshrstring(args+1) || !xzlua_ascii(tsvalue(args+1))) return false;
+        slot->ptrE = tsvalue(args+1);
+        return true;
+    case ZLUA_IC_CALL_INST_I4_R4: return integer(args+1);
+    case ZLUA_IC_CALL_INST_I4_I4_R4: return integer(args+1) && integer(args+2);
+    case ZLUA_IC_CALL_INST_OBJ_R4:
+        slot->ptrE = match(args+1);
+        slot->ptrG = owner;
+        return slot->ptrE != nullptr;
+    case ZLUA_IC_CALL_INST_V3_RV3:
+        if (!ttis_zvec3(args+1) || rttype(args+1) != G(L)->xzLayouts->tags[1]) return false;
+        slot->u32A = slot->u32B = rttype(args+1);
+        return true;
+    default: return false;
+    }
+}
+
+LUA_API int xzlua_learn(lua_State *L, int id, int handle, int signature, int n) {
+    const auto &api = runtime();
+    auto *func = L->ci->func;
+    if (!api.available() || !api.method || !api.declaring || !ttisCclosure(func) ||
+        L->top - func <= n || n < 2 || n > 3) return 0;
+    auto *c = clCvalue(func);
+    if (c->xzSlot != id || c->xzMethod) return 0;
+    void *reflection = api.target(handle);
+    void *method = reflection ? api.method(reflection) : nullptr;
+    if (!method) return 0;
+    const void *entry;
+    memcpy(&entry,method,sizeof(entry));  // Unity 2022.3 MethodInfo::methodPointer
+    const void *owner = api.declaring(method);
+    ZLuaICSlot check{};
+    if (!entry || !owner || !callShape(L,signature,owner,n,func+1,&check)) return 0;
+    if (!layouts(L)) return 0;
+    c->xzMethod = method;
+    c->xzKind = (uint8_t)signature;
+    return 1;
+}
+
+int xzlua_method_ic(lua_State *L, const CClosure *fn, int n, const TValue *args, ZLuaICSlot *slot) {
+    const auto *m = fn->xzMethod;
+    if (!m || !callShape(L,fn->xzKind,runtime().declaring(m),n,args,slot)) return 0;
+    slot->kind = fn->xzKind;
+    if (fn->xzKind == ZLUA_IC_CALL_STATIC_I4_I4_R4) {
+        slot->ptrB = G(L)->mainthread;
+        slot->ptrC = fn;
+    } else {
+        memcpy(&slot->ptrB,m,sizeof(void *));
+        slot->ptrC = m;
+    }
+    ++G(L)->xzLayouts->methods;
+    return 1;
+}
+}

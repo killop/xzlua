@@ -39,11 +39,11 @@ def compile_vm(out, jit):
     memory.write_text(leak.replace('LUA_API void','extern "C" LUA_API void'),encoding='utf8',newline='\n')
     src = [*sorted(vm.glob('*.cpp')), *sorted((vm/'jit').glob('*.cpp')),
            *(p for p in sorted(xlua.rglob('*.c')) if p.name!='memory_leak_checker.c'),
-           memory, NATIVE/'host.cpp']
+           memory, NATIVE/'host.cpp', NATIVE/'layout.cpp']
     cmd = ['cl.exe','/nologo','/utf-8','/std:c++17','/EHsc','/O2','/MD','/MP5','/bigobj',
            '/D_CRT_SECURE_NO_WARNINGS','/D_WINSOCK_DEPRECATED_NO_WARNINGS','/DLUA_COMPAT_APIINTCASTS',
            '/DLUA_LIB','/DLUA_BUILD_AS_DLL','/DZLUA_FAST_METATABLE=1',
-           '/DZLUA_VM_NATIVE_JIT='+str(int(jit)), '/DZLUA_VM_INLINE_VEC=0',
+           '/DZLUA_VM_NATIVE_JIT='+str(int(jit)), '/DZLUA_VM_INLINE_VEC=1',
            '/I'+str(vm),'/I'+str(xlua),'/LD','/Fe:xlua.dll']
     with (out/'compile.log').open('wb') as log:
         subprocess.run([*cmd,*src,'/link','ws2_32.lib'],cwd=out,stdout=log,stderr=subprocess.STDOUT,check=True)

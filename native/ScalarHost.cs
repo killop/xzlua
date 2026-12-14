@@ -22,10 +22,21 @@ namespace XLua
         [DllImport("xlua", CallingConvention = CallingConvention.Cdecl)]
         static extern void xzlua_set_error(string message);
 
+#if ENABLE_IL2CPP && UNITY_STANDALONE_WIN && !UNITY_EDITOR && !HOTFIX_ENABLE
+        readonly bool allowNativeCalls = UnityEngine.Application.unityVersion.StartsWith("2022.3.", StringComparison.Ordinal);
+#endif
         static readonly ScalarCallback callback = InvokeScalar;
 
         partial void RegisterScalar(IntPtr L, int slot, MethodWrap method)
         {
+#if ENABLE_IL2CPP && UNITY_STANDALONE_WIN && !UNITY_EDITOR && !HOTFIX_ENABLE
+            if (allowNativeCalls && method.ObserveFirstCall(slot))
+            {
+                if (xzlua_bind(L,slot,null) != 1)
+                    throw new InvalidOperationException("Could not attach the selected call");
+                return;
+            }
+#endif
             if (method.Scalar != null && xzlua_bind(L, slot, callback) != 1)
                 throw new InvalidOperationException("Could not attach the selected scalar call");
         }

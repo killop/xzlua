@@ -43,6 +43,14 @@ LUA_API int xlua_get_lib_version() {
 	return 105;
 }
 
+#include "../object.h"
+
+static int xlua_pool_key(lua_State *L, int index, const int *p) {
+    if ((unsigned)*p == XZ_OBJECT_MAGIC && lua_rawlen(L, index) == sizeof(XZObject))
+        return ((const XZObject *)p)->index;
+    return *p;
+}
+
 LUA_API int xlua_tocsobj_safe(lua_State *L,int index) {
 	int *udata = (int *)lua_touserdata (L,index);
 	if (udata != NULL) {
@@ -51,7 +59,7 @@ LUA_API int xlua_tocsobj_safe(lua_State *L,int index) {
 			lua_rawget(L,-2);
 			if (!lua_isnil (L,-1)) {
 				lua_pop (L, 2);
-				return *udata;
+				return xlua_pool_key(L, index, udata);
 			}
 			lua_pop (L, 2);
 		}
@@ -63,7 +71,7 @@ LUA_API int xlua_tocsobj_fast (lua_State *L,int index) {
 	int *udata = (int *)lua_touserdata (L,index);
 
 	if(udata!=NULL) 
-		return *udata;
+		return xlua_pool_key(L, index, udata);
 	return -1;
 }
 
@@ -356,8 +364,15 @@ static void cacheud(lua_State *L, int key, int cache_ref) {
 
 
 LUA_API void xlua_pushcsobj(lua_State *L, int key, int meta_ref, int need_cache, int cache_ref) {
-	int* pointer = (int*)lua_newuserdata(L, sizeof(int));
-	*pointer = key;
+	if (need_cache) {
+        XZObject *obj = (XZObject *)lua_newuserdata(L, sizeof(XZObject));
+        obj->magic = XZ_OBJECT_MAGIC;
+        obj->index = key;
+        obj->receiver = NULL;
+        obj->layout = NULL;
+    } else {
+        *(int *)lua_newuserdata(L, sizeof(int)) = key;
+    }
 	
 	if (need_cache) cacheud(L, key, cache_ref);
 

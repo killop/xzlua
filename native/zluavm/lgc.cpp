@@ -292,6 +292,7 @@ static void reallymarkobject (global_State *g, GCObject *o) {
 ** mark metamethods for basic types
 */
 static void markmt (global_State *g) {
+  markobjectN(g, g->xzKey);
   int i;
   for (i=0; i < LUA_NUMTAGS; i++)
     markobjectN(g, g->mt[i]);
@@ -465,7 +466,7 @@ static lu_mem traversetable (global_State *g, Table *h) {
   ** Let the table's own weak mode decide reachability. clearvalues
   ** discards the copies before either referenced table can be freed. */
 #if ZLUA_FAST_METATABLE && !defined(ZLUA_VM)
-  if (h->zlua_mt_kind != 0) {
+  if (zlua_ic_dispatchable(h) || (h->zlua_ic_cached & ZLUA_WATCH_SOURCE)) {
     markvalue(g, &h->zlua_index);
     markvalue(g, &h->zlua_newindex);
   }

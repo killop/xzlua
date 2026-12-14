@@ -173,7 +173,9 @@ typedef struct global_State {
   GCObject *zlua_ud_freelist;  /* freelist of recycled small userdata blocks */
   unsigned int zlua_ud_pool_count;
 #if defined(ZLUA_VM)
+  struct XZLayouts *xzLayouts;  /* one set of descriptors per Lua environment */
   uint32_t zlua_ic_epoch;      /* global IC invalidation epoch (starts at 1) */
+  TString *xzKey;  /* single strongly rooted, shared short key */
   const void *zlua_cs_str_key[64]; /* C# Il2CppString* -> Lua TString* direct-mapped cache */
   TString *zlua_cs_str_val[64];    /* weak-swept by luaS_clearcache */
 #if ZLUA_VM_INLINE_VEC

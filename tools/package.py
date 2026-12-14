@@ -19,7 +19,10 @@ def assemble(folder, vm=None):
     with tempfile.TemporaryDirectory(prefix='xzlua-source-') as temp:
         tree = Path(temp)
         shutil.copytree(upstream.VENDOR/'Assets',tree/'Assets')
-        for name in ('001-event-caster.patch','002-signature-plans.patch','003-shared-codecs.patch'):
+        patches = ['001-event-caster.patch','002-signature-plans.patch','003-shared-codecs.patch']
+        if vm:
+            patches.append('004-native-layout.patch')
+        for name in patches:
             subprocess.run(['git','apply','--whitespace=nowarn',ROOT/'patches'/name],
                            cwd=tree,check=True)
         if 'var selected = Select(L)' not in (tree/'Assets/XLua/Src/MethodWarpsCache.cs').read_text('utf-8-sig'):
@@ -30,7 +33,8 @@ def assemble(folder, vm=None):
     shutil.copyfile(upstream.VENDOR/'LICENSE.TXT',assets/'XLua/LICENSE.txt')
     if vm:
         shutil.copyfile(vm,assets/'Plugins/x86_64/xlua.dll')
-        shutil.copyfile(ROOT/'native/ScalarHost.cs',code/'ScalarHost.cs')
+        for name in ('ScalarHost.cs','Layout.cs','VMCalls.cs'):
+            shutil.copyfile(ROOT/'native'/name,code/name)
         shutil.copyfile(ROOT/'native/zluavm/LICENSE',assets/'XLua/ZLuaVM-License.txt')
     lua = (ROOT/'native/zluavm/lua.h').read_text('utf8')
     copyright_text = lua[lua.rindex('* Copyright (C)'):].split('****')[0]

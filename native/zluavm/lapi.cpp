@@ -920,6 +920,7 @@ LUA_API int lua_setmetatable (lua_State *L, int objindex) {
       Table *h = hvalue(obj);
       h->metatable = mt;
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+      if (h->zlua_ic_cached & ZLUA_WATCH_SOURCE) zlua_on_table_mutated(L,h);
       if (h->zlua_ic_cached & ZLUA_WATCH_VERSION)
         zlua_table_advance_version(L, h);
       if (h->zlua_ic_cached & (ZLUA_WATCH_ADDRESS | ZLUA_WATCH_BINDING))
@@ -1324,9 +1325,13 @@ LUA_API const char *lua_setupvalue (lua_State *L, int funcindex, int n) {
   name = aux_upvalue(fi, n, &val, &owner, &uv);
   if (name) {
     L->top--;
+    if (owner && ttistable(val) && (hvalue(val)->zlua_ic_cached & ZLUA_WATCH_SOURCE))
+      zlua_on_table_mutated(L, hvalue(val));
     setobj(L, val, L->top);
     if (owner) {
-      if (owner->xzInvoke) {
+      if (owner->xzSlot >= 0) {
+        owner->xzSlot = -1;
+        owner->xzMethod = NULL;
         owner->xzInvoke = NULL;
         zlua_ic_bump_epoch(L);
       }

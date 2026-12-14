@@ -523,6 +523,9 @@ enum {
   ZLUA_WATCH_ADDRESS = 1,  /* invalidate before the allocator can reuse this address */
   ZLUA_WATCH_VERSION = 2,  /* advance the table version even on in-place writes */
   ZLUA_WATCH_BINDING = 4,  /* invalidate field, method and constructor dispatch */
+  ZLUA_WATCH_XLUA = 8,     /* xLua function metatable with a verified access plan */
+  ZLUA_WATCH_REVOKED = 16,
+  ZLUA_WATCH_SOURCE = 32,  /* private xLua method/getter/setter table */
   ZLUA_WATCH_MUTATION = ZLUA_WATCH_VERSION | ZLUA_WATCH_BINDING
 };
 #endif
@@ -533,7 +536,9 @@ typedef struct CClosure {
   ClosureHeader;
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
   lu_byte zlua_ic_cached;  /* ZLUA_WATCH_ADDRESS for OP_CALL */
+  uint8_t xzKind;
   int xzSlot;
+  const void *xzMethod;
   XZScalar xzInvoke;
 #endif
   lua_CFunction f;
@@ -615,6 +620,13 @@ typedef struct Table {
   TValue zlua_newindex;  /* cached __newindex (table) */
 #endif
 } Table;
+
+#if ZLUA_FAST_METATABLE && defined(ZLUA_VM)
+/* xLua leaves its function-based metamethods intact on a cache miss. */
+static inline int zlua_ic_dispatchable (const Table *mt) {
+  return mt->zlua_mt_kind != 0 || (mt->zlua_ic_cached & ZLUA_WATCH_XLUA);
+}
+#endif
 
 
 

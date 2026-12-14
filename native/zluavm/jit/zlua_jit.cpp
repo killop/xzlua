@@ -697,7 +697,7 @@ struct LoopBuilder {
     }
 #endif
     if (ttisfulluserdata(tv) && uvalue(tv)->metatable != NULL &&
-        uvalue(tv)->metatable->zlua_mt_kind != 0 &&
+        zlua_ic_dispatchable(uvalue(tv)->metatable) &&
         IsValidatedByObjUdata(uvalue(tv))) {
       const uint8_t *ud = (const uint8_t *)getudatamem(uvalue(tv));
       const void *obj = *(const void * const *)(ud + g_zlua_rt_layout.objPtrOffsetInUd);
@@ -721,7 +721,7 @@ struct LoopBuilder {
       EntryGuard g{};
       g.kind = JG_REG_FUNC;
       // Only a registered xLua closure may be hoisted as a direct target.
-      if (ttisCclosure(tv) && clCvalue(tv)->xzInvoke)
+      if (ttisCclosure(tv) && (clCvalue(tv)->xzInvoke || clCvalue(tv)->xzMethod))
         g.ptrA = clCvalue(tv);
       g.vreg = 0xFF;
       g.luaRegOrUv = (uint8_t)r;
@@ -748,7 +748,7 @@ struct LoopBuilder {
     }
     const TValue *uv = cl->upvals[uvIdx]->v;
     if (!ttisfulluserdata(uv) || uvalue(uv)->metatable != (const Table *)expectedMt ||
-        uvalue(uv)->metatable == NULL || uvalue(uv)->metatable->zlua_mt_kind == 0 ||
+        uvalue(uv)->metatable == NULL || !zlua_ic_dispatchable(uvalue(uv)->metatable) ||
         !IsValidatedByObjUdata(uvalue(uv)))
       return -1;
     const uint8_t *ud = (const uint8_t *)getudatamem(uvalue(uv));
@@ -1381,6 +1381,16 @@ struct LoopBuilder {
           if (hvalue(uv)->zlua_shape_ver != ic->u32A)
             return false;
           const TValue *sv = (const TValue *)ic->ptrB;
+          if (ttisCclosure(sv) && (clCvalue(sv)->xzMethod || clCvalue(sv)->xzInvoke)) {
+            if (!GuardUpvalTable(uvIdx,ic->ptrA) || !GuardTableShape(hvalue(uv),ic->u32A))
+              return false;
+            hvalue(uv)->zlua_ic_cached |= ZLUA_WATCH_VERSION;
+            regs[a] = {};
+            regs[a].kind = RS_CONST_CCLOSURE;
+            regs[a].ptr = clCvalue(sv);
+            regs[a].originPc = (uint32_t)pc;
+            continue;
+          }
           if (!ttistable(sv)) return false;
           EntryGuard g{};
           g.kind = JG_UPVAL_TABLE_CHAIN;
@@ -1585,7 +1595,7 @@ struct LoopBuilder {
         if (recv.kind != RS_VREG || recv.valType != JV_PTR || recv.ptr != ic->ptrA)
           return false;
         const Table *mt = (const Table *)ic->ptrA;
-        if (mt == NULL || mt->zlua_mt_kind == 0)
+        if (mt == NULL || !zlua_ic_dispatchable(mt))
           return false;
         if (!GuardTableShape(hvalue(&mt->zlua_index), ic->u32A))
           return false;

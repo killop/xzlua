@@ -39,7 +39,7 @@ namespace CSObjectWrapEditor
                 {
                     foreach (var f in type.GetFields(flags))
                     {
-                        if (f.IsLiteral || excludedField(f) || f.IsDefined(typeof(ObsoleteAttribute), false) ||
+                        if (f.IsLiteral || f.GetRequiredCustomModifiers().Length != 0 || excludedField(f) || f.IsDefined(typeof(ObsoleteAttribute), false) ||
                             Name(f.FieldType) == null || !values.Contains(f.FieldType) ||
                             !System.Text.RegularExpressions.Regex.IsMatch(f.Name, @"^[a-zA-Z_]\w*$")) continue;
                         string signature = $"<{owner}, {Name(f.FieldType)}>(\"{f.Name}\", ";

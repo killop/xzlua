@@ -34,11 +34,12 @@ LUA_API int zlua_fast_call_struct_ctor (lua_State *L);
 LUA_API int zlua_fast_call_event (lua_State *L);
 
 typedef struct ZLuaFastVal {
-  int tag; /* 0=void, 1=i64, 2=f64, 3=bool, 4=zvec3 */
+  int tag; /* 0=void, 1=i64, 2=f64, 3=bool, 4=zvec3, 5=short string, 6=implicit table receiver */
   union {
     lua_Integer i;
     lua_Number n;
     int b;
+    TString *key;
 #if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
     struct {
       int fullTt;
@@ -115,6 +116,14 @@ LUA_API void zlua_mt_unseal (lua_State *L, int mtIndex);
 LUA_API void zlua_on_table_mutated (lua_State *L, Table *h);
 LUA_API uint32_t zlua_table_get_mutation_version (lua_State *L, int tableRef);
 LUA_API int zlua_fast_try_push_cs_str (lua_State *L, const void *csStr);
+static inline bool xzlua_ascii(const TString *key) {
+  for (int i=0; i<key->shrlen; ++i)
+    if (getstr(key)[i] == 0 || (unsigned char)getstr(key)[i] > 127) return false;
+  return true;
+}
+static inline size_t zlua_cs_str_slot(const void *csStr) {
+  return (((uintptr_t)csStr >> 4) ^ ((uintptr_t)csStr >> 10)) & 63u;
+}
 LUA_API void zlua_fast_store_cs_str_top (lua_State *L, const void *csStr);
 #endif
 

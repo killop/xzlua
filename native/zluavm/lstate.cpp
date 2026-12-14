@@ -250,6 +250,8 @@ static void close_state (lua_State *L) {
 #if ZLUA_FAST_METATABLE
 #if defined(ZLUA_VM)
   zlua_jit_close_state(g);
+  extern void xzlua_close_layouts(global_State *);
+  xzlua_close_layouts(g);
 #endif
   while (g->zlua_ud_freelist != NULL) {
     GCObject *p = g->zlua_ud_freelist;
@@ -347,7 +349,9 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
   g->zlua_ud_freelist = NULL;
   g->zlua_ud_pool_count = 0;
 #if defined(ZLUA_VM)
+  g->xzLayouts = NULL;
   g->zlua_ic_epoch = 1;
+  g->xzKey = NULL;
   memset(g->zlua_cs_str_key, 0, sizeof(g->zlua_cs_str_key));
   memset(g->zlua_cs_str_val, 0, sizeof(g->zlua_cs_str_val));
 #if ZLUA_VM_INLINE_VEC

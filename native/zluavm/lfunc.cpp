@@ -32,6 +32,8 @@ CClosure *luaF_newCclosure (lua_State *L, int n) {
   c->zlua_ic_cached = 0;
   c->xzInvoke = NULL;
   c->xzSlot = -1;
+  c->xzMethod = NULL;
+  c->xzKind = 0;
 #endif
   return c;
 }

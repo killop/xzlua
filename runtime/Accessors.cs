@@ -17,6 +17,14 @@ namespace XLua
             return (s, i) => (T)GetObject(s, i, typeof(T));
         }
 
+        partial void ObserveField<T>(IntPtr state, T value);
+
+        internal void WriteField<T>(IntPtr state, Action<IntPtr,T> write, T value)
+        {
+            write(state,value);
+            ObserveField(state,value);
+        }
+
         internal Action<IntPtr, T> Writer<T>()
         {
             if (tryGetPushFuncByType(out Action<IntPtr,T> write))
@@ -41,7 +49,7 @@ namespace XLua
             {
                 var read = t.Reader<O>(true);
                 var write = t.Writer<V>();
-                return s => { write(s, getter(read(s, 1))); return 1; };
+                return s => { t.WriteField(s, write, getter(read(s, 1))); return 1; };
             };
             if (setter != null)
                 fields[(typeof(O), name, true)] = t =>
@@ -78,6 +86,9 @@ namespace XLua
                 return s => { write(s, create(a(s, 2), b(s, 3), c(s, 4))); return 1; };
             };
         }
+
+        internal static bool HasField(FieldInfo field) =>
+            fields.ContainsKey((field.DeclaringType,field.Name,false));
 
         internal static LuaCSFunction Accessor(ObjectTranslator t, FieldInfo field, bool writing)
         {

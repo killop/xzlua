@@ -1,0 +1,132 @@
+using System;
+using System.Runtime.InteropServices;
+using UnityEngine;
+using LuaAPI = XLua.LuaDLL.Lua;
+
+namespace XLua
+{
+    public partial class ObjectTranslator
+    {
+        // One bounded, strongly rooted key per environment. Coroutines share
+        // the global state. A miss always uses the regular xLua key codec.
+        string lastKey;
+        IntPtr lastToken;
+        internal int InlineVector3 => vector3Tag;
+
+        [DllImport("xlua")] static extern IntPtr zlua_fast_intern_shortstr(
+            IntPtr state, string key, UIntPtr length, int root, int index);
+
+        internal IntPtr TableKey(IntPtr state, string key)
+        {
+            if (ReferenceEquals(lastKey,key)) return lastToken;
+            if (key == null || key.Length > 40) return IntPtr.Zero;
+            foreach (char c in key) if (c == 0 || c > 127) return IntPtr.Zero;
+            var token = zlua_fast_intern_shortstr(state,key,(UIntPtr)key.Length,0,0);
+            if (token != IntPtr.Zero) { lastToken=token; lastKey=key; }
+            return token;
+        }
+    }
+
+    internal delegate int VmRead<T>(IntPtr state, int id, IntPtr key, out T value);
+    internal delegate int VmWrite<T>(IntPtr state, int id, IntPtr key, T value);
+
+    internal static class VmTable<T>
+    {
+        internal static readonly VmRead<T> Read;
+        internal static readonly VmWrite<T> Write;
+
+        static VmTable()
+        {
+            if (typeof(T)==typeof(int))
+            {
+                Read=(VmRead<T>)(object)(VmRead<int>)VmCalls.zlua_fast_tbl_get_i32_ts;
+                Write=(VmWrite<T>)(object)(VmWrite<int>)VmCalls.zlua_fast_tbl_set_i32_ts;
+            }
+            else if (typeof(T)==typeof(long))
+            {
+                Read=(VmRead<T>)(object)(VmRead<long>)VmCalls.zlua_fast_tbl_get_i64_ts;
+                Write=(VmWrite<T>)(object)(VmWrite<long>)VmCalls.zlua_fast_tbl_set_i64_ts;
+            }
+            else if (typeof(T)==typeof(double))
+            {
+                Read=(VmRead<T>)(object)(VmRead<double>)VmCalls.zlua_fast_tbl_get_f64_ts;
+                Write=(VmWrite<T>)(object)(VmWrite<double>)VmCalls.zlua_fast_tbl_set_f64_ts;
+            }
+        }
+    }
+
+    internal static class VmPair<A,B,R>
+    {
+        internal static readonly Func<LuaEnv,int,int,A,B,R> Call =
+            typeof(A)==typeof(int) && typeof(B)==typeof(int) && typeof(R)==typeof(int)
+            ? (Func<LuaEnv,int,int,A,B,R>)(object)(Func<LuaEnv,int,int,int,int,int>)VmCalls.Pair : null;
+    }
+
+    internal delegate bool VectorCall<A,R>(LuaEnv env, int err, int func, A value, out R result);
+    internal static class VmVector<A,R>
+    {
+        internal static readonly VectorCall<A,R> Call =
+            typeof(A)==typeof(Vector3) && typeof(R)==typeof(Vector3)
+            ? (VectorCall<A,R>)(object)(VectorCall<Vector3,Vector3>)VmCalls.Vector : null;
+    }
+
+    internal static class VmCalls
+    {
+        [DllImport("xlua")] internal static extern int zlua_fast_tbl_get_i32_ts(IntPtr state, int id, IntPtr key, out int value);
+        [DllImport("xlua")] internal static extern int zlua_fast_tbl_set_i32_ts(IntPtr state, int id, IntPtr key, int value);
+        [DllImport("xlua")] internal static extern int zlua_fast_tbl_get_i64_ts(IntPtr state, int id, IntPtr key, out long value);
+        [DllImport("xlua")] internal static extern int zlua_fast_tbl_set_i64_ts(IntPtr state, int id, IntPtr key, long value);
+        [DllImport("xlua")] internal static extern int zlua_fast_tbl_get_f64_ts(IntPtr state, int id, IntPtr key, out double value);
+        [DllImport("xlua")] internal static extern int zlua_fast_tbl_set_f64_ts(IntPtr state, int id, IntPtr key, double value);
+        [DllImport("xlua")] static extern int xzlua_call_pair(IntPtr state, int err, int func, int a, int b, out int result);
+        [DllImport("xlua")] static extern int xzlua_call_vector(IntPtr state, int err, int func, int tag, ref Vector3 input, out Vector3 result);
+
+        // A mismatched return leaves the error handler and the result on the
+        // stack. Convert that result once. Never repeat a completed Lua call.
+        static T Finish<T>(LuaEnv env, int status)
+        {
+            var state=env.L;
+            int top=LuaAPI.lua_gettop(state)-2;
+            if (status != -1) env.ThrowExceptionFromError(top);
+            try { env.translator.Get(state,-1,out T result); return result; }
+            finally { LuaAPI.lua_settop(state,top); }
+        }
+
+        [DllImport("xlua")] static extern int xzlua_call_text(IntPtr state, int err, int fn, IntPtr key, out int result);
+        [DllImport("xlua")] static extern int xzlua_call_pair_member(IntPtr state, int err, int fn, IntPtr key, int a, int b, out int result);
+
+        internal static bool Text(LuaEnv env, int err, int func, string text, out int result)
+        {
+            var key=env.translator.TableKey(env.L,text);
+            if (key==IntPtr.Zero) { result=0; return false; }
+            int status=xzlua_call_text(env.L,err,func,key,out result);
+            if (status!=0) result=Finish<int>(env,status);
+            return true;
+        }
+
+        internal static bool Member(LuaEnv env, int table, string name, int a, int b, out int result)
+        {
+            var key=env.translator.TableKey(env.L,name);
+            if (key==IntPtr.Zero) { result=0; return false; }
+            int status=xzlua_call_pair_member(env.L,env.errorFuncRef,table,key,a,b,out result);
+            if (status==-2) return false;
+            if (status!=0) result=Finish<int>(env,status);
+            return true;
+        }
+
+        internal static int Pair(LuaEnv env, int err, int func, int a, int b)
+        {
+            int status=xzlua_call_pair(env.L,err,func,a,b,out int value);
+            return status==0 ? value : Finish<int>(env,status);
+        }
+
+        internal static bool Vector(LuaEnv env, int err, int func, Vector3 input, out Vector3 result)
+        {
+            int tag=env.translator.InlineVector3;
+            if (tag==0) { result=default; return false; }
+            int status=xzlua_call_vector(env.L,err,func,tag,ref input,out result);
+            if (status!=0) result=Finish<Vector3>(env,status);
+            return true;
+        }
+    }
+}

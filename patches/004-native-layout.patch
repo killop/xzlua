@@ -1,0 +1,228 @@
+--- a/Assets/XLua/Src/ObjectTranslator.cs
++++ b/Assets/XLua/Src/ObjectTranslator.cs
+@@ -1271,6 +1271,7 @@
+ 
+             index = addObject(o, is_valuetype, is_enum);
+             LuaAPI.xlua_pushcsobj(L, index, type_id, needcache, cacheRef);
++            if (needcache) PublishLayout(L,o,index);
+         }
+ 
+         public void PushObject(RealStatePtr L, object o, int type_id)
+@@ -1293,6 +1294,7 @@
+             index = addObject(o, false, false);
+ 
+             LuaAPI.xlua_pushcsobj(L, index, type_id, true, cacheRef);
++            PublishLayout(L,o,index);
+         }
+ 
+         public void Update(RealStatePtr L, int index, object obj)
+@@ -1301,6 +1303,7 @@
+ 
+             if (udata != -1)
+             {
++                RetireLayout(L,index,false);
+                 objects.Replace(udata, obj);
+             }
+             else
+@@ -1370,6 +1373,7 @@
+             int udata = LuaAPI.xlua_tocsobj_safe(L, index);
+             if (udata != -1)
+             {
++                RetireLayout(L,index,false);
+                 object o = objects.Replace(udata, null);
+                 if (o != null && reverseMap.ContainsKey(o))
+                 {
+--- a/Assets/XLua/Src/MethodWarpsCache.cs
++++ b/Assets/XLua/Src/MethodWarpsCache.cs
+@@ -257,7 +257,7 @@
+             try
+             {
+                 var selected = Select(L);
+-                if (selected != null) return selected.Call(L);
++                if (selected != null) return ExecuteSelected(L, selected);
+                 return LuaAPI.luaL_error(L, "invalid arguments to " + methodName);
+             }
+             catch (System.Reflection.TargetInvocationException e)
+--- a/Assets/XLua/Src/StaticLuaCallbacks.cs
++++ b/Assets/XLua/Src/StaticLuaCallbacks.cs
+@@ -166,6 +166,7 @@
+                     ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+                     if ( translator != null )
+                     {
++                        ObjectTranslator.RetireLayout(L,1,true);
+                         translator.collectObject(udata);
+                     }
+                 }
+--- a/Assets/XLua/Src/Utils.cs
++++ b/Assets/XLua/Src/Utils.cs
+@@ -328,7 +328,9 @@
+ 				else
+ 				{
+ 					LuaAPI.xlua_pushasciistring(L, fieldName);
+-					translator.PushFixCSFunction(L, genFieldGetter(type, field, translator));
++					if (field.IsPublic && fieldName == field.Name)
++                        translator.LayoutField(L,type,obj_meta,cls_field,fieldName,field,true);
++                    translator.PushFixCSFunction(L, genFieldGetter(type, field, translator));
+ 					LuaAPI.lua_rawset(L, field.IsStatic ? cls_getter : obj_getter);
+ 
+ 					LuaAPI.xlua_pushasciistring(L, fieldName);
+@@ -409,9 +411,10 @@
+ 				else if (method_name.StartsWith("get_") && method.IsSpecialName && method.GetParameters().Length != 1) // getter of property
+ 				{
+ 					string prop_name = method.Name.Substring(4);
+-					LuaAPI.xlua_pushasciistring(L, prop_name);
+-					translator.PushFixCSFunction(L, translator.methodWrapsCache._GenMethodWrap(method.DeclaringType, prop_name, new MethodBase[] { method }).Call);
+-					LuaAPI.lua_rawset(L, method.IsStatic ? cls_getter : obj_getter);
++                    translator.LayoutProperty(L,type,obj_meta,cls_field,prop_name,method);
++                    LuaAPI.xlua_pushasciistring(L, prop_name);
++                    translator.PushFixCSFunction(L, translator.methodWrapsCache._GenMethodWrap(method.DeclaringType, prop_name, new MethodBase[] { method }).Call);
++                    LuaAPI.lua_rawset(L, method.IsStatic ? cls_getter : obj_getter);
+ 				}
+ 				else if (method_name.StartsWith("set_") && method.IsSpecialName && method.GetParameters().Length != 2) // setter of property
+ 				{
+@@ -860,8 +863,9 @@
+ 
+ 			LuaAPI.lua_pushvalue(L, cls_meta);
+ 			LuaAPI.lua_setmetatable(L, cls_field);
+-
+-			LuaAPI.lua_pop(L, 8);
++            translator.FinishLayout(L,type,obj_meta,cls_field,obj_field,item_getter != null && item_setter != null);
++
++            LuaAPI.lua_pop(L, 8);
+ 
+ 			System.Diagnostics.Debug.Assert(top_enter == LuaAPI.lua_gettop(L));
+ 		}
+--- a/Assets/XLua/Src/Editor/Template/LuaWrapPusher.tpl.txt
++++ b/Assets/XLua/Src/Editor/Template/LuaWrapPusher.tpl.txt
+@@ -50,6 +50,8 @@
+ 		local enum_ref_var_name = CSVariableName(type_info.Type)..'_EnumRef'
+         local full_type_name = CsFullTypeName(type_info.Type)
+ 		local is_enum = type_info.Type.IsEnum
++        local dims = full_type_name == "UnityEngine.Vector3" and 3 or (full_type_name == "UnityEngine.Vector2" and 2 or nil)
++        if type_info.Flag == CS.XLua.OptimizeFlag.PackAsTable then dims = nil end
+         %>int <%=type_id_var_name%> = -1;<%if is_enum then%>
+ 		int <%=enum_ref_var_name%> = -1;
+         <%end%>
+@@ -84,7 +86,8 @@
+ 			LuaAPI.lua_rawset(L, -3);
+ 			<%end)%>
+ 			<%else%>
+-            IntPtr buff = LuaAPI.xlua_pushstruct(L, <%=is_enum and 4 or type_info.Size%>, <%=type_id_var_name%>);
++            <%if dims then%>if (WriteVector(L, 0, <%=type_id_var_name%>, val, <%=dims%>)) return;
++            <%end%>IntPtr buff = LuaAPI.xlua_pushstruct(L, <%=is_enum and 4 or type_info.Size%>, <%=type_id_var_name%>);
+             if (!CopyByValue.Pack(buff, 0, <%=is_enum and "(int)" or ""%>val))
+             {
+                 throw new Exception("pack fail fail for <%=full_type_name%> ,value="+val);
+@@ -110,7 +113,12 @@
+ 				    throw new Exception("invalid userdata for <%=full_type_name%>");
+ 				}
+ 				
+-                IntPtr buff = LuaAPI.lua_touserdata(L, index);<%if is_enum then%>
++                <%if dims then%>if (xzlua_read_vector(L,index,<%=dims%>,out float vx,out float vy,out float vz) != 0)
++                {
++                    val = new <%=full_type_name%>(vx,vy<%if dims == 3 then%>,vz<%end%>);
++                    return;
++                }
++                <%end%>IntPtr buff = LuaAPI.lua_touserdata(L, index);<%if is_enum then%>
+ 				int e;
+                 <%end%>if (!CopyByValue.UnPack(buff, 0, out <%=is_enum and "e" or "val"%>))
+                 {
+@@ -144,7 +152,8 @@
+ 				    throw new Exception("invalid userdata for <%=full_type_name%>");
+ 				}
+ 				
+-                IntPtr buff = LuaAPI.lua_touserdata(L, index);
++                <%if dims then%>if (WriteVector(L,index,<%=type_id_var_name%>,val,<%=dims%>)) return;
++                <%end%>IntPtr buff = LuaAPI.lua_touserdata(L, index);
+                 if (!CopyByValue.Pack(buff, 0,  <%=is_enum and "(int)" or ""%>val))
+                 {
+                     throw new Exception("pack fail for <%=full_type_name%> ,value="+val);
+--- a/Assets/XLua/Src/LuaTable.cs
++++ b/Assets/XLua/Src/LuaTable.cs
+@@ -64,6 +64,11 @@
+             {
+ #endif
+                 var L = luaEnv.L;
++                if (typeof(TKey)==typeof(string) && VmTable<TValue>.Read != null)
++                {
++                    var token = luaEnv.translator.TableKey(L,key as string);
++                    if (token != IntPtr.Zero && VmTable<TValue>.Read(L,luaReference,token,out value)==1) return;
++                }
+                 using (var frame = new TableFrame(L))
+                 {
+                     Lookup(L, key);
+@@ -100,6 +105,11 @@
+             {
+ #endif
+                 var L = luaEnv.L;
++                if (typeof(TKey)==typeof(string) && VmTable<TValue>.Write != null)
++                {
++                    var token = luaEnv.translator.TableKey(L,key as string);
++                    if (token != IntPtr.Zero && VmTable<TValue>.Write(L,luaReference,token,value)==1) return;
++                }
+                 using (var frame = new TableFrame(L))
+                 {
+                     LuaAPI.lua_getref(L, luaReference);
+--- a/Assets/XLua/Src/LuaFunction.cs
++++ b/Assets/XLua/Src/LuaFunction.cs
+@@ -57,6 +57,8 @@
+             {
+ #endif
+                 var L = luaEnv.L;
++                var invoke = VmVector<T,TResult>.Call;
++                if (invoke != null && invoke(luaEnv,luaEnv.errorFuncRef,luaReference,a,out var result)) return result;
+                 var translator = luaEnv.translator;
+                 int oldTop = LuaAPI.lua_gettop(L);
+                 int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+@@ -113,6 +115,8 @@
+             {
+ #endif
+                 var L = luaEnv.L;
++                var invoke = VmPair<T1,T2,TResult>.Call;
++                if (invoke != null) return invoke(luaEnv,luaEnv.errorFuncRef,luaReference,a1,a2);
+                 var translator = luaEnv.translator;
+                 int oldTop = LuaAPI.lua_gettop(L);
+                 int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+--- a/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
++++ b/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
+@@ -45,7 +45,13 @@
+             lock (luaEnv.luaEnvLock)
+             {
+ #endif
+-                RealStatePtr L = luaEnv.rawL;
++                <%if delegate.ReturnType.FullName == "System.Int32" and parameters.Length == 2 and
++                      parameters[0].ParameterType.FullName == "System.Int32" and parameters[1].ParameterType.FullName == "System.Int32" then%>return VmCalls.Pair(luaEnv,errorFuncRef,luaReference,p0,p1);
++                <%else%><%if delegate.ReturnType.FullName == "System.Int32" and parameters.Length == 1 and
++                      parameters[0].ParameterType.FullName == "System.String" then%>if (VmCalls.Text(luaEnv,errorFuncRef,luaReference,p0,out var result)) return result;
++                <%elseif delegate.ReturnType.FullName == "UnityEngine.Vector3" and parameters.Length == 1 and
++                      parameters[0].ParameterType.FullName == "UnityEngine.Vector3" then%>if (VmCalls.Vector(luaEnv,errorFuncRef,luaReference,p0,out var result)) return result;
++                <%end%>RealStatePtr L = luaEnv.rawL;
+                 int errFunc = LuaAPI.pcall_prepare(L, errorFuncRef, luaReference);
+                 <%if CallNeedTranslator(delegate, "") then %>ObjectTranslator translator = luaEnv.translator;<%end%>
+                 <%
+@@ -68,7 +74,7 @@
+                 end) %>
+                 <%if has_return then %><%=GetCasterStatement(delegate.ReturnType, "errFunc + 1", "__gen_ret", true)%>;<% end%>
+                 LuaAPI.lua_settop(L, errFunc - 1);
+-                <%if has_return then %>return  __gen_ret;<% end%>
++                <%if has_return then %>return  __gen_ret;<% end%><%end%>
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+--- a/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
++++ b/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
+@@ -55,9 +55,11 @@
+             lock (luaEnv.luaEnvLock)
+             {
+ #endif
+-				RealStatePtr L = luaEnv.L;
+-				int err_func = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-				<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = luaEnv.translator;<%end%>
++				<%if method.ReturnType.FullName == "System.Int32" and parameters.Length == 2 and
++                   parameters[0].ParameterType.FullName == "System.Int32" and parameters[1].ParameterType.FullName == "System.Int32" then%>if (VmCalls.Member(luaEnv,luaReference,"<%=method.Name%>",<%=parameters[0].Name%>,<%=parameters[1].Name%>,out var __xz_result)) return __xz_result;
++                <%end%>RealStatePtr L = luaEnv.L;
++                int err_func = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++                <%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = luaEnv.translator;<%end%>
+ 				
+ 				LuaAPI.lua_getref(L, luaReference);
+ 				LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");

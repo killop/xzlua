@@ -257,6 +257,23 @@ LUA_API void zlua_mt_seal (lua_State *L, int mtIndex) {
 /* Also used by atomic GC. Do not allocate, call Lua or touch the stack.
 ** A sealed metatable can itself supply another type's member table. */
 static void zlua_invalidate_table (lua_State *L, Table *h, int unseal) {
+  if (h->zlua_ic_cached & ZLUA_WATCH_SOURCE) {
+    // Private binding tables are not metatables. Their otherwise unused
+    // newindex slot keeps the owning metatable alive until revocation.
+    h->zlua_ic_cached &= ~ZLUA_WATCH_SOURCE;
+    if (ttistable(&h->zlua_newindex)) {
+      Table *owner = hvalue(&h->zlua_newindex);
+      setnilvalue(&h->zlua_newindex);
+      if (owner->zlua_ic_cached & ZLUA_WATCH_XLUA)
+        zlua_invalidate_table(L, owner, 1);
+      else
+        owner->zlua_ic_cached |= ZLUA_WATCH_REVOKED;
+    }
+  }
+  if (h->zlua_ic_cached & ZLUA_WATCH_XLUA) {
+    h->zlua_ic_cached = (h->zlua_ic_cached & ~ZLUA_WATCH_XLUA) | ZLUA_WATCH_REVOKED;
+    unseal = 1;
+  }
   if (unseal) {
     h->zlua_mt_kind = 0;
     setnilvalue(&h->zlua_index);
@@ -305,7 +322,7 @@ LUA_API uint32_t zlua_table_get_mutation_version (lua_State *L, int tableRef) {
 LUA_API int zlua_fast_try_push_cs_str (lua_State *L, const void *csStr) {
   if (L == NULL || csStr == NULL)
     return 0;
-  size_t slot = (((uintptr_t)csStr >> 4) ^ ((uintptr_t)csStr >> 10)) & 63u;
+  size_t slot = zlua_cs_str_slot(csStr);
   global_State *g = G(L);
   if (g->zlua_cs_str_key[slot] == csStr && g->zlua_cs_str_val[slot] != NULL) {
     lua_lock(L);
@@ -332,7 +349,7 @@ LUA_API void zlua_fast_store_cs_str_top (lua_State *L, const void *csStr) {
   const TValue *tv = L->top - 1;
   if (!ttisstring(tv))
     return;
-  size_t slot = (((uintptr_t)csStr >> 4) ^ ((uintptr_t)csStr >> 10)) & 63u;
+  size_t slot = zlua_cs_str_slot(csStr);
   global_State *g = G(L);
   g->zlua_cs_str_key[slot] = csStr;
   g->zlua_cs_str_val[slot] = tsvalue(tv);
@@ -648,6 +665,10 @@ static void zlua_f_intern_shortstr (lua_State *L, void *ud) {
   ** before caller commits s_tblKeyLuaStrs[slot]). */
   luaD_checkstack(L, 1);
   TString *ts = luaS_newlstr(L, ctx->key, ctx->len);
+  if (!ctx->rootTbl) {
+    G(L)->xzKey = ctx->outTs = ts;
+    return;
+  }
   StkId anchor = L->top;
   setsvalue2s(L, anchor, ts);
   L->top = anchor + 1;
@@ -661,13 +682,13 @@ LUA_API void *zlua_fast_intern_shortstr (lua_State *L, const char *key, size_t l
   if (len > LUAI_MAXSHORTLEN)
     return NULL;
   Table *reg = hvalue(&G(L)->l_registry);
-  const TValue *rtv = luaH_getint(reg, rootTblRef);
-  if (!ttistable(rtv))
+  const TValue *rtv = rootTblRef ? luaH_getint(reg, rootTblRef) : NULL;
+  if (rtv && !ttistable(rtv))
     return NULL;
   ZLuaInternShortStrCtx ctx;
   ctx.key = key;
   ctx.len = len;
-  ctx.rootTbl = hvalue(rtv);
+  ctx.rootTbl = rtv ? hvalue(rtv) : NULL;
   ctx.slotIdx = slotIdx;
   ctx.outTs = NULL;
   ptrdiff_t origTopOff = savestack(L, L->top);
@@ -835,11 +856,23 @@ LUA_API int zlua_fast_pcall_prim (lua_State *L, int errRef, int funcRef,
   if (!isLua(L->ci) && L->ci->top < base + needed)
     L->ci->top = base + needed;
   setobj2s(L, base, luaH_getint(reg, errRef));
-  setobj2s(L, base + 1, luaH_getint(reg, funcRef));
-  for (i = 0; i < nargs; i++) {
+  const TValue *target = luaH_getint(reg, funcRef);
+  i = 0;
+  if (nargs && args[0].tag == 6) {
+    // Resolve the member every time, including after a table write. A miss
+    // leaves top unchanged and lets xLua handle __index and its errors.
+    if (!ttistable(target)) return -2;
+    const TValue *method = luaH_getshortstr(hvalue(target),args[0].u.key);
+    if (!ttisfunction(method)) return -2;
+    setobj2s(L, base + 1, method);
+    setobj2s(L, base + 2, target);
+    i = 1;
+  } else { setobj2s(L, base + 1, target); }
+  for (; i < nargs; i++) {
     int t = args[i].tag;
     if (t == 1) { setivalue(base + 2 + i, args[i].u.i); }
     else if (t == 2) { setfltvalue(base + 2 + i, args[i].u.n); }
+    else if (t == 5) { setsvalue2s(L, base + 2 + i, args[i].u.key); }
 #if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
     else if (t == 4) { setzvec3value(base + 2 + i, args[i].u.v3.fullTt, args[i].u.v3.x, args[i].u.v3.y, args[i].u.v3.z); }
 #endif
