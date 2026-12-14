@@ -31,6 +31,8 @@
 #include "ltm.h"
 #include "lundump.h"
 #include "lvm.h"
+
+extern "C" int xzlua_frame_call(lua_State *);
 #include "lzio.h"
 #include "zlua_fastmt.h"
 
@@ -411,6 +413,8 @@ int luaD_precall (lua_State *L, StkId func, int nresults) {
     case LUA_TCCL:  /* C closure */
       f = clCvalue(func)->f;
 #if ZLUA_FAST_METATABLE
+      if (clCvalue(func)->xzKind >= XZ_FRAME_CALL && !L->hookmask)
+        f = xzlua_frame_call;
       if (L->hookmask == 0 && zlua_is_fast_call(f)) {
         ptrdiff_t funcOff = savestack(L, func);
         if (zlua_vm_try_fast_call(L, clCvalue(func), func, nresults))

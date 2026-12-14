@@ -11,7 +11,7 @@ namespace XLua
 
     // First convert the handler with ObjectCasters. Then invoke exactly one
     // accessor. Only a successful invocation publishes an ownership change.
-    internal sealed class EventPlan
+    internal sealed partial class EventPlan
     {
         readonly LuaEventSubscriptions events;
         readonly RuntimeMethodHandle method;

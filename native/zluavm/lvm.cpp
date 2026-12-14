@@ -54,6 +54,10 @@
 
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
 
+#include "../packed.h"
+#include "../frame.h"
+extern "C" int xzlua_packed_ic(lua_State *, Table *, const TString *, ZLuaICSlot *);
+
 static ZLUA_VM_FORCEINLINE int zlua_ic_is_byobj (const Udata *u) {
   return zlua_ic_valid_ud(getudatamem(u), u->len, ZLUA_UD_BYOBJ);
 }
@@ -220,6 +224,32 @@ static ZLUA_VM_FORCEINLINE uint8_t *zlua_ic_receiver (const ZLuaICSlot *ic, cons
   return klass == ic->ptrF ? obj : NULL;
 }
 
+extern "C" int xzlua_read_record(lua_State *, const void *, const void *);
+
+// Use EXTRA_STACK just like luaT_callTM. Keep the actual getter or setter
+// frame so a callback can reenter, grow the stack, or raise without replay.
+static ZLUA_VM_NOINLINE int xzlua_accessor(lua_State *L, const ZLuaICSlot *ic,
+                                           const TValue *receiver, StkId dest, const TValue *value) {
+  if (L->hookmask) return 0;
+  auto *self = zlua_ic_receiver(ic,receiver);
+  if (!self) return 0;
+  ptrdiff_t result = dest ? savestack(L,dest) : 0;
+  auto *getter = (CClosure *)ic->ptrB;
+  if (dest && getter->xzKind == ReadRecord) {
+    if (L->top >= L->stack_last || !xzlua_read_record(L,getter->xzMethod,self)) return 0;
+    setobjs2s(L,restorestack(L,result),--L->top);
+    return 1;
+  }
+  StkId fn = L->top;
+  setclCvalue(L,fn,getter);
+  setobj2s(L,fn+1,receiver);
+  if (value) { setobj2s(L,fn+2,value); }
+  L->top += value ? 3 : 2;
+  luaD_callnoyield(L,fn,dest ? 1 : 0);
+  if (dest) { setobjs2s(L,restorestack(L,result),--L->top); }
+  return 1;
+}
+
 static inline size_t zlua_element_size (ZLuaElementKind kind) {
   switch (kind) {
     case ZLUA_ELEM_BOOL: return 1;
@@ -294,10 +324,10 @@ static ZLUA_VM_FORCEINLINE int zlua_store_element (uint8_t *p, ZLuaElementKind k
 
 static inline ZLuaElementKind zlua_field_element (uint8_t kind) {
   switch (kind) {
-    case ZLUA_IC_OBJ_FIELD_I32: case ZLUA_IC_STATIC_FIELD_I32: case ZLUA_IC_BYVAL_FIELD_I32: return ZLUA_ELEM_I32;
+    case ZLUA_IC_OBJ_FIELD_I32: case ZLUA_IC_STATIC_FIELD_I32: case ZLUA_IC_BYVAL_FIELD_I32: case XZ_IC_PACKED_I32: return ZLUA_ELEM_I32;
     case ZLUA_IC_OBJ_FIELD_I64: case ZLUA_IC_STATIC_FIELD_I64: return ZLUA_ELEM_I64;
-    case ZLUA_IC_OBJ_FIELD_F32: case ZLUA_IC_STATIC_FIELD_F32: case ZLUA_IC_BYVAL_FIELD_F32: return ZLUA_ELEM_F32;
-    case ZLUA_IC_OBJ_FIELD_F64: case ZLUA_IC_STATIC_FIELD_F64: case ZLUA_IC_BYVAL_FIELD_F64: return ZLUA_ELEM_F64;
+    case ZLUA_IC_OBJ_FIELD_F32: case ZLUA_IC_STATIC_FIELD_F32: case ZLUA_IC_BYVAL_FIELD_F32: case XZ_IC_PACKED_F32: return ZLUA_ELEM_F32;
+    case ZLUA_IC_OBJ_FIELD_F64: case ZLUA_IC_STATIC_FIELD_F64: case ZLUA_IC_BYVAL_FIELD_F64: case XZ_IC_PACKED_F64: return ZLUA_ELEM_F64;
     case ZLUA_IC_OBJ_FIELD_BOOL: case ZLUA_IC_STATIC_FIELD_BOOL: return ZLUA_ELEM_BOOL;
 #if ZLUA_VM_INLINE_VEC
     case ZLUA_IC_OBJ_FIELD_ZVEC2: return ZLUA_ELEM_VEC2;
@@ -377,6 +407,13 @@ ZLUA_VM_FORCEINLINE int zlua_ic_try_get (lua_State *L, const ZLuaICSlot *ic,
     if (kind >= ZLUA_IC_STATIC_FIELD_I32 && kind <= ZLUA_IC_STATIC_FIELD_BOOL) {
       if (!ttistable(tbl) || hvalue(tbl) != ic->ptrA || hvalue(tbl)->zlua_shape_ver != ic->u32A) return 0;
       return zlua_load_element((const uint8_t *)ic->ptrB, element, 0, out);
+    }
+    if (kind >= XZ_IC_PACKED_I32 && kind <= XZ_IC_PACKED_F64) {
+      if (!ttisfulluserdata(tbl)) return 0;
+      const Udata *u = uvalue(tbl);
+      const uint8_t *data = (const uint8_t *)getudatamem(u);
+      return u->metatable == ic->ptrA && u->len == 8u + ic->u32B &&
+             xzlua_is_packed(data,u->len) && zlua_load_element(data + 8 + ic->u32A,element,0,out);
     }
     if (kind >= ZLUA_IC_BYVAL_FIELD_I32 && kind <= ZLUA_IC_BYVAL_FIELD_F64)
       return zlua_ic_read_struct(ic, tbl, element, out);
@@ -499,8 +536,18 @@ ZLUA_VM_NOINLINE static void zlua_ic_populate_access (lua_State *L, ZLuaICSlot *
   if (ttisfulluserdata(tbl)) {
     Udata *u = uvalue(tbl);
     Table *mt = u->metatable;
-    if (!mt || !zlua_ic_dispatchable(mt)) return;
-    if (!zlua_ic_is_byobj(u) && (integer || lookup == ZLUA_WRITE || !zlua_ic_is_byval(u))) return;
+    if (!mt) return;
+    if (!zlua_ic_is_byobj(u)) {
+      if (lookup == ZLUA_READ && name && xzlua_is_packed(getudatamem(u),u->len) &&
+          xzlua_packed_ic(L,mt,name,&candidate)) {
+        candidate.flags = (uint8_t)(zlua_field_element(candidate.kind) << ZLUA_IC_ELEMENT_SHIFT);
+        candidate.epoch = G(L)->zlua_ic_epoch;
+        *ic = candidate;
+        return;
+      }
+      if (integer || lookup == ZLUA_WRITE || !zlua_ic_is_byval(u)) return;
+    }
+    if (!zlua_ic_dispatchable(mt)) return;
     const void *ud = getudatamem(u);
     const bool write = lookup == ZLUA_WRITE;
     if (write) {
@@ -1662,6 +1709,11 @@ void luaV_execute (lua_State *L) {
         if (ZLUA_VM_LIKELY(ic->epoch == curEpoch && zlua_ic_try_get(L, ic, upval, rc, ra))) {
           vmbreak;
         }
+        if (ic->kind == XZ_IC_ACCESSOR && ic->epoch == G(L)->zlua_ic_epoch &&
+            xzlua_accessor(L,ic,upval,ra,NULL)) {
+          base = ci->u.l.base;
+          vmbreak;
+        }
         {
           const TValue *slot;
           if (luaV_fastget(L, upval, rc, slot, luaH_get)) {
@@ -1726,6 +1778,11 @@ void luaV_execute (lua_State *L) {
           if (ZLUA_VM_LIKELY(ic->epoch == curEpoch && zlua_ic_try_get(L, ic, rb, rc, ra))) {
             vmbreak;
           }
+          if (ic->kind == XZ_IC_ACCESSOR && ic->epoch == G(L)->zlua_ic_epoch &&
+              xzlua_accessor(L,ic,rb,ra,NULL)) {
+            base = ci->u.l.base;
+            vmbreak;
+          }
           const TValue *slot;
           if (luaV_fastget(L, rb, rc, slot, luaH_get)) {
             Table *h = ttistable(rb) ? hvalue(rb) : NULL;
@@ -1786,6 +1843,11 @@ void luaV_execute (lua_State *L) {
           if (ZLUA_VM_LIKELY(ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(ic, upval, rb, rc))) {
             vmbreak;
           }
+          if (ic->kind == XZ_IC_ACCESSOR && ic->epoch == G(L)->zlua_ic_epoch &&
+              xzlua_accessor(L,ic,upval,NULL,rc)) {
+            base = ci->u.l.base;
+            vmbreak;
+          }
           settableProtected(L, upval, rb, rc);
           if (ic->kind == ZLUA_IC_EMPTY || ic->epoch != G(L)->zlua_ic_epoch) {
             zlua_ic_populate_access(L, ic, ZLUA_WRITE, cl->upvals[GETARG_A(i)]->v, RKB(i), ISK(GETARG_B(i)));
@@ -1825,6 +1887,11 @@ void luaV_execute (lua_State *L) {
         {
           ZLuaICSlot *ic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);
           if (ZLUA_VM_LIKELY(ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(ic, ra, rb, rc))) {
+            vmbreak;
+          }
+          if (ic->kind == XZ_IC_ACCESSOR && ic->epoch == G(L)->zlua_ic_epoch &&
+              xzlua_accessor(L,ic,ra,NULL,rc)) {
+            base = ci->u.l.base;
             vmbreak;
           }
           settableProtected(L, ra, rb, rc);

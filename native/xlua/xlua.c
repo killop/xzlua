@@ -44,6 +44,7 @@ LUA_API int xlua_get_lib_version() {
 }
 
 #include "../object.h"
+#include "../packed.h"
 
 static int xlua_pool_key(lua_State *L, int index, const int *p) {
     if ((unsigned)*p == XZ_OBJECT_MAGIC && lua_rawlen(L, index) == sizeof(XZObject))
@@ -843,13 +844,9 @@ typedef struct {
 	char data[1];
 } CSharpStruct;
 
+extern void *xzlua_new_packed(lua_State *L, unsigned int size, int ref);
 LUA_API void *xlua_pushstruct(lua_State *L, unsigned int size, int meta_ref) {
-	CSharpStruct *css = (CSharpStruct *)lua_newuserdata(L, size + sizeof(int) + sizeof(unsigned int));
-	css->fake_id = -1;
-	css->len = size;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, meta_ref);
-	lua_setmetatable(L, -2);
-	return css;
+    return xzlua_new_packed(L,size,meta_ref);
 }
 
 LUA_API void xlua_pushcstable(lua_State *L, unsigned int size, int meta_ref) {
@@ -1182,10 +1179,10 @@ static CSharpStruct *xzlua_packed_value(lua_State *L) {
     size_t bytes = lua_rawlen(L,1);
     if (bytes < offsetof(CSharpStruct,data)) return NULL;
     CSharpStruct *s = (CSharpStruct*)lua_touserdata(L,1);
-    return s && s->fake_id == -1 && s->len == bytes - offsetof(CSharpStruct,data) ? s : NULL;
+    return xzlua_is_packed(s,bytes) ? s : NULL;
 }
 
-static int xzlua_pool_gc(lua_State *L) {
+int xzlua_pool_gc(lua_State *L) {
     if (xzlua_packed_value(L)) {
         xzlua_packed_hit(L,1);
         return 0;
@@ -1200,7 +1197,7 @@ LUA_API void xzlua_wrap_pool_gc(lua_State *L) {
     lua_pushcclosure(L,xzlua_pool_gc,1);
 }
 
-static int xzlua_read_packed(lua_State *L) {
+int xzlua_read_packed(lua_State *L) {
     CSharpStruct *s = xzlua_packed_value(L);
     if (s && s->len == lua_tointeger(L,lua_upvalueindex(3)) && lua_getmetatable(L,1)) {
         int exact = lua_rawequal(L,-1,lua_upvalueindex(4));
@@ -1219,6 +1216,10 @@ static int xzlua_read_packed(lua_State *L) {
     lua_pushvalue(L,1);
     lua_call(L,1,1);
     return 1;
+}
+
+int xzlua_packed_element(int tag) {
+    return tag == T_INT32 ? 1 : tag == T_FLOAT ? 4 : tag == T_DOUBLE ? 5 : 0;
 }
 
 /* Preserve the existing getter as the fallback for boxed receivers. */

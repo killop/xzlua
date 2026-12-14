@@ -532,6 +532,8 @@ enum {
 
 typedef int (*XZScalar)(lua_State *, int, int, int, int *);
 
+#define XZ_FRAME_CALL 64
+
 typedef struct CClosure {
   ClosureHeader;
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE

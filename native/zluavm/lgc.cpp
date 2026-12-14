@@ -25,6 +25,7 @@
 #include "ltable.h"
 #include "ltm.h"
 #include "lvm.h"
+#include "../packed.h"
 
 
 /*
@@ -856,12 +857,26 @@ static void dothecall (lua_State *L, void *ud) {
 }
 
 
+extern "C" int xzlua_pool_gc(lua_State *);
+extern "C" void xzlua_packed_hit(lua_State *, int);
+
+static bool xzlua_noop_finalizer(const TValue *tm, Udata *u) {
+  return tm && ttisCclosure(tm) && clCvalue(tm)->f == xzlua_pool_gc &&
+         xzlua_is_packed(getudatamem(u),u->len);
+}
+
 static void GCTM (lua_State *L, int propagateerrors) {
   global_State *g = G(L);
   const TValue *tm;
   TValue v;
   setgcovalue(L, &v, udata2finalize(g));
   tm = luaT_gettmbyobj(L, &v, TM_GC);
+  /* Preserve the finalization order and check the current __gc at the
+     last possible moment. Only the default no-op needs no protected call. */
+  if (ttisfulluserdata(&v) && xzlua_noop_finalizer(tm,uvalue(&v))) {
+    xzlua_packed_hit(L,1);
+    return;
+  }
   if (tm != NULL && ttisfunction(tm)) {  /* is there a finalizer? */
     int status;
     lu_byte oldah = L->allowhook;
@@ -939,6 +954,21 @@ static void separatetobefnz (global_State *g, int all) {
       p = &curr->next;  /* don't bother with it */
     else {
       *p = curr->next;  /* remove 'curr' from 'finobj' list */
+      /* Finish a leading run of pure xLua value cleanups during the atomic
+         step. Never cross a user finalizer, an emergency collection, or a
+         weak-key resurrection boundary. No managed slot is held by a value. */
+      if (!all && !g->tobefnz && !g->ephemeron && !g->allweak &&
+          g->gckind != KGC_EMERGENCY && curr->tt == LUA_TUSERDATA) {
+        Udata *u = gco2u(curr);
+        const TValue *tm = gfasttm(g,u->metatable,TM_GC);
+        if (u->ttuv_ == LUA_TNIL && xzlua_noop_finalizer(tm,u)) {
+          resetbit(curr->marked,FINALIZEDBIT);
+          curr->next = g->allgc;
+          g->allgc = curr;
+          xzlua_packed_hit(g->mainthread,1);
+          continue;
+        }
+      }
       curr->next = *lastnext;  /* link at the end of 'tobefnz' list */
       *lastnext = curr;
       lastnext = &curr->next;

@@ -1,12 +1,39 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 using LuaAPI = XLua.LuaDLL.Lua;
 
 namespace XLua
 {
+    internal sealed partial class EventPlan
+    {
+        [DllImport("xlua")]
+        static extern int xzlua_event_handler(IntPtr state, int offset);
+
+        // A warm Lua function already has a typed bridge. Read the existing
+        // weak entry once. A miss still uses ObjectCasters, including composites.
+        internal bool TryBoundHandler(IntPtr state, ObjectTranslator translator, object owner, int offset, Type handlerType)
+        {
+            int token = xzlua_event_handler(state,offset);
+            if (token == 0 || (token > 0 ? add : remove) == null) return false;
+            Delegate handler = translator.BoundHandler(Math.Abs(token),handlerType);
+            if (handler == null) return false;
+            Apply(owner,handler,token > 0,false);
+            return true;
+        }
+    }
+
     public partial class ObjectTranslator
     {
+        internal Delegate BoundHandler(int reference, Type type)
+        {
+            if (delegate_bridges.TryGetValue(reference, out var weak) &&
+                weak.Target is DelegateBridgeBase bridge && bridge.TryGetDelegate(type, out var handler))
+                return handler;
+            return null;
+        }
+
         // One bounded, strongly rooted key per environment. Coroutines share
         // the global state. A miss always uses the regular xLua key codec.
         string lastKey;
@@ -16,9 +43,12 @@ namespace XLua
         [DllImport("xlua")] static extern IntPtr zlua_fast_intern_shortstr(
             IntPtr state, string key, UIntPtr length, int root, int index);
 
-        internal IntPtr TableKey(IntPtr state, string key)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal IntPtr TableKey(IntPtr state, string key) =>
+            ReferenceEquals(lastKey,key) ? lastToken : InternKey(state,key);
+
+        IntPtr InternKey(IntPtr state, string key)
         {
-            if (ReferenceEquals(lastKey,key)) return lastToken;
             if (key == null || key.Length > 40) return IntPtr.Zero;
             foreach (char c in key) if (c == 0 || c > 127) return IntPtr.Zero;
             var token = zlua_fast_intern_shortstr(state,key,(UIntPtr)key.Length,0,0);
@@ -29,6 +59,12 @@ namespace XLua
 
     internal delegate int VmRead<T>(IntPtr state, int id, IntPtr key, out T value);
     internal delegate int VmWrite<T>(IntPtr state, int id, IntPtr key, T value);
+
+    // Do not box a struct key merely to test whether it is a string.
+    internal static class VmKey<T>
+    {
+        internal static readonly bool IsValue = typeof(T).IsValueType;
+    }
 
     internal static class VmTable<T>
     {
@@ -95,6 +131,7 @@ namespace XLua
         [DllImport("xlua")] static extern int xzlua_call_text(IntPtr state, int err, int fn, IntPtr key, out int result);
         [DllImport("xlua")] static extern int xzlua_call_pair_member(IntPtr state, int err, int fn, IntPtr key, int a, int b, out int result);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool Text(LuaEnv env, int err, int func, string text, out int result)
         {
             var key=env.translator.TableKey(env.L,text);
@@ -104,6 +141,7 @@ namespace XLua
             return true;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool Member(LuaEnv env, int table, string name, int a, int b, out int result)
         {
             var key=env.translator.TableKey(env.L,name);
@@ -114,12 +152,22 @@ namespace XLua
             return true;
         }
 
+        [DllImport("xlua")] static extern int xzlua_notify(IntPtr state, int err, int fn, int arg);
+
+        internal static void Notify(LuaEnv env, int err, int func, int arg)
+        {
+            if (xzlua_notify(env.L,err,func,arg)!=0)
+                env.ThrowExceptionFromError(LuaAPI.lua_gettop(env.L)-2);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int Pair(LuaEnv env, int err, int func, int a, int b)
         {
             int status=xzlua_call_pair(env.L,err,func,a,b,out int value);
             return status==0 ? value : Finish<int>(env,status);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool Vector(LuaEnv env, int err, int func, Vector3 input, out Vector3 result)
         {
             int tag=env.translator.InlineVector3;

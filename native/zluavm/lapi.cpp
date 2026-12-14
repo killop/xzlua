@@ -1329,9 +1329,10 @@ LUA_API const char *lua_setupvalue (lua_State *L, int funcindex, int n) {
       zlua_on_table_mutated(L, hvalue(val));
     setobj(L, val, L->top);
     if (owner) {
-      if (owner->xzSlot >= 0) {
+      if (owner->xzSlot >= 0 || owner->xzMethod || owner->zlua_ic_cached) {
         owner->xzSlot = -1;
         owner->xzMethod = NULL;
+        owner->xzKind = 0;
         owner->xzInvoke = NULL;
         zlua_ic_bump_epoch(L);
       }

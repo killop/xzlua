@@ -85,7 +85,11 @@ typedef enum ZLuaICKind {
 
   /* Per-loop Native JIT state stored directly at icTable[forLoopPc]. */
   ZLUA_IC_FORLOOP_COMPILED   = 40,
-  ZLUA_IC_FORLOOP_FAILED     = 41
+  ZLUA_IC_FORLOOP_FAILED     = 41,
+
+  /* xLua serialized userdata has its own header, no ZLua class pointer. */
+  XZ_IC_PACKED_I32 = 42, XZ_IC_PACKED_F32 = 43, XZ_IC_PACKED_F64 = 44,
+  XZ_IC_ACCESSOR = 45
 } ZLuaICKind;
 
 /*

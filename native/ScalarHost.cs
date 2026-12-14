@@ -30,7 +30,7 @@ namespace XLua
         partial void RegisterScalar(IntPtr L, int slot, MethodWrap method)
         {
 #if ENABLE_IL2CPP && UNITY_STANDALONE_WIN && !UNITY_EDITOR && !HOTFIX_ENABLE
-            if (allowNativeCalls && method.ObserveFirstCall(slot))
+            if (allowNativeCalls && method.ObserveFirstCall(L,slot))
             {
                 if (xzlua_bind(L,slot,null) != 1)
                     throw new InvalidOperationException("Could not attach the selected call");

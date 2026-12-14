@@ -25,6 +25,7 @@
 #include "lvm.h"
 #include "zlua_fastmt.h"
 #include "zlua_ic.h"
+#include "../frame.h"
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
 #include "jit/zlua_jit.h"
 #endif
@@ -439,23 +440,33 @@ static void zlua_attach_ud_metatable (lua_State *L, Udata *u, int mtRef) {
   }
 }
 
-LUA_API void zlua_fast_push_blittable (lua_State *L, int mtRef,
-                                       const void *hdr, size_t hdrSize,
-                                       const void *payload, size_t payloadSize) {
-  Udata *u;
-  char *dst;
+static char *push_blittable(lua_State *L, int mtRef,
+                            const void *hdr, size_t hdrSize,
+                            const void *payload, size_t payloadSize) {
   lua_lock(L);
   luaD_checkstack(L, 1);
-  u = luaS_newudata(L, hdrSize + payloadSize);
-  dst = (char *)getudatamem(u);
+  Udata *u = luaS_newudata(L, hdrSize + payloadSize);
+  char *dst = (char *)getudatamem(u);
   memcpy(dst, hdr, hdrSize);
-  if (payloadSize > 0)
+  if (payloadSize > 0 && payload)
     memcpy(dst + hdrSize, payload, payloadSize);
   zlua_attach_ud_metatable(L, u, mtRef);
   setuvalue(L, L->top, u);
   L->top++;
   luaC_checkGC(L);
   lua_unlock(L);
+  return dst;
+}
+
+LUA_API void zlua_fast_push_blittable (lua_State *L, int mtRef,
+                                       const void *hdr, size_t hdrSize,
+                                       const void *payload, size_t payloadSize) {
+  push_blittable(L,mtRef,hdr,hdrSize,payload,payloadSize);
+}
+
+extern "C" void *xzlua_new_packed(lua_State *L, unsigned int size, int ref) {
+  uint32_t header[] = {UINT32_MAX,size};
+  return push_blittable(L,ref,header,sizeof(header),nullptr,size);
 }
 
 #if defined(_MSC_VER)
@@ -794,7 +805,7 @@ LUA_API int zlua_fast_pcall_prepared (lua_State *L, int errIdx, int expectedRetT
   return zlua_finish_call(L, base, expectedRetTag, outRet);
 }
 
-LUA_API int zlua_fast_pcall_prim (lua_State *L, int errRef, int funcRef,
+ZLUA_FAST_INLINE int pcall_prim (lua_State *L, int errRef, int funcRef,
                                   int nargs, const ZLuaFastVal *args,
                                   int expectedRetTag, ZLuaFastVal *outRet) {
   Table *reg = hvalue(&G(L)->l_registry);
@@ -880,6 +891,62 @@ LUA_API int zlua_fast_pcall_prim (lua_State *L, int errRef, int funcRef,
   }
   L->top = base + 2 + nargs;
   return zlua_finish_call(L, base, expectedRetTag, outRet);
+}
+
+LUA_API int zlua_fast_pcall_prim (lua_State *L, int errRef, int funcRef,
+                                  int nargs, const ZLuaFastVal *args,
+                                  int expectedRetTag, ZLuaFastVal *outRet) {
+  return pcall_prim(L,errRef,funcRef,nargs,args,expectedRetTag,outRet);
+}
+
+// Keep typed exports next to their common protected call implementation.
+// The compiler can fold constant argument counts and tags in the hot path.
+extern "C" {
+ZLUA_FAST_INLINE int callInt(lua_State *L, int err, int fn, ZLuaFastVal *args, int n, int *result) {
+    ZLuaFastVal out{};
+    // Use the full Lua integer result before applying xlua_tointeger narrowing.
+    int status = pcall_prim(L,err,fn,n,args,2,&out);
+    if (status == LUA_OK) *result = static_cast<int>(out.u.i);
+    return status;
+}
+
+LUA_API int xzlua_notify(lua_State *L, int err, int fn, int value) {
+    ZLuaFastVal arg{};
+    arg.tag = 1;
+    arg.u.i = value;
+    return pcall_prim(L,err,fn,1,&arg,0,nullptr);
+}
+
+LUA_API int xzlua_call_text(lua_State *L, int err, int fn, TString *key, int *result) {
+    ZLuaFastVal arg{};
+    arg.tag = 5;
+    arg.u.key = key;
+    return callInt(L,err,fn,&arg,1,result);
+}
+
+LUA_API int xzlua_call_pair_member(lua_State *L, int err, int fn, TString *key, int a, int b, int *result) {
+    ZLuaFastVal args[3]{};
+    args[0].tag = 6;
+    args[0].u.key = key;
+    args[1].tag = args[2].tag = 1;
+    args[1].u.i = a;
+    args[2].u.i = b;
+    return callInt(L,err,fn,key ? args : args+1,key ? 3 : 2,result);
+}
+
+LUA_API int xzlua_call_pair(lua_State *L, int err, int fn, int a, int b, int *result) {
+    return xzlua_call_pair_member(L,err,fn,nullptr,a,b,result);
+}
+
+LUA_API int xzlua_call_vector(lua_State *L, int err, int fn, int tag, XZVector *input, XZVector *result) {
+    ZLuaFastVal arg{}, out{};
+    arg.tag = 4;
+    arg.u.v3 = {tag,input->x,input->y,input->z};
+    out.u.v3.fullTt = tag;
+    int status = pcall_prim(L,err,fn,1,&arg,6,&out);
+    if (status == LUA_OK) *result = {out.u.v3.x,out.u.v3.y,out.u.v3.z};
+    return status;
+}
 }
 
 LUA_API int zlua_fast_prepare_call (lua_State *L, int errRef, int funcRef, int nargs) {

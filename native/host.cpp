@@ -9,6 +9,11 @@
 #include "zlua_fastmt.h"
 #include "zlua_ic.h"
 #include <cstring>
+#include <type_traits>
+#include "ltable.h"
+#include "lvm.h"
+#include "frame.h"
+#include "packed.h"
 
 static thread_local unsigned long long entries, cachedCalls, compiledCalls;
 static thread_local char message[1024];
@@ -17,7 +22,7 @@ void xzlua_record_entry() { ++entries; }
 // Win64 Unity 2022.3 uses a trailing MethodInfo* on generated calls. The
 // first managed invocation supplies the exact member. Never search by name.
 namespace {
-struct Vec3 { float x, y, z; };
+using Vec3 = XZVector;
 using FormatException = void (*)(const void *, char *, int);
 }
 struct Il2CppException;
@@ -42,7 +47,8 @@ static inline int invokeNative(const void *method, R *out, void **error, Args...
     Call entry;
     memcpy(&entry,method,sizeof(entry));
     try {
-        *out = entry(args...,method);
+        if constexpr (std::is_void_v<R>) entry(args...,method);
+        else *out = entry(args...,method);
         return ZLUA_TRAMP_OK;
     } catch (const Il2CppExceptionWrapper &e) {
         formatFailure(e.ex);
@@ -103,43 +109,20 @@ LUA_API unsigned long long xzlua_cached_calls() { return cachedCalls; }
 LUA_API unsigned long long xzlua_compiled_calls() { return compiledCalls; }
 LUA_API int xzlua_jit_enabled() { return ZLUA_VM_NATIVE_JIT; }
 
-static int callInt(lua_State *L, int err, int fn, ZLuaFastVal *args, int n, int *result) {
-    ZLuaFastVal out{};
-    // Use the full Lua integer result before applying xlua_tointeger narrowing.
-    int status = zlua_fast_pcall_prim(L,err,fn,n,args,2,&out);
-    if (status == LUA_OK) *result = static_cast<int>(out.u.i);
-    return status;
-}
-
-LUA_API int xzlua_call_text(lua_State *L, int err, int fn, TString *key, int *result) {
-    ZLuaFastVal arg{};
-    arg.tag = 5;
-    arg.u.key = key;
-    return callInt(L,err,fn,&arg,1,result);
-}
-
-LUA_API int xzlua_call_pair_member(lua_State *L, int err, int fn, TString *key, int a, int b, int *result) {
-    ZLuaFastVal args[3]{};
-    args[0].tag = 6;
-    args[0].u.key = key;
-    args[1].tag = args[2].tag = 1;
-    args[1].u.i = a;
-    args[2].u.i = b;
-    return callInt(L,err,fn,key ? args : args+1,key ? 3 : 2,result);
-}
-
-LUA_API int xzlua_call_pair(lua_State *L, int err, int fn, int a, int b, int *result) {
-    return xzlua_call_pair_member(L,err,fn,nullptr,a,b,result);
-}
-
-LUA_API int xzlua_call_vector(lua_State *L, int err, int fn, int tag, Vec3 *input, Vec3 *result) {
-    ZLuaFastVal arg{}, out{};
-    arg.tag = 4;
-    arg.u.v3 = {tag,input->x,input->y,input->z};
-    out.u.v3.fullTt = tag;
-    int status = zlua_fast_pcall_prim(L,err,fn,1,&arg,6,&out);
-    if (status == LUA_OK) *result = {out.u.v3.x,out.u.v3.y,out.u.v3.z};
-    return status;
+// The xLua registry remains authoritative. Read both directions of the
+// mapping without pushing, creating references or caching event lifetimes.
+LUA_API int xzlua_event_handler(lua_State *L, int offset) {
+    if (offset < 0 || offset > 1 || L->top - L->ci->func != offset+3) return 0;
+    const auto *op = L->ci->func + offset + 1;
+    if (!ttisshrstring(op) || tsvalue(op)->shrlen != 1 || !ttisfunction(op+1)) return 0;
+    char sign = getstr(tsvalue(op))[0];
+    if (sign != '+' && sign != '-') return 0;
+    auto *registry = hvalue(&G(L)->l_registry);
+    const auto *ref = luaH_get(registry,op+1);
+    if (!ttisnumber(ref) || !(nvalue(ref) > 0 && nvalue(ref) <= INT32_MAX)) return 0;
+    int id = (int)nvalue(ref);
+    if (id != nvalue(ref) || !luaV_rawequalobj(luaH_getint(registry,id),op+1)) return 0;
+    return sign == '+' ? id : -id;
 }
 
 LUA_API void xzlua_set_error(const char *text) {
@@ -198,19 +181,116 @@ void zlua_rt_raise_pending_exc(lua_State *L, void *error) {
 }
 }
 
+// xLua CopyByValue buffers have an eight-byte header. Require the exact
+// serializer metatable, even for two records with identical physical layout.
+static bool unpack(const TValue *v, const XZRecord *record, Vec3 *value) {
+    if (!ttisfulluserdata(v) || uvalue(v)->metatable != record->mt ||
+        uvalue(v)->len != 8 + sizeof(Vec3)) return false;
+    auto *data = getudatamem(uvalue(v));
+    if (!xzlua_is_packed(data,uvalue(v)->len)) return false;
+    memcpy(value,data+8,sizeof(Vec3));
+    return true;
+}
+
+static bool ready(lua_State *L, const XZRecord *record) {
+    const auto *mt = luaH_getint(hvalue(&G(L)->l_registry),record->ref);
+    return record->mt && ttistable(mt) && hvalue(mt) == record->mt;
+}
+
+static int pushRecord(lua_State *L, const XZRecord *record, Vec3 value) {
+    auto *data = static_cast<char *>(xlua_pushstruct(L,sizeof(value),record->ref));
+    memcpy(data+8,&value,sizeof(value));
+    return 1;
+}
+
+// A public field is data only. Copy before allocating, because a GC step
+// can run a user finalizer that mutates the owner or grows the stack.
+extern "C" int xzlua_read_record(lua_State *L, const void *frame, const void *self) {
+    const auto &plan = *static_cast<const XZFrame *>(frame);
+    if (!ready(L,plan.record)) return 0;
+    Vec3 value;
+    memcpy(&value,static_cast<const char *>(self)+plan.offset,sizeof(value));
+    xzlua_frame_hit(L,ReadRecord);
+    return pushRecord(L,plan.record,value);
+}
+
+extern "C" int xzlua_frame_call(lua_State *L) {
+    const auto *fn = clCvalue(L->ci->func);
+    const auto &plan = *static_cast<const XZFrame *>(fn->xzMethod);
+    const auto *args = L->ci->func+1;
+    const auto n = L->top-args;
+    const int kind = fn->xzKind;
+    const auto *record = plan.record;
+    const auto *method = plan.method;
+    if (record && kind != ReadRecord && !ready(L,record)) return fn->f(L);
+    void *self = nullptr;
+    if (kind != ConstructRecord && kind != CombineRecords) {
+        if (!n || !(self = xzlua_receiver(args,plan.owner))) return fn->f(L);
+    }
+    int result = 0, extra = 0;
+    Vec3 a{}, b{}, value{};
+    void *error = nullptr;
+    // No fallback after entry. Reentrant calls can relocate the Lua stack,
+    // so all inputs are copied before entry and all outputs use the new top.
+    switch (kind) {
+    case Notify:
+    case IntOut: {
+        if (n != 2 || !ttisinteger(args+1) || ivalue(args+1) < INT32_MIN ||
+            ivalue(args+1) > INT32_MAX) return fn->f(L);
+        int x = (int)ivalue(args+1);
+        if (kind == Notify) invokeNative<void>(method,nullptr,&error,self,x);
+        else invokeNative(method,&result,&error,self,x,&extra);
+        break;
+    }
+    case GetVector:
+        if (n != 1 || !xzlua_vector_id(L)) return fn->f(L);
+        invokeNative(method,&value,&error,self);
+        break;
+    case SetVector:
+        if (n != 2 || !ttis_zvec3(args+1) || rttype(args+1) != xzlua_vector_id(L)) return fn->f(L);
+        a = {args[1].value_.v2.x,args[1].value_.v2.y,args[1].z_};
+        invokeNative<void>(method,nullptr,&error,self,a);
+        break;
+    case ConstructRecord:
+        if (n != 4 || !ttistable(args) || !ttisnumber(args+1) || !ttisnumber(args+2) ||
+            !ttisnumber(args+3)) return fn->f(L);
+        invokeNative<void>(method,nullptr,&error,&value,(float)nvalue(args+1),
+                           (float)nvalue(args+2),(float)nvalue(args+3));
+        break;
+    case CombineRecords:
+        if (n != 2 || !unpack(args,record,&a) || !unpack(args+1,record,&b)) return fn->f(L);
+        invokeNative(method,&value,&error,a,b);
+        break;
+    case TransformRecord:
+        if (n != 2 || !unpack(args+1,record,&a)) return fn->f(L);
+        invokeNative(method,&value,&error,self,a);
+        break;
+    case ReadRecord:
+        if (n == 1 && xzlua_read_record(L,&plan,self)) return 1;
+        return fn->f(L);
+    default: return fn->f(L);
+    }
+    if (error) zlua_rt_raise_pending_exc(L,error);
+    xzlua_frame_hit(L,kind);
+    if (kind == Notify || kind == SetVector) return 0;
+    if (kind == IntOut) {
+        lua_pushinteger(L,result);
+        lua_pushinteger(L,extra);
+        return 2;
+    }
+    if (record) return pushRecord(L,record,value);
+    zlua_push_zvec3(L,xzlua_vector_id(L),value.x,value.y,value.z);
+    return 1;
+}
+
 // Guarded VM exits for unsupported signatures.
 void zlua_rt_call_ctor_f3(lua_State *L, const void *, const void *, float, float, float, float *, float *, float *) {
     luaL_error(L, "unregistered vector constructor");
 }
-// Preserve the normal allocation/identity of a freshly decoded CLR string.
-// Non-ASCII and large inputs stay on xLua's original converter.
-static int callText(const void *m, void *self, const void *text, int *out, void **error) {
-    using NewString = void *(*)(const char *,uint32_t);
-    static auto create = reinterpret_cast<NewString>(
-        GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"il2cpp_string_new_len"));
-    const auto *key = static_cast<const TString *>(text);
+extern "C" void *xzlua_text_arg(const void *, const TString *);
+static int callText(const void *context, const void *m, void *self, const void *text, int *out, void **error) {
     try {
-        void *arg = create ? create(getstr(key),key->shrlen) : nullptr;
+        void *arg = xzlua_text_arg(context,static_cast<const TString *>(text));
         if (arg) return invokeNative(m,out,error,self,arg);
         strcpy_s(message,"could not create CLR string");
     } catch (const Il2CppExceptionWrapper &e) {
@@ -222,16 +302,16 @@ static int callText(const void *m, void *self, const void *text, int *out, void 
     return ZLUA_TRAMP_EXCEPTION;
 }
 
-int32_t zlua_rt_call_inst_str_r4(lua_State *L, const void *, const void *m, void *self, const void *key) {
+int32_t zlua_rt_call_inst_str_r4(lua_State *L, const void *context, const void *m, void *self, const void *key) {
     int out;
     void *error = nullptr;
     ++cachedCalls;
-    if (callText(m,self,key,&out,&error)) zlua_rt_raise_pending_exc(L,error);
+    if (callText(context,m,self,key,&out,&error)) zlua_rt_raise_pending_exc(L,error);
     return out;
 }
-int zlua_jit_tramp_inst_str_r4(const void *, const void *m, void *self, const void *key, int *out, void **error) {
+int zlua_jit_tramp_inst_str_r4(const void *context, const void *m, void *self, const void *key, int *out, void **error) {
     ++compiledCalls;
-    return callText(m,self,key,out,error);
+    return callText(context,m,self,key,out,error);
 }
 int zlua_jit_tramp_event(lua_State *, const void *, const void *, void *, const void *, void *, void **) { return -1; }
 int zlua_index_getter(lua_State *L) { return luaL_error(L, "incompatible object layout"); }

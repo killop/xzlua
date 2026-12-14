@@ -100,7 +100,9 @@ void luaS_resize (lua_State *L, int newsize) {
 ** Clear API string cache. (Entries cannot be empty, so fill them with
 ** a non-collectable string.)
 */
+extern "C" void xzlua_sweep_text(global_State *);
 void luaS_clearcache (global_State *g) {
+  xzlua_sweep_text(g);
   int i, j;
   for (i = 0; i < STRCACHE_N; i++)
     for (j = 0; j < STRCACHE_M; j++) {

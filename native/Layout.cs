@@ -15,24 +15,80 @@ namespace XLua
 
     internal enum NativeSignature
     {
-        None, TwoIntegers = 24, SameReceiver = 25, OneInteger = 26, StaticPair = 27, Vector = 28, Text = 33
+        None, TwoIntegers = 24, SameReceiver = 25, OneInteger = 26, StaticPair = 27, Vector = 28, Text = 33,
+        // These signatures retain a real Lua C frame for reentry or allocation.
+        Notify = 64, IntOut, GetVector, SetVector, ConstructRecord, CombineRecords, TransformRecord
     }
 
     public partial class OverloadMethodWrap
     {
-        internal NativeSignature NativeShape()
+        internal NativeSignature Shape { get; private set; }
+        IntPtr record;
+
+        internal NativeSignature PrepareShape(IntPtr state)
         {
-            if (direct == null || !(method is MethodInfo info) || info.IsSpecialName ||
-                info.IsGenericMethod || info.IsAbstract || info.IsVirtual || info.DeclaringType.IsGenericType ||
-                outPosArray.Length != 0 || targetType != info.DeclaringType)
+            Shape = NativeShape();
+            if (Shape == NativeSignature.TransformRecord || Shape == NativeSignature.CombineRecords ||
+                Shape == NativeSignature.ConstructRecord)
+            {
+                record = translator.Record(state,Shape == NativeSignature.TransformRecord ? inputTypes[0] : targetType);
+                if (record == IntPtr.Zero) Shape = NativeSignature.None;
+            }
+            return Shape;
+        }
+
+        NativeSignature NativeShape()
+        {
+            if (direct == null || targetType != method.DeclaringType || targetType.IsGenericTypeDefinition)
                 return NativeSignature.None;
+            if (method.IsConstructor && inputTypes.Length == 3 && inputTypes[0] == typeof(float) &&
+                inputTypes[1] == typeof(float) && inputTypes[2] == typeof(float) && translator.IsRecord(targetType))
+                return NativeSignature.ConstructRecord;
+            if (!(method is MethodInfo info) || info.IsGenericMethod || info.IsAbstract)
+                return NativeSignature.None;
+#if !XZLUA_FRESH_STRINGS
+            // The closed indexer still calls its real getter, including its
+            // comparer, bounds and error behaviour. No dictionary layout access.
+            if (targetType==typeof(Dictionary<string,int>) && info.IsSpecialName &&
+                info.Name=="get_Item" && info.IsPublic && (!info.IsVirtual || info.IsFinal) &&
+                info.ReturnType==typeof(int) && inputTypes.Length==1 && inputTypes[0]==typeof(string))
+                return NativeSignature.Text;
+#endif
+            if (info.IsVirtual || targetType.IsGenericType) return NativeSignature.None;
+            if (outPosArray.Length != 0)
+            {
+                // Prepare already requires a pure trailing output with no Lua slot.
+                if (!info.IsStatic && !targetType.IsValueType && inputTypes.Length == 1 &&
+                    inputTypes[0] == typeof(int) && info.ReturnType == typeof(int) &&
+                    info.GetParameters()[1].ParameterType == typeof(int).MakeByRefType())
+                    return NativeSignature.IntOut;
+                return NativeSignature.None;
+            }
+            if (info.IsStatic && inputTypes.Length == 2 && inputTypes[0] == targetType &&
+                inputTypes[1] == targetType && info.ReturnType == targetType && translator.IsRecord(targetType))
+                return NativeSignature.CombineRecords;
+#if !XZLUA_BOXED_VECTORS
+            if (targetType == typeof(UnityEngine.Transform) && info.IsSpecialName && !info.IsStatic)
+            {
+                if (inputTypes.Length == 0 && info.ReturnType == typeof(Vector3)) return NativeSignature.GetVector;
+                if (inputTypes.Length == 1 && inputTypes[0] == typeof(Vector3) && info.ReturnType == typeof(void))
+                    return NativeSignature.SetVector;
+            }
+#endif
+            if (info.IsSpecialName) return NativeSignature.None;
             if (Scalar != null) return NativeSignature.StaticPair;
             if (info.IsStatic || targetType.IsValueType || typeof(UnityEngine.Object).IsAssignableFrom(targetType))
                 return NativeSignature.None;
             if (inputTypes.Length == 1 && inputTypes[0] == typeof(Vector3) && info.ReturnType == typeof(Vector3))
                 return NativeSignature.Vector;
+            if (inputTypes.Length == 1 && info.ReturnType == inputTypes[0] && translator.IsRecord(inputTypes[0]))
+                return NativeSignature.TransformRecord;
+            if (inputTypes.Length == 1 && inputTypes[0] == typeof(int) && info.ReturnType == typeof(void))
+                return NativeSignature.Notify;
             if (info.ReturnType != typeof(int)) return NativeSignature.None;
+#if !XZLUA_FRESH_STRINGS
             if (inputTypes.Length == 1 && inputTypes[0] == typeof(string)) return NativeSignature.Text;
+#endif
             if (inputTypes.Length == 1 && inputTypes[0] == targetType) return NativeSignature.SameReceiver;
             if (inputTypes.Length == 1 && inputTypes[0] == typeof(int)) return NativeSignature.OneInteger;
             if (inputTypes.Length == 2 && inputTypes[0] == typeof(int) && inputTypes[1] == typeof(int))
@@ -42,38 +98,39 @@ namespace XLua
 
         internal bool PublishCall(IntPtr state, int id)
         {
-            var shape = NativeShape();
-            if (shape == NativeSignature.None) return false;
+            if (Shape == NativeSignature.None) return false;
             var handle = GCHandle.Alloc(method);
-            try { return xzlua_learn(state,id,GCHandle.ToIntPtr(handle).ToInt32(),shape,FixedTop) != 0; }
+            try { return xzlua_learn(state,id,GCHandle.ToIntPtr(handle).ToInt32(),Shape,FixedTop,record) != 0; }
             finally { handle.Free(); }
         }
 
-        [DllImport("xlua")] static extern int xzlua_learn(IntPtr state, int slot, int handle, NativeSignature kind, int count);
+        [DllImport("xlua")] static extern int xzlua_learn(IntPtr state, int slot, int handle, NativeSignature kind, int count, IntPtr record);
     }
 
     public partial class MethodWrap
     {
+        internal Func<IntPtr,int> defaultConstruct;
         int observeSlot = -1;
-        internal bool ObserveFirstCall(int slot)
+        internal bool ObserveFirstCall(IntPtr state, int slot)
         {
+            bool observe = false;
             foreach (var candidate in overloads)
             {
-                var shape = candidate.NativeShape();
+                var shape = candidate.PrepareShape(state);
                 if (shape == NativeSignature.None) continue;
                 // Rank may depend on the value. For overloaded members only
                 // learn an exact int32 winner. All other tags are reselected.
                 if (overloads.Count > 1 && shape != NativeSignature.OneInteger) continue;
-                observeSlot = slot;
-                return true;
+                observe = true;
             }
-            return false;
+            if (observe) observeSlot = slot;
+            return observe;
         }
 
         int ExecuteSelected(IntPtr state, OverloadMethodWrap selected)
         {
             int count = selected.Call(state);
-            if (observeSlot >= 0 && (overloads.Count == 1 || selected.NativeShape() == NativeSignature.OneInteger)
+            if (observeSlot >= 0 && (overloads.Count == 1 || selected.Shape == NativeSignature.OneInteger)
                 && selected.PublishCall(state,observeSlot))
                 observeSlot = -1;
             return count;
@@ -116,6 +173,59 @@ namespace XLua
             if (!packedFields.TryGetValue((type,field.Name),out var f) || !SignatureCalls.HasField(field))
                 return;
             xzlua_packed_getter(state,mt,f.offset,f.size,ElementOf(field.FieldType));
+        }
+
+        // A record is eligible only if both the generated serializer and
+        // IL2CPP agree about every field. Never substitute a vector tag for it.
+        readonly Dictionary<Type,IntPtr> records = new Dictionary<Type,IntPtr>();
+        [DllImport("xlua")] static extern IntPtr xzlua_record(IntPtr state, int typeHandle, string a, string b, string c);
+        [DllImport("xlua")] static extern void xzlua_record_ready(IntPtr state, IntPtr record, int reference);
+        [DllImport("xlua")] static extern void xzlua_record_field(IntPtr state, IntPtr layout, IntPtr record, string name);
+
+        internal bool IsRecord(Type type) => type.IsValueType && !type.IsPrimitive && !type.IsGenericType &&
+            type.IsLayoutSequential && type != typeof(Vector3) && HasCustomOp(type);
+
+        internal IntPtr Record(IntPtr state, Type type)
+        {
+#if ENABLE_IL2CPP && UNITY_STANDALONE_WIN && !UNITY_EDITOR && !HOTFIX_ENABLE
+            if (!allowNativeCalls || !IsRecord(type)) return IntPtr.Zero;
+            if (records.TryGetValue(type,out var cached)) return cached;
+            records[type] = IntPtr.Zero;
+            var fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (fields.Length != 3) return IntPtr.Zero;
+            var names = new string[3];
+            foreach (var field in fields)
+            {
+                if (!field.IsPublic || field.FieldType != typeof(float) ||
+                    !packedFields.TryGetValue((type,field.Name),out var f) || f.size != 12 ||
+                    f.offset < 0 || f.offset > 8 || f.offset % 4 != 0 || names[f.offset/4] != null)
+                    return IntPtr.Zero;
+                names[f.offset/4] = field.Name;
+            }
+            var handle = GCHandle.Alloc(type);
+            try
+            {
+                return records[type] = xzlua_record(state,GCHandle.ToIntPtr(handle).ToInt32(),names[0],names[1],names[2]);
+            }
+            finally { handle.Free(); }
+#else
+            return IntPtr.Zero;
+#endif
+        }
+
+        void BindRecord(IntPtr state, Type type, int reference)
+        {
+            var record = Record(state,type);
+            if (record != IntPtr.Zero) xzlua_record_ready(state,record,reference);
+        }
+
+        internal void BindRecordField(IntPtr state, Type type, int mt, int cls, FieldInfo field)
+        {
+#if ENABLE_IL2CPP && UNITY_STANDALONE_WIN && !UNITY_EDITOR && !HOTFIX_ENABLE
+            if (!Eligible(type) || field.DeclaringType != type || !SignatureCalls.HasField(field)) return;
+            var record = Record(state,field.FieldType);
+            if (record != IntPtr.Zero) xzlua_record_field(state,NewLayout(state,type,mt,cls),record,field.Name);
+#endif
         }
 
         static Element ElementOf(Type type)
@@ -247,7 +357,8 @@ namespace XLua
             if (kind == Element.Vector2 || kind == Element.Vector3)
                 xzlua_vector_class(state,cls,kind == Element.Vector3 ? 3 : 2);
 #if ENABLE_IL2CPP && UNITY_STANDALONE_WIN && !UNITY_EDITOR && !HOTFIX_ENABLE
-            if (Eligible(type) && !type.Assembly.Equals(typeof(string).Assembly))
+            if (type == typeof(UnityEngine.Transform) ||
+                (Eligible(type) && (!type.Assembly.Equals(typeof(string).Assembly) || type==typeof(Dictionary<string,int>))))
                 NewLayout(state,type,mt,cls);
             if (layouts.TryGetValue(type,out var pending) && pending != IntPtr.Zero) xzlua_publish_class(state,pending,methods);
             if (indexed && type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>))
