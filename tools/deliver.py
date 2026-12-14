@@ -10,11 +10,11 @@ from matrix import CANDIDATES
 from report import files, marker, observations
 from package import assemble
 
-def validate(profile, host, raw, counters):
+def validate(profile, host, raw, counters, *, profiled=False):
     # Reuse the upstream P0 oracle except for the one explicit compatibility
     # decision. ZXLua reset is tested via separate scoped detach assertions.
     numeric = dict(integerResult=5.0, fractionalResult=3.75, coldTypes='Int64/Double',
-                   warmTypes='Int64/Double', coldOverloads='12', warmOverloads='12',
+                   warmTypes='Int64/Double', warmMatchesCold=True, coldOverloads='12', warmOverloads='12',
                    integerSignature=1, fractionalSignature=1)
     for key, expected in numeric.items():
         check(raw[key]==expected, 'number selection: '+key)
@@ -30,9 +30,11 @@ def validate(profile, host, raw, counters):
         check(entries>0 and compiled>0, 'no compiled calls')
     else:
         check(entries==compiled==0, 'unexpected machine code execution')
-    if host=='editor':
+    if host=='editor' or profiled:
         check(raw['allocationEvents'], 'invalid allocation samples')
         for m in raw['measures']:
+            if m['name']=='dynamic':
+                check(m['gcSamples']>0, 'expected allocations from dynamic calls')
             if m['name'] in ('typed','scalar','vector'):
                 check(m['gcSamples']==0,m['name']+' allocated')
 

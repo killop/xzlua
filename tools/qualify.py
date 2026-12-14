@@ -40,9 +40,11 @@ def qualify(args):
     check(target==['IL2CPP','Release','High'],str(target))
     raw=json.loads(marker(out/'player.log','XZRESULT'))
     counters=list(map(int,marker(out/'player.log','XZPLAN').split('|')))
-    validate(args.profile,'player',raw,counters)
+    validate(args.profile,'player',raw,counters,profiled=args.gc)
+    plugin=out/'bin/Control_Data/Plugins/x86_64/xlua.dll'
+    check(sha(plugin.read_bytes())==manifest['plugin'],'unexpected plugin in player')
     evidence=dict(profile=args.profile,development=args.gc,settings=target,raw=raw,counters=counters,
-                  summary=manifest['sha256'],binary=sha((out/'bin/GameAssembly.dll').read_bytes()))
+                  summary=manifest['sha256'],plugin=manifest['plugin'],binary=sha((out/'bin/GameAssembly.dll').read_bytes()))
     p0.text(out/'result.json',json.dumps(evidence,indent=2)+'\n')
     print(target,[(m['name'],m['gcSamples']) for m in raw['measures']])
 

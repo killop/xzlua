@@ -2,7 +2,7 @@
 
 基于腾讯 xLua v2.1.16 的可安装 Unity 实现。运行时采用原版 LuaEnv、ObjectTranslator、注册表和委托桥，改造了方法选择、共享签名执行、字段绑定和事件清理。可在构建时使用标准 Lua 5.3.5，或使用带原生标量调用接口的 ZLuaVM。
 
-**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [执行路径证据](reports/validation.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
+**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
 
 ## 使用
 
@@ -33,10 +33,10 @@ using (var env = new XLua.LuaEnv())
 ### 调用约定
 
 - [绑定入口](runtime/Binding.cs) 让单候选和多候选经过相同的参数检查。整数标签且值在 Int32 范围时优先 int，小数和超出该范围的输入优先 double，其次 float。同分保留上游候选顺序。这是本次采用的兼容取舍，原版将样例小数算成 0，候选返回 3.75。没有为全部数值类型重定优先级。
-- [生成器](runtime/Editor/SignatureGenerator.cs) 输出共享的开放委托签名以及可直接访问的字段、构造函数和事件绑定。生成文件仍随成员清单变化。支持最多三个输入槽，含实例接收者。可选参数、params、ref/out 及无法绑定的签名使用原反射调用，重入时隔离参数帧。执行后不重试。
+- [生成器](runtime/Editor/SignatureGenerator.cs) 输出共享的开放委托签名以及可直接访问的字段、构造函数和事件绑定。生成文件仍随成员清单变化。支持最多三个输入槽，含实例接收者。闭合泛型可以保留开放委托。单键非字符串索引器接入方法选择流程。实例方法的一个输入加一个纯 out 参数在有返回值时可用强类型双返回。可选参数、params、ref、其他 out 及无法绑定的签名使用原反射调用，重入时隔离参数帧。执行后不重试。
 - [事件](runtime/EventPlan.cs) 使用相同的委托转换器，每个 ObjectTranslator 独立持有弱订阅记录。可显式调用 `env.DetachEvents()`，无参 Dispose 也会清理。外部存储的自定义事件可以实现 `XLua.ILuaEventSource` 提供列表。宿主持有的委托仍受 xLua 的关闭约束，不提供 ZXLua 的全局换域 API。
 - [原生适配](native/host.cpp) 只注册已确定的单候选静态 int(int,int)。普通调用、IC 和机器码共用该成员。入口校验闭包身份，调用抛错后沿错误出口返回。其他签名使用 xLua 的普通转换。未启用 ZXLua 的原始对象偏移、内联向量和直接字段访问。
-- 第一版仅验证 Win64，未验证高裁剪、移动设备、业务补丁或长期内存趋势。Editor 的分配事件测量和 Player 的净堆差值不能证明 Release Player 零分配。
+- 验证覆盖 Win64 的 Minimal 和 High 裁剪。移动设备、业务补丁或长期内存趋势尚未验证。Editor 和 High Development Player 的分配事件及净堆差值不能证明非开发版 Player 零分配。
 
 ## 复现实测
 
@@ -68,6 +68,19 @@ python -B tools/race.py $base $product C:\xr-results
 ```
 
 `race.py` 在结果齐全且逐项全部胜出时返回 0，有任一平局或落后则保存报告并返回 2。输出目录需为新目录。使用 `python -B -m unittest discover -s tools -p 'test_*.py'` 可离线回放已提交结果。历史对照见 [P0 首轮](reports/P0.md)。
+
+### 从压缩包重新构建
+
+下列命令从 `dist` 的三个包分别新建 High 裁剪的独立工程，核对压缩包和 Player 内的插件摘要。带 `--gc` 的工程打开 Development 记录 GC.Alloc。该组只用于分配事件核验，不计入性能对照。
+
+```powershell
+foreach ($group in 'D','E1','E2') {
+    python -B tools/qualify.py $group --work C:\xr-verify --unity $unity
+    if ($LASTEXITCODE) { throw $group }
+    python -B tools/qualify.py $group --work C:\xr-verify --unity $unity --gc
+    if ($LASTEXITCODE) { throw $group }
+}
+```
 
 ## 最初的 P0 对照
 

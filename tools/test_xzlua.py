@@ -8,6 +8,7 @@ import deliver
 import package
 import race
 import report
+import summary
 
 ROOT = package.ROOT
 
@@ -35,6 +36,28 @@ class CandidateChecks(unittest.TestCase):
             self.assertEqual(set(meta['runs']),{'editor','player'})
             for host,run in meta['runs'].items():
                 deliver.validate(profile,host,run['raw'],run['counters'])
+
+    def test_exported_players(self):
+        builds=json.loads((ROOT/'reports/high.json').read_text('utf8'))
+        self.assertEqual(set(builds),{'high','profiled'})
+        for mode,versions in builds.items():
+            self.assertEqual(set(versions),set(race.CANDIDATES))
+            for profile,sample in versions.items():
+                with self.subTest(mode=mode,profile=profile):
+                    product=self.doc['profiles'][profile]
+                    self.assertEqual(sample['profile'],profile)
+                    self.assertIs(sample['development'],mode=='profiled')
+                    self.assertEqual(sample['summary'],product['sha256'])
+                    self.assertEqual(sample['plugin'],product['plugin'])
+                    self.assertEqual(sample['settings'],['IL2CPP','Release','High'])
+                    self.assertNotEqual(sample['binary'],product['assembly'])
+                    deliver.validate(profile,'player',sample['raw'],sample['counters'],
+                                     profiled=sample['development'])
+
+    def test_missing_recorder_cannot_prove_zero_allocations(self):
+        run=self.doc['profiles']['D']['runs']['player']
+        with self.assertRaises(ValueError):
+            deliver.validate('D','player',run['raw'],run['counters'],profiled=True)
 
     def test_wrong_branch_or_replay(self):
         run=self.doc['profiles']['E2']['runs']['player']
@@ -68,8 +91,15 @@ class CandidateChecks(unittest.TestCase):
         with self.assertRaises(ValueError):
             race.compare(runs[:-1])
 
+    def test_budget_is_separate_from_wins(self):
+        self.assertEqual(summary.budget([10.5,10.6,11,12,0.4],[10,10,10,10,0.1],1.0),
+                         ([2,3,4],[4],True))
+        self.assertEqual(summary.budget([10.9],[10],1.03),([1],[],False))
+        self.assertEqual(summary.budget([10.4],[10],1.04),([],[],True))
+
     def test_full_race(self):
         doc=json.loads((ROOT/'reports/bench.json').read_text('utf8'))
+        self.assertEqual(summary.render(doc),(ROOT/'reports/Win64.md').read_text('utf8'))
         self.assertEqual([tuple(k) for k in doc['order']],race.ORDER)
         self.assertEqual(doc['workload'],report.files(race.TEST))
         self.assertEqual(len(set(doc['labels'])),40)
