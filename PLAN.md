@@ -2,7 +2,7 @@
 
 **决策目标**　验证以腾讯 xLua 为行为基准和代码基础，能否在保留 ZLuaVM、Native JIT 与 IL2CPP 调用能力的同时，取消逐类型 C# Wrap，把高频跨语言调用的托管分配降到零，并减少长期维护的规则数量。
 
-**当前状态**　2026-12-14，D、E1、E2 均已产出独立可安装的 Win64 实验版。三个版本使用同一份绑定代码，已实测 Editor Mono 与 IL2CPP Release。完整记录见[性能对照](reports/Win64.md)、[执行路径数据](reports/validation.json)和[安装与复现](README.md)。三轮同机测试的结果见[迭代对照](reports/Iterations.md)。三种配置均未通过第 5 节替换预算。已验证 Win64 High 裁剪及 Development Player 的分配事件，业务实际版本、非开发版累计分配和移动平台验收仍未完成。保留原工程。
+**当前状态**　2026-12-14，D、E1、E2 均已产出独立可安装的 Win64 实验版。三个版本使用同一份绑定代码，已实测 Editor Mono 与 IL2CPP Release。完整记录见[性能对照](reports/Win64.md)、[执行路径数据](reports/validation.json)和[安装与复现](README.md)。[前三轮](reports/Iterations.md)与[当前迁移](reports/Migration.md)分别保留。三种配置均未通过第 5 节替换预算。已验证 Win64 High 裁剪及 Development Player 的分配事件，业务实际版本、非开发版累计分配和移动平台验收仍未完成。保留原工程。
 
 | 优先级 | 要交付的结果 | 验收依据 |
 | --- | --- | --- |
@@ -143,11 +143,11 @@
 
 ### P4　接入 ZLuaVM 和 Native JIT
 
-- [x] 通过 xLua 的 C API 连接 ZLuaVM。对唯一静态 int(int,int) 成员接入 IC 及机器码，核对闭包替换、抛错后的业务次数、JIT 关闭时零机器码入口。共享类型布局及其他签名仍待验证。
+- [x] 通过 xLua 的 C API 连接 ZLuaVM。对唯一静态 int(int,int) 成员接入 IC 及机器码，核对闭包替换、抛错后的业务次数、JIT 关闭时零机器码入口。本轮扩展到精确的实例方法、字段、索引器及 Unity 内联向量，具体边界见[绑定记录](docs/binding.md)。
 
 - [ ] 固定第一版兼容边界。当前 [ZLuaVM 头文件](../zxlua/ZLua~/zlua-vm/lua.h)声明 Lua 5.3.5。逐项核对 xLua 原生扩展、整数与浮点表示、userdata、注册表、错误跳转、协程、调试钩子和字节码加载。先用源码脚本比对，换 VM 后重新生成字节码。
 - [ ] 从 [快速元表接口](../zxlua/ZLua~/zlua-vm/zlua_fastmt.h) 和 [原生分发](../zxlua/ZLua~/zlua-runtime/mt/FastMetatable.cpp) 提取最小宿主接口。明确对象句柄、栈槽、调用描述、内联值布局、进入与退出调用、成功、执行前未命中和执行后异常。禁止把一种运行时的 userdata 直接解释成另一种运行时的内存布局。
-- [ ] 按顺序接通普通解释器、快速元表、内联缓存 IC、内联 Vec2/Vec3、Native JIT。当前 [VM 配置](../zxlua/ZLua~/zlua-vm/zlua_vm_config.h)在关闭快速元表时也关闭 JIT 和内联向量。第一版保留这个约束，逐项记录实际生效的开关。
+- [x] 在 Win64 接通普通解释器、快速元表、内联缓存 IC、内联 Vec2/Vec3 和 Native JIT。E1 和 E2 均开启快速元表、IC 和向量，仅 E2 开启 Native JIT。当前 [VM 配置](../zxlua/ZLua~/zlua-vm/zlua_vm_config.h)在关闭快速元表时也关闭 JIT 和内联向量。第一版保留这个约束，逐项记录实际生效的开关。
 - [ ] 通过现有 [VM 测试夹具](../zxlua/ZLua~/tests/VM/run.py) 对照 slow、fast、ic、jit、novec 五组。加入缓存换域、元表修改、重入、协程挂起、调试钩子、异常退出、标量边界和向量别名测试。
 - [ ] 收集编译次数、实际进入机器码次数、缓存命中及失效次数、执行前回退次数和异常次数。验证禁用 JIT 时没有执行 JIT 路径。ZLuaVM 自带 Native JIT 和上游 LuaJIT 分开验证。
 - [ ] Win64 先验证 x64。Android ARM64 分别验证普通模式和允许启用的 JIT 模式。iOS、WebGL 及当前配置禁止 JIT 的平台保留解释执行与 IL2CPP 桥接，检查构建产物符合平台开关。模拟器结果单独列出。
@@ -195,4 +195,4 @@
 - D 通过而 E 未通过，先保留标准 Lua 方案，VM 继续独立验证。
 - D 仍需复刻大部分 xLua 核心语义，或无法在目标平台达到分配和维护成本要求，停止整体迁移。保留原工程，仅回收已被对照试验证明有效的组件和测试。
 
-**本轮范围**　仅评估 Win64。已实现的直接调用覆盖固定签名和受限标量 IC。原版 xLua 的 userdata 由 ObjectTranslator 解释，当前没有可供 VM 直接读取的受支持字段及向量布局。保留性能门槛，不能把独立运行或零 Wrap 视为可替换证明。
+**本轮范围**　仅评估 Win64。VM 使用带有原对象池索引的 xLua 对象头，在受支持的 IL2CPP 版本上读取有限的字段和集合布局。向量复制语义及关闭方式见[安装说明](README.md)。保留性能门槛，不能把独立运行或零 Wrap 视为可替换证明。
