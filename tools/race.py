@@ -13,6 +13,8 @@ from matrix import CANDIDATES
 import upstream
 
 TEST = ROOT/'bench'
+PREFLIGHT = dict(event='EVENT|hits=30000|after_remove=0',
+                 verify='positions=1000/1000 last_x=99.910003662109 hp=10000->6600 total_hp=164600')
 CONTROLS = ('A', 'C0', 'C1', 'C2')
 GROUPS = (*CONTROLS, *CANDIDATES)
 PAIRS = [('D','A'), ('E1','A'), ('E2','A'), ('D','C0'), ('E1','C1'), ('E2','C2')]
@@ -111,10 +113,8 @@ def race(base,product,results):
           len({stamps[g]['dll'] for g in CANDIDATES})==3, 'VM controls')
     pre={}
     for group,out in outputs.items():
-        pre[group]={t:invoke(out,results/(group+'-'+t),t) for t in ('event','verify')}
-        check(pre[group]['event']=='EVENT|hits=30000|after_remove=0' and
-              pre[group]['verify']=='positions=1000/1000 last_x=99.910003662109 hp=10000->6600 total_hp=164600',
-              'incorrect workload: '+group)
+        pre[group]={t:invoke(out,results/(group+'-'+t),t) for t in PREFLIGHT}
+        check(pre[group]==PREFLIGHT, 'incorrect workload: '+group)
     print('workloads verified',flush=True)
     labels=None
     runs=[]

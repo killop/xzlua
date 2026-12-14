@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import zipfile
 import p0
-from deliver import validate
+from deliver import read_counters, validate
 from freeze import ROOT, sha, check
 from report import marker
 
@@ -13,11 +13,14 @@ def qualify(args):
     archive=args.dist/('XZLua-Win64-'+{'D':'standard','E1':'aot','E2':'jit'}[args.profile]+'.zip')
     manifest=json.loads((args.dist/'validation.json').read_text('utf8'))['profiles'][args.profile]
     check(sha(archive.read_bytes())==manifest['sha256'], 'unmatched package')
-    args.work=args.work/('profiled' if args.gc else 'high')
+    check(not args.boxed or (args.profile!='D' and not args.gc), 'boxed mode requires a VM Release build')
+    args.work=args.work/('boxed' if args.boxed else 'profiled' if args.gc else 'high')
     args.step='all'
     fixture=args.work/(args.profile+'-fixture')
     shutil.copytree(p0.FIXTURE,fixture)
     shutil.copytree(ROOT/'validation',fixture,dirs_exist_ok=True)
+    if args.boxed:
+        shutil.copy2(ROOT/'tools/BoxedProbe.cs',fixture)
     build=fixture/'Editor/ControlBuild.cs'
     cs=build.read_text('utf8').replace('ManagedStrippingLevel.Minimal','ManagedStrippingLevel.High')
     if args.gc:
@@ -32,6 +35,8 @@ def qualify(args):
         assets=out/'project/Assets'
         shutil.copy2(build,assets/'Editor')
         flags=assets/'csc.rsp'
+        if args.boxed:
+            p0.text(flags,flags.read_text()+'-define:XZLUA_BOXED_VECTORS\n')
         p0.text(flags,flags.read_text()+'-define:XZLUA_TRACE\n'+('-define:XZLUA_VM\n' if profile!='D' else ''))
 
     p0.run(args,setup=setup,engine='xlua',fixture=fixture,editor_probe=False)
@@ -39,12 +44,15 @@ def qualify(args):
     target=marker(out/'build.log','XZBUILD').split('|')[1:]
     check(target==['IL2CPP','Release','High'],str(target))
     raw=json.loads(marker(out/'player.log','XZRESULT'))
-    counters=list(map(int,marker(out/'player.log','XZPLAN').split('|')))
-    validate(args.profile,'player',raw,counters,profiled=args.gc)
+    counters=read_counters(out/'player.log')
+    validate(args.profile,'player',raw,counters,profiled=args.gc,boxed=args.boxed)
     plugin=out/'bin/Control_Data/Plugins/x86_64/xlua.dll'
     check(sha(plugin.read_bytes())==manifest['plugin'],'unexpected plugin in player')
     evidence=dict(profile=args.profile,development=args.gc,settings=target,raw=raw,counters=counters,
                   summary=manifest['sha256'],plugin=manifest['plugin'],binary=sha((out/'bin/GameAssembly.dll').read_bytes()))
+    if args.boxed:
+        check(marker(out/'player.log','XZBOXED')=='alias', 'missing boxed alias proof')
+        evidence['boxed']=True
     p0.text(out/'result.json',json.dumps(evidence,indent=2)+'\n')
     print(target,[(m['name'],m['gcSamples']) for m in raw['measures']])
 
@@ -55,4 +63,5 @@ if __name__=='__main__':
     p.add_argument('--work',required=True,type=Path)
     p.add_argument('--dist',type=Path,default=ROOT/'dist')
     p.add_argument('--gc',action='store_true')
+    p.add_argument('--boxed',action='store_true')
     qualify(p.parse_args())

@@ -70,7 +70,7 @@ def run(args, *, fixture=FIXTURE, setup=stage, engine=None, editor_probe=None, l
         code = subprocess.run([*command,'-batchmode','-nographics','-logFile',path],
                               env=env,cwd=out,timeout=1800).returncode
         s = path.read_text('utf-8-sig',errors='replace')
-        if code or marker not in s:
+        if code or marker not in s or 'XZFAIL|' in s:
             messages = [l for l in s.splitlines() if re.search(r'error CS|[Ee]xception:|XZFAIL|[Ee]rror:|failed with',l)]
             raise RuntimeError(f'{path} exit={code}, expected {marker}\n'+'\n'.join(messages[:10]))
         text(out/(name+'.seconds'),str(round(time.monotonic()-start,3)))

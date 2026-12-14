@@ -26,7 +26,11 @@ class CandidateChecks(unittest.TestCase):
             stamps=json.loads((ROOT/'reports/bench.json').read_text('utf8'))['stamps']
             scripts={p.relative_to(target/'Assets').as_posix():sha(p.read_bytes()) for p in src.rglob('*.cs')}
             self.assertEqual(stamps['D']['source'],scripts)
-            scripts['XLua/Src/XZLua/ScalarHost.cs']=sha((ROOT/'native/ScalarHost.cs').read_bytes())
+            # Reapply all VM-only patches before comparing the script stamps.
+            vm=target/'vm'
+            package.assemble(vm,target/'Assets/Plugins/x86_64/xlua.dll')
+            scripts={p.relative_to(vm/'Assets').as_posix():sha(p.read_bytes())
+                     for p in (vm/'Assets/XLua/Src').rglob('*.cs')}
             for engine in ('E1','E2'):
                 self.assertEqual(stamps[engine]['source'],scripts)
             self.assertFalse((src.parent/'Gen').exists())
@@ -51,6 +55,15 @@ class CandidateChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'wrong package'):
             evidence.verify(bench,self.doc,high)
 
+    def test_wrong_workload_or_counter_schema(self):
+        bench=json.loads((ROOT/'reports/bench.json').read_text('utf8'))
+        high=json.loads((ROOT/'reports/high.json').read_text('utf8'))
+        with self.assertRaisesRegex(ValueError, 'counter schema'):
+            evidence.verify(bench,dict(self.doc,counters=self.doc['counters'][::-1]),high)
+        del bench['checks']['E1']['verify']
+        with self.assertRaisesRegex(ValueError, 'preflight'):
+            evidence.verify(bench,self.doc,high)
+
     def test_missing_recorder_cannot_prove_zero_allocations(self):
         run=self.doc['profiles']['D']['runs']['player']
         with self.assertRaises(ValueError):
@@ -58,13 +71,36 @@ class CandidateChecks(unittest.TestCase):
 
     def test_wrong_branch_or_replay(self):
         run=self.doc['profiles']['E2']['runs']['player']
-        for index,wrong in ((2,18193),(3,0),(4,0),(5,0),(6,0)):
+        for index,wrong in [(2,18193)]+[(i,0) for i in range(3,12)]:
             counters=run['counters'].copy()
             counters[index]=wrong
             with self.subTest(index=index),self.assertRaises(ValueError):
                 deliver.validate('E2','player',run['raw'],counters)
         with self.assertRaises(ValueError):
             deliver.validate('E2','player',dict(run['raw'],fractionalResult=0.0),run['counters'])
+
+    def test_boxed_and_inline_are_distinct(self):
+        report=json.loads((ROOT/'reports/high.json').read_text('utf8'))
+        for profile in ('E1','E2'):
+            boxed=report['boxed'][profile]
+            deliver.validate(profile,'player',boxed['raw'],boxed['counters'],boxed=True)
+            with self.assertRaisesRegex(ValueError,'vector path'):
+                deliver.validate(profile,'player',boxed['raw'],boxed['counters'])
+        report['boxed']['E1']['boxed']=False
+        bench=json.loads((ROOT/'reports/bench.json').read_text('utf8'))
+        with self.assertRaisesRegex(ValueError,'vector mode'):
+            evidence.verify(bench,self.doc,report)
+
+    def test_wrong_layout_and_failure_marker(self):
+        case=self.doc['profiles']['E1']['runs']['editor']
+        for bad in (case['counters'][:7],case['counters'][:-1]+[1]):
+            with self.assertRaises(ValueError):
+                deliver.validate('E1','editor',case['raw'],bad)
+        with tempfile.TemporaryDirectory() as tmp:
+            log=Path(tmp)/'player.log'
+            log.write_text('XZFAIL|failed\nXZPLAN|1|1|18192|0|1|0|0\nXZLAYOUT|1|1|1|1|1\n')
+            with self.assertRaises(ValueError):
+                deliver.read_counters(log)
 
     def test_race_rejects_bad_rows(self):
         lines=['ENGINE=Win64-IL2CPP LUA=Lua 5.3','METRIC|StartupMs|1','CHECK|OK|proxyOk=True']

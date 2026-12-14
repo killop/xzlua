@@ -57,7 +57,7 @@ def render(doc):
     for i,label in enumerate(doc['labels']):
         rows.append('| '+label+' | '+' | '.join(f'{medians[p][i]:.4f}' for p in GROUPS)+' |')
     rows+=['','## 解释范围','',
-        'A 为开启逐类型生成的原版 xLua。C0 是旧工程标准 Lua 的普通分发。C1、C2 使用旧工程 ZLuaVM。D、E1、E2 使用 xLua 的对象及引用管理。E1、E2 没有开启旧工程的 userdata 内联向量布局，不能把两组的差值只归因于 JIT。纯 Lua 循环与跨语言调用分别列出。',
+        'A 为开启逐类型生成的原版 xLua。C0 是旧工程标准 Lua 的普通分发。C1、C2 使用旧工程 ZLuaVM。D、E1、E2 使用 xLua 的对象及引用管理。E1、E2 共用内联向量、受限字段布局和调用计划，E1 关闭 Native JIT，E2 开启。两者和旧工程的对象布局及签名覆盖范围不同。纯 Lua 循环与跨语言调用分别列出。',
         '',
         '基准中的 GC.GetTotalMemory 仅报告前后净变化。Editor 和[独立的 High Development Player](high.json) 的 GC.Alloc 另设空循环与正例，Release Player 没有通过分配计数正例。此报告不能证明 Player 零分配。','']
     return '\n'.join(rows)

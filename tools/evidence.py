@@ -3,18 +3,24 @@ import argparse
 import json
 from pathlib import Path
 
-from deliver import validate
+from deliver import COUNTERS, validate
 from freeze import check, sha
 from p0 import text
-from race import CANDIDATES, ORDER, GROUPS, TEST, compare, parse
+from race import CANDIDATES, ORDER, GROUPS, PREFLIGHT, TEST, compare, parse
 from report import files, UNITY
 from summary import render
+
+
+MODES={'high':tuple(CANDIDATES), 'profiled':tuple(CANDIDATES),
+       'boxed':tuple(k for k,vm in CANDIDATES.items() if vm)}
 
 
 def verify(bench, manifest, high):
     check(bench['unity'] == UNITY and bench['build'] == 'Win64 IL2CPP Release Minimal', 'build')
     check(bench['workload'] == files(TEST), 'benchmark source mismatch')
     check([tuple(order) for order in bench['order']] == ORDER, 'benchmark schedule')
+    check(bench['checks']=={g:PREFLIGHT for g in GROUPS}, 'incorrect preflight results')
+    check(manifest['counters']==COUNTERS, 'counter schema mismatch')
     check(set(bench['stamps']) == set(GROUPS), 'incomplete binaries')
     for order, row in zip(ORDER, bench['runs'], strict=True):
         check(tuple(row) == order, 'wrong run order')
@@ -23,9 +29,9 @@ def verify(bench, manifest, high):
     check(bench['allFaster'] is all(row['wins'] == 40 for row in results.values()), 'incorrect verdict')
     products = manifest['profiles']
     check(set(products) == set(CANDIDATES), 'missing export')
-    check(set(high) == {'high','profiled'}, 'missing High mode')
-    for mode in high.values():
-        check(set(mode) == set(CANDIDATES), 'missing High player')
+    check(set(high) == set(MODES), 'missing High mode')
+    for mode, expected in MODES.items():
+        check(set(high[mode]) == set(expected), 'missing High player')
     for profile, product in products.items():
         build = bench['stamps'][profile]
         check(not build['wraps'] and build['signatures'] > 0, profile + ' generated code')
@@ -36,14 +42,18 @@ def verify(bench, manifest, high):
             validate(profile, host, sample['raw'], sample['counters'])
         binaries = {product['assembly']}
         for mode, versions in high.items():
+            if profile not in MODES[mode]:
+                continue
             sample = versions[profile]
+            check(sample.get('boxed',False) is (mode=='boxed'), 'wrong vector mode')
             check(sample['profile'] == profile and sample['development'] is (mode == 'profiled')
                   and sample['settings'] == ['IL2CPP','Release','High'], 'wrong High player')
             check(sample['summary'] == product['sha256'] and sample['plugin'] == product['plugin'],
                   profile + ' wrong package')
             check(sample['binary'] not in binaries, profile + ' repeated build')
             binaries.add(sample['binary'])
-            validate(profile, 'player', sample['raw'], sample['counters'], profiled=sample['development'])
+            validate(profile, 'player', sample['raw'], sample['counters'], profiled=sample['development'],
+                     boxed=mode=='boxed')
 
 
 def load(path):
@@ -53,14 +63,20 @@ def load(path):
 def collect(results, dist, rebuilds, destination):
     bench = load(results/'bench.json')
     manifest = load(dist/'validation.json')
-    high = {mode:{p:load(rebuilds/mode/p/'result.json') for p in CANDIDATES}
-            for mode in ('high','profiled')}
+    high = {mode:{p:load(rebuilds/mode/p/'result.json') for p in names}
+            for mode,names in MODES.items()}
     verify(bench, manifest, high)
     for profile, product in manifest['profiles'].items():
         check(sha((dist/product['zip']).read_bytes()) == product['sha256'], 'package ' + profile)
         for mode in high:
+            if profile not in MODES[mode]:
+                continue
             dll = rebuilds/mode/profile/'bin/GameAssembly.dll'
             check(sha(dll.read_bytes()) == high[mode][profile]['binary'], str(dll))
+    for profile in GROUPS:
+        for name, expected in PREFLIGHT.items():
+            preflight=results/f'{profile}-{name}.txt'
+            check(preflight.read_text('utf-8-sig').strip()==expected,str(preflight))
     for index, row in enumerate(bench['runs'],1):
         for profile, sample in row.items():
             source = results/f'run{index}-{profile}.txt'

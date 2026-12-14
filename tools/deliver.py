@@ -10,7 +10,16 @@ from matrix import CANDIDATES
 from report import files, marker, observations
 from package import assemble
 
-def validate(profile, host, raw, counters, *, profiled=False):
+COUNTERS=['typed','reflected','sideEffects','jitEnabled','cachedCalls',
+          'machineEntries','compiledCalls','fieldPlans','indexPlans',
+          'vectorWrites','constructorPlans','methodPlans']
+
+
+def read_counters(log):
+    return [int(field) for name in ('XZPLAN','XZLAYOUT') for field in marker(log,name).split('|')]
+
+
+def validate(profile, host, raw, counters, *, profiled=False, boxed=False):
     # Reuse the upstream P0 oracle except for the one explicit compatibility
     # decision. ZXLua reset is tested via separate scoped detach assertions.
     numeric = dict(integerResult=5.0, fractionalResult=3.75, coldTypes='Int64/Double',
@@ -19,7 +28,13 @@ def validate(profile, host, raw, counters, *, profiled=False):
     for key, expected in numeric.items():
         check(raw[key]==expected, 'number selection: '+key)
     observations(profile, host, raw, numeric=numeric)
-    typed, reflected, effects, jit, cached, entries, compiled = counters
+    check(len(counters)==len(COUNTERS) and all(type(n) is int and n>=0 for n in counters), 'invalid counters')
+    typed, reflected, effects, jit, cached, entries, compiled = counters[:7]
+    fields, indices, vectors, constructors, methods = counters[7:]
+    native = host=='player' and profile!='D'
+    check(all((value>0)==native for value in (fields,indices,methods)), 'unexpected native bindings')
+    inline=profile!='D' and not boxed
+    check(all((value>0)==inline for value in (vectors,constructors)), 'unexpected vector path')
     check(typed>0 and reflected>0 and effects==18192 and jit==int(profile=='E2'),
           'bad calls or engine')
     if profile=='D':
@@ -44,7 +59,7 @@ def capture(product, profile):
     for host in ('editor','player'):
         log=d/(host+'.log')
         raw=json.loads(marker(log,'XZRESULT'))
-        counts=list(map(int,marker(log,'XZPLAN').split('|')))
+        counts=read_counters(log)
         validate(profile,host,raw,counts)
         runs[host]=dict(raw=raw,counters=counts)
     for directory in (ROOT/'fixture',ROOT/'validation'):
@@ -55,8 +70,7 @@ def capture(product, profile):
 
 def export(product, destination):
     destination.mkdir(exist_ok=True,parents=True)
-    evidence=dict(counters=['typed','reflected','sideEffects','jitEnabled','cachedCalls',
-                            'machineEntries','compiledCalls'],profiles={})
+    evidence=dict(counters=COUNTERS,profiles={})
     for name,vm in CANDIDATES.items():
         data=capture(product,name)
         folder=product/name
@@ -70,7 +84,7 @@ def export(product, destination):
             assemble(stage,plugin if vm else None)
             manifest=files(stage/'Assets')
             for rel,digest in manifest.items():
-                if not rel.endswith(('.cs','.dll','.lua.txt','.lua','.bytes')): continue
+                if not rel.endswith(('.cs','.dll','.lua.txt','.lua','.bytes','.tpl.txt')): continue
                 for candidate in [folder,product/'probe'/name]:
                     check(sha((candidate/'project/Assets'/rel).read_bytes())==digest,rel)
             path=destination/f'XZLua-Win64-{vm or "standard"}.zip'
