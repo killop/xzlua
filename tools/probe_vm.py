@@ -1,0 +1,87 @@
+"""Exercise the exported VM call boundary without a Unity process (Win64)."""
+import argparse
+import ctypes as c
+from pathlib import Path
+
+from freeze import check
+
+
+def verify(plugin, jit):
+    dll = c.CDLL(str(plugin.resolve()))
+    ptr, i32 = c.c_void_p, c.c_int32
+
+    def export(name, result, *args):
+        fn = getattr(dll, name)
+        fn.argtypes = args
+        fn.restype = result
+        return fn
+
+    check(export('xzlua_jit_enabled', i32)() == int(jit), 'wrong VM mode')
+    registry = export('xlua_get_registry_index', i32)()
+    state = export('luaL_newstate', ptr)()
+    check(state, 'cannot open Lua state')
+
+    def api(name, result, *args):
+        fn = export(name, result, ptr, *args)
+        return lambda *values: fn(state, *values)
+
+    try:
+        api('luaL_openlibs', None)()
+        top = api('lua_gettop', i32)
+        reset = api('lua_settop', None, i32)
+        load = api('luaL_loadstring', i32, c.c_char_p)
+        call = api('lua_pcallk', i32, i32, i32, i32, c.c_ssize_t, ptr)
+        ref = api('luaL_ref', i32, i32)
+        intern = api('zlua_fast_intern_shortstr', ptr, c.c_char_p, c.c_size_t, i32, i32)
+
+        def script(source):
+            check(top()==0 and load(source)==0 and call(0,1,0,0,None)==0, repr(source))
+            return ref(registry)
+
+        def key(text):
+            token = intern(text,len(text),0,0)
+            check(token and top()==0, 'unbalanced key creation')
+            # No matching value on the stack or in the registry at this point.
+            api('lua_gc', i32, i32, i32)(2,0)
+            return token
+
+        err = script(b'return function(e) return e end')
+        table = script(b'return {i32=1,i64=2,f64=3,op=function(self,x,y) return x-y end}')
+        for suffix, scalar, value in [('i32', i32, -2147483648), ('i64', c.c_int64, 2**60+9),
+                                      ('f64', c.c_double, 1.25)]:
+            read = api('zlua_fast_tbl_get_'+suffix+'_ts', i32, i32, ptr, c.POINTER(scalar))
+            write = api('zlua_fast_tbl_set_'+suffix+'_ts', i32, i32, ptr, scalar)
+            token = key(suffix.encode())
+            result = scalar()
+            check(write(table,token,value)==1 and read(table,token,c.byref(result))==1 and
+                  result.value==value and top()==0, 'scalar round trip '+suffix)
+            check(write(table,key(b'absent'),value)==0 and top()==0, 'missing key must use xLua')
+
+        out = i32()
+        pair = api('xzlua_call_pair', i32, i32, i32, i32, i32, c.POINTER(i32))
+        member = api('xzlua_call_pair_member', i32, i32, i32, ptr, i32, i32, c.POINTER(i32))
+        text = api('xzlua_call_text', i32, i32, i32, ptr, c.POINTER(i32))
+        check(member(err,table,key(b'op'),9,4,c.byref(out))==0 and out.value==5, 'receiver')
+        check(member(err,table,key(b'missing'),9,4,c.byref(out))==-2 and top()==0, 'member miss')
+        length = script(b'return function(s) return #s end')
+        check(text(err,length,key(b'unique-key-123'),c.byref(out))==0 and out.value==14, 'text')
+        func = script(b'count=0; return function(a,b) count=count+1; '
+                      b'if a<0 then error("probe") end; if a==0 then return "7" end; return a+b end')
+        check(pair(err,func,2147483647,1,c.byref(out))==0 and out.value==-2147483648, 'narrowing')
+        check(pair(err,func,0,0,c.byref(out))==-1 and top()==2, 'completed conversion miss')
+        reset(0)
+        check(pair(err,func,-1,0,c.byref(out))>0 and top()==2, 'error frame')
+        reset(0)
+        script(b'assert(count==3); return true')
+        check(top()==0, 'stack imbalance')
+        print('VM adapter passed', 'JIT' if jit else 'AOT')
+    finally:
+        api('lua_close', None)()
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('plugin',type=Path)
+    parser.add_argument('--jit', action='store_true')
+    args=parser.parse_args()
+    verify(args.plugin,args.jit)

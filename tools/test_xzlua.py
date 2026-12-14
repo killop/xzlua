@@ -71,7 +71,7 @@ class CandidateChecks(unittest.TestCase):
 
     def test_wrong_branch_or_replay(self):
         run=self.doc['profiles']['E2']['runs']['player']
-        for index,wrong in [(2,18193)]+[(i,0) for i in range(3,12)]:
+        for index,wrong in [(2,18193)]+[(i,0) for i in range(3,len(deliver.COUNTERS))]:
             counters=run['counters'].copy()
             counters[index]=wrong
             with self.subTest(index=index),self.assertRaises(ValueError):
@@ -93,7 +93,7 @@ class CandidateChecks(unittest.TestCase):
 
     def test_wrong_layout_and_failure_marker(self):
         case=self.doc['profiles']['E1']['runs']['editor']
-        for bad in (case['counters'][:7],case['counters'][:-1]+[1]):
+        for bad in (case['counters'][:7],case['counters'][:11]+[1]+case['counters'][12:]):
             with self.assertRaises(ValueError):
                 deliver.validate('E1','editor',case['raw'],bad)
         with tempfile.TemporaryDirectory() as tmp:
@@ -126,6 +126,14 @@ class CandidateChecks(unittest.TestCase):
         runs[0]['D']['ns'][0]=float('nan')
         with self.assertRaises(ValueError):
             race.compare(runs)
+
+    def test_consistency_requires_all_rounds(self):
+        runs=[dict(E2=dict(ns=[1,2,3]+[1]*37),C2=dict(ns=[2]*40)) for _ in race.ORDER]
+        runs[-1]['E2']['ns'][0]=3
+        runs[-1]['E2']['ns'][1]=1
+        fast,slow=summary.consistent(runs,'E2/C2')
+        self.assertEqual(fast,list(range(4,41)))
+        self.assertEqual(slow,[3])
 
     def test_budget_is_separate_from_wins(self):
         self.assertEqual(summary.budget([10.5,10.6,11,12,0.4],[10,10,10,10,0.1],1.0),

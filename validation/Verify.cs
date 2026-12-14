@@ -5,6 +5,17 @@ using XLua;
 
 namespace XZControl
 {
+    [GCOptimize, LuaCallCSharp]
+    public struct PackedSample
+    {
+        public int Head;
+        public double Middle;
+        public float Last;
+        public PackedSample(int i, double d, float f) { Head=i+3; Middle=d; Last=f; }
+        public static PackedSample operator +(PackedSample a, PackedSample b) =>
+            new PackedSample(a.Head-b.Head,a.Middle+b.Middle,a.Last*b.Last);
+    }
+
     [CSharpCallLua]
     public interface IPair { int Eval(int x, int y); }
 
@@ -339,6 +350,24 @@ namespace XZControl
 #if XZLUA_VM && !XZLUA_BOXED_VECTORS
             env.DoString("local a=CS.UnityEngine.Vector3(1,2,3); local b=a; b.x=9; assert(a.x==1 and b.x==9)");
 #endif
+            env.DoString(@"
+                local P=CS.XZControl.PackedSample
+                local p,q=P(2,2.25,4),P(1,4.5,3)
+                local result=p+q
+                assert(result.Head==4 and result.Middle==6.75 and result.Last==12)
+                local alias=result
+                alias.Last=17
+                assert(result.Last==17)
+                collectgarbage()
+                local n=0
+                local mt=getmetatable(p)
+                local release=mt.__gc
+                mt.__gc=function(x) n=n+1; release(x) end
+                do local x=P(7,8,9); assert(x.Head==10) end
+                collectgarbage()
+                mt.__gc=release
+                assert(n>0)
+            ");
             var returned = env.DoString("return points[0]")[0];
             Require(returned is Vector3 v && v.y==10002,"vector return");
             env.DoString(@"
@@ -371,15 +400,18 @@ namespace XZControl
                 var env = new LuaEnv();
                 RunCalls(env);
                 VerifyLayout(env);
-                ulong fields=0, indices=0, vectors=0, constructors=0, methods=0;
+                ulong fields=0, indices=0, vectors=0, constructors=0, methods=0, packedReads=0, packedCollections=0;
 #if XZLUA_VM
                 fields=XZDiagnostics.xzlua_layout_count(env.L,0);
                 indices=XZDiagnostics.xzlua_layout_count(env.L,1);
                 vectors=XZDiagnostics.xzlua_layout_count(env.L,2);
                 constructors=XZDiagnostics.xzlua_layout_count(env.L,3);
                 methods=XZDiagnostics.xzlua_layout_count(env.L,4);
+                packedReads=XZDiagnostics.xzlua_layout_count(env.L,5);
+                packedCollections=XZDiagnostics.xzlua_layout_count(env.L,6);
+                Require(packedReads>0 && packedCollections>0,"missing packed paths");
 #endif
-                Debug.Log($"XZLAYOUT|{fields}|{indices}|{vectors}|{constructors}|{methods}");
+                Debug.Log($"XZLAYOUT|{fields}|{indices}|{vectors}|{constructors}|{methods}|{packedReads}|{packedCollections}");
                 env.FullGc();
                 GC.Collect();
                 GC.WaitForPendingFinalizers();

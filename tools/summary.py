@@ -13,6 +13,18 @@ def budget(candidate,baseline,ratio):
             blocks.append(i)
     return warnings,blocks,bool(blocks or ratio>1.03)
 
+def consistent(samples, pair):
+    candidate,control=pair.split('/')
+    quicker,slower=[],[]
+    for i in range(40):
+        differences=[row[candidate]['ns'][i]-row[control]['ns'][i] for row in samples]
+        if max(differences)<0:
+            quicker.append(i+1)
+        if min(differences)>0:
+            slower.append(i+1)
+    return quicker,slower
+
+
 def render(doc):
     medians,results=compare(doc['runs'])
     rows=[
@@ -32,6 +44,14 @@ def render(doc):
     for name,r in results.items():
         faster=', '.join(f'{i:02}' for i,v in enumerate(r['ratios'],1) if v<1) or '无'
         rows.append(f"| {name} | {r['wins']} | {len(r['ties'])} | {len(r['slower'])} | {r['timeRatio']:.3f} | {faster} |")
+    rows+=['','## 逐轮一致性','',
+        '同一轮内比较两个进程的每项中位数。只有 8 轮都严格更快或都严格更慢才列为方向一致，其余包含平局和顺序变化。这项统计只说明重复性，不改变逐项判定和替换门槛。','',
+        '| 对照 | 8 轮均快 | 8 轮均慢 | 其余 | 8 轮均慢的项目 |',
+        '| --- | ---: | ---: | ---: | --- |']
+    for name in results:
+        quick,slow=consistent(doc['runs'],name)
+        ids=', '.join(f'{i:02}' for i in slow) or '无'
+        rows.append(f'| {name} | {len(quick)} | {len(slow)} | {40-len(quick)-len(slow)} | {ids} |')
     rows+=['','## 替换门槛','',
         '按[计划第 5 节](../PLAN.md)和旧工程同模式比较。告警包含所有超过 5% 且至少增加 0.5 ns 的项。单项超过 10% 且至少增加 1 ns，或整体耗时比超过 1.03 就阻止替换。严格逐项全胜另行判定。','',
         '| 对照 | 告警数 | 单项阻止数 | 替换判定 | 单项阻止编号 |',
