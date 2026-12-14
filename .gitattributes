@@ -1,6 +1,7 @@
 * text=auto eol=lf
 /vendor/** -text
 *.dll binary
-*.patch -text whitespace=cr-at-eol,-blank-at-eol
+*.patch -text whitespace=cr-at-eol,-blank-at-eol,-space-before-tab
 /native/xlua/** -text
 /native/zluavm/** -text
+/runtime/ZLua-License.txt -text whitespace=cr-at-eol

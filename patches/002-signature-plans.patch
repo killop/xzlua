@@ -1,0 +1,275 @@
+--- a/Assets/XLua/Src/LuaEnv.cs
++++ b/Assets/XLua/Src/LuaEnv.cs
+@@ -384,8 +384,15 @@
+ 
+         private bool disposed = false;
+ 
++        public void DetachEvents()
++        {
++            if (!disposed) translator.Events.DetachAll();
++        }
++
+         public void Dispose()
+         {
++            if (disposed) return;
++            DetachEvents();
+             FullGc();
+             System.GC.Collect();
+             System.GC.WaitForPendingFinalizers();
+--- a/Assets/XLua/Src/MethodWarpsCache.cs
++++ b/Assets/XLua/Src/MethodWarpsCache.cs
+@@ -22,7 +22,7 @@
+ 
+ namespace XLua
+ {
+-    public class OverloadMethodWrap
++    public partial class OverloadMethodWrap
+     {
+         ObjectTranslator translator;
+         Type targetType;
+@@ -133,7 +133,9 @@
+                 paramsType = paramInfos[paramInfos.Length - 1].ParameterType.GetElementType();
+             }
+ 
+-            args = new object[paramInfos.Length];
++            argumentCount = paramInfos.Length;
++            Prepare(paramInfos);
++            if (direct == null) args = new object[argumentCount];
+ 
+             if (method is MethodInfo) //constructor is not MethodInfo?
+             {
+@@ -145,40 +147,8 @@
+             }
+         }
+ 
+-        public bool Check(RealStatePtr L)
+-        {
+-            int luaTop = LuaAPI.lua_gettop(L);
+-            int luaStackPos = luaStackPosStart;
+-
+-            for(int i = 0; i < checkArray.Length; i++)
+-            {
+-                if ((i == (checkArray.Length - 1)) && (paramsType != null))
+-                {
+-                    break;
+-                }
+-                if(luaStackPos > luaTop && !isOptionalArray[i])
+-                {
+-                    return false;
+-                }
+-                else if(luaStackPos <= luaTop && !checkArray[i](L, luaStackPos))
+-                {
+-                    return false;
+-                }
+-
+-                if (luaStackPos <= luaTop || !isOptionalArray[i])
+-                {
+-                    luaStackPos++;
+-                }
+-            }
+-
+-            return paramsType != null ? (luaStackPos < luaTop + 1 ? 
+-                checkArray[checkArray.Length - 1](L, luaStackPos) : true) : luaStackPos == luaTop + 1;
+-        }
+-
+-        public int Call(RealStatePtr L)
+-        {
+-            try
+-            {
++        int Reflect(RealStatePtr L, object[] args)
++        {
+ #if UNITY_EDITOR && !DISABLE_OBSOLETE_WARNING
+                 if (method.IsDefined(typeof(ObsoleteAttribute), true))
+                 {
+@@ -266,18 +236,10 @@
+                 }
+ 
+                 return nRet;
+-            }
+-            finally
+-            {
+-                for(int i = 0; i < args.Length; i++)
+-                {
+-                    args[i] = null;
+-                }
+-            }
+         }
+     }
+ 
+-    public class MethodWrap
++    public partial class MethodWrap
+     {
+         private string methodName;
+         private List<OverloadMethodWrap> overloads = new List<OverloadMethodWrap>();
+@@ -294,16 +256,8 @@
+         {
+             try
+             {
+-                if (overloads.Count == 1 && !overloads[0].HasDefalutValue && !forceCheck) return overloads[0].Call(L);
+-
+-                for (int i = 0; i < overloads.Count; ++i)
+-                {
+-                    var overload = overloads[i];
+-                    if (overload.Check(L))
+-                    {
+-                        return overload.Call(L);
+-                    }
+-                }
++                var selected = Select(L);
++                if (selected != null) return selected.Call(L);
+                 return LuaAPI.luaL_error(L, "invalid arguments to " + methodName);
+             }
+             catch (System.Reflection.TargetInvocationException e)
+@@ -480,6 +434,7 @@
+                     bool is_static = add != null ? add.IsStatic : remove.IsStatic;
+                     if (!is_static) start_idx = 1;
+ 
++                    var events = new EventPlan(translator, add, remove);
+                     ObjectCast castHandler = objCasters.GetCaster(eventInfo.EventHandlerType);
+                     methodsOfType[eventName] = (L) =>
+                     {
+@@ -501,6 +456,7 @@
+                             {
+                                 return LuaAPI.luaL_error(L, "invalid #" + (start_idx + 2) + ", needed:" + eventInfo.EventHandlerType);
+                             }
++                            bool composite = !LuaAPI.lua_isfunction(L, start_idx + 2);
+                             switch (LuaAPI.lua_tostring(L, start_idx + 1))
+                             {
+                                 case "+":
+@@ -508,14 +464,14 @@
+                                     {
+                                         return LuaAPI.luaL_error(L, "no add for event " + eventName);
+                                     }
+-                                    add.Invoke(obj, new object[] { handlerDelegate });
++                                    events.Apply(obj, (Delegate)handlerDelegate, true, composite);
+                                     break;
+                                 case "-":
+                                     if (remove == null)
+                                     {
+                                         return LuaAPI.luaL_error(L, "no remove for event " + eventName);
+                                     }
+-                                    remove.Invoke(obj, new object[] { handlerDelegate });
++                                    events.Apply(obj, (Delegate)handlerDelegate, false, composite);
+                                     break;
+                                 default:
+                                     return LuaAPI.luaL_error(L, "invalid #" + (start_idx + 1) + ", needed: '+' or '-'" + eventInfo.EventHandlerType);
+--- a/Assets/XLua/Src/ObjectTranslator.cs
++++ b/Assets/XLua/Src/ObjectTranslator.cs
+@@ -150,20 +150,7 @@
+             }
+             else
+             {
+-#if !GEN_CODE_MINIMIZE && !ENABLE_IL2CPP && (UNITY_EDITOR || XLUA_GENERAL) && !FORCE_REFLECTION && !NET_STANDARD_2_0
+-                if (!DelegateBridge.Gen_Flag && !type.IsEnum() && !typeof(Delegate).IsAssignableFrom(type) && Utils.IsPublic(type))
+-                {
+-                    Type wrap = ce.EmitTypeWrap(type);
+-                    MethodInfo method = wrap.GetMethod("__Register", BindingFlags.Static | BindingFlags.Public);
+-                    method.Invoke(null, new object[] { L });
+-                }
+-                else
+-                {
+-                    Utils.ReflectionWrap(L, type, privateAccessibleFlags.Contains(type));
+-                }
+-#else
+                 Utils.ReflectionWrap(L, type, privateAccessibleFlags.Contains(type));
+-#endif
+ #if NOT_GEN_WARNING
+                 if (!typeof(Delegate).IsAssignableFrom(type))
+                 {
+@@ -1409,6 +1396,8 @@
+                 LuaAPI.xlua_pushinteger(L, fix_cs_functions.Count);
+                 fix_cs_functions.Add(func);
+                 LuaAPI.lua_pushstdcallcfunction(L, metaFunctions.FixCSFunctionWraper, 1);
++                if (func.Target is MethodWrap plan)
++                    RegisterScalar(L, fix_cs_functions.Count - 1, plan);
+             }
+         }
+ 
+--- a/Assets/XLua/Src/Editor/Generator.cs
++++ b/Assets/XLua/Src/Editor/Generator.cs
+@@ -1080,7 +1080,7 @@
+         {
+             var enum_types = LuaCallCSharp.Where(type => type.IsEnum).Distinct();
+ 
+-            GenEnumWrap(enum_types, GeneratorConfig.common_path);
++            GenEnumWrap(new Type[0], GeneratorConfig.common_path);
+         }
+ 
+         static MethodInfo makeGenericMethodIfNeeded(MethodInfo method)
+@@ -1109,14 +1109,14 @@
+ 
+         public static void GenLuaRegister(bool minimum = false)
+         {
+-            var wraps = minimum ? new List<Type>() : LuaCallCSharp;
++            var wraps = new List<Type>();
+ 
+             var itf_bridges = CSharpCallLua.Where(t => t.IsInterface);
+ 
+             string filePath = GeneratorConfig.common_path + "XLuaGenAutoRegister.cs";
+             StreamWriter textWriter = new StreamWriter(filePath, false, Encoding.UTF8);
+ 
+-            var lookup = LuaCallCSharp.Distinct().ToDictionary(t => t);
++            var lookup = wraps.Distinct().ToDictionary(t => t);
+ 
+             var extension_methods_from_lcs = (from t in LuaCallCSharp
+                                     where isDefined(t, typeof(ExtensionAttribute))
+@@ -1587,7 +1587,7 @@
+         {
+             templateCache.Clear();
+             Directory.CreateDirectory(save_path);
+-            GenWrap(wraps, save_path);
++            SignatureGenerator.Write(wraps, gc_optimze_list, save_path, isMethodInBlackList, isMemberInBlackList);
+             GenWrapPusher(gc_optimze_list.Concat(wraps.Where(type=>type.IsEnum)).Distinct(), save_path);
+             GenPackUnpack(gc_optimze_list.Where(type => !type.IsPrimitive && SizeOf(type) != -1), save_path);
+             GenInterfaceBridge(itf_bridges, save_path);
+--- a/Assets/XLua/Src/Utils.cs
++++ b/Assets/XLua/Src/Utils.cs
+@@ -133,8 +133,10 @@
+ 		}
+ #endif
+ 
+-		static LuaCSFunction genFieldGetter(Type type, FieldInfo field)
+-		{
++		static LuaCSFunction genFieldGetter(Type type, FieldInfo field, ObjectTranslator owner)
++		{
++			var direct = SignatureCalls.Accessor(owner, field, false);
++			if (direct != null) return direct;
+ 			if (field.IsStatic)
+ 			{
+ 				return (RealStatePtr L) =>
+@@ -161,8 +163,10 @@
+ 			}
+ 		}
+ 
+-		static LuaCSFunction genFieldSetter(Type type, FieldInfo field)
+-		{
++		static LuaCSFunction genFieldSetter(Type type, FieldInfo field, ObjectTranslator owner)
++		{
++			var direct = SignatureCalls.Accessor(owner, field, true);
++			if (direct != null) return direct;
+ 			if (field.IsStatic)
+ 			{
+ 				return (RealStatePtr L) =>
+@@ -432,11 +436,11 @@
+ 				else
+ 				{
+ 					LuaAPI.xlua_pushasciistring(L, fieldName);
+-					translator.PushFixCSFunction(L, genFieldGetter(type, field));
++					translator.PushFixCSFunction(L, genFieldGetter(type, field, translator));
+ 					LuaAPI.lua_rawset(L, field.IsStatic ? cls_getter : obj_getter);
+ 
+ 					LuaAPI.xlua_pushasciistring(L, fieldName);
+-					translator.PushFixCSFunction(L, genFieldSetter(type, field));
++					translator.PushFixCSFunction(L, genFieldSetter(type, field, translator));
+ 					LuaAPI.lua_rawset(L, field.IsStatic ? cls_setter : obj_setter);
+ 				}
+ 			}
+@@ -744,7 +748,7 @@
+ 							}
+ 						}
+ 
+-						wrap = (memberType == LazyMemberTypes.FieldGet) ? genFieldGetter(type, field) : genFieldSetter(type, field);
++						wrap = (memberType == LazyMemberTypes.FieldGet) ? genFieldGetter(type, field, translator) : genFieldSetter(type, field, translator);
+ 
+ 						break;
+ 					case LazyMemberTypes.PropertyGet:
