@@ -13,7 +13,7 @@ from package import assemble
 COUNTERS=['typed','reflected','sideEffects','jitEnabled','cachedCalls',
           'machineEntries','compiledCalls','fieldPlans','indexPlans',
           'vectorWrites','constructorPlans','methodPlans',
-          'packedReads','packedCollections']
+          'packedReads','packedCollections','textHits','frameCalls','recordCalls']
 
 
 def read_counters(log):
@@ -31,10 +31,10 @@ def validate(profile, host, raw, counters, *, profiled=False, boxed=False):
     observations(profile, host, raw, numeric=numeric)
     check(len(counters)==len(COUNTERS) and all(type(n) is int and n>=0 for n in counters), 'invalid counters')
     typed, reflected, effects, jit, cached, entries, compiled = counters[:7]
-    fields, indices, vectors, constructors, methods, reads, collections = counters[7:]
+    fields, indices, vectors, constructors, methods, reads, collections, texts, frames, records = counters[7:]
     check(all((value>0)==(profile!='D') for value in (reads,collections)), 'unexpected packed paths')
     native = host=='player' and profile!='D'
-    check(all((value>0)==native for value in (fields,indices,methods)), 'unexpected native bindings')
+    check(all((value>0)==native for value in (fields,indices,methods,texts,frames,records)), 'unexpected native bindings')
     inline=profile!='D' and not boxed
     check(all((value>0)==inline for value in (vectors,constructors)), 'unexpected vector path')
     check(typed>0 and reflected>0 and effects==18192 and jit==int(profile=='E2'),

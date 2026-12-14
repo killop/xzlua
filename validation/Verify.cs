@@ -16,13 +16,22 @@ namespace XZControl
             new PackedSample(a.Head-b.Head,a.Middle+b.Middle,a.Last*b.Last);
     }
 
+    [GCOptimize, LuaCallCSharp]
+    public struct Coordinates
+    {
+        public float A, B, C;
+        public Coordinates(float a, float b, float c) { A = c+1; B = a-b; C = b; }
+        public static Coordinates operator +(Coordinates x, Coordinates y) =>
+            new Coordinates(x.C,y.B,x.A-y.C);
+    }
+
     [CSharpCallLua]
     public interface IPair { int Eval(int x, int y); }
 
     public static class ValidationTypes
     {
         [CSharpCallLua]
-        public static Type[] Callbacks = {typeof(Func<string,int>),typeof(Func<int,int,int>),typeof(Func<Vector3,Vector3>)};
+        public static Type[] Callbacks = {typeof(Action<int>),typeof(Func<string,int>),typeof(Func<int,int,int>),typeof(Func<Vector3,Vector3>)};
         [LuaCallCSharp]
         public static Type[] Exports = { typeof(List<int>), typeof(List<Vector3>), typeof(Vector2), typeof(Dictionary<string,int>) };
     }
@@ -33,6 +42,16 @@ namespace XZControl
         Action listeners;
         public string Label = "initial";
         public int Length(string value) => value?.Length ?? -1;
+        public Coordinates Point = new Coordinates(5,3,7);
+        public Coordinates Move(Coordinates value) => new Coordinates(value.B,value.A,value.C);
+        public event Action<int> Received;
+        public int Notifications;
+        public void Notify(int value)
+        {
+            ++Notifications;
+            Received?.Invoke(value);
+            if (value < 0) throw new InvalidOperationException("notify-once");
+        }
         public int Value;
         public int Auto { get; set; }
         public int Changes;
@@ -281,8 +300,43 @@ namespace XZControl
                 assert(label()==nil)
                 a.Label='new'
                 assert(label()=='new')
-                local function length(s) return a:Length(s) end
-                for i=1,100 do assert(length('xyz')==3 and length('abcde')==5) end
+                local function length(s) local n=a:Length(s); return n end
+                local function read(k) local n=dict:get_Item(k); return n end
+                for i=1,100 do
+                    assert(length('xyz')==3 and length('abcde')==5 and read('key')==9)
+                    local x,y=a:Output(i)
+                    assert(x==i+1 and y==2*i)
+                    a:Notify(i)
+                end
+                assert(not pcall(a.Notify,a,-1) and a.Notifications==101)
+                local seen=0
+                local function onValue(v)
+                    seen=seen+v
+                    if v==9 then error('receiver failed') end
+                end
+                for i=1,30 do
+                    a:Received('+',onValue)
+                    a:Notify(2)
+                    a:Received('-',onValue)
+                    a:Notify(3)
+                end
+                assert(seen==60)
+                a:Received('+',onValue)
+                assert(not pcall(a.Notify,a,9) and seen==69)
+                a:Received('-',onValue)
+                a:Notify(4)
+                assert(seen==69 and a.Notifications==163)
+                dict:set_Item('key',104)
+                dict:set_Item('中文',9)
+                assert(read('key')==104 and read('中文')==9)
+                assert(not pcall(read,'missing') and read('key')==104)
+                for i=1,170 do
+                    local key='different'..i
+                    dict:set_Item(key,i)
+                    assert(read(key)==i)
+                end
+                collectgarbage()
+                assert(read('key')==104 and length('xyz')==3)
                 assert(length('中文')==2 and length(nil)==-1 and length(string.rep('x',80))==80)
                 local dispatch={op=CS.XZControl.Calls.Sub}
                 local function repeated()
@@ -351,6 +405,32 @@ namespace XZControl
             env.DoString("local a=CS.UnityEngine.Vector3(1,2,3); local b=a; b.x=9; assert(a.x==1 and b.x==9)");
 #endif
             env.DoString(@"
+                local C=CS.XZControl.Coordinates
+                local zero=C()
+                assert(zero.A==0 and zero.B==0 and zero.C==0)
+                local obj=subject
+                for i=1,200 do
+                    local p=obj.Point
+                    assert(p.A==8 and p.B==2 and p.C==3)
+                    local q=C(i,4,8)
+                    assert(q.A==9 and q.B==i-4 and q.C==4)
+                    local r=p+q
+                    assert(r.A==5 and r.B==7-i and r.C==i-4)
+                    local s=obj:Move(p)
+                    assert(s.A==4 and s.B==-6 and s.C==8)
+                    local alias=p
+                    alias.A=31
+                    assert(p.A==31 and obj.Point.A==8)
+                end
+                local function getA(p) return p.A end
+                local v=C(1,2,3)
+                for i=1,200 do assert(getA(v)==4) end
+                local meta=getmetatable(v)
+                local index=meta.__index
+                meta.__index=function() return 91 end
+                assert(getA(v)==91)
+                meta.__index=index
+                assert(getA(v)==4)
                 local P=CS.XZControl.PackedSample
                 local p,q=P(2,2.25,4),P(1,4.5,3)
                 local result=p+q
@@ -400,7 +480,7 @@ namespace XZControl
                 var env = new LuaEnv();
                 RunCalls(env);
                 VerifyLayout(env);
-                ulong fields=0, indices=0, vectors=0, constructors=0, methods=0, packedReads=0, packedCollections=0;
+                ulong fields=0, indices=0, vectors=0, constructors=0, methods=0, packedReads=0, packedCollections=0, textHits=0, frameCalls=0, recordCalls=0;
 #if XZLUA_VM
                 fields=XZDiagnostics.xzlua_layout_count(env.L,0);
                 indices=XZDiagnostics.xzlua_layout_count(env.L,1);
@@ -409,9 +489,12 @@ namespace XZControl
                 methods=XZDiagnostics.xzlua_layout_count(env.L,4);
                 packedReads=XZDiagnostics.xzlua_layout_count(env.L,5);
                 packedCollections=XZDiagnostics.xzlua_layout_count(env.L,6);
+                textHits=XZDiagnostics.xzlua_layout_count(env.L,7);
+                frameCalls=XZDiagnostics.xzlua_layout_count(env.L,8);
+                recordCalls=XZDiagnostics.xzlua_layout_count(env.L,9);
                 Require(packedReads>0 && packedCollections>0,"missing packed paths");
 #endif
-                Debug.Log($"XZLAYOUT|{fields}|{indices}|{vectors}|{constructors}|{methods}|{packedReads}|{packedCollections}");
+                Debug.Log($"XZLAYOUT|{fields}|{indices}|{vectors}|{constructors}|{methods}|{packedReads}|{packedCollections}|{textHits}|{frameCalls}|{recordCalls}");
                 env.FullGc();
                 GC.Collect();
                 GC.WaitForPendingFinalizers();

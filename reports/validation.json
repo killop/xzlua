@@ -13,7 +13,10 @@
     "constructorPlans",
     "methodPlans",
     "packedReads",
-    "packedCollections"
+    "packedCollections",
+    "textHits",
+    "frameCalls",
+    "recordCalls"
   ],
   "profiles": {
     "D": {
@@ -69,12 +72,12 @@
             "resetHabRemoves": -1,
             "resetAhbRemoves": -1,
             "hostCalls": -1,
-            "coldTicks": 23085,
+            "coldTicks": 34336,
             "frequency": 10000000,
             "measures": [
               {
                 "name": "empty",
-                "ticks": 17,
+                "ticks": 23,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -82,7 +85,7 @@
               },
               {
                 "name": "allocation",
-                "ticks": 1035,
+                "ticks": 1030,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -90,7 +93,7 @@
               },
               {
                 "name": "typed",
-                "ticks": 614,
+                "ticks": 736,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -98,7 +101,7 @@
               },
               {
                 "name": "dynamic",
-                "ticks": 24101,
+                "ticks": 9991,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -106,7 +109,7 @@
               },
               {
                 "name": "pure",
-                "ticks": 1448,
+                "ticks": 1913,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 16048000,
@@ -114,7 +117,7 @@
               },
               {
                 "name": "scalar",
-                "ticks": 67794,
+                "ticks": 68317,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 16048000,
@@ -122,7 +125,7 @@
               },
               {
                 "name": "vector",
-                "ticks": 112977,
+                "ticks": 127217,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 32064,
@@ -131,9 +134,12 @@
             ]
           },
           "counters": [
-            75307,
+            76619,
             104,
             18192,
+            0,
+            0,
+            0,
             0,
             0,
             0,
@@ -198,12 +204,12 @@
             "resetHabRemoves": -1,
             "resetAhbRemoves": -1,
             "hostCalls": -1,
-            "coldTicks": 29999,
+            "coldTicks": 14276,
             "frequency": 10000000,
             "measures": [
               {
                 "name": "empty",
-                "ticks": 14,
+                "ticks": 10,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -211,7 +217,7 @@
               },
               {
                 "name": "allocation",
-                "ticks": 707,
+                "ticks": 2884,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -219,7 +225,7 @@
               },
               {
                 "name": "typed",
-                "ticks": 468,
+                "ticks": 339,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -227,7 +233,7 @@
               },
               {
                 "name": "dynamic",
-                "ticks": 8244,
+                "ticks": 3842,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -235,7 +241,7 @@
               },
               {
                 "name": "pure",
-                "ticks": 2328,
+                "ticks": 1505,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 16048000,
@@ -243,7 +249,7 @@
               },
               {
                 "name": "scalar",
-                "ticks": 127198,
+                "ticks": 70227,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 16048000,
@@ -251,7 +257,7 @@
               },
               {
                 "name": "vector",
-                "ticks": 157770,
+                "ticks": 80464,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 32064,
@@ -260,9 +266,12 @@
             ]
           },
           "counters": [
-            75307,
+            76619,
             104,
             18192,
+            0,
+            0,
+            0,
             0,
             0,
             0,
@@ -277,11 +286,11 @@
           ]
         }
       },
-      "assembly": "02d68dfa1226ec9e5b9b5b4e82b1c4af11c213e0409ed1147e3a59ac5db37298",
+      "assembly": "447e941298f5863e6e9e2f2c596e955b3ca15b584b780f3244182ade64137d9a",
       "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
-      "benchmarkAssembly": "9b0602a7be786fcc70f817c3b5f10b8b974a3378fcf17a9bbbeb83c2a5075a57",
+      "benchmarkAssembly": "8f96d68903944b4851067661f201e410a8b581a98c5c41563c392e60d1334e65",
       "zip": "XZLua-Win64-standard.zip",
-      "sha256": "dd1344e7036a05c68ab1ad54c02c23d6e8733f1cceec1fe95f84f97a59abe59c"
+      "sha256": "4d0bd456c006ae675a8715d8c185986de30df8a2691e47ec1760a175d0c18989"
     },
     "E1": {
       "runs": {
@@ -336,12 +345,12 @@
             "resetHabRemoves": -1,
             "resetAhbRemoves": -1,
             "hostCalls": -1,
-            "coldTicks": 35956,
+            "coldTicks": 80556,
             "frequency": 10000000,
             "measures": [
               {
                 "name": "empty",
-                "ticks": 24,
+                "ticks": 19,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -349,7 +358,7 @@
               },
               {
                 "name": "allocation",
-                "ticks": 1445,
+                "ticks": 885,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -357,7 +366,7 @@
               },
               {
                 "name": "typed",
-                "ticks": 1044,
+                "ticks": 650,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -365,7 +374,7 @@
               },
               {
                 "name": "dynamic",
-                "ticks": 12323,
+                "ticks": 6487,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -373,7 +382,7 @@
               },
               {
                 "name": "pure",
-                "ticks": 3185,
+                "ticks": 1616,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 16048000,
@@ -381,7 +390,7 @@
               },
               {
                 "name": "scalar",
-                "ticks": 160384,
+                "ticks": 79005,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 16048000,
@@ -389,7 +398,7 @@
               },
               {
                 "name": "vector",
-                "ticks": 138679,
+                "ticks": 89728,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 32064,
@@ -398,7 +407,7 @@
             ]
           },
           "counters": [
-            65308,
+            66620,
             104,
             18192,
             0,
@@ -410,8 +419,11 @@
             5510,
             4,
             0,
-            5,
-            1
+            24,
+            1001,
+            0,
+            0,
+            0
           ]
         },
         "player": {
@@ -465,7 +477,7 @@
             "resetHabRemoves": -1,
             "resetAhbRemoves": -1,
             "hostCalls": -1,
-            "coldTicks": 5593,
+            "coldTicks": 6465,
             "frequency": 10000000,
             "measures": [
               {
@@ -478,7 +490,7 @@
               },
               {
                 "name": "allocation",
-                "ticks": 2304,
+                "ticks": 371,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -486,7 +498,7 @@
               },
               {
                 "name": "typed",
-                "ticks": 376,
+                "ticks": 403,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -494,7 +506,7 @@
               },
               {
                 "name": "dynamic",
-                "ticks": 3839,
+                "ticks": 4476,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -502,7 +514,7 @@
               },
               {
                 "name": "pure",
-                "ticks": 1581,
+                "ticks": 1549,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 16048000,
@@ -510,7 +522,7 @@
               },
               {
                 "name": "scalar",
-                "ticks": 64626,
+                "ticks": 64027,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 16048000,
@@ -518,7 +530,7 @@
               },
               {
                 "name": "vector",
-                "ticks": 8013,
+                "ticks": 8295,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 32064,
@@ -527,28 +539,31 @@
             ]
           },
           "counters": [
-            10552,
+            10532,
             104,
             18192,
             0,
-            24683,
+            25155,
             0,
             0,
-            10,
+            14,
             19,
             13,
             4,
-            5,
-            5,
-            1
+            7,
+            24,
+            1001,
+            297,
+            260,
+            998
           ]
         }
       },
-      "assembly": "4a2f451bba6ec2fa61a2ab8e7f894120c0b3cc8ba31358fe144c936532be83c6",
-      "plugin": "ba99ec641ecb6202c77413d91f26cbf3ca248d4f956d8ef80074460c37e7853a",
-      "benchmarkAssembly": "6dfaf2a902948e62d06244cdbd797a3cc443b9de6b9504ff8babfc2cbec4c908",
+      "assembly": "4accac30b20888b35cce8eed22f6b2d98a79fab0e56c56649378dbb32d685ab4",
+      "plugin": "b60f36606ac84b9aa8923f7079d8325502ae0d77c88b243abd3a56b2e52a405c",
+      "benchmarkAssembly": "edb9dad2812eb4266fd8dcd426af14619d6aafc872c1c2a21745e909c48af7d1",
       "zip": "XZLua-Win64-aot.zip",
-      "sha256": "67873abbd627464a5a3f5e77620bf362f10dd0f6dad168ba761acddf42b61bcf"
+      "sha256": "824d7ef5ba285fce8436c7bd12fc26e1f20f181a564b989f8706875158669c85"
     },
     "E2": {
       "runs": {
@@ -603,12 +618,12 @@
             "resetHabRemoves": -1,
             "resetAhbRemoves": -1,
             "hostCalls": -1,
-            "coldTicks": 18014,
+            "coldTicks": 16915,
             "frequency": 10000000,
             "measures": [
               {
                 "name": "empty",
-                "ticks": 16,
+                "ticks": 18,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -616,7 +631,7 @@
               },
               {
                 "name": "allocation",
-                "ticks": 884,
+                "ticks": 858,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -624,7 +639,7 @@
               },
               {
                 "name": "typed",
-                "ticks": 2237,
+                "ticks": 622,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -632,7 +647,7 @@
               },
               {
                 "name": "dynamic",
-                "ticks": 12622,
+                "ticks": 6412,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -648,7 +663,7 @@
               },
               {
                 "name": "scalar",
-                "ticks": 78523,
+                "ticks": 78360,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 16048000,
@@ -656,7 +671,7 @@
               },
               {
                 "name": "vector",
-                "ticks": 84985,
+                "ticks": 88147,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 32064,
@@ -665,7 +680,7 @@
             ]
           },
           "counters": [
-            65308,
+            66620,
             104,
             18192,
             1,
@@ -677,8 +692,11 @@
             5510,
             4,
             0,
-            5,
-            1
+            24,
+            1001,
+            0,
+            0,
+            0
           ]
         },
         "player": {
@@ -732,7 +750,7 @@
             "resetHabRemoves": -1,
             "resetAhbRemoves": -1,
             "hostCalls": -1,
-            "coldTicks": 6165,
+            "coldTicks": 8432,
             "frequency": 10000000,
             "measures": [
               {
@@ -745,7 +763,7 @@
               },
               {
                 "name": "allocation",
-                "ticks": 2547,
+                "ticks": 3996,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -753,7 +771,7 @@
               },
               {
                 "name": "typed",
-                "ticks": 392,
+                "ticks": 496,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -761,7 +779,7 @@
               },
               {
                 "name": "dynamic",
-                "ticks": 3847,
+                "ticks": 5806,
                 "bytes": -1,
                 "runs": 1000,
                 "answer": 42000,
@@ -777,7 +795,7 @@
               },
               {
                 "name": "scalar",
-                "ticks": 64839,
+                "ticks": 63345,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 16048000,
@@ -785,7 +803,7 @@
               },
               {
                 "name": "vector",
-                "ticks": 3448,
+                "ticks": 3460,
                 "bytes": -1,
                 "runs": 32,
                 "answer": 32064,
@@ -794,28 +812,31 @@
             ]
           },
           "counters": [
-            10552,
+            10532,
             104,
             18192,
             1,
-            9809,
+            10281,
             36,
             14874,
-            10,
+            14,
             19,
             13,
             4,
-            5,
-            5,
-            1
+            7,
+            24,
+            1001,
+            296,
+            260,
+            998
           ]
         }
       },
-      "assembly": "59c7bcfc36911ef1247c007c5e7efb069dcf3aeab18056e56b511268a9fbf2e0",
-      "plugin": "4f25f2d1f3d8a54d4ac79e07ffff1d58ee471184b72efe10a86644400f5e5625",
-      "benchmarkAssembly": "ca7c973516efa5c6c7d73ca5167820cf642e8dfa00f2a09465a6c17de7d42b57",
+      "assembly": "ac0358f351e1379139a3270fbbf5f0e99c36519331cd8bd3f337157d916f6451",
+      "plugin": "e17c8964e7e7f8236779575abe5ca1c66aca692a1f0ec9ff2d94133d6002154c",
+      "benchmarkAssembly": "9c6c04b2b13a1e38eab2ad9dd3343a67b4925161afd589a0e9b26a2b1217b430",
       "zip": "XZLua-Win64-jit.zip",
-      "sha256": "7d9406c5de484060ffd7b567a53f48bd1a5d92b7008b0cad6a4b0e1d51ec5ebc"
+      "sha256": "5373f31b5d599ac0473ecb0170445a20aac30f124775e393ff88b2d113c7e5e3"
     }
   }
 }

@@ -102,6 +102,17 @@ class CandidateChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 deliver.read_counters(log)
 
+    def test_warm_call_evidence_requires_actual_player_hits(self):
+        for profile in ('E1','E2'):
+            for host in ('editor','player'):
+                sample=self.doc['profiles'][profile]['runs'][host]
+                for name in ('textHits','frameCalls','recordCalls'):
+                    with self.subTest(profile=profile,host=host,counter=name):
+                        bad=sample['counters'][:]
+                        bad[deliver.COUNTERS.index(name)]=int(host=='editor')
+                        with self.assertRaisesRegex(ValueError,'native bindings'):
+                            deliver.validate(profile,host,sample['raw'],bad)
+
     def test_race_rejects_bad_rows(self):
         lines=['ENGINE=Win64-IL2CPP LUA=Lua 5.3','METRIC|StartupMs|1','CHECK|OK|proxyOk=True']
         lines += [f'ROW|{i:02}. case|1|0' for i in range(1,41)] + ['DONE_OK']

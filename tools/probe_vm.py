@@ -73,6 +73,32 @@ def verify(plugin, jit):
         check(pair(err,func,-1,0,c.byref(out))>0 and top()==2, 'error frame')
         reset(0)
         script(b'assert(count==3); return true')
+        notify = api('xzlua_notify', i32, i32, i32, i32)
+        receive = script(b'return function(n) count=count+n; if n==2 then error("again") end end')
+        check(notify(err,receive,1)==0 and top()==0, 'void call')
+        check(notify(err,receive,2)>0 and top()==2, 'void error frame')
+        reset(0)
+        script(b'assert(count==6); return true')
+
+        # Exercise the real xLua packed header with and without a replaced
+        # finalizer. A managed pool callback must never run for these values.
+        check(load(b'pool=0; mt={}; return mt,function() pool=pool+1 end')==0 and
+              call(0,2,0,0,None)==0, 'create packed metatable')
+        api('xzlua_wrap_pool_gc', None)()
+        api('lua_setfield', None, i32, c.c_char_p)(-2,b'__gc')
+        meta = ref(registry)
+        push = api('xlua_pushstruct', ptr, c.c_uint32, i32)
+        for size in (4,12,16,128):
+            for _ in range(1000):
+                check(push(size,meta) and top()==1, 'packed allocation')
+                reset(0)
+        script(b'collectgarbage(); collectgarbage(); assert(pool==0); return true')
+        check(push(12,meta), 'packed alias')
+        api('lua_setglobal', None, c.c_char_p)(b'value')
+        script(b'local alias=value; value=nil; collectgarbage(); assert(getmetatable(alias)==mt); '
+               b'debug.setuservalue(alias,{marker=42}); local default=mt.__gc; hits=0; '
+               b'mt.__gc=function(x) hits=hits+debug.getuservalue(x).marker; default(x) end; '
+               b'alias=nil; collectgarbage(); collectgarbage(); assert(hits==42 and pool==0); return true')
         check(top()==0, 'stack imbalance')
         print('VM adapter passed', 'JIT' if jit else 'AOT')
     finally:
