@@ -82,7 +82,7 @@ def stamp(out,group,source):
             for name,digest in report.files(ROOT/'runtime').items():
                 check(sha((assets/'XLua/Src/XZLua'/name).read_bytes())==digest, group+' '+name)
             info['signatures']=len([line for line in (gen/'XZSignatures.g.cs').read_text().splitlines()
-                                    if line.strip().startswith(('Function','Procedure','Construct','Event'))])
+                                    if line.strip().startswith(('Function','Procedure','Construct','Event','ResultPair'))])
             check(info['signatures']>0,'missing signature registration')
             info['source']={str(p.relative_to(assets).as_posix()):sha(p.read_bytes())
                             for p in sorted((assets/'XLua/Src').rglob('*.cs'))}

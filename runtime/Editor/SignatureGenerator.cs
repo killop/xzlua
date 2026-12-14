@@ -13,10 +13,14 @@ namespace CSObjectWrapEditor
         static string Name(Type t)
         {
             if (!t.IsVisible || t.IsByRef || t.IsPointer || t.IsArray || t.IsByRefLike ||
-                t.ContainsGenericParameters || t.IsGenericType || t.IsNested ||
+                t.ContainsGenericParameters || t.IsNested ||
                 typeof(Delegate).IsAssignableFrom(t) || t == typeof(IntPtr) || t == typeof(UIntPtr))
                 return null;
-            return "global::" + t.FullName;
+            if (!t.IsGenericType) return "global::" + t.FullName;
+            var arguments = t.GetGenericArguments().Select(Name).ToArray();
+            if (arguments.Any(a => a == null)) return null;
+            string name = t.GetGenericTypeDefinition().FullName.Split('`')[0];
+            return "global::" + name + "<" + string.Join(", ", arguments) + ">";
         }
 
         public static void Write(IEnumerable<Type> types, IEnumerable<Type> structs, string folder,
@@ -80,11 +84,15 @@ namespace CSObjectWrapEditor
                     if (args.Length + (m.IsStatic ? 0 : 1) > 3 ||
                         args.Any(a => a.IsOptional || a.IsDefined(typeof(ParamArrayAttribute), false))) continue;
                     var layout = args.Select(a => a.ParameterType).ToList();
+                    bool pair = !m.IsStatic && args.Length == 2 && args[1].IsOut && !args[1].IsIn
+                        && args[1].ParameterType.IsByRef && !args[0].ParameterType.IsByRef
+                        && m.ReturnType != typeof(void);
+                    if (pair) layout[1] = layout[1].GetElementType();
                     if (!m.IsStatic) layout.Insert(0, type);
                     if (m.ReturnType != typeof(void)) layout.Add(m.ReturnType);
                     if (layout.Any(t => Name(t) == null || (!values.Contains(t) && (t.IsValueType || t.IsInterface))))
                         continue;
-                    var name = m.ReturnType == typeof(void) ? "Procedure" : "Function";
+                    var name = pair ? "ResultPair" : m.ReturnType == typeof(void) ? "Procedure" : "Function";
                     if (layout.Count != 0) name += "<" + string.Join(", ", layout.Select(Name)) + ">";
                     calls.Add("            " + name + "();");
                 }

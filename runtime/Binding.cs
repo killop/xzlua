@@ -37,7 +37,11 @@ namespace XLua
                 packed[i] = inputTypes[i].IsValueType && !inputTypes[i].IsPrimitive;
             }
 
-            if (HasDefalutValue || paramsType != null || outPosArray.Length != 0) return;
+            if (HasDefalutValue || paramsType != null) return;
+            // ref and out can have the same CLR parameter type, but only a
+            // pure output consumes no input slot. Never share those layouts.
+            if (outPosArray.Length != 0 && (method.IsStatic || parameters.Length != 2 ||
+                outPosArray.Length != 1 || outPosArray[0] != 1 || inPosArray.Length != 1)) return;
             direct = SignatureCalls.Prepare(translator, method, parameters);
             if (direct != null && method.IsStatic && method is MethodInfo m &&
                 m.ReturnType == typeof(int) && inputTypes.Length == 2 &&

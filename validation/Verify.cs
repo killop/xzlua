@@ -1,9 +1,16 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using XLua;
 
 namespace XZControl
 {
+    public static class ValidationTypes
+    {
+        [LuaCallCSharp]
+        public static Type[] Exports = { typeof(List<int>), typeof(Dictionary<string,int>) };
+    }
+
     [LuaCallCSharp]
     public sealed class Calls : ILuaEventSource
     {
@@ -34,6 +41,10 @@ namespace XZControl
         public int Choose(string text) => 4;
         public int Choose(LuaTable t) { t.Dispose(); return 5; }
         public int Default(int a=7) => a;
+        public int Output(int x, out int y) { y = 2*x; return x+1; }
+        public int Update(int x, ref int y) { y += x; return x+1; }
+        public int Optional(string value) => value == null ? 1 : 2;
+        public int Table(LuaTable value) { using (value) return value.Get<int>("key"); }
         public int Rest(params int[] a) => a.Length;
         public int Reenter(Func<int,int> action, ref int x)
         {
@@ -64,6 +75,8 @@ namespace XZControl
         {
             var instance = new Calls();
             env.Global.Set("instance", instance);
+            env.Global.Set("list", new List<int> { 13, 17 });
+            env.Global.Set("dict", new Dictionary<string,int> { {"key", 9} });
             int hosts=0;
             var other=new Calls();
             env.Global.Set("other", other);
@@ -79,6 +92,17 @@ namespace XZControl
             other.Fire();
             Require(instance.Removes==1 && other.Removes==3 && hosts==2, "event ownership");
             var r = env.DoString(@"
+                assert(list[0]==13 and list[1]==17)
+                list[0]=41
+                assert(list[0]==41 and list[1]==17 and dict:get_Item('key')==9)
+                assert(not pcall(function() return list[9] end))
+                local ok,x=dict:TryGetValue('key')
+                assert(ok and x==9)
+                local y,z=instance:Output(6)
+                assert(y==7 and z==12)
+                y,z=instance:Update(6,9)
+                assert(y==7 and z==15)
+                assert(instance:Optional(nil)==1 and instance:Table({key=42})==42)
                 local function choose(x) return instance:Choose(x) end
                 for i=1,50 do
                     assert(choose(3)==1 and choose(2.5)==2 and choose(2147483648)==2)

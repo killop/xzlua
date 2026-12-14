@@ -250,7 +250,122 @@
  			if (field.IsStatic)
  			{
  				return (RealStatePtr L) =>
-@@ -432,11 +436,11 @@
+@@ -202,114 +206,6 @@
+ 					return 0;
+ 				};
+ 			}
+-		}
+-
+-		static LuaCSFunction genItemGetter(Type type, PropertyInfo[] props)
+-		{
+-			props = props.Where(prop => !prop.GetIndexParameters()[0].ParameterType.IsAssignableFrom(typeof(string))).ToArray();
+-			if (props.Length == 0)
+-			{
+-				return null;
+-			}
+-			Type[] params_type = new Type[props.Length];
+-			for (int i = 0; i < props.Length; i++)
+-			{
+-				params_type[i] = props[i].GetIndexParameters()[0].ParameterType;
+-			}
+-			object[] arg = new object[1] { null };
+-			return (RealStatePtr L) =>
+-			{
+-				ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+-				object obj = translator.FastGetCSObj(L, 1);
+-				if (obj == null || !type.IsInstanceOfType(obj))
+-				{
+-					return LuaAPI.luaL_error(L, "Expected type " + type + ", but got " + (obj == null ? "null" : obj.GetType().ToString()) + ", while get prop " + props[0].Name);
+-				}
+-
+-				for (int i = 0; i < props.Length; i++)
+-				{
+-					if (!translator.Assignable(L, 2, params_type[i]))
+-					{
+-						continue;
+-					}
+-					else
+-					{
+-						PropertyInfo prop = props[i];
+-						try
+-						{
+-							object index = translator.GetObject(L, 2, params_type[i]);
+-							arg[0] = index;
+-							object ret = prop.GetValue(obj, arg);
+-							LuaAPI.lua_pushboolean(L, true);
+-							translator.PushAny(L, ret);
+-							return 2;
+-						}
+-						catch (Exception e)
+-						{
+-							return LuaAPI.luaL_error(L, "try to get " + type + "." + prop.Name + " throw a exception:" + e + ",stack:" + e.StackTrace);
+-						}
+-					}
+-				}
+-
+-				LuaAPI.lua_pushboolean(L, false);
+-				return 1;
+-			};
+-		}
+-
+-		static LuaCSFunction genItemSetter(Type type, PropertyInfo[] props)
+-		{
+-			props = props.Where(prop => !prop.GetIndexParameters()[0].ParameterType.IsAssignableFrom(typeof(string))).ToArray();
+-			if (props.Length == 0)
+-			{
+-				return null;
+-			}
+-			Type[] params_type = new Type[props.Length];
+-			for (int i = 0; i < props.Length; i++)
+-			{
+-				params_type[i] = props[i].GetIndexParameters()[0].ParameterType;
+-			}
+-			object[] arg = new object[1] { null };
+-			return (RealStatePtr L) =>
+-			{
+-				ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+-				object obj = translator.FastGetCSObj(L, 1);
+-				if (obj == null || !type.IsInstanceOfType(obj))
+-				{
+-					return LuaAPI.luaL_error(L, "Expected type " + type + ", but got " + (obj == null ? "null" : obj.GetType().ToString()) + ", while set prop " + props[0].Name);
+-				}
+-
+-				for (int i = 0; i < props.Length; i++)
+-				{
+-					if (!translator.Assignable(L, 2, params_type[i]))
+-					{
+-						continue;
+-					}
+-					else
+-					{
+-						PropertyInfo prop = props[i];
+-						try
+-						{
+-							arg[0] = translator.GetObject(L, 2, params_type[i]);
+-							object val = translator.GetObject(L, 3, prop.PropertyType);
+-							if (val == null)
+-							{
+-								return LuaAPI.luaL_error(L, type.Name + "." + prop.Name + " Expected type " + prop.PropertyType);
+-							}
+-							prop.SetValue(obj, val, arg);
+-							LuaAPI.lua_pushboolean(L, true);
+-
+-							return 1;
+-						}
+-						catch (Exception e)
+-						{
+-							return LuaAPI.luaL_error(L, "try to set " + type + "." + prop.Name + " throw a exception:" + e + ",stack:" + e.StackTrace);
+-						}
+-					}
+-				}
+-
+-				LuaAPI.lua_pushboolean(L, false);
+-				return 1;
+-			};
+ 		}
+ 
+ 		static LuaCSFunction genEnumCastFrom(Type type)
+@@ -432,11 +328,11 @@
  				else
  				{
  					LuaAPI.xlua_pushasciistring(L, fieldName);
@@ -264,7 +379,19 @@
  					LuaAPI.lua_rawset(L, field.IsStatic ? cls_setter : obj_setter);
  				}
  			}
-@@ -744,7 +748,7 @@
+@@ -462,9 +358,8 @@
+ 				}
+ 			}
+ 
+-			var item_array = items.ToArray();
+-			item_getter = item_array.Length > 0 ? genItemGetter(type, item_array) : null;
+-			item_setter = item_array.Length > 0 ? genItemSetter(type, item_array) : null;
++			item_getter = MethodWrap.Indexer(translator, type, items, false, access);
++			item_setter = MethodWrap.Indexer(translator, type, items, true, access);
+ 			MethodInfo[] methods = type.GetMethods(flag);
+ 			if (access == BindingFlags.NonPublic)
+ 			{
+@@ -744,7 +639,7 @@
  							}
  						}
  
