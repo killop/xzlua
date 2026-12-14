@@ -53,9 +53,20 @@
                          translator.collectObject(udata);
                      }
                  }
+--- a/Assets/XLua/Src/Editor/Generator.cs
++++ b/Assets/XLua/Src/Editor/Generator.cs
+@@ -975,7 +975,7 @@
+                          Type = t,
+                          Size = SizeOf(t),
+                          Flag = t.IsEnum ? OptimizeFlag.Default : OptimizeCfg[t],
+-                         FieldInfos = (t.IsEnum || OptimizeCfg[t] == OptimizeFlag.Default) ? null : getXluaTypeInfo(t, emptyMap).FieldInfos
++                         FieldInfos = t.IsEnum ? null : getXluaTypeInfo(t, emptyMap).FieldInfos
+                      }).ToList());
+                 type_info.Set("tableoptimzetypes", types.Where(t => !t.IsEnum && SizeOf(t) == -1)
+                      .Select(t => new { Type = t, Fields = t.GetFields(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly) })
 --- a/Assets/XLua/Src/Utils.cs
 +++ b/Assets/XLua/Src/Utils.cs
-@@ -328,7 +328,9 @@
+@@ -328,7 +328,11 @@
  				else
  				{
  					LuaAPI.xlua_pushasciistring(L, fieldName);
@@ -63,10 +74,12 @@
 +					if (field.IsPublic && fieldName == field.Name)
 +                        translator.LayoutField(L,type,obj_meta,cls_field,fieldName,field,true);
 +                    translator.PushFixCSFunction(L, genFieldGetter(type, field, translator));
++                    if (type.IsValueType && !field.IsStatic && field.IsPublic && fieldName == field.Name)
++                        translator.BindPackedField(L,obj_meta,type,field);
  					LuaAPI.lua_rawset(L, field.IsStatic ? cls_getter : obj_getter);
  
  					LuaAPI.xlua_pushasciistring(L, fieldName);
-@@ -409,9 +411,10 @@
+@@ -409,9 +413,10 @@
  				else if (method_name.StartsWith("get_") && method.IsSpecialName && method.GetParameters().Length != 1) // getter of property
  				{
  					string prop_name = method.Name.Substring(4);
@@ -80,7 +93,17 @@
  				}
  				else if (method_name.StartsWith("set_") && method.IsSpecialName && method.GetParameters().Length != 2) // setter of property
  				{
-@@ -860,8 +863,9 @@
+@@ -760,7 +765,8 @@
+ 			// init obj metatable
+ 			LuaAPI.xlua_pushasciistring(L, "__gc");
+ 			LuaAPI.lua_pushstdcallcfunction(L, translator.metaFunctions.GcMeta);
+-			LuaAPI.lua_rawset(L, obj_meta);
++            if (type.IsValueType && translator.HasCustomOp(type)) ObjectTranslator.WrapPoolFinalizer(L);
++            LuaAPI.lua_rawset(L, obj_meta);
+ 
+ 			LuaAPI.xlua_pushasciistring(L, "__tostring");
+ 			LuaAPI.lua_pushstdcallcfunction(L, translator.metaFunctions.ToStringMeta);
+@@ -860,8 +866,9 @@
  
  			LuaAPI.lua_pushvalue(L, cls_meta);
  			LuaAPI.lua_setmetatable(L, cls_field);
@@ -94,7 +117,26 @@
  		}
 --- a/Assets/XLua/Src/Editor/Template/LuaWrapPusher.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaWrapPusher.tpl.txt
-@@ -50,6 +50,8 @@
+@@ -33,6 +33,18 @@
+             if not type_info.Type.IsValueType then return end
+             local full_type_name = CsFullTypeName(type_info.Type)%>
+ 				translator.RegisterPushAndGetAndUpdate<<%=full_type_name%>>(translator.Push<%=CSVariableName(type_info.Type)%>, translator.Get, translator.Update<%=CSVariableName(type_info.Type)%>);<%
++                if not type_info.Type.IsEnum and type_info.Flag ~= CS.XLua.OptimizeFlag.PackAsTable and
++                   full_type_name ~= "UnityEngine.Vector2" and full_type_name ~= "UnityEngine.Vector3" then
++                    local offset = 0
++                    ForEachCsList(type_info.FieldInfos, function(member)
++                        local scalar = member.Type.FullName
++                        if member.IsField and (scalar == "System.Int32" or scalar == "System.Single" or scalar == "System.Double") then
++                %>
++                translator.RegisterPacked(typeof(<%=full_type_name%>),"<%=member.Name%>",<%=offset%>,<%=type_info.Size%>);<%
++                        end
++                        offset = offset + member.Size
++                    end)
++                end
+ 			end)%>
+ 			<%ForEachCsList(tableoptimzetypes, function(type_info)
+             local full_type_name = CsFullTypeName(type_info.Type)%>
+@@ -50,6 +62,8 @@
  		local enum_ref_var_name = CSVariableName(type_info.Type)..'_EnumRef'
          local full_type_name = CsFullTypeName(type_info.Type)
  		local is_enum = type_info.Type.IsEnum
@@ -103,7 +145,7 @@
          %>int <%=type_id_var_name%> = -1;<%if is_enum then%>
  		int <%=enum_ref_var_name%> = -1;
          <%end%>
-@@ -84,7 +86,8 @@
+@@ -84,7 +98,8 @@
  			LuaAPI.lua_rawset(L, -3);
  			<%end)%>
  			<%else%>
@@ -113,7 +155,7 @@
              if (!CopyByValue.Pack(buff, 0, <%=is_enum and "(int)" or ""%>val))
              {
                  throw new Exception("pack fail fail for <%=full_type_name%> ,value="+val);
-@@ -110,7 +113,12 @@
+@@ -110,7 +125,12 @@
  				    throw new Exception("invalid userdata for <%=full_type_name%>");
  				}
  				
@@ -127,7 +169,7 @@
  				int e;
                  <%end%>if (!CopyByValue.UnPack(buff, 0, out <%=is_enum and "e" or "val"%>))
                  {
-@@ -144,7 +152,8 @@
+@@ -144,7 +164,8 @@
  				    throw new Exception("invalid userdata for <%=full_type_name%>");
  				}
  				

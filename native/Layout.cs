@@ -97,6 +97,27 @@ namespace XLua
         [DllImport("xlua")] static extern int xzlua_write_vector(IntPtr state, int index, int tag, float x, float y, float z);
         [DllImport("xlua")] static extern int xzlua_read_vector(IntPtr state, int index, int dimensions, out float x, out float y, out float z);
 
+        // Offsets come from the generated CopyByValue serializer. They are
+        // unrelated to the CLR layout, including padding or explicit offsets.
+        readonly Dictionary<(Type,string),(int offset,int size)> packedFields =
+            new Dictionary<(Type,string),(int,int)>();
+        [DllImport("xlua",EntryPoint="xzlua_wrap_pool_gc")]
+        internal static extern void WrapPoolFinalizer(IntPtr state);
+        [DllImport("xlua")]
+        static extern void xzlua_packed_getter(IntPtr state, int mt, int offset, int size, Element kind);
+
+        void RegisterPacked(Type type, string name, int offset, int size)
+        {
+            packedFields[(type,name)] = (offset,size);
+        }
+
+        internal void BindPackedField(IntPtr state, int mt, Type type, FieldInfo field)
+        {
+            if (!packedFields.TryGetValue((type,field.Name),out var f) || !SignatureCalls.HasField(field))
+                return;
+            xzlua_packed_getter(state,mt,f.offset,f.size,ElementOf(field.FieldType));
+        }
+
         static Element ElementOf(Type type)
         {
             if (type == typeof(int)) return Element.Int;

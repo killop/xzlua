@@ -135,6 +135,7 @@ struct XZLayouts {
     const CClosure *ctor[2]{};
     int tags[2]{};
     uint64_t fields = 0, indices = 0, vectorOps = 0, constructors = 0, methods = 0;
+    uint64_t packedReads = 0, packedCollections = 0;
     ~XZLayouts() { for (auto *p : types) delete p; }
 };
 
@@ -150,10 +151,18 @@ void xzlua_close_layouts(global_State *g) {
 }
 
 extern "C" {
+void xzlua_packed_hit(lua_State *L, int collected) {
+    if (auto *p = G(L)->xzLayouts) {
+        if (collected) ++p->packedCollections;
+        else ++p->packedReads;
+    }
+}
+
 LUA_API uint64_t xzlua_layout_count(lua_State *L, int kind) {
     const auto *p = G(L)->xzLayouts;
     return !p ? 0 : kind == 0 ? p->fields : kind == 1 ? p->indices :
-           kind == 2 ? p->vectorOps : kind == 3 ? p->constructors : p->methods;
+           kind == 2 ? p->vectorOps : kind == 3 ? p->constructors : kind == 4 ? p->methods :
+           kind == 5 ? p->packedReads : kind == 6 ? p->packedCollections : 0;
 }
 
 // typeHandle exists only for this call. The class metadata, unlike a managed

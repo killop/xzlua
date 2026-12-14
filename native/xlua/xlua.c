@@ -1173,6 +1173,67 @@ static const lua_CFunction direct_getters[10] = {
 	xlua_struct_get_double
 };
 
+extern void xzlua_packed_hit(lua_State *L, int collected);
+
+/* A packed value carries no slot in the managed object pool. Only the
+ * default pool callback is adapted. A user-supplied __gc still runs. */
+static CSharpStruct *xzlua_packed_value(lua_State *L) {
+    if (lua_type(L,1) != LUA_TUSERDATA) return NULL;
+    size_t bytes = lua_rawlen(L,1);
+    if (bytes < offsetof(CSharpStruct,data)) return NULL;
+    CSharpStruct *s = (CSharpStruct*)lua_touserdata(L,1);
+    return s && s->fake_id == -1 && s->len == bytes - offsetof(CSharpStruct,data) ? s : NULL;
+}
+
+static int xzlua_pool_gc(lua_State *L) {
+    if (xzlua_packed_value(L)) {
+        xzlua_packed_hit(L,1);
+        return 0;
+    }
+    lua_pushvalue(L,lua_upvalueindex(1));
+    lua_pushvalue(L,1);
+    lua_call(L,1,0);
+    return 0;
+}
+
+LUA_API void xzlua_wrap_pool_gc(lua_State *L) {
+    lua_pushcclosure(L,xzlua_pool_gc,1);
+}
+
+static int xzlua_read_packed(lua_State *L) {
+    CSharpStruct *s = xzlua_packed_value(L);
+    if (s && s->len == lua_tointeger(L,lua_upvalueindex(3)) && lua_getmetatable(L,1)) {
+        int exact = lua_rawequal(L,-1,lua_upvalueindex(4));
+        lua_pop(L,1);
+        if (exact) {
+            int tag = xlua_tointeger(L,lua_upvalueindex(2));
+            int offset = xlua_tointeger(L,lua_upvalueindex(1));
+            if ((tag == T_INT32 || tag == T_FLOAT || tag == T_DOUBLE) && offset >= 0 &&
+                (size_t)offset + (tag == T_DOUBLE ? 8u : 4u) <= s->len) {
+                xzlua_packed_hit(L,0);
+                return direct_getters[tag](L);
+            }
+        }
+    }
+    lua_pushvalue(L,lua_upvalueindex(5));
+    lua_pushvalue(L,1);
+    lua_call(L,1,1);
+    return 1;
+}
+
+/* Preserve the existing getter as the fallback for boxed receivers. */
+LUA_API void xzlua_packed_getter(lua_State *L, int mt, int offset, int size, int element) {
+    int tag = element == 1 ? T_INT32 : element == 4 ? T_FLOAT : element == 5 ? T_DOUBLE : -1;
+    if (tag < 0 || offset < 0 || size <= 0 || offset > size - (tag == T_DOUBLE ? 8 : 4)) return;
+    lua_pushinteger(L,offset);
+    lua_pushinteger(L,tag);
+    lua_pushinteger(L,size);
+    lua_pushvalue(L,mt);
+    lua_pushvalue(L,-5);
+    lua_pushcclosure(L,xzlua_read_packed,5);
+    lua_replace(L,-2);
+}
+
 static const lua_CFunction direct_setters[10] = {
 	xlua_struct_set_int8_t,
 	xlua_struct_set_uint8_t,
