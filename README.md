@@ -1,8 +1,75 @@
-# XZLua
+# XZLua · Win64 实验版
 
-这是独立的 Unity 对照工程。先读 [开发计划](PLAN.md)、[首轮结果](reports/P0.md)和 [绑定入口记录](docs/binding.md)。当前保留原版 xLua 与旧 ZXLua 对照，B1 是用于验证事件修正的独立实验。
+基于腾讯 xLua v2.1.16 的可安装 Unity 实现。运行时采用原版 LuaEnv、ObjectTranslator、注册表和委托桥，改造了方法选择、共享签名执行、字段绑定和事件清理。可在构建时使用标准 Lua 5.3.5，或使用带原生标量调用接口的 ZLuaVM。
 
-## 重跑
+**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [执行路径证据](reports/validation.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
+
+## 使用
+
+三个本地产物在 `dist` 目录。每个压缩包提供一套 Assets，应用时选择其中一个。在独立 Unity 2022.3.62f2 工程中导入，避免与已有 XLua 或同名插件共存。用 LuaCallCSharp 声明需要为其保留签名的类型，用 CSharpCallLua 声明所需的委托和接口，用 GCOptimize 指定可打包值类型。执行 Unity 菜单 **XLua → Generate Code**，再构建 Win64 IL2CPP。
+
+| 构建 | 用途 | 本地包 |
+| --- | --- | --- |
+| D | 标准 Lua，使用上游 Win64 插件 | [标准版](dist/XZLua-Win64-standard.zip) |
+| E1 | ZLuaVM，Native JIT 关闭 | [AOT](dist/XZLua-Win64-aot.zip) |
+| E2 | ZLuaVM，Native JIT 开启 | [JIT](dist/XZLua-Win64-jit.zip) |
+
+压缩包是可重建产物，未纳入 Git。新检出可在仓库根目录用以下命令生成同一源码的 Assets。标准版直接使用固定 DLL，另两个配置需要安装 MSVC x64 和 Windows SDK。每次使用不同的空输出目录。
+
+```powershell
+python -B tools/package.py C:\xz-export\standard --engine standard
+python -B tools/package.py C:\xz-export\aot --engine aot
+python -B tools/package.py C:\xz-export\jit --engine jit
+```
+
+```csharp
+using (var env = new XLua.LuaEnv())
+{
+    object[] result = env.DoString("local a=CS.UnityEngine.Vector3(1,2,3) return a.x");
+    UnityEngine.Debug.Log(result[0]);
+}
+```
+
+### 调用约定
+
+- [绑定入口](runtime/Binding.cs) 让单候选和多候选经过相同的参数检查。整数标签且值在 Int32 范围时优先 int，小数和超出该范围的输入优先 double，其次 float。同分保留上游候选顺序。这是本次采用的兼容取舍，原版将样例小数算成 0，候选返回 3.75。没有为全部数值类型重定优先级。
+- [生成器](runtime/Editor/SignatureGenerator.cs) 输出共享的开放委托签名以及可直接访问的字段、构造函数和事件绑定。生成文件仍随成员清单变化。支持最多三个输入槽，含实例接收者。可选参数、params、ref/out 及无法绑定的签名使用原反射调用，重入时隔离参数帧。执行后不重试。
+- [事件](runtime/EventPlan.cs) 使用相同的委托转换器，每个 ObjectTranslator 独立持有弱订阅记录。可显式调用 `env.DetachEvents()`，无参 Dispose 也会清理。外部存储的自定义事件可以实现 `XLua.ILuaEventSource` 提供列表。宿主持有的委托仍受 xLua 的关闭约束，不提供 ZXLua 的全局换域 API。
+- [原生适配](native/host.cpp) 只注册已确定的单候选静态 int(int,int)。普通调用、IC 和机器码共用该成员。入口校验闭包身份，调用抛错后沿错误出口返回。其他签名使用 xLua 的普通转换。未启用 ZXLua 的原始对象偏移、内联向量和直接字段访问。
+- 第一版仅验证 Win64，未验证高裁剪、移动设备、业务补丁或长期内存趋势。Editor 的分配事件测量和 Player 的净堆差值不能证明 Release Player 零分配。
+
+## 复现实测
+
+运行环境为 Windows x64、Python 3.12、Git、Unity 2022.3.62f2 和 MSVC x64。控制组与新实现在不同目录。原仓库只提供锁定提交的 Git 对象。
+
+```powershell
+$unity = 'D:\Program Files\FunPlus\Hub\Editor\2022.3.62f2-aaa333cb2893\Editor\Unity.exe'
+$base = 'C:\xr-controls'
+$product = 'C:\xr-candidate'
+python -B tools/freeze.py --restore D:\workspace\zxlua "$base\baseline"
+if ($LASTEXITCODE) { throw 'baseline' }
+python -B tools/native.py "$product\aot"
+if ($LASTEXITCODE) { throw 'AOT' }
+python -B tools/native.py "$product\jit" --jit
+if ($LASTEXITCODE) { throw 'JIT' }
+foreach ($group in 'A','C0','C1','C2') {
+    python -B tools/matrix.py $group --work $base --unity $unity
+    if ($LASTEXITCODE) { throw $group }
+}
+foreach ($group in 'D','E1','E2') {
+    python -B tools/matrix.py $group --work $product --unity $unity --probe
+    if ($LASTEXITCODE) { throw $group }
+    python -B tools/matrix.py $group --work $product --unity $unity
+    if ($LASTEXITCODE) { throw $group }
+}
+python -B tools/deliver.py $product dist
+if ($LASTEXITCODE) { throw 'validation' }
+python -B tools/race.py $base $product C:\xr-results
+```
+
+`race.py` 在结果齐全且逐项全部胜出时返回 0，有任一平局或落后则保存报告并返回 2。输出目录需为新目录。使用 `python -B -m unittest discover -s tools -p 'test_*.py'` 可离线回放已提交结果。历史对照见 [P0 首轮](reports/P0.md)。
+
+## 最初的 P0 对照
 
 需要 Windows x64、Python 3.12、Git、Unity 2022.3.62f2、Windows IL2CPP 构建支持及本机 C++ 工具链。在本仓库根目录执行。工作目录使用仓库外的短路径，每次全量构建选择新目录。旧仓库仅需可读取 [锁定提交](baselines/zxlua.json) 的 Git 对象，工作区当前内容不参与恢复。
 
