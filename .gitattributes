@@ -2,3 +2,5 @@
 /vendor/** -text
 *.dll binary
 *.patch -text whitespace=cr-at-eol,-blank-at-eol
+/native/xlua/** -text
+/native/zluavm/** -text
