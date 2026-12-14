@@ -9,6 +9,19 @@ ENGINES = {'A':'xlua','B':'xlua','B1':'xlua','C0':'lua-5.3.5','C1':'zluavm','C2'
 
 EDITOR_PROFILES = {'A','B','B1','C0'}
 
+def archive_extractor_log(path):
+    # Windows can keep Unity's output file open briefly after the process exits.
+    # Keep the failed attempt as evidence without masking other file errors.
+    for attempt in range(21):
+        try:
+            path.replace(path.with_suffix('.extractor.log'))
+            return
+        except PermissionError as error:
+            if getattr(error, 'winerror', None) != 32 or attempt == 20:
+                raise
+            time.sleep(0.25)
+
+
 def text(path, data):
     path.parent.mkdir(exist_ok=True, parents=True)
     path.write_text(data,encoding='utf8',newline='\n')
@@ -72,7 +85,7 @@ def run(args, *, fixture=FIXTURE, setup=stage, engine=None, editor_probe=None, l
             # Unity's metadata extractor sometimes exits before C# compilation on Win64.
             if '## Script Compilation Error for: MovedFromExtractor ' not in data or 'error CS' in data:
                 raise
-            log.replace(out/(name+'.extractor.log'))
+            archive_extractor_log(log)
             invoke(name,command,marker)
     if args.step in ('all','install'):
         check(not out.exists(), f'choose a fresh directory, already exists: {out}')

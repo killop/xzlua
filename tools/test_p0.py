@@ -3,6 +3,8 @@ import json
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
+import p0
 from pathlib import Path
 
 import report
@@ -14,6 +16,20 @@ class ControlTests(unittest.TestCase):
     def setUp(self):
         self.doc = json.loads((ROOT/'reports/p0.json').read_text('utf8'))
         self.profiles = self.doc['profiles']
+
+    def test_extractor_sharing_violation(self):
+        error=PermissionError()
+        error.winerror=32
+        log=Mock()
+        with patch.object(p0.time,'sleep') as delay:
+            log.replace.side_effect=[error,None]
+            p0.archive_extractor_log(log)
+            self.assertEqual(log.replace.call_count,2)
+            delay.assert_called_once()
+            log.replace.side_effect=PermissionError('access denied')
+            with self.assertRaises(PermissionError):
+                p0.archive_extractor_log(log)
+            delay.assert_called_once()
 
     def test_replay_observations(self):
         self.assertEqual(set(self.profiles), {'A','B','B1','C0','C1','C2'})
