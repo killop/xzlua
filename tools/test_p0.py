@@ -1,0 +1,83 @@
+"""Offline checks for the control contract. No Unity installation needed."""
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import report
+import upstream
+from freeze import ROOT, sha
+
+
+class ControlTests(unittest.TestCase):
+    def setUp(self):
+        self.doc = json.loads((ROOT/'reports/p0.json').read_text('utf8'))
+        self.profiles = self.doc['profiles']
+
+    def test_replay_observations(self):
+        self.assertEqual(set(self.profiles), {'A','B','B1','C0','C1','C2'})
+        self.assertEqual(report.files(report.FIXTURE), self.doc['inputs'])
+        self.assertEqual(set(self.doc['locks']), {'xlua.json','zxlua.json'})
+        for file,digest in self.doc['locks'].items():
+            self.assertEqual(sha((ROOT/'baselines'/file).read_bytes()),digest)
+        for profile, row in self.profiles.items():
+            hosts = {'player'} if profile in ('C1','C2') else {'editor','player'}
+            self.assertEqual(set(row['runs']),hosts)
+            for host,result in row['runs'].items():
+                self.assertEqual(report.observations(profile,host,result['raw']),result)
+
+    def test_upstream_and_isolated_patch(self):
+        upstream.verify()
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder)/'Assets/XLua/Src/MethodWarpsCache.cs'
+            target.parent.mkdir(parents=True)
+            target.write_bytes((upstream.VENDOR/target.relative_to(folder)).read_bytes())
+            subprocess.run(['git','apply',report.PATCH],cwd=folder,check=True)
+            self.assertEqual(sha(target.read_bytes()),report.PATCHED)
+            self.assertEqual(self.profiles['B1']['evidence']['patches'],
+                             {report.PATCH.name:sha(report.PATCH.read_bytes())})
+
+    def test_bad_logs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'editor.log'
+            with self.assertRaises(FileNotFoundError):
+                report.marker(path,'XZRESULT')
+            for contents in ('', 'XZRESULT|{}\nXZRESULT|{}', 'XZRESULT|{}\nXZFAIL|error'):
+                path.write_text(contents,encoding='utf8')
+                with self.assertRaises(ValueError):
+                    report.marker(path,'XZRESULT')
+
+    def test_wrong_vm(self):
+        stamp = self.profiles['C2']['evidence']['install']
+        conf = '#define ZLUA_FAST_METATABLE 1'
+        vm = '#define ZLUA_VM_INLINE_VEC 1\n#define ZLUA_VM_NATIVE_JIT 0'
+        with self.assertRaisesRegex(ValueError,'NATIVE_JIT'):
+            report.verify_flags('C2',stamp,conf,vm)
+        with self.assertRaisesRegex(ValueError,'settings'):
+            report.verify_flags('C1',stamp,conf,vm)
+
+    def test_no_positive_control_no_zero_claim(self):
+        r = self.profiles['A']['runs']['editor']['raw']
+        r['positiveEvents']=0
+        with self.assertRaisesRegex(ValueError,'control failed'):
+            report.observations('A','editor',r)
+        r['allocationEvents']=False
+        with self.assertRaisesRegex(ValueError,'incorrect sample'):
+            report.observations('A','editor',r)
+
+    def test_changed_result_is_not_a_known_exception(self):
+        r = self.profiles['B1']['runs']['player']['raw']
+        for key,value in [('habRemaining',3), ('warmOverloads','12'), ('setCalls',2),
+                          ('referenceDelta',1), ('close','failed'), ('warmMatchesCold',False)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                report.observations('B1','player',dict(r,**{key:value}))
+
+    def test_reset_is_required_only_on_reference(self):
+        r = self.profiles['C1']['runs']['player']['raw']
+        with self.assertRaisesRegex(ValueError,'event.reset'):
+            report.observations('C1','player',dict(r,resetAhbRemoves=-1))
+
+
+if __name__ == '__main__':
+    unittest.main()

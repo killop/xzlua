@@ -1,0 +1,2702 @@
+{
+  "schema": 1,
+  "upstream": "e961a93675468fb402acbe34e42d4f559c89fc46",
+  "reference": "c809ff8b3db7ba43aa42b673bff6089874e2c2581078c37892432f96719ae7cb",
+  "inputs": {
+    "Actor.cs": "6c0aa885144282013a2f66813e1e404f65067f07c459a0afd6df15fad84b58a8",
+    "ControlProbe.cs": "944c7da15f479363f9f529d1579b25f49d3d97b4d2a54a6915ade0d72e0ea0a5",
+    "Editor/ControlBuild.cs": "757bb71f41ba0130e0b46536a6eb48904374ab5a49c526ccbea0639855d5fbe9",
+    "Resources/scenario.lua.txt": "8848c75b523b754b45b8255d6b844dea78cdeb7b135c027f98e9fcbe4e7c915e"
+  },
+  "locks": {
+    "zxlua.json": "1c206a7032223c437171a089d93956857be4a5aca2e4618eec91973d880039c2",
+    "xlua.json": "8224c74f185f076ac199bdeee5f536e03e51f2c941b89b5f59b0b3c78483b157"
+  },
+  "profiles": {
+    "A": {
+      "backend": "xlua",
+      "defines": [
+        "-define:XZ_UPSTREAM",
+        "-define:XZ_WRAP"
+      ],
+      "settings": [
+        "IL2CPP",
+        "Release",
+        "Minimal"
+      ],
+      "stepSeconds": {
+        "install": 7.735,
+        "generate": 7.047,
+        "build": 39.329,
+        "editor": 7.171,
+        "player": 0.765
+      },
+      "buildReportBytes": 208695357,
+      "payloadBytes": 50068261,
+      "artifacts": {
+        "GameAssembly.dll": {
+          "bytes": 8953344,
+          "sha256": "521056eab7d4781fced96702c42c1c8cd0cb54557e6e268ea439e17f85fba9ca"
+        },
+        "Control.exe": {
+          "bytes": 666624,
+          "sha256": "8a00260efd22599a72b3cf9dfc9c6da420378d41acef4b8c40f6b443feaea2e0"
+        },
+        "UnityPlayer.dll": {
+          "bytes": 30994432,
+          "sha256": "703bd71b92484a2f4a5777064e57e68a8e07858af9b3124c54dce3ee6378d947"
+        },
+        "Control_Data/il2cpp_data/Metadata/global-metadata.dat": {
+          "bytes": 2222672,
+          "sha256": "d3cac14db030ea3d00fe0ca6e6081c993fce18fafd723a9f2de9c03a06e30175"
+        }
+      },
+      "evidence": {
+        "luaPlayer": "5.3.5",
+        "luaEditorPlugin": "5.3.5",
+        "pluginHash": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+        "generated": {
+          "DelegatesGensBridge.cs": "7c3fd185b70acb96f62dd9df51c61af231bb18a086f66779180b9f58cee926a4",
+          "EnumWrap.cs": "8b98415a36b989ea8b916a2e67a38c24d478a51fac3100fdbce2a4324a594f5d",
+          "PackUnpack.cs": "c9ce681070ee74901a7f06b572bff0a3505dcb32b6b3a950ea43dc0598242362",
+          "UnityEngine_Vector3Wrap.cs": "21d463859333a9d8ae1626258e8f8682942417a7e009a0aac7368b47b0f6a3c6",
+          "WrapPusher.cs": "4c659e817818b9130360be14ed3cc13ae39c06806760f1f59da70d054cd938aa",
+          "XLuaGenAutoRegister.cs": "078bd127fcfbb47b2012c4bd2bfc40b82b27f2a6b147e9e918bcc2d7bd8ae05e",
+          "XZControl_ActorWrap.cs": "ac5d9921e274bf5f00a892624d106578deeba1e33b457845f194ce350ac0249d"
+        },
+        "typeWraps": [
+          "UnityEngine_Vector3Wrap.cs",
+          "XZControl_ActorWrap.cs"
+        ],
+        "patches": {}
+      },
+      "runs": {
+        "editor": {
+          "cases": {
+            "scene.position": {
+              "status": "matched",
+              "values": {
+                "population": 1000,
+                "coldSum": 519500,
+                "warmSum": 519500,
+                "written": 1000,
+                "identity": true
+              }
+            },
+            "call.ref-out": {
+              "status": "matched",
+              "values": {
+                "returnValue": 13,
+                "refValue": 7,
+                "outValue": 14
+              }
+            },
+            "call.reentry": {
+              "status": "matched",
+              "values": {
+                "recursive": 22
+              }
+            },
+            "call.fault": {
+              "status": "matched",
+              "values": {
+                "faults": true,
+                "setterError": "string",
+                "methodError": "string",
+                "setCalls": 1,
+                "throwCalls": 1,
+                "afterError": 9
+              }
+            },
+            "call.callback": {
+              "status": "matched",
+              "values": {
+                "typedCall": 42,
+                "dynamicCall": 42
+              }
+            },
+            "reference.receipt": {
+              "status": "matched",
+              "values": {
+                "referenceHeld": 1,
+                "referenceDelta": 0
+              }
+            },
+            "event.single": {
+              "status": "matched",
+              "values": {
+                "events": 1
+              }
+            },
+            "event.pair": {
+              "status": "matched",
+              "values": {
+                "habRemaining": 1,
+                "ahbRemaining": 3,
+                "habRemoves": 1,
+                "ahbRemoves": 1
+              }
+            },
+            "environment.close": {
+              "status": "matched",
+              "values": {
+                "close": "ok"
+              }
+            },
+            "call.numeric": {
+              "status": "decision-pending",
+              "values": {
+                "coldTypes": "Int64/Int64",
+                "warmTypes": "Int64/Int64",
+                "coldOverloads": "11",
+                "warmOverloads": "11",
+                "warmMatchesCold": true,
+                "integerResult": 5.0,
+                "fractionalResult": 0.0,
+                "integerSignature": 2,
+                "fractionalSignature": 0
+              }
+            },
+            "event.reset": {
+              "status": "not-applicable",
+              "values": {
+                "resetHabRemoves": -1,
+                "resetAhbRemoves": -1,
+                "hostCalls": -1,
+                "oldInvalid": false
+              }
+            },
+            "call.stack": {
+              "status": "matched",
+              "values": {
+                "topBefore": 0,
+                "topAfter": 0
+              }
+            },
+            "allocation.gcSamples": {
+              "status": "observed",
+              "empty": 0,
+              "positive": 1000
+            },
+            "allocation.bytes": {
+              "status": "unmeasured",
+              "empty": 0,
+              "positive": 0
+            }
+          },
+          "raw": {
+            "unity": "2022.3.62f2",
+            "runtime": "Editor Mono",
+            "lua": "Lua 5.3",
+            "coldTypes": "Int64/Int64",
+            "warmTypes": "Int64/Int64",
+            "close": "ok",
+            "coldOverloads": "11",
+            "warmOverloads": "11",
+            "setterError": "string",
+            "methodError": "string",
+            "topBefore": 0,
+            "topAfter": 0,
+            "warmMatchesCold": true,
+            "emptyBytes": 0,
+            "positiveBytes": 0,
+            "emptyEvents": 0,
+            "positiveEvents": 1000,
+            "population": 1000,
+            "coldSum": 519500,
+            "warmSum": 519500,
+            "written": 1000,
+            "integerSignature": 2,
+            "fractionalSignature": 0,
+            "identity": true,
+            "faults": true,
+            "oldInvalid": false,
+            "allocationCounter": false,
+            "allocationEvents": true,
+            "integerResult": 5.0,
+            "fractionalResult": 0.0,
+            "returnValue": 13,
+            "refValue": 7,
+            "outValue": 14,
+            "recursive": 22,
+            "setCalls": 1,
+            "throwCalls": 1,
+            "afterError": 9,
+            "typedCall": 42,
+            "dynamicCall": 42,
+            "events": 1,
+            "referenceHeld": 1,
+            "referenceDelta": 0,
+            "habRemaining": 1,
+            "ahbRemaining": 3,
+            "habRemoves": 1,
+            "ahbRemoves": 1,
+            "resetHabRemoves": -1,
+            "resetAhbRemoves": -1,
+            "hostCalls": -1,
+            "coldTicks": 41250,
+            "frequency": 10000000,
+            "measures": [
+              {
+                "name": "empty",
+                "ticks": 19,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 0
+              },
+              {
+                "name": "allocation",
+                "ticks": 968,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 1000
+              },
+              {
+                "name": "typed",
+                "ticks": 634,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 0
+              },
+              {
+                "name": "dynamic",
+                "ticks": 6523,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 6000
+              },
+              {
+                "name": "pure",
+                "ticks": 1433,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": 0
+              },
+              {
+                "name": "scalar",
+                "ticks": 38482,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": 0
+              },
+              {
+                "name": "vector",
+                "ticks": 59740,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 32064,
+                "gcSamples": 0
+              }
+            ]
+          }
+        },
+        "player": {
+          "cases": {
+            "scene.position": {
+              "status": "matched",
+              "values": {
+                "population": 1000,
+                "coldSum": 519500,
+                "warmSum": 519500,
+                "written": 1000,
+                "identity": true
+              }
+            },
+            "call.ref-out": {
+              "status": "matched",
+              "values": {
+                "returnValue": 13,
+                "refValue": 7,
+                "outValue": 14
+              }
+            },
+            "call.reentry": {
+              "status": "matched",
+              "values": {
+                "recursive": 22
+              }
+            },
+            "call.fault": {
+              "status": "matched",
+              "values": {
+                "faults": true,
+                "setterError": "string",
+                "methodError": "string",
+                "setCalls": 1,
+                "throwCalls": 1,
+                "afterError": 9
+              }
+            },
+            "call.callback": {
+              "status": "matched",
+              "values": {
+                "typedCall": 42,
+                "dynamicCall": 42
+              }
+            },
+            "reference.receipt": {
+              "status": "matched",
+              "values": {
+                "referenceHeld": 1,
+                "referenceDelta": 0
+              }
+            },
+            "event.single": {
+              "status": "matched",
+              "values": {
+                "events": 1
+              }
+            },
+            "event.pair": {
+              "status": "matched",
+              "values": {
+                "habRemaining": 1,
+                "ahbRemaining": 3,
+                "habRemoves": 1,
+                "ahbRemoves": 1
+              }
+            },
+            "environment.close": {
+              "status": "matched",
+              "values": {
+                "close": "ok"
+              }
+            },
+            "call.numeric": {
+              "status": "decision-pending",
+              "values": {
+                "coldTypes": "Int64/Int64",
+                "warmTypes": "Int64/Int64",
+                "coldOverloads": "11",
+                "warmOverloads": "11",
+                "warmMatchesCold": true,
+                "integerResult": 5.0,
+                "fractionalResult": 0.0,
+                "integerSignature": 2,
+                "fractionalSignature": 0
+              }
+            },
+            "event.reset": {
+              "status": "not-applicable",
+              "values": {
+                "resetHabRemoves": -1,
+                "resetAhbRemoves": -1,
+                "hostCalls": -1,
+                "oldInvalid": false
+              }
+            },
+            "call.stack": {
+              "status": "matched",
+              "values": {
+                "topBefore": 0,
+                "topAfter": 0
+              }
+            },
+            "allocation.gcSamples": {
+              "status": "unmeasured",
+              "empty": -1,
+              "positive": -1
+            },
+            "allocation.bytes": {
+              "status": "unmeasured",
+              "empty": -1,
+              "positive": -1
+            }
+          },
+          "raw": {
+            "unity": "2022.3.62f2",
+            "runtime": "Win64 IL2CPP",
+            "lua": "Lua 5.3",
+            "coldTypes": "Int64/Int64",
+            "warmTypes": "Int64/Int64",
+            "close": "ok",
+            "coldOverloads": "11",
+            "warmOverloads": "11",
+            "setterError": "string",
+            "methodError": "string",
+            "topBefore": 0,
+            "topAfter": 0,
+            "warmMatchesCold": true,
+            "emptyBytes": -1,
+            "positiveBytes": -1,
+            "emptyEvents": -1,
+            "positiveEvents": -1,
+            "population": 1000,
+            "coldSum": 519500,
+            "warmSum": 519500,
+            "written": 1000,
+            "integerSignature": 2,
+            "fractionalSignature": 0,
+            "identity": true,
+            "faults": true,
+            "oldInvalid": false,
+            "allocationCounter": false,
+            "allocationEvents": false,
+            "integerResult": 5.0,
+            "fractionalResult": 0.0,
+            "returnValue": 13,
+            "refValue": 7,
+            "outValue": 14,
+            "recursive": 22,
+            "setCalls": 1,
+            "throwCalls": 1,
+            "afterError": 9,
+            "typedCall": 42,
+            "dynamicCall": 42,
+            "events": 1,
+            "referenceHeld": 1,
+            "referenceDelta": 0,
+            "habRemaining": 1,
+            "ahbRemaining": 3,
+            "habRemoves": 1,
+            "ahbRemoves": 1,
+            "resetHabRemoves": -1,
+            "resetAhbRemoves": -1,
+            "hostCalls": -1,
+            "coldTicks": 7445,
+            "frequency": 10000000,
+            "measures": [
+              {
+                "name": "empty",
+                "ticks": 12,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "allocation",
+                "ticks": 399,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "typed",
+                "ticks": 321,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "dynamic",
+                "ticks": 3951,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "pure",
+                "ticks": 1410,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": -1
+              },
+              {
+                "name": "scalar",
+                "ticks": 22978,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": -1
+              },
+              {
+                "name": "vector",
+                "ticks": 38529,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 32064,
+                "gcSamples": -1
+              }
+            ]
+          }
+        }
+      }
+    },
+    "B": {
+      "backend": "xlua",
+      "defines": [
+        "-define:XZ_UPSTREAM"
+      ],
+      "settings": [
+        "IL2CPP",
+        "Release",
+        "Minimal"
+      ],
+      "stepSeconds": {
+        "install": 7.735,
+        "generate": 7.047,
+        "build": 41.907,
+        "editor": 7.171,
+        "player": 0.859
+      },
+      "buildReportBytes": 207147814,
+      "payloadBytes": 49967653,
+      "artifacts": {
+        "GameAssembly.dll": {
+          "bytes": 8867328,
+          "sha256": "86d801f4d6dc5c40e08a8c52a746d34b1bedf8b7becb4b3c08289211a36f3fe2"
+        },
+        "Control.exe": {
+          "bytes": 666624,
+          "sha256": "8a00260efd22599a72b3cf9dfc9c6da420378d41acef4b8c40f6b443feaea2e0"
+        },
+        "UnityPlayer.dll": {
+          "bytes": 30994432,
+          "sha256": "703bd71b92484a2f4a5777064e57e68a8e07858af9b3124c54dce3ee6378d947"
+        },
+        "Control_Data/il2cpp_data/Metadata/global-metadata.dat": {
+          "bytes": 2208448,
+          "sha256": "bb24f7a6798c60309ce2d6012b3e6debde4a5a3db9e6e8e329bf9aa7c50d3fdb"
+        }
+      },
+      "evidence": {
+        "luaPlayer": "5.3.5",
+        "luaEditorPlugin": "5.3.5",
+        "pluginHash": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+        "generated": {
+          "DelegatesGensBridge.cs": "7c3fd185b70acb96f62dd9df51c61af231bb18a086f66779180b9f58cee926a4",
+          "EnumWrap.cs": "8b98415a36b989ea8b916a2e67a38c24d478a51fac3100fdbce2a4324a594f5d",
+          "PackUnpack.cs": "c9ce681070ee74901a7f06b572bff0a3505dcb32b6b3a950ea43dc0598242362",
+          "WrapPusher.cs": "4c659e817818b9130360be14ed3cc13ae39c06806760f1f59da70d054cd938aa",
+          "XLuaGenAutoRegister.cs": "ecdad547cf5776c46e199b307e64308cf2f4dd488f292f3fab43841aac893d6a"
+        },
+        "typeWraps": [],
+        "patches": {}
+      },
+      "runs": {
+        "editor": {
+          "cases": {
+            "scene.position": {
+              "status": "matched",
+              "values": {
+                "population": 1000,
+                "coldSum": 519500,
+                "warmSum": 519500,
+                "written": 1000,
+                "identity": true
+              }
+            },
+            "call.ref-out": {
+              "status": "matched",
+              "values": {
+                "returnValue": 13,
+                "refValue": 7,
+                "outValue": 14
+              }
+            },
+            "call.reentry": {
+              "status": "matched",
+              "values": {
+                "recursive": 22
+              }
+            },
+            "call.fault": {
+              "status": "matched",
+              "values": {
+                "faults": true,
+                "setterError": "string",
+                "methodError": "string",
+                "setCalls": 1,
+                "throwCalls": 1,
+                "afterError": 9
+              }
+            },
+            "call.callback": {
+              "status": "matched",
+              "values": {
+                "typedCall": 42,
+                "dynamicCall": 42
+              }
+            },
+            "reference.receipt": {
+              "status": "matched",
+              "values": {
+                "referenceHeld": 1,
+                "referenceDelta": 0
+              }
+            },
+            "event.single": {
+              "status": "matched",
+              "values": {
+                "events": 1
+              }
+            },
+            "event.pair": {
+              "status": "known-difference",
+              "values": {
+                "habRemaining": 3,
+                "ahbRemaining": 3,
+                "habRemoves": 1,
+                "ahbRemoves": 1
+              }
+            },
+            "environment.close": {
+              "status": "known-failure",
+              "values": {
+                "close": "InvalidOperationException try to dispose a LuaEnv with C# callback!"
+              }
+            },
+            "call.numeric": {
+              "status": "decision-pending",
+              "values": {
+                "coldTypes": "Int64/Int64",
+                "warmTypes": "Int64/Int64",
+                "coldOverloads": "11",
+                "warmOverloads": "11",
+                "warmMatchesCold": true,
+                "integerResult": 5.0,
+                "fractionalResult": 0.0,
+                "integerSignature": 2,
+                "fractionalSignature": 0
+              }
+            },
+            "event.reset": {
+              "status": "not-applicable",
+              "values": {
+                "resetHabRemoves": -1,
+                "resetAhbRemoves": -1,
+                "hostCalls": -1,
+                "oldInvalid": false
+              }
+            },
+            "call.stack": {
+              "status": "matched",
+              "values": {
+                "topBefore": 0,
+                "topAfter": 0
+              }
+            },
+            "allocation.gcSamples": {
+              "status": "observed",
+              "empty": 0,
+              "positive": 1000
+            },
+            "allocation.bytes": {
+              "status": "unmeasured",
+              "empty": 0,
+              "positive": 0
+            }
+          },
+          "raw": {
+            "unity": "2022.3.62f2",
+            "runtime": "Editor Mono",
+            "lua": "Lua 5.3",
+            "coldTypes": "Int64/Int64",
+            "warmTypes": "Int64/Int64",
+            "close": "InvalidOperationException try to dispose a LuaEnv with C# callback!",
+            "coldOverloads": "11",
+            "warmOverloads": "11",
+            "setterError": "string",
+            "methodError": "string",
+            "topBefore": 0,
+            "topAfter": 0,
+            "warmMatchesCold": true,
+            "emptyBytes": 0,
+            "positiveBytes": 0,
+            "emptyEvents": 0,
+            "positiveEvents": 1000,
+            "population": 1000,
+            "coldSum": 519500,
+            "warmSum": 519500,
+            "written": 1000,
+            "integerSignature": 2,
+            "fractionalSignature": 0,
+            "identity": true,
+            "faults": true,
+            "oldInvalid": false,
+            "allocationCounter": false,
+            "allocationEvents": true,
+            "integerResult": 5.0,
+            "fractionalResult": 0.0,
+            "returnValue": 13,
+            "refValue": 7,
+            "outValue": 14,
+            "recursive": 22,
+            "setCalls": 1,
+            "throwCalls": 1,
+            "afterError": 9,
+            "typedCall": 42,
+            "dynamicCall": 42,
+            "events": 1,
+            "referenceHeld": 1,
+            "referenceDelta": 0,
+            "habRemaining": 3,
+            "ahbRemaining": 3,
+            "habRemoves": 1,
+            "ahbRemoves": 1,
+            "resetHabRemoves": -1,
+            "resetAhbRemoves": -1,
+            "hostCalls": -1,
+            "coldTicks": 95010,
+            "frequency": 10000000,
+            "measures": [
+              {
+                "name": "empty",
+                "ticks": 17,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 0
+              },
+              {
+                "name": "allocation",
+                "ticks": 997,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 1000
+              },
+              {
+                "name": "typed",
+                "ticks": 598,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 0
+              },
+              {
+                "name": "dynamic",
+                "ticks": 6617,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 6000
+              },
+              {
+                "name": "pure",
+                "ticks": 1418,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": 0
+              },
+              {
+                "name": "scalar",
+                "ticks": 395988,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": 96000
+              },
+              {
+                "name": "vector",
+                "ticks": 453403,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 32064,
+                "gcSamples": 64128
+              }
+            ]
+          }
+        },
+        "player": {
+          "cases": {
+            "scene.position": {
+              "status": "matched",
+              "values": {
+                "population": 1000,
+                "coldSum": 519500,
+                "warmSum": 519500,
+                "written": 1000,
+                "identity": true
+              }
+            },
+            "call.ref-out": {
+              "status": "matched",
+              "values": {
+                "returnValue": 13,
+                "refValue": 7,
+                "outValue": 14
+              }
+            },
+            "call.reentry": {
+              "status": "matched",
+              "values": {
+                "recursive": 22
+              }
+            },
+            "call.fault": {
+              "status": "matched",
+              "values": {
+                "faults": true,
+                "setterError": "string",
+                "methodError": "string",
+                "setCalls": 1,
+                "throwCalls": 1,
+                "afterError": 9
+              }
+            },
+            "call.callback": {
+              "status": "matched",
+              "values": {
+                "typedCall": 42,
+                "dynamicCall": 42
+              }
+            },
+            "reference.receipt": {
+              "status": "matched",
+              "values": {
+                "referenceHeld": 1,
+                "referenceDelta": 0
+              }
+            },
+            "event.single": {
+              "status": "matched",
+              "values": {
+                "events": 1
+              }
+            },
+            "event.pair": {
+              "status": "known-difference",
+              "values": {
+                "habRemaining": 3,
+                "ahbRemaining": 3,
+                "habRemoves": 1,
+                "ahbRemoves": 1
+              }
+            },
+            "environment.close": {
+              "status": "matched",
+              "values": {
+                "close": "ok"
+              }
+            },
+            "call.numeric": {
+              "status": "decision-pending",
+              "values": {
+                "coldTypes": "Int64/Int64",
+                "warmTypes": "Int64/Int64",
+                "coldOverloads": "11",
+                "warmOverloads": "11",
+                "warmMatchesCold": true,
+                "integerResult": 5.0,
+                "fractionalResult": 0.0,
+                "integerSignature": 2,
+                "fractionalSignature": 0
+              }
+            },
+            "event.reset": {
+              "status": "not-applicable",
+              "values": {
+                "resetHabRemoves": -1,
+                "resetAhbRemoves": -1,
+                "hostCalls": -1,
+                "oldInvalid": false
+              }
+            },
+            "call.stack": {
+              "status": "matched",
+              "values": {
+                "topBefore": 0,
+                "topAfter": 0
+              }
+            },
+            "allocation.gcSamples": {
+              "status": "unmeasured",
+              "empty": -1,
+              "positive": -1
+            },
+            "allocation.bytes": {
+              "status": "unmeasured",
+              "empty": -1,
+              "positive": -1
+            }
+          },
+          "raw": {
+            "unity": "2022.3.62f2",
+            "runtime": "Win64 IL2CPP",
+            "lua": "Lua 5.3",
+            "coldTypes": "Int64/Int64",
+            "warmTypes": "Int64/Int64",
+            "close": "ok",
+            "coldOverloads": "11",
+            "warmOverloads": "11",
+            "setterError": "string",
+            "methodError": "string",
+            "topBefore": 0,
+            "topAfter": 0,
+            "warmMatchesCold": true,
+            "emptyBytes": -1,
+            "positiveBytes": -1,
+            "emptyEvents": -1,
+            "positiveEvents": -1,
+            "population": 1000,
+            "coldSum": 519500,
+            "warmSum": 519500,
+            "written": 1000,
+            "integerSignature": 2,
+            "fractionalSignature": 0,
+            "identity": true,
+            "faults": true,
+            "oldInvalid": false,
+            "allocationCounter": false,
+            "allocationEvents": false,
+            "integerResult": 5.0,
+            "fractionalResult": 0.0,
+            "returnValue": 13,
+            "refValue": 7,
+            "outValue": 14,
+            "recursive": 22,
+            "setCalls": 1,
+            "throwCalls": 1,
+            "afterError": 9,
+            "typedCall": 42,
+            "dynamicCall": 42,
+            "events": 1,
+            "referenceHeld": 1,
+            "referenceDelta": 0,
+            "habRemaining": 3,
+            "ahbRemaining": 3,
+            "habRemoves": 1,
+            "ahbRemoves": 1,
+            "resetHabRemoves": -1,
+            "resetAhbRemoves": -1,
+            "hostCalls": -1,
+            "coldTicks": 30580,
+            "frequency": 10000000,
+            "measures": [
+              {
+                "name": "empty",
+                "ticks": 11,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "allocation",
+                "ticks": 271,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "typed",
+                "ticks": 313,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "dynamic",
+                "ticks": 4780,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "pure",
+                "ticks": 1474,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": -1
+              },
+              {
+                "name": "scalar",
+                "ticks": 151255,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": -1
+              },
+              {
+                "name": "vector",
+                "ticks": 218982,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 32064,
+                "gcSamples": -1
+              }
+            ]
+          }
+        }
+      }
+    },
+    "B1": {
+      "backend": "xlua",
+      "defines": [
+        "-define:XZ_UPSTREAM"
+      ],
+      "settings": [
+        "IL2CPP",
+        "Release",
+        "Minimal"
+      ],
+      "stepSeconds": {
+        "install": 7.547,
+        "generate": 7.14,
+        "build": 25.485,
+        "editor": 3.953,
+        "player": 0.906
+      },
+      "buildReportBytes": 207156807,
+      "payloadBytes": 49967681,
+      "artifacts": {
+        "GameAssembly.dll": {
+          "bytes": 8867328,
+          "sha256": "5403e588362f379d3abb53f3b661a37ce96e71ffa5a1c92b2771afbdeaa13099"
+        },
+        "Control.exe": {
+          "bytes": 666624,
+          "sha256": "8a00260efd22599a72b3cf9dfc9c6da420378d41acef4b8c40f6b443feaea2e0"
+        },
+        "UnityPlayer.dll": {
+          "bytes": 30994432,
+          "sha256": "703bd71b92484a2f4a5777064e57e68a8e07858af9b3124c54dce3ee6378d947"
+        },
+        "Control_Data/il2cpp_data/Metadata/global-metadata.dat": {
+          "bytes": 2208476,
+          "sha256": "e87055dc65a80c3c06f8af412c6f09e25155996afdf2b78ce3d2e8ddfa7976f9"
+        }
+      },
+      "evidence": {
+        "luaPlayer": "5.3.5",
+        "luaEditorPlugin": "5.3.5",
+        "pluginHash": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+        "generated": {
+          "DelegatesGensBridge.cs": "7c3fd185b70acb96f62dd9df51c61af231bb18a086f66779180b9f58cee926a4",
+          "EnumWrap.cs": "8b98415a36b989ea8b916a2e67a38c24d478a51fac3100fdbce2a4324a594f5d",
+          "PackUnpack.cs": "c9ce681070ee74901a7f06b572bff0a3505dcb32b6b3a950ea43dc0598242362",
+          "WrapPusher.cs": "4c659e817818b9130360be14ed3cc13ae39c06806760f1f59da70d054cd938aa",
+          "XLuaGenAutoRegister.cs": "ecdad547cf5776c46e199b307e64308cf2f4dd488f292f3fab43841aac893d6a"
+        },
+        "typeWraps": [],
+        "patches": {
+          "001-event-caster.patch": "566a5e08e34691a866408f239a8f284678cd46b5f27b0ddba0e80d12e8cab6e9"
+        }
+      },
+      "runs": {
+        "editor": {
+          "cases": {
+            "scene.position": {
+              "status": "matched",
+              "values": {
+                "population": 1000,
+                "coldSum": 519500,
+                "warmSum": 519500,
+                "written": 1000,
+                "identity": true
+              }
+            },
+            "call.ref-out": {
+              "status": "matched",
+              "values": {
+                "returnValue": 13,
+                "refValue": 7,
+                "outValue": 14
+              }
+            },
+            "call.reentry": {
+              "status": "matched",
+              "values": {
+                "recursive": 22
+              }
+            },
+            "call.fault": {
+              "status": "matched",
+              "values": {
+                "faults": true,
+                "setterError": "string",
+                "methodError": "string",
+                "setCalls": 1,
+                "throwCalls": 1,
+                "afterError": 9
+              }
+            },
+            "call.callback": {
+              "status": "matched",
+              "values": {
+                "typedCall": 42,
+                "dynamicCall": 42
+              }
+            },
+            "reference.receipt": {
+              "status": "matched",
+              "values": {
+                "referenceHeld": 1,
+                "referenceDelta": 0
+              }
+            },
+            "event.single": {
+              "status": "matched",
+              "values": {
+                "events": 1
+              }
+            },
+            "event.pair": {
+              "status": "matched",
+              "values": {
+                "habRemaining": 1,
+                "ahbRemaining": 3,
+                "habRemoves": 1,
+                "ahbRemoves": 1
+              }
+            },
+            "environment.close": {
+              "status": "matched",
+              "values": {
+                "close": "ok"
+              }
+            },
+            "call.numeric": {
+              "status": "decision-pending",
+              "values": {
+                "coldTypes": "Int64/Int64",
+                "warmTypes": "Int64/Int64",
+                "coldOverloads": "11",
+                "warmOverloads": "11",
+                "warmMatchesCold": true,
+                "integerResult": 5.0,
+                "fractionalResult": 0.0,
+                "integerSignature": 2,
+                "fractionalSignature": 0
+              }
+            },
+            "event.reset": {
+              "status": "not-applicable",
+              "values": {
+                "resetHabRemoves": -1,
+                "resetAhbRemoves": -1,
+                "hostCalls": -1,
+                "oldInvalid": false
+              }
+            },
+            "call.stack": {
+              "status": "matched",
+              "values": {
+                "topBefore": 0,
+                "topAfter": 0
+              }
+            },
+            "allocation.gcSamples": {
+              "status": "observed",
+              "empty": 0,
+              "positive": 1000
+            },
+            "allocation.bytes": {
+              "status": "unmeasured",
+              "empty": 0,
+              "positive": 0
+            }
+          },
+          "raw": {
+            "unity": "2022.3.62f2",
+            "runtime": "Editor Mono",
+            "lua": "Lua 5.3",
+            "coldTypes": "Int64/Int64",
+            "warmTypes": "Int64/Int64",
+            "close": "ok",
+            "coldOverloads": "11",
+            "warmOverloads": "11",
+            "setterError": "string",
+            "methodError": "string",
+            "topBefore": 0,
+            "topAfter": 0,
+            "warmMatchesCold": true,
+            "emptyBytes": 0,
+            "positiveBytes": 0,
+            "emptyEvents": 0,
+            "positiveEvents": 1000,
+            "population": 1000,
+            "coldSum": 519500,
+            "warmSum": 519500,
+            "written": 1000,
+            "integerSignature": 2,
+            "fractionalSignature": 0,
+            "identity": true,
+            "faults": true,
+            "oldInvalid": false,
+            "allocationCounter": false,
+            "allocationEvents": true,
+            "integerResult": 5.0,
+            "fractionalResult": 0.0,
+            "returnValue": 13,
+            "refValue": 7,
+            "outValue": 14,
+            "recursive": 22,
+            "setCalls": 1,
+            "throwCalls": 1,
+            "afterError": 9,
+            "typedCall": 42,
+            "dynamicCall": 42,
+            "events": 1,
+            "referenceHeld": 1,
+            "referenceDelta": 0,
+            "habRemaining": 1,
+            "ahbRemaining": 3,
+            "habRemoves": 1,
+            "ahbRemoves": 1,
+            "resetHabRemoves": -1,
+            "resetAhbRemoves": -1,
+            "hostCalls": -1,
+            "coldTicks": 90099,
+            "frequency": 10000000,
+            "measures": [
+              {
+                "name": "empty",
+                "ticks": 17,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 0
+              },
+              {
+                "name": "allocation",
+                "ticks": 1066,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 1000
+              },
+              {
+                "name": "typed",
+                "ticks": 621,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 0
+              },
+              {
+                "name": "dynamic",
+                "ticks": 11906,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 6000
+              },
+              {
+                "name": "pure",
+                "ticks": 1415,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": 0
+              },
+              {
+                "name": "scalar",
+                "ticks": 375468,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": 96000
+              },
+              {
+                "name": "vector",
+                "ticks": 422577,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 32064,
+                "gcSamples": 64128
+              }
+            ]
+          }
+        },
+        "player": {
+          "cases": {
+            "scene.position": {
+              "status": "matched",
+              "values": {
+                "population": 1000,
+                "coldSum": 519500,
+                "warmSum": 519500,
+                "written": 1000,
+                "identity": true
+              }
+            },
+            "call.ref-out": {
+              "status": "matched",
+              "values": {
+                "returnValue": 13,
+                "refValue": 7,
+                "outValue": 14
+              }
+            },
+            "call.reentry": {
+              "status": "matched",
+              "values": {
+                "recursive": 22
+              }
+            },
+            "call.fault": {
+              "status": "matched",
+              "values": {
+                "faults": true,
+                "setterError": "string",
+                "methodError": "string",
+                "setCalls": 1,
+                "throwCalls": 1,
+                "afterError": 9
+              }
+            },
+            "call.callback": {
+              "status": "matched",
+              "values": {
+                "typedCall": 42,
+                "dynamicCall": 42
+              }
+            },
+            "reference.receipt": {
+              "status": "matched",
+              "values": {
+                "referenceHeld": 1,
+                "referenceDelta": 0
+              }
+            },
+            "event.single": {
+              "status": "matched",
+              "values": {
+                "events": 1
+              }
+            },
+            "event.pair": {
+              "status": "matched",
+              "values": {
+                "habRemaining": 1,
+                "ahbRemaining": 3,
+                "habRemoves": 1,
+                "ahbRemoves": 1
+              }
+            },
+            "environment.close": {
+              "status": "matched",
+              "values": {
+                "close": "ok"
+              }
+            },
+            "call.numeric": {
+              "status": "decision-pending",
+              "values": {
+                "coldTypes": "Int64/Int64",
+                "warmTypes": "Int64/Int64",
+                "coldOverloads": "11",
+                "warmOverloads": "11",
+                "warmMatchesCold": true,
+                "integerResult": 5.0,
+                "fractionalResult": 0.0,
+                "integerSignature": 2,
+                "fractionalSignature": 0
+              }
+            },
+            "event.reset": {
+              "status": "not-applicable",
+              "values": {
+                "resetHabRemoves": -1,
+                "resetAhbRemoves": -1,
+                "hostCalls": -1,
+                "oldInvalid": false
+              }
+            },
+            "call.stack": {
+              "status": "matched",
+              "values": {
+                "topBefore": 0,
+                "topAfter": 0
+              }
+            },
+            "allocation.gcSamples": {
+              "status": "unmeasured",
+              "empty": -1,
+              "positive": -1
+            },
+            "allocation.bytes": {
+              "status": "unmeasured",
+              "empty": -1,
+              "positive": -1
+            }
+          },
+          "raw": {
+            "unity": "2022.3.62f2",
+            "runtime": "Win64 IL2CPP",
+            "lua": "Lua 5.3",
+            "coldTypes": "Int64/Int64",
+            "warmTypes": "Int64/Int64",
+            "close": "ok",
+            "coldOverloads": "11",
+            "warmOverloads": "11",
+            "setterError": "string",
+            "methodError": "string",
+            "topBefore": 0,
+            "topAfter": 0,
+            "warmMatchesCold": true,
+            "emptyBytes": -1,
+            "positiveBytes": -1,
+            "emptyEvents": -1,
+            "positiveEvents": -1,
+            "population": 1000,
+            "coldSum": 519500,
+            "warmSum": 519500,
+            "written": 1000,
+            "integerSignature": 2,
+            "fractionalSignature": 0,
+            "identity": true,
+            "faults": true,
+            "oldInvalid": false,
+            "allocationCounter": false,
+            "allocationEvents": false,
+            "integerResult": 5.0,
+            "fractionalResult": 0.0,
+            "returnValue": 13,
+            "refValue": 7,
+            "outValue": 14,
+            "recursive": 22,
+            "setCalls": 1,
+            "throwCalls": 1,
+            "afterError": 9,
+            "typedCall": 42,
+            "dynamicCall": 42,
+            "events": 1,
+            "referenceHeld": 1,
+            "referenceDelta": 0,
+            "habRemaining": 1,
+            "ahbRemaining": 3,
+            "habRemoves": 1,
+            "ahbRemoves": 1,
+            "resetHabRemoves": -1,
+            "resetAhbRemoves": -1,
+            "hostCalls": -1,
+            "coldTicks": 32391,
+            "frequency": 10000000,
+            "measures": [
+              {
+                "name": "empty",
+                "ticks": 12,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "allocation",
+                "ticks": 291,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "typed",
+                "ticks": 320,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "dynamic",
+                "ticks": 4960,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "pure",
+                "ticks": 1474,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": -1
+              },
+              {
+                "name": "scalar",
+                "ticks": 155516,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": -1
+              },
+              {
+                "name": "vector",
+                "ticks": 236151,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 32064,
+                "gcSamples": -1
+              }
+            ]
+          }
+        }
+      }
+    },
+    "C0": {
+      "backend": "lua-5.3.5",
+      "defines": [
+        "-define:XZ_CURRENT"
+      ],
+      "settings": [
+        "IL2CPP",
+        "Release",
+        "Minimal"
+      ],
+      "stepSeconds": {
+        "install": 22.985,
+        "generate": 34.515,
+        "build": 35.391,
+        "editor": 13.219,
+        "player": 0.937
+      },
+      "buildReportBytes": 220069291,
+      "payloadBytes": 51170744,
+      "artifacts": {
+        "GameAssembly.dll": {
+          "bytes": 10579968,
+          "sha256": "15a4c39460d9dc86cc61d1da0f5a79ee7eb97642cac75e40028f2a244ac7ed85"
+        },
+        "Control.exe": {
+          "bytes": 666624,
+          "sha256": "8a00260efd22599a72b3cf9dfc9c6da420378d41acef4b8c40f6b443feaea2e0"
+        },
+        "UnityPlayer.dll": {
+          "bytes": 30994432,
+          "sha256": "703bd71b92484a2f4a5777064e57e68a8e07858af9b3124c54dce3ee6378d947"
+        },
+        "Control_Data/il2cpp_data/Metadata/global-metadata.dat": {
+          "bytes": 2227640,
+          "sha256": "cbfdc3365e3985583f34cd80b9131350ced4446099b497e85b5fc8c3e21c2319"
+        }
+      },
+      "evidence": {
+        "install": {
+          "unityVersion": "2022.3.62f2",
+          "luaVersionId": "lua-5.3.5",
+          "luaSeries": "lua-5.3",
+          "libil2cppPatchKey": "2022.3/2022.3.0.patch",
+          "luaPatchKey": "5.3.3.patch",
+          "packageContentStamp": "sha256:ff913bcc79a43404053cf78306fb16bf406b42dfe11aef4625b7d91e32b91971",
+          "defines": "ZLUA_LUA_5_3",
+          "enableInlineMathStructs": false,
+          "enableNativeJit": false,
+          "hybridclrMode": false,
+          "hybridclrVersion": ""
+        },
+        "options": {
+          "fastMetatable": false,
+          "inlineVectorRequested": false,
+          "jitRequested": false,
+          "icHits": null,
+          "jitEntries": null
+        },
+        "generated": {
+          "AliasBindings.cpp": "5a52265f1c2871a4b81544431af4d91b01026ba27ab1e775f43d4aff580b9ad6",
+          "AliasBindings.h": "01308e9ba07bc692f54ecda7c0c3e86397edcbad5cab1f1d664f3ed67f6991de",
+          "BuiltinScripts.inc": "f2b9e932ec7c94aa8731e55582da05bbe28253bb591a1bbc6b224c5e445a5b9f",
+          "CompositeSpecializedBindings.cpp": "9de1ced3a32ec8f9d6ad17d91a304a36f2310633e264c213d61f8a890f5abdd9",
+          "CompositeSpecializedBindings.h": "e419e1ed755b8cea88704f6799200cfd522265c0384be2f2d181caf850068bbb",
+          "DelegateBridgeStub.cpp": "5b246fbb16efe929ef6c3a09fd27eedfe4b72a0fdebe2d9a0acd98fa9c258de7",
+          "DelegateBridgeStub.h": "a64d46d9ef2274f818c50a4f3ab45e7869f68cd69c61ff8537f45381f91668ac",
+          "ExtensionBindings.cpp": "6ae8a87b82b21d4425fa1730d6d490b1930aa3b6afc7991f78bcc4c17275a598",
+          "ExtensionBindings.h": "c0137a59e00706217131da5a02d793b9432a3629d5dd9ee0cf89bff7659f00c3",
+          "MarshalBindings.cpp": "bf90c17351e4af89ee142fbd232c46091bf2f33cb5f8f07506d104dc9e72836e",
+          "MarshalBindings.h": "33b2c0dc3e61bcc106129fa9cc152f8b847269ddef48e8d86015baf811345c43",
+          "MarshalBindings.inc": "044c538b16dc16886ce3cadb0e409050264b4b15d13ed8dcf9b52d53c1d3dc29",
+          "MethodBridgeStub.cpp": "027ec40f587bf970a2163d1e511cbc9759b7f9c3f3c6b1e750aa78adfe2a2b4f",
+          "MethodBridgeStub.h": "0b8ebc8ec3b144e38160aa33885613a6e1dcf08e393e0268d6845598b4cac994",
+          "PropertyBridgeStub.cpp": "f73e05caa27f1a1dd1df842766fa2835bfad717bf0e95adb4845e4b7fd999295",
+          "PropertyBridgeStub.h": "ba9f2db274db9bdd5ba7b70cdf6d5edae067ada082279261f0db52680d9554d7",
+          "ZLuaConf.inc": "6e8306b72d1ce1c919c17df590e1487224cd58bdaee5afc3215cf59a0de1bc24",
+          "ZLuaGenerateStamp.json": "e3a3a6bc46c69d6d473784a8c607eb7c336c1b196d72d3b7e17c81c7ef8858f1"
+        },
+        "luaPlayer": "5.3.5",
+        "headers": {
+          "lua.h": "ad0c88137d59e93f88c416f1f24661fd5d529d2658b10ffa9c283a94a507af82",
+          "luaconf.h": "c3ce42ee4cee1649acb5d206d668fa2c2b2be87e3d9ded1785fe681981f44671"
+        },
+        "luaEditorPlugin": "5.3.6",
+        "editorPluginHash": "86e6c1b8624c3db627f78a99966f64b41d446099e032834102726015b17f3bfc"
+      },
+      "runs": {
+        "editor": {
+          "cases": {
+            "scene.position": {
+              "status": "matched",
+              "values": {
+                "population": 1000,
+                "coldSum": 519500,
+                "warmSum": 519500,
+                "written": 1000,
+                "identity": true
+              }
+            },
+            "call.ref-out": {
+              "status": "matched",
+              "values": {
+                "returnValue": 13,
+                "refValue": 7,
+                "outValue": 14
+              }
+            },
+            "call.reentry": {
+              "status": "matched",
+              "values": {
+                "recursive": 22
+              }
+            },
+            "call.fault": {
+              "status": "matched",
+              "values": {
+                "faults": true,
+                "setterError": "string",
+                "methodError": "string",
+                "setCalls": 1,
+                "throwCalls": 1,
+                "afterError": 9
+              }
+            },
+            "call.callback": {
+              "status": "matched",
+              "values": {
+                "typedCall": 42,
+                "dynamicCall": 42
+              }
+            },
+            "reference.receipt": {
+              "status": "matched",
+              "values": {
+                "referenceHeld": 1,
+                "referenceDelta": 0
+              }
+            },
+            "event.single": {
+              "status": "matched",
+              "values": {
+                "events": 1
+              }
+            },
+            "event.pair": {
+              "status": "matched",
+              "values": {
+                "habRemaining": 1,
+                "ahbRemaining": 3,
+                "habRemoves": 1,
+                "ahbRemoves": 1
+              }
+            },
+            "environment.close": {
+              "status": "matched",
+              "values": {
+                "close": "ok"
+              }
+            },
+            "call.numeric": {
+              "status": "decision-pending",
+              "values": {
+                "coldTypes": "Int64/Double",
+                "warmTypes": "Int64/Double",
+                "coldOverloads": "12",
+                "warmOverloads": "12",
+                "warmMatchesCold": true,
+                "integerResult": 5.0,
+                "fractionalResult": 3.75,
+                "integerSignature": 1,
+                "fractionalSignature": 1
+              }
+            },
+            "event.reset": {
+              "status": "matched",
+              "values": {
+                "resetHabRemoves": 1,
+                "resetAhbRemoves": 3,
+                "hostCalls": 2,
+                "oldInvalid": true
+              }
+            },
+            "call.stack": {
+              "status": "unmeasured",
+              "values": {
+                "topBefore": -1,
+                "topAfter": -1
+              }
+            },
+            "allocation.gcSamples": {
+              "status": "observed",
+              "empty": 0,
+              "positive": 1000
+            },
+            "allocation.bytes": {
+              "status": "unmeasured",
+              "empty": 0,
+              "positive": 0
+            }
+          },
+          "raw": {
+            "unity": "2022.3.62f2",
+            "runtime": "Editor Mono",
+            "lua": "Lua 5.3",
+            "coldTypes": "Int64/Double",
+            "warmTypes": "Int64/Double",
+            "close": "ok",
+            "coldOverloads": "12",
+            "warmOverloads": "12",
+            "setterError": "string",
+            "methodError": "string",
+            "topBefore": -1,
+            "topAfter": -1,
+            "warmMatchesCold": true,
+            "emptyBytes": 0,
+            "positiveBytes": 0,
+            "emptyEvents": 0,
+            "positiveEvents": 1000,
+            "population": 1000,
+            "coldSum": 519500,
+            "warmSum": 519500,
+            "written": 1000,
+            "integerSignature": 1,
+            "fractionalSignature": 1,
+            "identity": true,
+            "faults": true,
+            "oldInvalid": true,
+            "allocationCounter": false,
+            "allocationEvents": true,
+            "integerResult": 5.0,
+            "fractionalResult": 3.75,
+            "returnValue": 13,
+            "refValue": 7,
+            "outValue": 14,
+            "recursive": 22,
+            "setCalls": 1,
+            "throwCalls": 1,
+            "afterError": 9,
+            "typedCall": 42,
+            "dynamicCall": 42,
+            "events": 1,
+            "referenceHeld": 1,
+            "referenceDelta": 0,
+            "habRemaining": 1,
+            "ahbRemaining": 3,
+            "habRemoves": 1,
+            "ahbRemoves": 1,
+            "resetHabRemoves": 1,
+            "resetAhbRemoves": 3,
+            "hostCalls": 2,
+            "coldTicks": 473081,
+            "frequency": 10000000,
+            "measures": [
+              {
+                "name": "empty",
+                "ticks": 29,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 0
+              },
+              {
+                "name": "allocation",
+                "ticks": 40051,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 1000
+              },
+              {
+                "name": "typed",
+                "ticks": 4015,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 0
+              },
+              {
+                "name": "dynamic",
+                "ticks": 33630,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": 6000
+              },
+              {
+                "name": "pure",
+                "ticks": 2743,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": 0
+              },
+              {
+                "name": "scalar",
+                "ticks": 2795415,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": 288000
+              },
+              {
+                "name": "vector",
+                "ticks": 536792,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 32064,
+                "gcSamples": 32
+              }
+            ]
+          }
+        },
+        "player": {
+          "cases": {
+            "scene.position": {
+              "status": "matched",
+              "values": {
+                "population": 1000,
+                "coldSum": 519500,
+                "warmSum": 519500,
+                "written": 1000,
+                "identity": true
+              }
+            },
+            "call.ref-out": {
+              "status": "matched",
+              "values": {
+                "returnValue": 13,
+                "refValue": 7,
+                "outValue": 14
+              }
+            },
+            "call.reentry": {
+              "status": "matched",
+              "values": {
+                "recursive": 22
+              }
+            },
+            "call.fault": {
+              "status": "matched",
+              "values": {
+                "faults": true,
+                "setterError": "string",
+                "methodError": "string",
+                "setCalls": 1,
+                "throwCalls": 1,
+                "afterError": 9
+              }
+            },
+            "call.callback": {
+              "status": "matched",
+              "values": {
+                "typedCall": 42,
+                "dynamicCall": 42
+              }
+            },
+            "reference.receipt": {
+              "status": "matched",
+              "values": {
+                "referenceHeld": 1,
+                "referenceDelta": 0
+              }
+            },
+            "event.single": {
+              "status": "matched",
+              "values": {
+                "events": 1
+              }
+            },
+            "event.pair": {
+              "status": "matched",
+              "values": {
+                "habRemaining": 1,
+                "ahbRemaining": 3,
+                "habRemoves": 1,
+                "ahbRemoves": 1
+              }
+            },
+            "environment.close": {
+              "status": "matched",
+              "values": {
+                "close": "ok"
+              }
+            },
+            "call.numeric": {
+              "status": "decision-pending",
+              "values": {
+                "coldTypes": "Int64/Double",
+                "warmTypes": "Int64/Double",
+                "coldOverloads": "12",
+                "warmOverloads": "12",
+                "warmMatchesCold": true,
+                "integerResult": 5.0,
+                "fractionalResult": 3.75,
+                "integerSignature": 1,
+                "fractionalSignature": 1
+              }
+            },
+            "event.reset": {
+              "status": "matched",
+              "values": {
+                "resetHabRemoves": 1,
+                "resetAhbRemoves": 3,
+                "hostCalls": 2,
+                "oldInvalid": true
+              }
+            },
+            "call.stack": {
+              "status": "unmeasured",
+              "values": {
+                "topBefore": -1,
+                "topAfter": -1
+              }
+            },
+            "allocation.gcSamples": {
+              "status": "unmeasured",
+              "empty": -1,
+              "positive": -1
+            },
+            "allocation.bytes": {
+              "status": "unmeasured",
+              "empty": -1,
+              "positive": -1
+            }
+          },
+          "raw": {
+            "unity": "2022.3.62f2",
+            "runtime": "Win64 IL2CPP",
+            "lua": "Lua 5.3",
+            "coldTypes": "Int64/Double",
+            "warmTypes": "Int64/Double",
+            "close": "ok",
+            "coldOverloads": "12",
+            "warmOverloads": "12",
+            "setterError": "string",
+            "methodError": "string",
+            "topBefore": -1,
+            "topAfter": -1,
+            "warmMatchesCold": true,
+            "emptyBytes": -1,
+            "positiveBytes": -1,
+            "emptyEvents": -1,
+            "positiveEvents": -1,
+            "population": 1000,
+            "coldSum": 519500,
+            "warmSum": 519500,
+            "written": 1000,
+            "integerSignature": 1,
+            "fractionalSignature": 1,
+            "identity": true,
+            "faults": true,
+            "oldInvalid": true,
+            "allocationCounter": false,
+            "allocationEvents": false,
+            "integerResult": 5.0,
+            "fractionalResult": 3.75,
+            "returnValue": 13,
+            "refValue": 7,
+            "outValue": 14,
+            "recursive": 22,
+            "setCalls": 1,
+            "throwCalls": 1,
+            "afterError": 9,
+            "typedCall": 42,
+            "dynamicCall": 42,
+            "events": 1,
+            "referenceHeld": 1,
+            "referenceDelta": 0,
+            "habRemaining": 1,
+            "ahbRemaining": 3,
+            "habRemoves": 1,
+            "ahbRemoves": 1,
+            "resetHabRemoves": 1,
+            "resetAhbRemoves": 3,
+            "hostCalls": 2,
+            "coldTicks": 5529,
+            "frequency": 10000000,
+            "measures": [
+              {
+                "name": "empty",
+                "ticks": 9,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "allocation",
+                "ticks": 1667,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "typed",
+                "ticks": 550,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "dynamic",
+                "ticks": 4233,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "pure",
+                "ticks": 1713,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": -1
+              },
+              {
+                "name": "scalar",
+                "ticks": 49391,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": -1
+              },
+              {
+                "name": "vector",
+                "ticks": 40253,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 32064,
+                "gcSamples": -1
+              }
+            ]
+          }
+        }
+      }
+    },
+    "C1": {
+      "backend": "zluavm",
+      "defines": [
+        "-define:XZ_CURRENT"
+      ],
+      "settings": [
+        "IL2CPP",
+        "Release",
+        "Minimal"
+      ],
+      "stepSeconds": {
+        "install": 22.891,
+        "generate": 31.657,
+        "build": 38.328,
+        "player": 2.64
+      },
+      "buildReportBytes": 220533671,
+      "payloadBytes": 51274680,
+      "artifacts": {
+        "GameAssembly.dll": {
+          "bytes": 10683904,
+          "sha256": "9266b3206c31522e3f138b6401bafa708de25f4ee367df08d172daf9d7ea5202"
+        },
+        "Control.exe": {
+          "bytes": 666624,
+          "sha256": "8a00260efd22599a72b3cf9dfc9c6da420378d41acef4b8c40f6b443feaea2e0"
+        },
+        "UnityPlayer.dll": {
+          "bytes": 30994432,
+          "sha256": "703bd71b92484a2f4a5777064e57e68a8e07858af9b3124c54dce3ee6378d947"
+        },
+        "Control_Data/il2cpp_data/Metadata/global-metadata.dat": {
+          "bytes": 2227640,
+          "sha256": "d968687ba733c94615b690133c410c9b56e47216888c7eefb17d4e58ffcf7b3b"
+        }
+      },
+      "evidence": {
+        "install": {
+          "unityVersion": "2022.3.62f2",
+          "luaVersionId": "zluavm",
+          "luaSeries": "lua-5.3",
+          "libil2cppPatchKey": "2022.3/2022.3.0.patch",
+          "luaPatchKey": "builtin-zluavm",
+          "packageContentStamp": "sha256:ff913bcc79a43404053cf78306fb16bf406b42dfe11aef4625b7d91e32b91971",
+          "defines": "ZLUA_LUA_5_3",
+          "enableInlineMathStructs": true,
+          "enableNativeJit": false,
+          "hybridclrMode": false,
+          "hybridclrVersion": ""
+        },
+        "options": {
+          "fastMetatable": true,
+          "inlineVectorRequested": true,
+          "jitRequested": false,
+          "icHits": null,
+          "jitEntries": null
+        },
+        "generated": {
+          "AliasBindings.cpp": "5a52265f1c2871a4b81544431af4d91b01026ba27ab1e775f43d4aff580b9ad6",
+          "AliasBindings.h": "01308e9ba07bc692f54ecda7c0c3e86397edcbad5cab1f1d664f3ed67f6991de",
+          "BuiltinScripts.inc": "f2b9e932ec7c94aa8731e55582da05bbe28253bb591a1bbc6b224c5e445a5b9f",
+          "CompositeSpecializedBindings.cpp": "9de1ced3a32ec8f9d6ad17d91a304a36f2310633e264c213d61f8a890f5abdd9",
+          "CompositeSpecializedBindings.h": "e419e1ed755b8cea88704f6799200cfd522265c0384be2f2d181caf850068bbb",
+          "DelegateBridgeStub.cpp": "5b246fbb16efe929ef6c3a09fd27eedfe4b72a0fdebe2d9a0acd98fa9c258de7",
+          "DelegateBridgeStub.h": "a64d46d9ef2274f818c50a4f3ab45e7869f68cd69c61ff8537f45381f91668ac",
+          "ExtensionBindings.cpp": "6ae8a87b82b21d4425fa1730d6d490b1930aa3b6afc7991f78bcc4c17275a598",
+          "ExtensionBindings.h": "c0137a59e00706217131da5a02d793b9432a3629d5dd9ee0cf89bff7659f00c3",
+          "MarshalBindings.cpp": "bf90c17351e4af89ee142fbd232c46091bf2f33cb5f8f07506d104dc9e72836e",
+          "MarshalBindings.h": "33b2c0dc3e61bcc106129fa9cc152f8b847269ddef48e8d86015baf811345c43",
+          "MarshalBindings.inc": "044c538b16dc16886ce3cadb0e409050264b4b15d13ed8dcf9b52d53c1d3dc29",
+          "MethodBridgeStub.cpp": "027ec40f587bf970a2163d1e511cbc9759b7f9c3f3c6b1e750aa78adfe2a2b4f",
+          "MethodBridgeStub.h": "0b8ebc8ec3b144e38160aa33885613a6e1dcf08e393e0268d6845598b4cac994",
+          "PropertyBridgeStub.cpp": "f73e05caa27f1a1dd1df842766fa2835bfad717bf0e95adb4845e4b7fd999295",
+          "PropertyBridgeStub.h": "ba9f2db274db9bdd5ba7b70cdf6d5edae067ada082279261f0db52680d9554d7",
+          "ZLuaConf.inc": "19249fcb3f3e64e379e9203df3f7fcf8a3c2cebd8f41f99ecb07b90bce4a57ce",
+          "ZLuaGenerateStamp.json": "4aee3823d9d3dc4f2f11e3e08f3331ee2e6999de8da152e1ccf3becbe56c91ef"
+        },
+        "luaPlayer": "5.3.5",
+        "headers": {
+          "lua.h": "610264587ac1a693d6174508530213bb6946a9a78806fbc6418f96b7c65d3310",
+          "luaconf.h": "7d802d6f981ca5f5df89af7e6d1b24d84bb9d71037c15e5658961503c2fe5c94",
+          "zlua_vm_config.h": "0f3d8c70d3cd6402d9965bf66ba9af5c86491666bcbac0702162652924219d99",
+          "zlua_ic.h": "c4a7010f55a7bce93dc4369d78f045678e87ad4664f399f754ce0ae384f48e64"
+        }
+      },
+      "runs": {
+        "player": {
+          "cases": {
+            "scene.position": {
+              "status": "matched",
+              "values": {
+                "population": 1000,
+                "coldSum": 519500,
+                "warmSum": 519500,
+                "written": 1000,
+                "identity": true
+              }
+            },
+            "call.ref-out": {
+              "status": "matched",
+              "values": {
+                "returnValue": 13,
+                "refValue": 7,
+                "outValue": 14
+              }
+            },
+            "call.reentry": {
+              "status": "matched",
+              "values": {
+                "recursive": 22
+              }
+            },
+            "call.fault": {
+              "status": "matched",
+              "values": {
+                "faults": true,
+                "setterError": "string",
+                "methodError": "string",
+                "setCalls": 1,
+                "throwCalls": 1,
+                "afterError": 9
+              }
+            },
+            "call.callback": {
+              "status": "matched",
+              "values": {
+                "typedCall": 42,
+                "dynamicCall": 42
+              }
+            },
+            "reference.receipt": {
+              "status": "matched",
+              "values": {
+                "referenceHeld": 1,
+                "referenceDelta": 0
+              }
+            },
+            "event.single": {
+              "status": "matched",
+              "values": {
+                "events": 1
+              }
+            },
+            "event.pair": {
+              "status": "matched",
+              "values": {
+                "habRemaining": 1,
+                "ahbRemaining": 3,
+                "habRemoves": 1,
+                "ahbRemoves": 1
+              }
+            },
+            "environment.close": {
+              "status": "matched",
+              "values": {
+                "close": "ok"
+              }
+            },
+            "call.numeric": {
+              "status": "decision-pending",
+              "values": {
+                "coldTypes": "Int64/Double",
+                "warmTypes": "Int64/Double",
+                "coldOverloads": "12",
+                "warmOverloads": "12",
+                "warmMatchesCold": true,
+                "integerResult": 5.0,
+                "fractionalResult": 3.75,
+                "integerSignature": 1,
+                "fractionalSignature": 1
+              }
+            },
+            "event.reset": {
+              "status": "matched",
+              "values": {
+                "resetHabRemoves": 1,
+                "resetAhbRemoves": 3,
+                "hostCalls": 2,
+                "oldInvalid": true
+              }
+            },
+            "call.stack": {
+              "status": "unmeasured",
+              "values": {
+                "topBefore": -1,
+                "topAfter": -1
+              }
+            },
+            "allocation.gcSamples": {
+              "status": "unmeasured",
+              "empty": -1,
+              "positive": -1
+            },
+            "allocation.bytes": {
+              "status": "unmeasured",
+              "empty": -1,
+              "positive": -1
+            }
+          },
+          "raw": {
+            "unity": "2022.3.62f2",
+            "runtime": "Win64 IL2CPP",
+            "lua": "Lua 5.3",
+            "coldTypes": "Int64/Double",
+            "warmTypes": "Int64/Double",
+            "close": "ok",
+            "coldOverloads": "12",
+            "warmOverloads": "12",
+            "setterError": "string",
+            "methodError": "string",
+            "topBefore": -1,
+            "topAfter": -1,
+            "warmMatchesCold": true,
+            "emptyBytes": -1,
+            "positiveBytes": -1,
+            "emptyEvents": -1,
+            "positiveEvents": -1,
+            "population": 1000,
+            "coldSum": 519500,
+            "warmSum": 519500,
+            "written": 1000,
+            "integerSignature": 1,
+            "fractionalSignature": 1,
+            "identity": true,
+            "faults": true,
+            "oldInvalid": true,
+            "allocationCounter": false,
+            "allocationEvents": false,
+            "integerResult": 5.0,
+            "fractionalResult": 3.75,
+            "returnValue": 13,
+            "refValue": 7,
+            "outValue": 14,
+            "recursive": 22,
+            "setCalls": 1,
+            "throwCalls": 1,
+            "afterError": 9,
+            "typedCall": 42,
+            "dynamicCall": 42,
+            "events": 1,
+            "referenceHeld": 1,
+            "referenceDelta": 0,
+            "habRemaining": 1,
+            "ahbRemaining": 3,
+            "habRemoves": 1,
+            "ahbRemoves": 1,
+            "resetHabRemoves": 1,
+            "resetAhbRemoves": 3,
+            "hostCalls": 2,
+            "coldTicks": 5446,
+            "frequency": 10000000,
+            "measures": [
+              {
+                "name": "empty",
+                "ticks": 12,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "allocation",
+                "ticks": 2473,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "typed",
+                "ticks": 416,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "dynamic",
+                "ticks": 4937,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "pure",
+                "ticks": 2421,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": -1
+              },
+              {
+                "name": "scalar",
+                "ticks": 67758,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": -1
+              },
+              {
+                "name": "vector",
+                "ticks": 106431,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 32064,
+                "gcSamples": -1
+              }
+            ]
+          }
+        }
+      }
+    },
+    "C2": {
+      "backend": "zluavm",
+      "defines": [
+        "-define:XZ_CURRENT"
+      ],
+      "settings": [
+        "IL2CPP",
+        "Release",
+        "Minimal"
+      ],
+      "stepSeconds": {
+        "install": 22.938,
+        "generate": 32.5,
+        "build": 36.468,
+        "player": 1.938
+      },
+      "buildReportBytes": 220848043,
+      "payloadBytes": 51359672,
+      "artifacts": {
+        "GameAssembly.dll": {
+          "bytes": 10768896,
+          "sha256": "1adc840c92be2f1338e082c84b1e043c0f596d8efd6f65e39bc5f782a31399a6"
+        },
+        "Control.exe": {
+          "bytes": 666624,
+          "sha256": "8a00260efd22599a72b3cf9dfc9c6da420378d41acef4b8c40f6b443feaea2e0"
+        },
+        "UnityPlayer.dll": {
+          "bytes": 30994432,
+          "sha256": "703bd71b92484a2f4a5777064e57e68a8e07858af9b3124c54dce3ee6378d947"
+        },
+        "Control_Data/il2cpp_data/Metadata/global-metadata.dat": {
+          "bytes": 2227640,
+          "sha256": "bc39b3a3dd6d6915a884d561abf953178a8549c2ae82d1c8646f8d23e5d1f481"
+        }
+      },
+      "evidence": {
+        "install": {
+          "unityVersion": "2022.3.62f2",
+          "luaVersionId": "zluavm",
+          "luaSeries": "lua-5.3",
+          "libil2cppPatchKey": "2022.3/2022.3.0.patch",
+          "luaPatchKey": "builtin-zluavm",
+          "packageContentStamp": "sha256:ff913bcc79a43404053cf78306fb16bf406b42dfe11aef4625b7d91e32b91971",
+          "defines": "ZLUA_LUA_5_3",
+          "enableInlineMathStructs": true,
+          "enableNativeJit": true,
+          "hybridclrMode": false,
+          "hybridclrVersion": ""
+        },
+        "options": {
+          "fastMetatable": true,
+          "inlineVectorRequested": true,
+          "jitRequested": true,
+          "icHits": null,
+          "jitEntries": null
+        },
+        "generated": {
+          "AliasBindings.cpp": "5a52265f1c2871a4b81544431af4d91b01026ba27ab1e775f43d4aff580b9ad6",
+          "AliasBindings.h": "01308e9ba07bc692f54ecda7c0c3e86397edcbad5cab1f1d664f3ed67f6991de",
+          "BuiltinScripts.inc": "f2b9e932ec7c94aa8731e55582da05bbe28253bb591a1bbc6b224c5e445a5b9f",
+          "CompositeSpecializedBindings.cpp": "9de1ced3a32ec8f9d6ad17d91a304a36f2310633e264c213d61f8a890f5abdd9",
+          "CompositeSpecializedBindings.h": "e419e1ed755b8cea88704f6799200cfd522265c0384be2f2d181caf850068bbb",
+          "DelegateBridgeStub.cpp": "5b246fbb16efe929ef6c3a09fd27eedfe4b72a0fdebe2d9a0acd98fa9c258de7",
+          "DelegateBridgeStub.h": "a64d46d9ef2274f818c50a4f3ab45e7869f68cd69c61ff8537f45381f91668ac",
+          "ExtensionBindings.cpp": "6ae8a87b82b21d4425fa1730d6d490b1930aa3b6afc7991f78bcc4c17275a598",
+          "ExtensionBindings.h": "c0137a59e00706217131da5a02d793b9432a3629d5dd9ee0cf89bff7659f00c3",
+          "MarshalBindings.cpp": "bf90c17351e4af89ee142fbd232c46091bf2f33cb5f8f07506d104dc9e72836e",
+          "MarshalBindings.h": "33b2c0dc3e61bcc106129fa9cc152f8b847269ddef48e8d86015baf811345c43",
+          "MarshalBindings.inc": "044c538b16dc16886ce3cadb0e409050264b4b15d13ed8dcf9b52d53c1d3dc29",
+          "MethodBridgeStub.cpp": "027ec40f587bf970a2163d1e511cbc9759b7f9c3f3c6b1e750aa78adfe2a2b4f",
+          "MethodBridgeStub.h": "0b8ebc8ec3b144e38160aa33885613a6e1dcf08e393e0268d6845598b4cac994",
+          "PropertyBridgeStub.cpp": "f73e05caa27f1a1dd1df842766fa2835bfad717bf0e95adb4845e4b7fd999295",
+          "PropertyBridgeStub.h": "ba9f2db274db9bdd5ba7b70cdf6d5edae067ada082279261f0db52680d9554d7",
+          "ZLuaConf.inc": "72708b106d48a1ffd352c98d6eebeec536d36b5c9239e2ad77de3f9fae35391c",
+          "ZLuaGenerateStamp.json": "1edb56516b2510dc1b64e555794554f523df52f4517e66de6396e676ded1d57b"
+        },
+        "luaPlayer": "5.3.5",
+        "headers": {
+          "lua.h": "610264587ac1a693d6174508530213bb6946a9a78806fbc6418f96b7c65d3310",
+          "luaconf.h": "7d802d6f981ca5f5df89af7e6d1b24d84bb9d71037c15e5658961503c2fe5c94",
+          "zlua_vm_config.h": "baf8eb348d0106d69c57374299f56981bf18ce3ba76d6cd37a87b11a9223027b",
+          "zlua_ic.h": "c4a7010f55a7bce93dc4369d78f045678e87ad4664f399f754ce0ae384f48e64"
+        }
+      },
+      "runs": {
+        "player": {
+          "cases": {
+            "scene.position": {
+              "status": "matched",
+              "values": {
+                "population": 1000,
+                "coldSum": 519500,
+                "warmSum": 519500,
+                "written": 1000,
+                "identity": true
+              }
+            },
+            "call.ref-out": {
+              "status": "matched",
+              "values": {
+                "returnValue": 13,
+                "refValue": 7,
+                "outValue": 14
+              }
+            },
+            "call.reentry": {
+              "status": "matched",
+              "values": {
+                "recursive": 22
+              }
+            },
+            "call.fault": {
+              "status": "matched",
+              "values": {
+                "faults": true,
+                "setterError": "string",
+                "methodError": "string",
+                "setCalls": 1,
+                "throwCalls": 1,
+                "afterError": 9
+              }
+            },
+            "call.callback": {
+              "status": "matched",
+              "values": {
+                "typedCall": 42,
+                "dynamicCall": 42
+              }
+            },
+            "reference.receipt": {
+              "status": "matched",
+              "values": {
+                "referenceHeld": 1,
+                "referenceDelta": 0
+              }
+            },
+            "event.single": {
+              "status": "matched",
+              "values": {
+                "events": 1
+              }
+            },
+            "event.pair": {
+              "status": "matched",
+              "values": {
+                "habRemaining": 1,
+                "ahbRemaining": 3,
+                "habRemoves": 1,
+                "ahbRemoves": 1
+              }
+            },
+            "environment.close": {
+              "status": "matched",
+              "values": {
+                "close": "ok"
+              }
+            },
+            "call.numeric": {
+              "status": "decision-pending",
+              "values": {
+                "coldTypes": "Int64/Double",
+                "warmTypes": "Int64/Double",
+                "coldOverloads": "12",
+                "warmOverloads": "12",
+                "warmMatchesCold": true,
+                "integerResult": 5.0,
+                "fractionalResult": 3.75,
+                "integerSignature": 1,
+                "fractionalSignature": 1
+              }
+            },
+            "event.reset": {
+              "status": "matched",
+              "values": {
+                "resetHabRemoves": 1,
+                "resetAhbRemoves": 3,
+                "hostCalls": 2,
+                "oldInvalid": true
+              }
+            },
+            "call.stack": {
+              "status": "unmeasured",
+              "values": {
+                "topBefore": -1,
+                "topAfter": -1
+              }
+            },
+            "allocation.gcSamples": {
+              "status": "unmeasured",
+              "empty": -1,
+              "positive": -1
+            },
+            "allocation.bytes": {
+              "status": "unmeasured",
+              "empty": -1,
+              "positive": -1
+            }
+          },
+          "raw": {
+            "unity": "2022.3.62f2",
+            "runtime": "Win64 IL2CPP",
+            "lua": "Lua 5.3",
+            "coldTypes": "Int64/Double",
+            "warmTypes": "Int64/Double",
+            "close": "ok",
+            "coldOverloads": "12",
+            "warmOverloads": "12",
+            "setterError": "string",
+            "methodError": "string",
+            "topBefore": -1,
+            "topAfter": -1,
+            "warmMatchesCold": true,
+            "emptyBytes": -1,
+            "positiveBytes": -1,
+            "emptyEvents": -1,
+            "positiveEvents": -1,
+            "population": 1000,
+            "coldSum": 519500,
+            "warmSum": 519500,
+            "written": 1000,
+            "integerSignature": 1,
+            "fractionalSignature": 1,
+            "identity": true,
+            "faults": true,
+            "oldInvalid": true,
+            "allocationCounter": false,
+            "allocationEvents": false,
+            "integerResult": 5.0,
+            "fractionalResult": 3.75,
+            "returnValue": 13,
+            "refValue": 7,
+            "outValue": 14,
+            "recursive": 22,
+            "setCalls": 1,
+            "throwCalls": 1,
+            "afterError": 9,
+            "typedCall": 42,
+            "dynamicCall": 42,
+            "events": 1,
+            "referenceHeld": 1,
+            "referenceDelta": 0,
+            "habRemaining": 1,
+            "ahbRemaining": 3,
+            "habRemoves": 1,
+            "ahbRemoves": 1,
+            "resetHabRemoves": 1,
+            "resetAhbRemoves": 3,
+            "hostCalls": 2,
+            "coldTicks": 6265,
+            "frequency": 10000000,
+            "measures": [
+              {
+                "name": "empty",
+                "ticks": 17,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "allocation",
+                "ticks": 2842,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "typed",
+                "ticks": 603,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "dynamic",
+                "ticks": 4533,
+                "bytes": -1,
+                "runs": 1000,
+                "answer": 42000,
+                "gcSamples": -1
+              },
+              {
+                "name": "pure",
+                "ticks": 160,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": -1
+              },
+              {
+                "name": "scalar",
+                "ticks": 53619,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 16048000,
+                "gcSamples": -1
+              },
+              {
+                "name": "vector",
+                "ticks": 3163,
+                "bytes": -1,
+                "runs": 32,
+                "answer": 32064,
+                "gcSamples": -1
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
