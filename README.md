@@ -2,7 +2,7 @@
 
 基于腾讯 xLua v2.1.16 的可安装 Unity 实现。运行时采用原版 LuaEnv、ObjectTranslator、注册表和委托桥，改造了方法选择、共享签名执行、字段绑定和事件清理。可在构建时使用标准 Lua 5.3.5，或使用支持对象布局、向量和原生调用的 ZLuaVM。用 GCOptimize 打包的自定义结构体可以直接读取受支持的基础字段，原有构造函数、运算符和别名语义保留。
 
-**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [与 ZXLua 的性能对照](reports/Parity.md) · [第三至五轮](reports/Migration.md) · [前三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
+**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [第七轮与 ZXLua 的性能对照](reports/Throughput.md) · [第六轮](reports/Parity.md) · [第三至五轮](reports/Migration.md) · [前三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
 
 ## 使用
 
@@ -34,7 +34,7 @@ using (var env = new XLua.LuaEnv())
 
 ### 调用约定
 
-- [绑定入口](runtime/Binding.cs) 让单候选和多候选经过相同的参数检查。整数标签且值在 Int32 范围时优先 int，小数和超出该范围的输入优先 double，其次 float。同分保留上游候选顺序。固定参数数量先过滤不可能的候选，只有多个候选可能消费当前栈时才比较转换代价。这是本次采用的兼容取舍，原版将样例小数算成 0，候选返回 3.75。没有为全部数值类型重定优先级。
+- [绑定入口](runtime/Binding.cs) 在注册时保存候选，首次调用时按方法组准备转换器和开放委托。未使用的方法组无需这部分开销，首次调用会承担准备成本。单候选和多候选经过相同的参数检查。整数标签且值在 Int32 范围时优先 int，小数和超出该范围的输入优先 double，其次 float。同分保留上游候选顺序。固定参数数量先过滤不可能的候选，只有多个候选可能消费当前栈时才比较转换代价。这是本次采用的兼容取舍，原版将样例小数算成 0，候选返回 3.75。没有为全部数值类型重定优先级。
 - [生成器](runtime/Editor/SignatureGenerator.cs) 输出共享的开放委托签名以及可直接访问的字段、构造函数和事件绑定。生成文件仍随成员清单变化。支持最多三个输入槽，含实例接收者。闭合泛型可以保留开放委托。单键非字符串索引器接入方法选择流程。实例方法的一个输入加一个纯 out 参数在有返回值时可用强类型双返回。可选参数、params、ref、其他 out 及无法绑定的签名使用原反射调用，重入时隔离参数帧。执行后不重试。
 - [转换和表操作](patches/003-shared-codecs.patch) 缓存与环境无关的基础读写委托。decimal 和自定义类型仍按 ObjectTranslator 隔离。LuaTable 对键和路径的读写在退出时恢复栈顶，包括 nil 转值类型失败和元方法异常。
 - [事件](runtime/EventPlan.cs) 使用相同的委托转换器，每个 ObjectTranslator 独立持有弱订阅记录。可显式调用 `env.DetachEvents()`，无参 Dispose 也会清理。外部存储的自定义事件可以实现 `XLua.ILuaEventSource` 提供列表。宿主持有的委托仍受 xLua 的关闭约束，不提供 ZXLua 的全局换域 API。

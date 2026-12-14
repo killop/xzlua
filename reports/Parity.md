@@ -1,5 +1,7 @@
 # 第六轮 Win64 性能对照
 
+这是历史记录。最新结果见[第七轮](Throughput.md)。
+
 **结论**　按 40 项等权几何平均，AOT 和 JIT 的耗时分别比 ZXLua 低 2.34% 和 1.73%。两者各有 7 轮整体耗时更低。标准版耗时仍高 62.24%。启动时间和逐项门槛均需独立看待，当前数据不足以支持直接替换。
 
 本轮以同配置 ZXLua 为参照。E1 和 C1 运行 AOT，E2 和 C2 开启 Native JIT。D 使用标准 Lua 的腾讯插件，与 C0 单列。原工程和测试负载没有修改。
@@ -12,7 +14,7 @@
 
 耗时比小于 1 表示 XZLua 更快。正式指标先对每项取 8 轮中位数，再对 40 项比值取等权几何平均。后两列先按每个交错轮次配对，再计算该轮 40 项的几何平均，用于展示波动。该指标没有按业务调用频率加权。相近的比值只表明这组负载上的结果接近。
 
-第五轮可用 `git show d19395c:reports/bench.json` 回放。两次测试使用相同的用例、负载文件、对照构建指纹和执行顺序。本轮共 56 个计时进程，每个进程预热后对每项测量 5 次。详见[逐轮原始数据](bench.json)和[严格判定与冷启动](Win64.md)。
+第五轮可用 `git show d19395c:reports/bench.json` 回放。两次测试使用相同的用例、负载文件、对照构建指纹和执行顺序。本轮共 56 个计时进程，每个进程预热后对每项测量 5 次。第六轮的逐次数据和判定可用 `git show df7aff4:reports/bench.json` 和 `git show df7aff4:reports/Win64.md` 查看。
 
 ## 主要变化
 
@@ -77,6 +79,6 @@
 
 ## 功能与路径验证
 
-三种包各自运行 Editor Mono 和 Minimal IL2CPP。另有三个 High、三个 High Development 和两个关闭向量内联的 High 构建。验证结果见[基础断言](validation.json)、[高裁剪断言](high.json)与[绑定契约](../docs/binding.md)。
+三种包各自运行 Editor Mono 和 Minimal IL2CPP。另有三个 High、三个 High Development 和两个关闭向量内联的 High 构建。该次验证数据保存在提交 `df7aff4` 下的 `reports/validation.json` 和 `reports/high.json`，执行说明见同一提交的 `docs/binding.md`。
 
 短字符串换键和回收、缺键、重入回调抛错、重复订阅和退订、纯 out 双返回、非平凡构造、运算符、别名写回与元表替换均有独立断言。热路径计数只用来证明执行过，不能据此估算业务命中率。非开发版 Player 的净堆变化不能证明零分配。
