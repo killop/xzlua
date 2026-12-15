@@ -142,18 +142,12 @@ struct XZLayouts {
     int tags[2]{};
     uint64_t fields = 0, indices = 0, vectorOps = 0, constructors = 0, methods = 0;
     uint64_t packedReads = 0, packedCollections = 0;
-    // Only interned short strings enter the cache. Sweep the weak Lua key
-    // before an address can be recycled. Release the CLR root on eviction.
-    struct ShortText {
-        uint32_t root = 0;
-        void *value = nullptr;
-        const TString *key = nullptr;
-    } strings[64];
+    XZTextCache strings;
     std::deque<XZRecord> records;
     std::deque<XZFrame> frames;
-    uint64_t textHits = 0, frameCalls = 0, recordCalls = 0, packedBuffers = 0, eventCalls = 0, compiledEvents = 0;
+    uint64_t frameCalls = 0, recordCalls = 0, packedBuffers = 0, eventCalls = 0, compiledEvents = 0;
     ~XZLayouts() {
-        for (auto &s : strings) if (s.root) runtime().release(s.root);
+        for (auto &s : strings.entries) if (s.root) runtime().release(s.root);
         for (auto *p : types) delete p;
     }
 };
@@ -172,24 +166,14 @@ void xzlua_close_layouts(global_State *g) {
 extern "C" {
 void xzlua_sweep_text(global_State *g) {
     if (auto *p = g->xzLayouts)
-        for (auto &slot : p->strings)
+        for (auto &slot : p->strings.entries)
             if (slot.key && iswhite(slot.key)) slot.key = nullptr;
 }
 
-// A live slot was validated when materialized. The Lua sweep clears
-// weak keys before an address can be reused for another short string.
-bool xzlua_text_matches(const void *context, const TString *text) {
-    auto *p = static_cast<const XZLayouts *>(context);
-    return p->strings[text->hash & 63].key == text || xzlua_ascii(text);
-}
-
 void *xzlua_text_arg(const void *context, const TString *text) {
-    auto *p = static_cast<XZLayouts *>(const_cast<void *>(context));
-    auto &slot = p->strings[text->hash & 63];
-    if (slot.key == text) {
-        ++p->textHits;
-        return slot.value;
-    }
+    auto &cache = xzlua_text_cache(context);
+    if (void *hit = cache.lookup(text)) return hit;
+    auto &slot = cache.slot(text);
     const auto &api = runtime();
     void *s = api.text(getstr(text),text->shrlen);
     if (s && api.retain && api.release) {
@@ -216,7 +200,7 @@ LUA_API uint64_t xzlua_layout_count(lua_State *L, int kind) {
     return !p ? 0 : kind == 0 ? p->fields : kind == 1 ? p->indices :
            kind == 2 ? p->vectorOps : kind == 3 ? p->constructors : kind == 4 ? p->methods :
            kind == 5 ? p->packedReads : kind == 6 ? p->packedCollections :
-           kind == 7 ? p->textHits : kind == 8 ? p->frameCalls : kind == 9 ? p->recordCalls : kind == 10 ? p->packedBuffers : kind == 11 ? p->eventCalls : kind == 12 ? p->compiledEvents : 0;
+           kind == 7 ? p->strings.hits : kind == 8 ? p->frameCalls : kind == 9 ? p->recordCalls : kind == 10 ? p->packedBuffers : kind == 11 ? p->eventCalls : kind == 12 ? p->compiledEvents : 0;
 }
 
 // typeHandle exists only for this call. The class metadata, unlike a managed
@@ -722,7 +706,7 @@ int xzlua_method_ic(lua_State *L, const CClosure *fn, int n, const TValue *args,
         slot->ptrB = G(L)->mainthread;
         slot->ptrC = fn;
     } else {
-        if (fn->xzKind == ZLUA_IC_CALL_INST_STR_R4) slot->ptrB = G(L)->xzLayouts;
+        if (fn->xzKind == ZLUA_IC_CALL_INST_STR_R4) slot->ptrB = &G(L)->xzLayouts->strings;
         else memcpy(&slot->ptrB,m,sizeof(void *));
         slot->ptrC = m;
     }

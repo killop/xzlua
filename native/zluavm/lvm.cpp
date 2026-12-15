@@ -140,14 +140,20 @@ static inline int zlua_ic_try_call (lua_State *L, CallInfo *ci, const ZLuaICSlot
   else if (kind == ZLUA_IC_CALL_INST_STR_R4) {
     if (ZLUA_VM_UNLIKELY(b != 3 || !ttisfulluserdata(ra + 1) || uvalue(ra + 1)->metatable != (const Table *)ic->ptrD ||
                          !zlua_ic_is_byobj(uvalue(ra + 1)) ||
-                         !ttisshrstring(ra + 2) || !xzlua_text_matches(ic->ptrB,tsvalue(ra + 2))))
+                         !ttisshrstring(ra + 2)))
       return 0;
     void *self = *(void **)((const uint8_t *)getudatamem(uvalue(ra + 1)) + g_zlua_rt_layout.objPtrOffsetInUd);
     if (ZLUA_VM_UNLIKELY(self == NULL || (ic->ptrF != NULL && *(const void * const *)self != ic->ptrF)))
       return 0;
+    // A cache hit is already a rooted CLR object. Reuse the object call
+    // boundary without looking up or decoding the same string a second time.
+    const TString *text = tsvalue(ra + 2);
+    void *arg = xzlua_text_cache(ic->ptrB).lookup(text);
+    if (ZLUA_VM_UNLIKELY(!arg && !xzlua_ascii(text))) return 0;
     if (!isLeaf)
       luaD_enterCframe(L, ra, nresults);
-    r = zlua_rt_call_inst_str_r4(L, ic->ptrB, ic->ptrC, self, tsvalue(ra + 2));
+    r = arg ? zlua_rt_call_inst_obj_r4(L, ic->ptrB, ic->ptrC, self, arg)
+            : zlua_rt_call_inst_str_r4(L, ic->ptrB, ic->ptrC, self, text);
   }
 #if ZLUA_VM_INLINE_VEC
   else if (kind == ZLUA_IC_CALL_INST_V3_RV3) {

@@ -28,7 +28,29 @@ struct XZFrame {
     unsigned offset = 0;
 };
 
-extern "C" bool xzlua_text_matches(const void *, const TString *);
+// The Lua sweep clears weak keys. The owning layout releases each CLR
+// handle on eviction or state close. Only validated short keys enter here.
+struct XZTextCache {
+    struct Slot {
+        uint32_t root = 0;
+        void *value = nullptr;
+        const TString *key = nullptr;
+    } entries[64];
+    uint64_t hits = 0;
+
+    Slot &slot(const TString *text) { return entries[text->hash & 63]; }
+    void *lookup(const TString *text) {
+        const auto &s = slot(text);
+        if (s.key != text) return nullptr;
+        ++hits;
+        return s.value;
+    }
+};
+
+static inline XZTextCache &xzlua_text_cache(const void *context) {
+    return *static_cast<XZTextCache *>(const_cast<void *>(context));
+}
+
 extern "C" void *xzlua_receiver(const TValue *, const void *);
 extern "C" int xzlua_vector_id(lua_State *);
 extern "C" void xzlua_compiled_event(lua_State *);
