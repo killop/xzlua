@@ -103,7 +103,8 @@ def invoke(out,target,preflight=None):
     check(not data.exists() and not log.exists(),'results already exist')
     args=[out/'bin/Control.exe','-batchmode','-nographics','-logFile',log,'-benchOut',data]
     if preflight:
-        data.with_suffix('.txt.lua').write_bytes((TEST/(preflight+'.lua')).read_bytes())
+        source = preflight if isinstance(preflight, Path) else TEST/(preflight+'.lua')
+        data.with_suffix('.txt.lua').write_bytes(source.read_bytes())
         args.append('-verifyWorkloads')
     subprocess.run(args,cwd=out/'bin',check=True,timeout=240)
     check('Exception:' not in log.read_text('utf8',errors='replace'), str(log))
@@ -118,13 +119,18 @@ def verify_hosts(stamps):
           'native hosts must share managed sources')
 
 
-def race(base,product,results):
-    results.mkdir(parents=True,exist_ok=False)
+def players(base,product):
     upstream.verify()
     source=verify_snapshot(base/'baseline/restored')
     outputs={g:(base if g in CONTROLS else product)/g for g in GROUPS}
     stamps={g:stamp(o,g,source) for g,o in outputs.items()}
     verify_hosts(stamps)
+    return outputs,stamps,source
+
+
+def race(base,product,results):
+    results.mkdir(parents=True,exist_ok=False)
+    outputs,stamps,source=players(base,product)
     pre={}
     for group,out in outputs.items():
         pre[group]={t:invoke(out,results/(group+'-'+t),t) for t in PREFLIGHT}
