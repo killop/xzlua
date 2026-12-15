@@ -13,7 +13,7 @@ from package import assemble
 COUNTERS=['typed','reflected','sideEffects','jitEnabled','cachedCalls',
           'machineEntries','compiledCalls','fieldPlans','indexPlans',
           'vectorWrites','constructorPlans','methodPlans',
-          'packedReads','packedCollections','textHits','frameCalls','recordCalls','packedBuffers']
+          'packedReads','packedCollections','textHits','frameCalls','recordCalls','packedBuffers','eventCalls','compiledEvents']
 
 
 def validate_demand(data):
@@ -42,10 +42,12 @@ def validate(profile, host, raw, counters, *, profiled=False, boxed=False):
     observations(profile, host, raw, numeric=numeric)
     check(len(counters)==len(COUNTERS) and all(type(n) is int and n>=0 for n in counters), 'invalid counters')
     typed, reflected, effects, jit, cached, entries, compiled = counters[:7]
-    fields, indices, vectors, constructors, methods, reads, collections, texts, frames, records, buffers = counters[7:]
+    fields, indices, vectors, constructors, methods, reads, collections, texts, frames, records, buffers, events, compiled_events = counters[7:]
     check(all((value>0)==(profile!='D') for value in (reads,collections,buffers)), 'unexpected packed paths')
     native = host=='player' and profile!='D'
     check(all((value>0)==native for value in (fields,indices,methods,texts,frames,records)), 'unexpected native bindings')
+    check((events>0)==native and (compiled_events>0)==(native and profile=='E2') and
+          compiled_events<=events, 'unexpected event path')
     inline=profile!='D' and not boxed
     check(all((value>0)==inline for value in (vectors,constructors)), 'unexpected vector path')
     check(typed>0 and reflected>0 and effects==18192 and jit==int(profile=='E2'),

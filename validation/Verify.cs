@@ -52,6 +52,19 @@ namespace XZControl
         public int Length(string value) => value?.Length ?? -1;
         public Coordinates Point = new Coordinates(5,3,7);
         public Coordinates Move(Coordinates value) => new Coordinates(value.B,value.A,value.C);
+        public int Attaches, Detaches, RejectAt, CallbackAt;
+        Action<int> guarded;
+        public event Action<int> Guarded
+        {
+            add
+            {
+                if (++Attaches == RejectAt) throw new InvalidOperationException("event-once");
+                if (Attaches == CallbackAt) value(7);
+                guarded += value;
+            }
+            remove { ++Detaches; guarded -= value; }
+        }
+        public void Pulse() => guarded?.Invoke(1);
         public event Action<int> Received;
         public int Notifications;
         public void Notify(int value)
@@ -146,6 +159,11 @@ namespace XZControl
                     }
                     catch (InvalidCastException) { }
                     Require(XLua.LuaDLL.Lua.lua_gettop(env.L) == initial, "table frame leaked");
+                }
+                foreach (string key in new[] {"", "a\0b", "前缀🚀后缀", new string('界', 2048)})
+                {
+                    table.Set(key,key);
+                    Require(table.Get<string>(key)==key,"UTF-8 round trip");
                 }
                 table.Set(3, 51);
                 table.Set(3, 52);
@@ -296,6 +314,56 @@ namespace XZControl
             Require((bool)failed[0] && Calls.Count==Calls.FailAt,"exception replay");
             Require(Convert.ToInt32(env.DoString("return loop(CS.XZControl.Calls.Sub,10)")[0])==25,
                     "post-failure call");
+        }
+
+        static void VerifyEvents(LuaEnv env)
+        {
+            var a = new Calls { CallbackAt=1001, RejectAt=1801 };
+#if XZLUA_VM
+            var pool = new ObjectPool();
+            var slot = pool.Add(a);
+            var original = pool.Publisher(slot);
+            var replacement = new Calls();
+            pool.Replace(slot,replacement);
+            var current = pool.Publisher(slot);
+            pool.Remove(slot);
+            Require(pool.Add(a)==slot && original.Target==a && current.Target==replacement &&
+                    pool.Publisher(slot)!=original && pool.Publisher(slot)!=current,"publisher slot reuse");
+#endif
+            var b = new Calls();
+            env.Global.Set("left",a);
+            env.Global.Set("right",b);
+            env.DoString(@"
+                local total=0
+                local function listen(v) total=total+v end
+                local obj=left
+                local function cycle(n)
+                    local cb=listen
+                    for i=1,n do
+                        obj:Guarded('+',cb)
+                        obj:Guarded('-',cb)
+                    end
+                end
+                local ok,err=pcall(cycle,3000)
+                assert(not ok and tostring(err):find('event-once',1,true))
+                assert(total==7 and left.Attaches==1801 and left.Detaches==1800)
+                obj=right
+                cycle(500)
+                obj=left
+                cycle(500)
+                assert(right.Attaches==500 and right.Detaches==500)
+                assert(left.Attaches==2301 and left.Detaches==2300)
+                left:Pulse()
+                right:Pulse()
+                assert(total==7)
+                left:Guarded('+',listen)
+                right:Guarded('+',listen)
+                left:Pulse()
+                right:Pulse()
+                assert(total==9)
+                assert(not pcall(left.Guarded,left,'?',listen))");
+            env.DetachEvents();
+            Require(a.Detaches==2301 && b.Detaches==501,"event cleanup after exception or receiver change");
         }
 
         static void VerifyLayout(LuaEnv env)
@@ -539,8 +607,9 @@ namespace XZControl
                 var env = new LuaEnv();
                 RunCalls(env);
                 VerifyDemand(env);
+                VerifyEvents(env);
                 VerifyLayout(env);
-                ulong fields=0, indices=0, vectors=0, constructors=0, methods=0, packedReads=0, packedCollections=0, textHits=0, frameCalls=0, recordCalls=0, packedBuffers=0;
+                ulong fields=0, indices=0, vectors=0, constructors=0, methods=0, packedReads=0, packedCollections=0, textHits=0, frameCalls=0, recordCalls=0, packedBuffers=0, eventCalls=0, compiledEvents=0;
 #if XZLUA_VM
                 fields=XZDiagnostics.xzlua_layout_count(env.L,0);
                 indices=XZDiagnostics.xzlua_layout_count(env.L,1);
@@ -553,9 +622,11 @@ namespace XZControl
                 frameCalls=XZDiagnostics.xzlua_layout_count(env.L,8);
                 recordCalls=XZDiagnostics.xzlua_layout_count(env.L,9);
                 packedBuffers=XZDiagnostics.xzlua_layout_count(env.L,10);
+                eventCalls=XZDiagnostics.xzlua_layout_count(env.L,11);
+                compiledEvents=XZDiagnostics.xzlua_layout_count(env.L,12);
                 Require(packedBuffers>0 && packedReads>0 && packedCollections>0,"missing packed paths");
 #endif
-                Debug.Log($"XZLAYOUT|{fields}|{indices}|{vectors}|{constructors}|{methods}|{packedReads}|{packedCollections}|{textHits}|{frameCalls}|{recordCalls}|{packedBuffers}");
+                Debug.Log($"XZLAYOUT|{fields}|{indices}|{vectors}|{constructors}|{methods}|{packedReads}|{packedCollections}|{textHits}|{frameCalls}|{recordCalls}|{packedBuffers}|{eventCalls}|{compiledEvents}");
                 env.FullGc();
                 GC.Collect();
                 GC.WaitForPendingFinalizers();

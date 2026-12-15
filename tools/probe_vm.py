@@ -57,7 +57,20 @@ def verify(plugin, jit):
                   result.value==value and top()==0, 'scalar round trip '+suffix)
             check(write(table,key(b'absent'),value)==0 and top()==0, 'missing key must use xLua')
 
+        # Probe short-string bucket chains before and after resize, removal
+        # and collection. A miss must never reuse a previously resolved slot.
+        dense = script(b'dense={};for i=1,512 do dense["k"..i]=i end;return dense')
+        lookup = api('zlua_fast_tbl_get_i32_ts', i32, i32, ptr, c.POINTER(i32))
         out = i32()
+        for n in range(1,513):
+            check(lookup(dense,key(('k'+str(n)).encode()),c.byref(out))==1 and out.value==n,
+                  'short key collision')
+        script(b'for i=1,512,2 do dense["k"..i]=nil end;'
+               b'for i=513,4096 do dense["k"..i]=i end;collectgarbage();return true')
+        for n in (1,2,511,512,4096):
+            status = lookup(dense,key(('k'+str(n)).encode()),c.byref(out))
+            check((status==0 if n%2 else status==1 and out.value==n) and top()==0, 'short key resize')
+
         pair = api('xzlua_call_pair', i32, i32, i32, i32, i32, c.POINTER(i32))
         member = api('xzlua_call_pair_member', i32, i32, i32, ptr, i32, i32, c.POINTER(i32))
         text = api('xzlua_call_text', i32, i32, i32, ptr, c.POINTER(i32))

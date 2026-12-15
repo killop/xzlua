@@ -114,6 +114,21 @@ class CandidateChecks(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError,'native bindings'):
                             deliver.validate(profile,host,sample['raw'],bad)
 
+    def test_event_hits_must_correspond_to_the_backend(self):
+        for profile in ('D','E1','E2'):
+            for host, run in self.doc['profiles'][profile]['runs'].items():
+                for name in ('eventCalls','compiledEvents'):
+                    bad = run['counters'].copy()
+                    index = deliver.COUNTERS.index(name)
+                    bad[index] = 0 if bad[index] else 1
+                    with self.subTest(profile=profile,host=host,name=name), self.assertRaisesRegex(ValueError,'event path'):
+                        deliver.validate(profile,host,run['raw'],bad)
+        run = self.doc['profiles']['E2']['runs']['player']
+        bad = run['counters'].copy()
+        bad[deliver.COUNTERS.index('compiledEvents')] = bad[deliver.COUNTERS.index('eventCalls')]+1
+        with self.assertRaisesRegex(ValueError,'event path'):
+            deliver.validate('E2','player',run['raw'],bad)
+
     def test_lingering_callback_blocks_export(self):
         for profile, meta in self.doc['profiles'].items():
             for host, run in meta['runs'].items():
