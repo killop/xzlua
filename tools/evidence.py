@@ -32,8 +32,15 @@ def verify(bench, manifest, high):
     check(set(high) == set(MODES), 'missing High mode')
     for mode, expected in MODES.items():
         check(set(high[mode]) == set(expected), 'missing High player')
+    # Identical workloads and binding inputs must resolve through the same
+    # generated methods, even when the backend-specific codecs differ.
+    reference = bench['stamps']['D']
+    signature = reference['generated'].get('XZSignatures.g.cs')
+    check(bool(signature), 'missing signature source')
     for profile, product in products.items():
         build = bench['stamps'][profile]
+        check(build['generated'].get('XZSignatures.g.cs') == signature and
+              build['signatures'] == reference['signatures'], profile + ' signature mismatch')
         check(not build['wraps'] and build['signatures'] > 0, profile + ' generated code')
         check(build['assembly'] == product['benchmarkAssembly'] and build['dll'] == product['plugin'],
               profile + ' unmatched benchmark')

@@ -58,6 +58,23 @@ class CandidateChecks(unittest.TestCase):
                 deliver.validate_demand(run["demand"])
                 deliver.validate(profile,host,run['raw'],run['counters'])
 
+    def test_backends_share_generated_signatures(self):
+        high = json.loads((ROOT/'reports/high.json').read_text('utf8'))
+        for profile in race.CANDIDATES:
+            with self.subTest(profile=profile):
+                bench = json.loads((ROOT/'reports/bench.json').read_text('utf8'))
+                build = bench['stamps'][profile]
+                original = build['generated'].pop('XZSignatures.g.cs')
+                with self.assertRaisesRegex(ValueError, 'signature'):
+                    evidence.verify(bench, self.doc, high)
+                build['generated']['XZSignatures.g.cs'] = '0' * 64
+                with self.assertRaisesRegex(ValueError, 'signature mismatch'):
+                    evidence.verify(bench, self.doc, high)
+                build['generated']['XZSignatures.g.cs'] = original
+                build['signatures'] += 1
+                with self.assertRaisesRegex(ValueError, 'signature mismatch'):
+                    evidence.verify(bench, self.doc, high)
+
     def test_mixed_builds_are_rejected(self):
         bench=json.loads((ROOT/'reports/bench.json').read_text('utf8'))
         high=json.loads((ROOT/'reports/high.json').read_text('utf8'))
