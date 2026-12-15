@@ -232,7 +232,7 @@ static bool ready(lua_State *L, const XZRecord *record) {
     return record->mt && ttistable(mt) && hvalue(mt) == record->mt;
 }
 
-static int pushRecord(lua_State *L, const XZRecord *record, Vec3 value) {
+static int pushRecord(lua_State *L, const XZRecord *record, const Vec3 &value) {
     auto *data = static_cast<char *>(xlua_pushstruct(L,sizeof(value),record->ref));
     memcpy(data+8,&value,sizeof(value));
     return 1;
@@ -275,7 +275,9 @@ extern "C" int xzlua_frame_call(lua_State *L) {
         if (!n || !(self = xzlua_receiver(args,plan.owner))) return fn->f(L);
     }
     int result = 0, extra = 0;
-    Vec3 a{}, b{}, value{};
+    alignas(16) Vec3 a;
+    alignas(16) Vec3 b;
+    alignas(16) Vec3 value{};
     void *error = nullptr;
     // No fallback after entry. Reentrant calls can relocate the Lua stack,
     // so all inputs are copied before entry and all outputs use the new top.
@@ -306,11 +308,17 @@ extern "C" int xzlua_frame_call(lua_State *L) {
         break;
     case CombineRecords:
         if (n != 2 || !unpack(args,record,&a) || !unpack(args+1,record,&b)) return fn->f(L);
+#if defined(_MSC_VER) && defined(_M_X64)
+        // The first by-value operand uses the same register as a receiver.
+        // Both copies are private even if the Lua operands alias each other.
+        invokeVector(method,&a,&b.x,&value.x,&error);
+#else
         invokeNative(method,&value,&error,a,b);
+#endif
         break;
     case TransformRecord:
         if (n != 2 || !unpack(args+1,record,&a)) return fn->f(L);
-        invokeNative(method,&value,&error,self,a);
+        invokeVector(method,self,&a.x,&value.x,&error);
         break;
     case ReadRecord:
         if (n == 1 && xzlua_read_record(L,&plan,self)) return 1;
