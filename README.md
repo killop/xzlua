@@ -2,7 +2,9 @@
 
 基于腾讯 xLua v2.1.16 的可安装 Unity 实现。运行时采用原版 LuaEnv、ObjectTranslator、注册表和委托桥，改造了方法选择、共享签名执行、字段绑定和事件清理。标准 Lua 5.3.5 可以使用上游插件，也可以和 ZLuaVM 共用原生桥接。用 GCOptimize 打包的自定义结构体可以直接读写受支持的基础字段，原有构造函数、运算符和别名语义保留。
 
-**状态**　[第十五轮性能验收](reports/Wide.md) · [腾讯 xLua、ZXLua、XZLua 的 60 项实测](reports/Bench60.md) · [离线交互报告](reports/Bench60.html) · [计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [第十四轮共享访问器与打包值](reports/Access.md) · [第十三轮标准 Lua 与共享桥接](reports/Bridge.md) · [第十二轮与 ZXLua 的性能对照](reports/Text.md) · [第十一轮](reports/Signatures.md) · [第十轮](reports/Records.md) · [第九轮](reports/Lookup.md) · [第八轮](reports/Comparison.md) · [第七轮](reports/Throughput.md) · [第六轮](reports/Parity.md) · [第三至五轮](reports/Migration.md) · [前三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
+**状态**　[第十六轮性能验收](reports/Dispatch.md) · [第十五轮记录](reports/Wide.md) · [腾讯 xLua、ZXLua、XZLua 的 60 项实测](reports/Bench60.md) · [离线交互报告](reports/Bench60.html) · [计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [第十四轮共享访问器与打包值](reports/Access.md) · [第十三轮标准 Lua 与共享桥接](reports/Bridge.md) · [第十二轮与 ZXLua 的性能对照](reports/Text.md) · [第十一轮](reports/Signatures.md) · [第十轮](reports/Records.md) · [第九轮](reports/Lookup.md) · [第八轮](reports/Comparison.md) · [第七轮](reports/Throughput.md) · [第六轮](reports/Parity.md) · [第三至五轮](reports/Migration.md) · [前三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
+
+本轮以腾讯 xLua 为 1.00×，标准桥接、AOT、JIT 的 60 项综合速度分别为 2.50×、5.68×、15.67×，每项在 8 轮中都快于 xLua。原插件组为 0.88×，保留为托管绑定对照。三个原生版本均通过同模式 ZXLua 的预算检查，AOT 的短字符串字段读取仍有告警。
 
 ## 使用
 
