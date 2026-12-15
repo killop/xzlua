@@ -2,7 +2,7 @@
 
 基于腾讯 xLua v2.1.16 的可安装 Unity 实现。运行时采用原版 LuaEnv、ObjectTranslator、注册表和委托桥，改造了方法选择、共享签名执行、字段绑定和事件清理。标准 Lua 5.3.5 可以使用上游插件，也可以和 ZLuaVM 共用原生桥接。用 GCOptimize 打包的自定义结构体可以直接读取受支持的基础字段，原有构造函数、运算符和别名语义保留。
 
-**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [第十四轮共享访问器与打包值](reports/Access.md) · [第十三轮标准 Lua 与共享桥接](reports/Bridge.md) · [第十二轮与 ZXLua 的性能对照](reports/Text.md) · [第十一轮](reports/Signatures.md) · [第十轮](reports/Records.md) · [第九轮](reports/Lookup.md) · [第八轮](reports/Comparison.md) · [第七轮](reports/Throughput.md) · [第六轮](reports/Parity.md) · [第三至五轮](reports/Migration.md) · [前三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
+**状态**　[腾讯 xLua、ZXLua、XZLua 的 60 项实测](reports/Bench60.md) · [离线交互报告](reports/Bench60.html) · [计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [第十四轮共享访问器与打包值](reports/Access.md) · [第十三轮标准 Lua 与共享桥接](reports/Bridge.md) · [第十二轮与 ZXLua 的性能对照](reports/Text.md) · [第十一轮](reports/Signatures.md) · [第十轮](reports/Records.md) · [第九轮](reports/Lookup.md) · [第八轮](reports/Comparison.md) · [第七轮](reports/Throughput.md) · [第六轮](reports/Parity.md) · [第三至五轮](reports/Migration.md) · [前三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
 
 ## 使用
 
@@ -110,6 +110,25 @@ foreach ($group in 'D','D+','E1','E2') {
 ```powershell
 python -B tools/evidence.py C:\xr-results dist C:\xr-verify C:\xr-report
 ```
+
+<a id="bench60"></a>
+
+### 60 项对照与腾讯 xLua
+
+[完整表](reports/Bench60.md)与[逐轮 CSV](reports/Bench60.csv)覆盖 8 组同一批次的二进制。下载或打开本地 [Bench60.html](reports/Bench60.html) 可切换基准、选择原 40 项或新增 20 项、按类别查看和筛选落后项。腾讯 xLua 使用开启逐类型代码生成的 A 组。D 使用同一上游 DLL 配合 XZLua 绑定。
+
+先完成上述构建和 `tools/race.py` 计时。若严格逐项全胜未通过，脚本会返回 2 并保存完整的 `bench.json`。出现构建错误或缺失结果时应先修复。使用同一批 Player、原 40 项结果目录及原始日志继续运行。
+
+```powershell
+python -B -X utf8 tools/extended.py $base $product C:\xr-results
+if ($LASTEXITCODE) { throw 'extended workloads' }
+python -B -X utf8 tools/bench60.py C:\xr-results\bench60.json --out C:\xr-comparison
+if ($LASTEXITCODE) { throw '60-case report' }
+```
+
+[新增脚本](extras/extended.lua)使用现有的 `-verifyWorkloads` 入口。每个版本再运行 8 个进程，每个用例在预热后计时 5 次。跨版本固定循环次数，按 Stopwatch 的真实频率换算。20 项共 6,400 个计时样本，每份结果必须通过数值断言。新测试不改变原 40 项的工作量和验收条件。两套分别运行，新增用例只补充 Lua 发起的调用和游戏负载。C# 主动调用 Lua 的测试仍为原组 #28–35。
+
+离线复现时在仓库根目录执行 `python -B -X utf8 tools/bench60.py` 即可从[本轮数据](reports/bench60.json)重新生成 HTML、Markdown 和 CSV。原 40 项历史验收数据仍保存在 `reports/bench.json`，本轮 60 项包含重新计时的原 40 项。
 
 ## 最初的 P0 对照
 

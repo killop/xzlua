@@ -1,0 +1,60 @@
+"""Replay the complete Win64 comparison including the xLua reference."""
+import copy
+import csv
+import io
+import json
+import unittest
+
+import bench60
+import extended
+from freeze import ROOT
+
+REPORTS = ROOT/'reports'
+
+
+class ExtendedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.doc = json.loads((REPORTS/'bench60.json').read_text('utf8'))
+
+    def test_raw_extension_rejects_partial_or_wrong_results(self):
+        specs = extended.cases()
+        lines = ['EXT|10000000', *[f'{i}|{n}|{value}|1,2,3,4,5' for i,n,value in specs], 'DONE_OK']
+        self.assertEqual(extended.parse('\n'.join(lines))[1], [[1,2,3,4,5]]*20)
+        for replaced in (lines[2], lines[1].replace('|1,2,3','|0,2,3'),
+                         lines[1][:-2], lines[1].replace('|1560000|','|1|')):
+            with self.assertRaises(ValueError):
+                extended.parse('\n'.join([lines[0],replaced,*lines[2:]]))
+
+    def test_scope_and_units(self):
+        report = bench60.prepare(self.doc)
+        self.assertEqual(len(report['rows']),60)
+        self.assertEqual(report['rows'][38]['unit'],'μs/帧')
+        self.assertEqual(report['rows'][59]['unit'],'μs/批')
+        self.assertTrue(self.doc['core']['stamps']['A']['wraps'])
+        for g in bench60.GROUPS:
+            self.assertEqual([r['ns'][g] for r in report['rows'][:40]],self.doc['core']['medians'][g])
+            ticks = self.doc['ticks'][0][g][0]
+            batch = self.doc['cases'][0][1]
+            self.assertAlmostEqual(report['rows'][40]['samples'][g][0],
+                                   sorted(ticks)[2]/self.doc['frequency']*1e9/batch)
+        self.assertEqual(bench60.compare(report['rows'],'A','A'),(1.0,0,60,0,0))
+
+    def test_missing_xlua_or_changed_inputs(self):
+        for mutate in (lambda d:d['ticks'][0].pop('A'),
+                       lambda d:d['ticks'][2]['E1'][0].pop(),
+                       lambda d:d['cases'][0].__setitem__(1,1),
+                       lambda d:d.update(script='0'*64)):
+            broken=copy.deepcopy(self.doc)
+            mutate(broken)
+            with self.assertRaises(ValueError):
+                extended.trials(broken)
+
+    def test_reproducible_report(self):
+        outputs = bench60.render(self.doc)
+        for name, expected in outputs.items():
+            self.assertEqual((REPORTS/name).read_text('utf8'),expected)
+        table = list(csv.reader(io.StringIO(outputs['Bench60.csv'])))
+        self.assertEqual(len(table),481)
+        self.assertTrue(all(len(row)==17 for row in table))
+        self.assertNotIn('@@DATA@@',outputs['Bench60.html'])
