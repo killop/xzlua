@@ -33,6 +33,8 @@ class CandidateChecks(unittest.TestCase):
                      for p in (vm/'Assets/XLua/Src').rglob('*.cs')}
             for engine in ('E1','E2'):
                 self.assertEqual(stamps[engine]['source'],scripts)
+            pool = Path('XLua/Src/ObjectTranslatorPool.cs')
+            self.assertEqual((target/'Assets'/pool).read_bytes(), (vm/'Assets'/pool).read_bytes())
             self.assertFalse((src.parent/'Gen').exists())
             self.assertTrue((src/'XZLua/Binding.cs').exists())
             self.assertIn('RegisterScalar', (src/'ObjectTranslator.cs').read_text('utf-8-sig'))

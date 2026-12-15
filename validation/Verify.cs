@@ -567,6 +567,36 @@ namespace XZControl
             ");
         }
 
+#if !SINGLE_ENV
+        static void VerifyTranslators(LuaEnv first)
+        {
+            // Identical slot layouts must still resolve against the calling state.
+            const string probe = @"
+                local function read()
+                    return owner:Default() + owner.Value
+                end
+                local thread = coroutine.create(read)
+                local ok, n = coroutine.resume(thread)
+                assert(ok and read() == n)
+                return n";
+            var pool = ObjectTranslatorPool.Instance;
+            first.Global.Set("owner", new Calls { Value=14 });
+            using (var second = new LuaEnv())
+            {
+                second.Global.Set("owner", new Calls { Value=27 });
+                for (int i=0; i<3; ++i)
+                {
+                    Require(Convert.ToInt32(first.DoString(probe)[0])==21, "first environment");
+                    Require(Convert.ToInt32(second.DoString(probe)[0])==34, "second environment");
+                    Require(ReferenceEquals(pool.Find(second.L), second.translator), "cached main state");
+                }
+            }
+            Require(ReferenceEquals(pool.Find(first.L), first.translator) &&
+                    Convert.ToInt32(first.DoString(probe)[0])==21, "surviving environment");
+            first.Global.Set<string,object>("owner", null);
+        }
+#endif
+
         static void VerifyDemand(LuaEnv env)
         {
             env.Global.Set("deferredSubject",new DeferredSubject());
@@ -609,6 +639,9 @@ namespace XZControl
                 VerifyDemand(env);
                 VerifyEvents(env);
                 VerifyLayout(env);
+#if !SINGLE_ENV
+                VerifyTranslators(env);
+#endif
                 ulong fields=0, indices=0, vectors=0, constructors=0, methods=0, packedReads=0, packedCollections=0, textHits=0, frameCalls=0, recordCalls=0, packedBuffers=0, eventCalls=0, compiledEvents=0;
 #if XZLUA_VM
                 fields=XZDiagnostics.xzlua_layout_count(env.L,0);
