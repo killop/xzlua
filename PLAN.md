@@ -2,7 +2,7 @@
 
 **决策目标**　验证以腾讯 xLua 为行为基准和代码基础，能否在保留 ZLuaVM、Native JIT 与 IL2CPP 调用能力的同时，取消逐类型 C# Wrap，把高频跨语言调用的托管分配降到零，并减少长期维护的规则数量。
 
-**当前状态**　2026-12-15，D、D+、E1、E2 均已产出独立可安装的 Win64 实验版。四个版本使用同一份绑定代码，已实测 Editor Mono 与 IL2CPP Release。完整记录见[性能对照](reports/Win64.md)、[执行路径数据](reports/validation.json)和[安装与复现](README.md)。[前三轮](reports/Iterations.md)与[第四、五轮迁移](reports/Migration.md)分别保留。[第十轮](reports/Records.md)对照了[第七轮](reports/Throughput.md)、[第八轮](reports/Comparison.md)和[第九轮](reports/Lookup.md)的结果。[第十一轮](reports/Signatures.md)验证了按需签名解析和共用输入检查。[第十二轮](reports/Text.md)消除了 AOT 的 #25 单项阻止。[第十三轮](reports/Bridge.md)让标准 Lua 接入共享原生执行。[第十四轮](reports/Access.md)消除了 D+ 相对 C0 的全部 5 项超限。按 8 轮中位数，D+ 领先 C0 全部 40 项，综合耗时降低 43.02%，其中 35 项每轮领先。E1 和 E2 分别低于 C1 和 C2 6.63% 和 8.26%。三个原生版本均通过第 5 节的性能预算。上游插件对照 D 仍慢于 C0，严格全版本全胜未通过。已验证 Win64 High 裁剪及 Development Player 的分配事件，业务实际版本、非开发版累计分配和移动平台验收仍未完成。保留原工程。
+**当前状态**　2026-12-15，D、D+、E1、E2 均已产出独立可安装的 Win64 实验版。四个版本使用同一份绑定代码，已实测 Editor Mono 与 IL2CPP Release。完整记录见[性能对照](reports/Win64.md)、[执行路径数据](reports/validation.json)和[安装与复现](README.md)。[前三轮](reports/Iterations.md)与[第四、五轮迁移](reports/Migration.md)分别保留。[第十轮](reports/Records.md)对照了[第七轮](reports/Throughput.md)、[第八轮](reports/Comparison.md)和[第九轮](reports/Lookup.md)的结果。[第十一轮](reports/Signatures.md)验证了按需签名解析和共用输入检查。[第十二轮](reports/Text.md)消除了 AOT 的 #25 单项阻止。[第十三轮](reports/Bridge.md)让标准 Lua 接入共享原生执行。[第十四轮](reports/Access.md)消除了 D+ 相对 C0 的全部 5 项超限。[第十五轮](reports/Wide.md)将相同预算应用到[完整 60 项对照](reports/Bench60.md)。D+、E1、E2 相对同模式 ZXLua 的耗时几何平均分别降低 44.46%、16.90%、17.48%，逐项胜出 59、47、42 项。三个原生版本均无超限项，AOT 和 JIT 仍有告警。上游插件对照 D 仍慢于 C0。严格全版本全胜未通过。已验证 Win64 High 裁剪及 Development Player 的分配事件，业务实际版本、非开发版累计分配和移动平台验收仍未完成。保留原工程。
 
 | 优先级 | 要交付的结果 | 验收依据 |
 | --- | --- | --- |
@@ -175,7 +175,7 @@
 | Wrap 与包体 | 统计生成的逐类型 C# Wrap 数、共享签名桥接数、代理数、最终二进制和构建耗时。逐类型 Wrap 目标为 0，必要 AOT 产物有清单可查 |
 | 托管分配 | 预热后用 Unity Profiler 的 GC.Alloc 采样及目标运行时支持的累计分配计数交叉检查。设置空循环对照和已知分配正例。测不到时标记未验证，`GC.GetTotalMemory` 的前后差值仅用于观察净变化 |
 | 内存和引用 | 分别记录托管累计分配、Lua 堆、原生峰值、注册表引用、跨域存活对象和 JIT 代码缓存。重复运行、强制回收、关闭环境后检查余额和增长趋势 |
-| 性能 | 复用[原工程 40 项基准](../zxlua/BENCHMARK.md)和[质量规范](../zxlua/ZLua~/tests/QUALITY.md)。同机同编译配置，先验证结果再交错跑 8 轮。AOT、JIT 分开比较，另列首次绑定和冷启动 |
+| 性能 | 复用[原工程 40 项基准](../zxlua/BENCHMARK.md)和[质量规范](../zxlua/ZLua~/tests/QUALITY.md)，另加[20 项混合负载](extras/extended.lua)，分别按原阈值报告原 40 项和完整 60 项。同机同编译配置，先验证结果再交错跑 8 轮。AOT、JIT 分开比较，另列首次绑定和冷启动 |
 | 回退预算 | 首轮沿用原工程预算。与同模式 ZXLua 基线相比，单项耗时增加超过 5% 且至少 0.5 ns 时报告，超过 10% 且至少 1 ns 时阻止替换。整体耗时比几何平均增加超过 3% 时阻止替换。相对 xLua 的结果另列 |
 | 维护成本 | 用新增一个结构体、修复一条重载规则、增加一个兼容签名作演练。列出实际修改文件和独立业务判断数。需要同时给 Mono、IL2CPP 和 JIT 打规则补丁时，退回统一绑定与转换层 |
 
@@ -211,6 +211,7 @@
 - [x] 统一三种配置的签名解析、内置数值检查和短字符串复用。验证整数边界、失败后再调用、跨协程换键和 GC，见[第十一轮](reports/Signatures.md)。
 - [x] VM 解释器和 JIT 共享短字符串缓存，命中后复用对象参数调用。三种配置的基准签名源码与签名数量纳入统一验收，见[第十二轮](reports/Text.md)。
 - [x] 标准 Lua 桥接版 D+ 按 40 项中位数追平或超过 C0，统一普通成员访问、短文本字段和打包值回调。保留上游插件 D 作为对照，独立记录相对腾讯 xLua 的结果，见[第十四轮](reports/Access.md)。
+- [x] 把混合重载、UTF-8 字符串、字典写入和打包分量写回纳入既有调用计划与转换路径。复测原 40 项及新增 20 项，按原阈值独立检查 40 项和 60 项结果，见[第十五轮](reports/Wide.md)。
 - [ ] 缩短 LuaEnv 启动耗时。复查 AOT 的数组、向量委托和读表告警，以及 JIT 的静态方法和委托告警。保留严格全胜检查，单列中位数领先但轮次之间有反转的项目。
 
 **本轮范围**　仅评估 Win64。VM 使用带有原对象池索引的 xLua 对象头，在受支持的 IL2CPP 版本上读取有限的字段和集合布局。向量复制语义及关闭方式见[安装说明](README.md)。保留性能门槛，不能把独立运行或零 Wrap 视为可替换证明。
