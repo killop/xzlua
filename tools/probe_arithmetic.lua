@@ -53,6 +53,28 @@ assert(ok and value == 6)
 ok, value = coroutine.resume(co, 8)
 assert(ok and value == 11 and hits == 1)
 
+-- Cached reads cannot skip a subsequent lookup, hook or metamethod.
+local root = {node={leaf={value=7}}}
+local function read() return root.node.leaf.value + 3 end
+assert(read() == 10 and read() == 10)
+root.node.leaf = {value=9}
+assert(read() == 12)
+root.node.leaf.value = nil
+local misses = 0
+setmetatable(root.node.leaf, {__index=function(_, key)
+    assert(key == "value")
+    misses = misses + 1
+    return 11
+end})
+assert(read() == 14 and misses == 1)
+root.node = {leaf={value=1}}
+assert(read() == 4 and misses == 1)
+local steps = 0
+debug.sethook(function() steps = steps + 1 end, "", 1)
+local observed = read()
+debug.sethook()
+assert(observed == 4 and steps == 10)
+
 local function one(v) return v + 1 end
 local function many(v) return v + 1, v + 2 end
 local p, q = one(9)

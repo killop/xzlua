@@ -1603,7 +1603,7 @@ void luaV_execute (lua_State *L) {
         ZLuaICSlot *ic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);
         const uint32_t curEpoch = G(L)->zlua_ic_epoch;
         if (ZLUA_VM_LIKELY(ic->epoch == curEpoch && zlua_ic_try_get(L, ic, upval, rc, ra))) {
-          vmbreak;
+          goto xz_read;
         }
         if (ic->kind == XZ_IC_ACCESSOR && ic->epoch == G(L)->zlua_ic_epoch &&
             xzlua_accessor(L,ic,upval,ra,NULL)) {
@@ -1645,6 +1645,14 @@ void luaV_execute (lua_State *L) {
 #endif
         vmbreak;
       }
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+      /* A hit can lead straight to another table read. Each key still goes
+         through vmfetch and its own receiver, epoch and shape guards. */
+      xz_read:
+        vmfetch();
+        if (GET_OPCODE(i) == OP_ADD) goto xz_add;
+        if (GET_OPCODE(i) != OP_GETTABLE) goto xz_dispatch;
+#endif
       vmcase(OP_GETTABLE) {
         StkId rb = RB(i);
         TValue *rc = RKC(i);
@@ -1672,7 +1680,7 @@ void luaV_execute (lua_State *L) {
           ZLuaICSlot *ic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);
           const uint32_t curEpoch = G(L)->zlua_ic_epoch;
           if (ZLUA_VM_LIKELY(ic->epoch == curEpoch && zlua_ic_try_get(L, ic, rb, rc, ra))) {
-            vmbreak;
+            goto xz_read;
           }
           if (ic->kind == XZ_IC_ACCESSOR && ic->epoch == G(L)->zlua_ic_epoch &&
               xzlua_accessor(L,ic,rb,ra,NULL)) {
