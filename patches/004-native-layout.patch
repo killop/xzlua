@@ -1,3 +1,93 @@
+--- a/Assets/XLua/Src/ObjectTranslatorPool.cs
++++ b/Assets/XLua/Src/ObjectTranslatorPool.cs
+@@ -64,7 +64,16 @@
+         }
+ 
+ 		public ObjectTranslator Find (RealStatePtr L)
+-		{
++        {
++#if SINGLE_ENV
++            return FindGlobal(default(RealStatePtr));
++#else
++            return FindGlobal(LuaAPI.xlua_gl(L));
++#endif
++        }
++
++        internal ObjectTranslator FindGlobal(RealStatePtr ptr)
++        {
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             lock (this)
+ #endif
+@@ -72,7 +81,6 @@
+ #if SINGLE_ENV
+                 return lastTranslator;
+ #else
+-                var ptr = LuaAPI.xlua_gl(L);
+                 if (lastPtr == ptr) return lastTranslator;
+                 if (translators.ContainsKey(ptr))
+                 {
+--- a/Assets/XLua/Src/ObjectPool.cs
++++ b/Assets/XLua/Src/ObjectPool.cs
+@@ -20,11 +20,13 @@
+         {
+             public int next;
+             public object obj;
++            public WeakReference publisher;
+ 
+             public Slot(int next, object obj)
+             {
+                 this.next = next;
+                 this.obj = obj;
++                publisher = null;
+             }
+         }
+ 
+@@ -108,12 +110,21 @@
+             return null;
+         }
+ 
++        // The subscriber ledger can share this weak identity until the
++        // slot changes. Never retarget it when recycling the pool index.
++        internal WeakReference Publisher(int index)
++        {
++            ref Slot slot = ref list[index];
++            return slot.publisher ?? (slot.publisher = new WeakReference(slot.obj));
++        }
++
+         public object Remove(int index)
+         {
+             if (index >= 0 && index < count && list[index].next == ALLOCED)
+             {
+                 object o = list[index].obj;
+                 list[index].obj = null;
++                list[index].publisher = null;
+                 list[index].next = freelist;
+                 freelist = index;
+                 return o;
+@@ -128,6 +139,7 @@
+             {
+                 object obj = list[index].obj;
+                 list[index].obj = o;
++                list[index].publisher = null;
+                 return obj;
+             }
+ 
+--- a/Assets/XLua/Src/DelegateBridge.cs
++++ b/Assets/XLua/Src/DelegateBridge.cs
+@@ -27,6 +27,13 @@
+         private Type firstKey = null;
+ 
+         private Delegate firstValue = null;
++        WeakReference listener;
++
++        internal WeakReference Listener(Delegate value)
++        {
++            if (!ReferenceEquals(value, firstValue)) return null;
++            return listener ?? (listener = new WeakReference(value));
++        }
+ 
+         private Dictionary<Type, Delegate> bindTo = null;
+ 
 --- a/Assets/XLua/Src/ObjectTranslator.cs
 +++ b/Assets/XLua/Src/ObjectTranslator.cs
 @@ -868,9 +868,7 @@
@@ -43,6 +133,17 @@
                  object o = objects.Replace(udata, null);
                  if (o != null && reverseMap.ContainsKey(o))
                  {
+@@ -1398,6 +1400,10 @@
+                 LuaAPI.lua_pushstdcallcfunction(L, metaFunctions.FixCSFunctionWraper, 1);
+                 if (func.Target is MethodWrap plan)
+                     RegisterScalar(L, fix_cs_functions.Count - 1, plan);
++#if ENABLE_IL2CPP && UNITY_STANDALONE_WIN && !UNITY_EDITOR && !HOTFIX_ENABLE
++                else if (allowNativeCalls && func.Target is EventPlan events)
++                    events.Register(L, fix_cs_functions.Count - 1);
++#endif
+             }
+         }
+ 
 --- a/Assets/XLua/Src/MethodWarpsCache.cs
 +++ b/Assets/XLua/Src/MethodWarpsCache.cs
 @@ -256,8 +256,9 @@
@@ -79,41 +180,24 @@
                          }
                      }
                      else
-@@ -435,22 +430,23 @@
-                     if (!is_static) start_idx = 1;
+@@ -436,7 +431,7 @@
  
                      var events = new EventPlan(translator, add, remove);
-+                    var handlerType = eventInfo.EventHandlerType;
                      ObjectCast castHandler = objCasters.GetCaster(eventInfo.EventHandlerType);
-                     methodsOfType[eventName] = (L) =>
+-                    methodsOfType[eventName] = (L) =>
++                    methodsOfType[eventName] = events.Wrap(start_idx, eventInfo.EventHandlerType, (L) =>
                      {
--                        object obj = null;
--
--                        if (!is_static)
--                        {
--                            obj = translator.GetObject(L, 1, type);
--                            if (obj == null)
-+                        try
-+                        {
-+                            if (events.TryBoundHandler(L, translator, start_idx, handlerType)) return 0;
-+                            object obj = null;
-+
-+                            if (!is_static)
-                             {
--                                return LuaAPI.luaL_error(L, "invalid #1, needed:" + type);
-+                                obj = translator.GetObject(L, 1, type);
-+                                if (obj == null)
-+                                {
-+                                    return LuaAPI.luaL_error(L, "invalid #1, needed:" + type);
-+                                }
-                             }
--                        }
--
--                        try
--                        {
-                             object handlerDelegate = castHandler(L, start_idx + 2, null);
-                             if (handlerDelegate == null)
-                             {
+                         object obj = null;
+ 
+@@ -483,7 +478,7 @@
+                         }
+ 
+                         return 0;
+-                    };
++                    });
+                 }
+             }
+             return methodsOfType[eventName];
 --- a/Assets/XLua/Src/StaticLuaCallbacks.cs
 +++ b/Assets/XLua/Src/StaticLuaCallbacks.cs
 @@ -166,6 +166,7 @@
@@ -287,7 +371,7 @@
          public void Get<TKey, TValue>(TKey key, out TValue value)
          {
  #if THREAD_SAFE || HOTFIX_ENABLE
-@@ -64,11 +65,13 @@
+@@ -64,11 +65,9 @@
              {
  #endif
                  var L = luaEnv.L;
@@ -297,16 +381,12 @@
 -                    ReadValue(L, out value);
 -                }
 +                var access = VmTable<TKey,TValue>.Read;
-+                if (access != null && key is string text)
-+                {
-+                    var token = luaEnv.translator.TableKey(L,text);
-+                    if (token != IntPtr.Zero && access(L,luaReference,token,out value)==1) return;
-+                }
++                if (access != null && key is string text && TryRead(L,text,access,out value)) return;
 +                GetFallback(L,key,out value);
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -93,6 +96,7 @@
+@@ -93,6 +92,7 @@
          }
  
          //no boxing version set
@@ -314,7 +394,7 @@
          public void Set<TKey, TValue>(TKey key, TValue value)
          {
  #if THREAD_SAFE || HOTFIX_ENABLE
-@@ -100,14 +104,13 @@
+@@ -100,14 +100,13 @@
              {
  #endif
                  var L = luaEnv.L;
@@ -336,10 +416,28 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -297,6 +300,27 @@
-             return ret;
-         }
+@@ -292,9 +291,49 @@
  
+         public TValue Get<TValue>(string key)
+         {
+-            TValue ret;
+-            Get(key, out ret);
+-            return ret;
++#if THREAD_SAFE || HOTFIX_ENABLE
++            lock (luaEnv.luaEnvLock)
++            {
++#endif
++                var state = luaEnv.L;
++                var read = VmTable<string,TValue>.Read;
++                TValue value;
++                if (read == null || !TryRead(state,key,read,out value))
++                    GetFallback(state,key,out value);
++                return value;
++#if THREAD_SAFE || HOTFIX_ENABLE
++            }
++#endif
++        }
++
 +        void GetFallback<TKey, TValue>(RealStatePtr L, TKey key, out TValue value)
 +        {
 +            using (var frame = new TableFrame(L))
@@ -347,6 +445,15 @@
 +                Lookup(L, key);
 +                ReadValue(L, out value);
 +            }
++        }
++
++        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
++        bool TryRead<TValue>(RealStatePtr state, string key, VmRead<TValue> read, out TValue value)
++        {
++            var token = luaEnv.translator.TableKey(state,key);
++            if (token != IntPtr.Zero) return read(state,luaReference,token,out value)==1;
++            value = default(TValue);
++            return false;
 +        }
 +
 +        void SetFallback<TKey, TValue>(RealStatePtr L, TKey key, TValue value)
@@ -359,11 +466,9 @@
 +                if (LuaAPI.xlua_psettable(L, -3) != 0)
 +                    luaEnv.ThrowExceptionFromError(frame.Top);
 +            }
-+        }
-+
+         }
+ 
          public void SetMetaTable(LuaTable metaTable)
-         {
- #if THREAD_SAFE || HOTFIX_ENABLE
 --- a/Assets/XLua/Src/LuaEnv.cs
 +++ b/Assets/XLua/Src/LuaEnv.cs
 @@ -31,6 +31,7 @@

@@ -189,8 +189,9 @@ namespace XLua
 
         private sealed class Entry
         {
-            private readonly WeakReference _owner;
-            private readonly WeakReference _handler;
+            private WeakReference _owner;
+            private WeakReference _handler;
+            private bool shared;
             private readonly Accessor _remove;
             internal int Count = 1;
             // A token, never a delegate or publisher. Only multicast adds need one.
@@ -217,12 +218,38 @@ namespace XLua
                 return handler;
             }
 
-            internal Entry(object owner, Accessor remove, Delegate handler, object batch)
+            internal Entry(object owner, Accessor remove, Delegate handler, object batch, WeakReference publisher, WeakReference listener)
             {
                 Batch = batch;
-                _owner = owner == null ? null : new WeakReference(owner);
-                _handler = new WeakReference(handler);
+                SetTargets(owner,handler,publisher,listener);
                 _remove = remove;
+            }
+
+            // Pooled publisher and bridge tokens are immutable weak handles.
+            // A miss (including a different slot for the same object) still
+            // uses normal reference/delegate equality and ordering.
+            internal bool Identifies(Accessor remove, WeakReference publisher, WeakReference listener) =>
+                shared && listener == _handler && publisher == _owner && _remove.Matches(remove);
+
+            void SetTargets(object owner, Delegate handler, WeakReference publisher, WeakReference listener)
+            {
+                if (listener != null && (owner == null || publisher != null))
+                {
+                    _owner = publisher;
+                    _handler = listener;
+                    shared = true;
+                }
+                else if (shared || _handler == null)
+                {
+                    _owner = owner == null ? null : new WeakReference(owner);
+                    _handler = new WeakReference(handler);
+                    shared = false;
+                }
+                else
+                {
+                    if (_owner != null && !ReferenceEquals(_owner.Target, owner)) _owner.Target = owner;
+                    if (!IsSame(handler)) _handler.Target = handler;
+                }
             }
 
             internal bool Dead => !_handler.IsAlive || (_owner != null && !_owner.IsAlive);
@@ -234,15 +261,12 @@ namespace XLua
 
             // Only detached entries may be retargeted. Preserve the weak handles
             // even when different publishers or callbacks alternate at this event.
-            internal bool TryReuse(object owner, Accessor remove, Delegate handler)
+            internal bool TryReuse(object owner, Accessor remove, Delegate handler, WeakReference publisher, WeakReference listener)
             {
                 if (!_remove.Matches(remove) ||
                     (_owner == null) != (owner == null))
                     return false;
-                if (_owner != null && !ReferenceEquals(_owner.Target, owner))
-                    _owner.Target = owner;
-                if (!IsSame(handler))
-                    _handler.Target = handler;
+                if (!Identifies(remove,publisher,listener)) SetTargets(owner,handler,publisher,listener);
                 Singleton = false;
                 SingletonField = null;
                 Count = 1;
@@ -298,7 +322,8 @@ namespace XLua
         [UnityEngine.Scripting.Preserve]
 #endif
         internal void Record(object owner, RuntimeMethodHandle method, RuntimeTypeHandle type,
-            Delegate handler, bool add, bool mayBeMulticast, Removal removal)
+            Delegate handler, bool add, bool mayBeMulticast, Removal removal,
+            WeakReference publisher, WeakReference listener)
         {
             if (handler == null || method.Value == IntPtr.Zero)
                 return;
@@ -319,14 +344,14 @@ namespace XLua
             }
 
             if (add)
-                Append(owner, remove, handler);
+                Append(owner, remove, handler, null, publisher, listener);
             else
             {
                 for (int i = activeCount - 1; i >= 0; --i)
                 {
                     Entry entry = Entries[i];
-                    if (!entry.SameEvent(owner, remove) || !entry.Matches(handler))
-                        continue;
+                    if (!entry.Identifies(remove,publisher,listener) &&
+                        (!entry.SameEvent(owner, remove) || !entry.Matches(handler))) continue;
                     RemoveEntries(i);
                     break;
                 }
@@ -414,16 +439,18 @@ namespace XLua
             }
         }
 
-        private void Append(object owner, Accessor remove, Delegate handler, object batch = null)
+        private void Append(object owner, Accessor remove, Delegate handler, object batch,
+            WeakReference publisher = null, WeakReference listener = null)
         {
             // Compress only identical objects. Equal delegates can die separately.
             Entry last = activeCount > 0 ? Entries[activeCount - 1] : null;
-            if (last != null && last.Batch == batch && last.SameEvent(owner, remove) && last.IsSame(handler))
+            if (last != null && last.Batch == batch &&
+                (last.Identifies(remove,publisher,listener) || last.SameEvent(owner, remove) && last.IsSame(handler)))
             {
                 ++last.Count;
                 return;
             }
-            if (--untilSweep == 0)
+            if (activeCount != 0 && --untilSweep == 0)
             {
                 DropSpares();
                 Entries.RemoveAll(entry => entry.Dead);
@@ -434,7 +461,7 @@ namespace XLua
             for (int i = activeCount; i < Entries.Count; ++i)
             {
                 Entry spare = Entries[i];
-                if (!spare.TryReuse(owner, remove, handler)) continue;
+                if (!spare.TryReuse(owner, remove, handler, publisher, listener)) continue;
                 spare.Batch = batch;
                 if (i != activeCount)
                 {
@@ -444,7 +471,7 @@ namespace XLua
                 ++activeCount;
                 return;
             }
-            Entries.Insert(activeCount, new Entry(owner, remove, handler, batch));
+            Entries.Insert(activeCount, new Entry(owner, remove, handler, batch, publisher, listener));
             ++activeCount;
         }
 

@@ -78,7 +78,7 @@ static inline int zlua_ic_try_call (lua_State *L, CallInfo *ci, const ZLuaICSlot
   /* A nested call can repopulate this same IC slot. Snapshot its result tag. */
   const bool vectorResult = kind == ZLUA_IC_CALL_INST_V3_RV3 || kind == ZLUA_IC_CALL_CTOR_F3;
   const int fullTt = vectorResult ? (int)ic->u32B : 0;
-  float ox = 0, oy = 0, oz = 0;
+  alignas(16) XZVector result;
   ZLuaFastFrame frame;
 #endif
   if (kind == ZLUA_IC_CALL_INST_I4_I4_R4) {
@@ -140,7 +140,7 @@ static inline int zlua_ic_try_call (lua_State *L, CallInfo *ci, const ZLuaICSlot
   else if (kind == ZLUA_IC_CALL_INST_STR_R4) {
     if (ZLUA_VM_UNLIKELY(b != 3 || !ttisfulluserdata(ra + 1) || uvalue(ra + 1)->metatable != (const Table *)ic->ptrD ||
                          !zlua_ic_is_byobj(uvalue(ra + 1)) ||
-                         !ttisshrstring(ra + 2) || !xzlua_ascii(tsvalue(ra + 2))))
+                         !ttisshrstring(ra + 2) || !xzlua_text_matches(ic->ptrB,tsvalue(ra + 2))))
       return 0;
     void *self = *(void **)((const uint8_t *)getudatamem(uvalue(ra + 1)) + g_zlua_rt_layout.objPtrOffsetInUd);
     if (ZLUA_VM_UNLIKELY(self == NULL || (ic->ptrF != NULL && *(const void * const *)self != ic->ptrF)))
@@ -158,12 +158,10 @@ static inline int zlua_ic_try_call (lua_State *L, CallInfo *ci, const ZLuaICSlot
     void *self = *(void **)((const uint8_t *)getudatamem(uvalue(ra + 1)) + g_zlua_rt_layout.objPtrOffsetInUd);
     if (ZLUA_VM_UNLIKELY(self == NULL || (ic->ptrF != NULL && *(const void * const *)self != ic->ptrF)))
       return 0;
-    float ix = (ra + 2)->value_.v2.x;
-    float iy = (ra + 2)->value_.v2.y;
-    float iz = (ra + 2)->z_;
+    alignas(16) const XZVector input{(ra + 2)->value_.v2.x, (ra + 2)->value_.v2.y, (ra + 2)->z_};
     if (!isLeaf)
       luaD_enterCframe(L, ra, nresults);
-    zlua_rt_call_inst_v3_rv3(L, ic->ptrB, ic->ptrC, self, ix, iy, iz, &ox, &oy, &oz);
+    zlua_rt_call_inst_v3_rv3(L, ic->ptrC, self, &input, &result);
   }
   else if (kind == ZLUA_IC_CALL_CTOR_F3) {
     if (ZLUA_VM_UNLIKELY(b != 4 || (ic->flags & 4) == 0))
@@ -175,12 +173,14 @@ static inline int zlua_ic_try_call (lua_State *L, CallInfo *ci, const ZLuaICSlot
     float f1 = ttisfloat(a1) ? (float)fltvalue(a1) : (float)ivalue(a1);
     float f2 = ttisfloat(a2) ? (float)fltvalue(a2) : (float)ivalue(a2);
     if (ZLUA_VM_LIKELY((ic->aux16 & ZLUA_VTYPE_TRIVIAL_CTOR) != 0)) {
-      ox = f0; oy = f1; oz = f2;
+      if (nresults != 0) { setzvec3value(ra,fullTt,f0,f1,f2); }
+      if (luaD_finishresults(L, ra, 1, nresults)) L->top = ci->top;
+      return 1;
     }
     else {
       if (!isLeaf)
         zlua_fast_enter_frame(L, &frame);
-      zlua_rt_call_ctor_f3(L, ic->ptrB, ic->ptrC, f0, f1, f2, &ox, &oy, &oz);
+      zlua_rt_call_ctor_f3(L, ic->ptrB, ic->ptrC, f0, f1, f2, &result.x, &result.y, &result.z);
     }
   }
 #endif
@@ -201,7 +201,7 @@ static inline int zlua_ic_try_call (lua_State *L, CallInfo *ci, const ZLuaICSlot
   ra = ci->u.l.base + GETARG_A(*(ci->u.l.savedpc - 1));
   if (nresults != 0) {
 #if ZLUA_VM_INLINE_VEC
-    if (vectorResult) { setzvec3value(ra, fullTt, ox, oy, oz); }
+    if (vectorResult) { setzvec3value(ra, fullTt, result.x, result.y, result.z); }
     else
 #endif
     { setivalue(ra, r); }

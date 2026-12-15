@@ -8,22 +8,57 @@ namespace XLua
 {
     internal sealed partial class EventPlan
     {
-        [DllImport("xlua")]
-        static extern int xzlua_event_handler(IntPtr state, int offset, out int owner);
+        LuaDLL.lua_CSFunction fallback;
+        Type handlerType;
+        int offset;
 
-        // A warm Lua function already has a typed bridge. Read the existing
-        // weak entry once. A miss still uses ObjectCasters, including composites.
-        internal bool TryBoundHandler(IntPtr state, ObjectTranslator translator, int offset, Type handlerType)
+        internal LuaDLL.lua_CSFunction Wrap(int offset, Type handlerType, LuaDLL.lua_CSFunction fallback)
         {
-            int token = xzlua_event_handler(state,offset,out int index);
-            if (token == 0 || (token > 0 ? add : remove) == null) return false;
-            Delegate handler = translator.BoundHandler(Math.Abs(token),handlerType);
-            if (handler == null) return false;
-            object owner = offset == 0 ? null : translator.PooledObject(index);
-            if (offset != 0 && owner == null) return false;
-            Apply(owner,handler,token > 0,false);
-            return true;
+            this.offset = offset;
+            this.handlerType = handlerType;
+            this.fallback = fallback;
+            return Call;
         }
+
+        int Call(IntPtr state) => fallback(state);
+
+#if ENABLE_IL2CPP && UNITY_STANDALONE_WIN && !UNITY_EDITOR && !HOTFIX_ENABLE
+        [DllImport("xlua")]
+        static extern void xzlua_bind_event(IntPtr state, int slot, int offset, int method);
+        static readonly System.Reflection.MethodInfo dispatch =
+            typeof(EventPlan).GetMethod(nameof(Dispatch), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+
+        internal void Register(IntPtr state, int slot)
+        {
+            if (dispatch == null) return;
+            var handle = GCHandle.Alloc(dispatch);
+            try { xzlua_bind_event(state,slot,offset,GCHandle.ToIntPtr(handle).ToInt32()); }
+            finally { handle.Free(); }
+        }
+
+        // The slot and the weak bridge are owned by this environment. A zero
+        // result permits the normal caster only before entering the accessor.
+        [UnityEngine.Scripting.Preserve]
+        static int Dispatch(IntPtr global, int slot, int index, int token, object expected)
+        {
+            var translator = ObjectTranslatorPool.Instance.FindGlobal(global);
+            if (translator == null || !(translator.GetFixCSFunction(slot).Target is EventPlan plan) ||
+                (token > 0 ? plan.add : plan.remove) == null) return 0;
+            var handler = translator.BoundHandler(Math.Abs(token),plan.handlerType,out var listener);
+            if (handler == null) return 0;
+            object owner = null;
+            WeakReference publisher = null;
+            if (plan.offset != 0)
+            {
+                owner = translator.objects.Get(index);
+                if (owner == null || owner is RawObject ||
+                    (expected != null && !ReferenceEquals(owner,expected))) return 0;
+                publisher = translator.objects.Publisher(index);
+            }
+            plan.Apply(owner,handler,token > 0,false,publisher,listener);
+            return 1;
+        }
+#endif
     }
 
     public partial class ObjectTranslator
@@ -34,11 +69,15 @@ namespace XLua
             return value is RawObject raw ? raw.Target : value;
         }
 
-        internal Delegate BoundHandler(int reference, Type type)
+        internal Delegate BoundHandler(int reference, Type type, out WeakReference listener)
         {
             if (delegate_bridges.TryGetValue(reference, out var weak) &&
                 weak.Target is DelegateBridgeBase bridge && bridge.TryGetDelegate(type, out var handler))
+            {
+                listener = bridge.Listener(handler);
                 return handler;
+            }
+            listener = null;
             return null;
         }
 

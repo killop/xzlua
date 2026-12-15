@@ -235,9 +235,9 @@ LUA_API int32_t zlua_rt_call_inst_i4_r4    (lua_State *L, const void *fnPtr, con
 LUA_API int32_t zlua_rt_call_static_i4_i4_r4 (lua_State *L, const void *fnPtr, const void *methodInfo,
                                               int32_t a0, int32_t a1);
 #if ZLUA_VM_INLINE_VEC
-LUA_API void zlua_rt_call_inst_v3_rv3 (lua_State *L, const void *fnPtr, const void *methodInfo,
-                                       void *self, float x, float y, float z,
-                                       float *outX, float *outY, float *outZ);
+struct XZVector;
+LUA_API void zlua_rt_call_inst_v3_rv3 (lua_State *L, const void *methodInfo, void *self,
+                                       const struct XZVector *arg, struct XZVector *result);
 LUA_API void zlua_rt_call_ctor_f3 (lua_State *L, const void *fnPtr, const void *methodInfo,
                                    float x, float y, float z,
                                    float *outX, float *outY, float *outZ);

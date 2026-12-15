@@ -32,18 +32,12 @@
          private static bool tryMakeGenericMethod(ref MethodBase method)
 --- a/Assets/XLua/Src/ObjectTranslator.cs
 +++ b/Assets/XLua/Src/ObjectTranslator.cs
-@@ -195,7 +195,7 @@
-         {
-             foreach(var assemblie in assemblies_usorted)
+@@ -197,3 +197,3 @@
              {
 -                if (assemblie.FullName.StartsWith(name) && !assemblies.Contains(assemblie))
 +                if (assemblie.FullName.StartsWith(name, StringComparison.Ordinal) && !assemblies.Contains(assemblie))
                  {
-                     assemblies.Add(assemblie);
-                     break;
-@@ -1395,7 +1395,11 @@
-             {
-                 LuaAPI.xlua_pushinteger(L, fix_cs_functions.Count);
+@@ -1397,3 +1397,7 @@
                  fix_cs_functions.Add(func);
 +                #if USE_UNI_LUA || XLUA_GENERAL || (UNITY_WSA && !UNITY_EDITOR)
                  LuaAPI.lua_pushstdcallcfunction(L, metaFunctions.FixCSFunctionWraper, 1);
@@ -51,8 +45,102 @@
 +                LuaAPI.xlua_push_csharp_function(L, metaFunctions.FixedPointer, 1);
 +#endif
                  if (func.Target is MethodWrap plan)
-                     RegisterScalar(L, fix_cs_functions.Count - 1, plan);
-             }
+--- a/Assets/XLua/Src/LuaDLL.cs
++++ b/Assets/XLua/Src/LuaDLL.cs
+@@ -301,16 +301,26 @@
+             else
+             {
+ #if !THREAD_SAFE && !HOTFIX_ENABLE
+-                if (Encoding.UTF8.GetByteCount(str) > InternalGlobals.strBuff.Length)
++                byte[] buffer = InternalGlobals.strBuff;
++                int count = str.Length;
++                if (count <= buffer.Length)
+                 {
+-                    byte[] bytes = Encoding.UTF8.GetBytes(str);
+-                    xlua_pushlstring(L, bytes, bytes.Length);
++                    int i = 0;
++                    for (; i < count && str[i] <= 127; ++i) buffer[i] = (byte)str[i];
++                    if (i == count)
++                    {
++                        xlua_pushlstring(L,buffer,count);
++                        return;
++                    }
++                    if (count <= buffer.Length / 3 || Encoding.UTF8.GetByteCount(str) <= buffer.Length)
++                    {
++                        int size = Encoding.UTF8.GetBytes(str,0,count,buffer,0);
++                        xlua_pushlstring(L,buffer,size);
++                        return;
++                    }
+                 }
+-                else
+-                {
+-                    int bytes_len = Encoding.UTF8.GetBytes(str, 0, str.Length, InternalGlobals.strBuff, 0);
+-                    xlua_pushlstring(L, InternalGlobals.strBuff, bytes_len);
+-                }
++                byte[] bytes = Encoding.UTF8.GetBytes(str);
++                xlua_pushlstring(L,bytes,bytes.Length);
+ #else
+                 var bytes = Encoding.UTF8.GetBytes(str);
+                 xlua_pushlstring(L, bytes, bytes.Length);
+@@ -322,33 +332,7 @@
+         [DllImport(LUADLL, CallingConvention = CallingConvention.Cdecl)]
+         public static extern void xlua_pushlstring(IntPtr L, byte[] str, int size);
+ 
+-        public static void xlua_pushasciistring(IntPtr L, string str) // for inner use only
+-        {
+-            if (str == null)
+-            {
+-                lua_pushnil(L);
+-            }
+-            else
+-            {
+-#if NATIVE_LUA_PUSHSTRING
+-                lua_pushstring(L, str);
+-#else
+-#if !THREAD_SAFE && !HOTFIX_ENABLE
+-                int str_len = str.Length;
+-                if (InternalGlobals.strBuff.Length < str_len)
+-                {
+-                    InternalGlobals.strBuff = new byte[str_len];
+-                }
+-
+-                int bytes_len = Encoding.UTF8.GetBytes(str, 0, str_len, InternalGlobals.strBuff, 0);
+-                xlua_pushlstring(L, InternalGlobals.strBuff, bytes_len);
+-#else
+-                var bytes = Encoding.UTF8.GetBytes(str);
+-                xlua_pushlstring(L, bytes, bytes.Length);
+-#endif
+-#endif
+-            }
+-        }
++        public static void xlua_pushasciistring(IntPtr L, string str) => lua_pushstring(L,str);
+ 
+         public static void lua_pushstring(IntPtr L, byte[] str)
+         {
+--- a/Assets/XLua/Src/LuaTable.cs
++++ b/Assets/XLua/Src/LuaTable.cs
+@@ -52,6 +52,21 @@
+         {
+             LuaAPI.lua_getref(state, luaReference);
+             luaEnv.translator.PushByType(state, key);
++#if !USE_UNI_LUA
++            // A present value never invokes __index. Keep the original key
++            // for a miss so custom serializers and metamethods run once.
++            if (LuaAPI.lua_istable(state,-2))
++            {
++                LuaAPI.lua_pushvalue(state,-1);
++                LuaAPI.lua_rawget(state,-3);
++                if (!LuaAPI.lua_isnil(state,-1))
++                {
++                    LuaAPI.lua_remove(state,-2);
++                    return;
++                }
++                LuaAPI.lua_pop(state,1);
++            }
++#endif
+             if (LuaAPI.xlua_pgettable(state, -2) != 0)
+                 throw new Exception("get field [" + key + "] error:" + LuaAPI.lua_tostring(state, -1));
+         }
 --- a/Assets/XLua/Src/StaticLuaCallbacks.cs
 +++ b/Assets/XLua/Src/StaticLuaCallbacks.cs
 @@ -30,6 +30,11 @@

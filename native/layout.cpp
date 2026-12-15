@@ -151,7 +151,7 @@ struct XZLayouts {
     } strings[64];
     std::deque<XZRecord> records;
     std::deque<XZFrame> frames;
-    uint64_t textHits = 0, frameCalls = 0, recordCalls = 0, packedBuffers = 0;
+    uint64_t textHits = 0, frameCalls = 0, recordCalls = 0, packedBuffers = 0, eventCalls = 0, compiledEvents = 0;
     ~XZLayouts() {
         for (auto &s : strings) if (s.root) runtime().release(s.root);
         for (auto *p : types) delete p;
@@ -174,6 +174,13 @@ void xzlua_sweep_text(global_State *g) {
     if (auto *p = g->xzLayouts)
         for (auto &slot : p->strings)
             if (slot.key && iswhite(slot.key)) slot.key = nullptr;
+}
+
+// A live slot was validated when materialized. The Lua sweep clears
+// weak keys before an address can be reused for another short string.
+bool xzlua_text_matches(const void *context, const TString *text) {
+    auto *p = static_cast<const XZLayouts *>(context);
+    return p->strings[text->hash & 63].key == text || xzlua_ascii(text);
 }
 
 void *xzlua_text_arg(const void *context, const TString *text) {
@@ -209,7 +216,7 @@ LUA_API uint64_t xzlua_layout_count(lua_State *L, int kind) {
     return !p ? 0 : kind == 0 ? p->fields : kind == 1 ? p->indices :
            kind == 2 ? p->vectorOps : kind == 3 ? p->constructors : kind == 4 ? p->methods :
            kind == 5 ? p->packedReads : kind == 6 ? p->packedCollections :
-           kind == 7 ? p->textHits : kind == 8 ? p->frameCalls : kind == 9 ? p->recordCalls : kind == 10 ? p->packedBuffers : 0;
+           kind == 7 ? p->textHits : kind == 8 ? p->frameCalls : kind == 9 ? p->recordCalls : kind == 10 ? p->packedBuffers : kind == 11 ? p->eventCalls : kind == 12 ? p->compiledEvents : 0;
 }
 
 // typeHandle exists only for this call. The class metadata, unlike a managed
@@ -527,14 +534,19 @@ int xzlua_packed_ic(lua_State *L, Table *mt, const TString *key, ZLuaICSlot *slo
     return 1;
 }
 
-static const XZObject *receiver(const TValue *v, const void *owner) {
+static const XZObject *receiver(const TValue *v, const void *owner = nullptr) {
     if (!ttisfulluserdata(v) || uvalue(v)->len != sizeof(XZObject)) return nullptr;
     const auto *o = reinterpret_cast<const XZObject *>(getudatamem(uvalue(v)));
     if (o->magic != XZ_OBJECT_MAGIC || !o->layout || !o->receiver) return nullptr;
     auto *p = static_cast<const Layout *>(o->layout);
-    if (p->klass != owner || p->mt != uvalue(v)->metatable ||
+    if ((owner && p->klass != owner) || p->mt != uvalue(v)->metatable ||
         !(p->mt->zlua_ic_cached & ZLUA_WATCH_XLUA)) return nullptr;
     return o;
+}
+
+int xzlua_published_index(const TValue *v) {
+    const auto *o = receiver(v);
+    return o ? o->index : -1;
 }
 
 void *xzlua_receiver(const TValue *v, const void *owner) {
@@ -543,9 +555,11 @@ void *xzlua_receiver(const TValue *v, const void *owner) {
 }
 
 int xzlua_vector_id(lua_State *L) { return G(L)->xzLayouts->tags[1]; }
+void xzlua_compiled_event(lua_State *L) { ++G(L)->xzLayouts->compiledEvents; }
 void xzlua_frame_hit(lua_State *L, int kind) {
     auto *p = G(L)->xzLayouts;
-    if (kind >= ConstructRecord) ++p->recordCalls;
+    if (kind == EventAccess) ++p->eventCalls;
+    else if (kind >= ConstructRecord) ++p->recordCalls;
     else ++p->frameCalls;
 }
 
@@ -591,8 +605,8 @@ LUA_API void xzlua_record_ready(lua_State *L, XZRecord *record, int ref) {
 }
 
 static int attachFrame(lua_State *L, CClosure *closure, int kind, XZFrame frame) {
-    if (closure->xzMethod || closure->xzInvoke || kind < Notify || kind > ReadRecord) return 0;
-    if (kind >= ConstructRecord && (!frame.record || frame.record->owner != G(L))) return 0;
+    if (closure->xzMethod || closure->xzInvoke || kind < Notify || kind > EventAccess) return 0;
+    if (kind >= ConstructRecord && kind <= ReadRecord && (!frame.record || frame.record->owner != G(L))) return 0;
     if ((kind == ConstructRecord || kind == CombineRecords) && frame.owner != frame.record->klass) return 0;
     auto &plans = G(L)->xzLayouts->frames;
     try { plans.push_back(frame); }
@@ -600,6 +614,25 @@ static int attachFrame(lua_State *L, CClosure *closure, int kind, XZFrame frame)
     closure->xzMethod = &plans.back();
     closure->xzKind = (uint8_t)kind;
     return 1;
+}
+
+static const void *resolveMethod(int handle) {
+    const auto &api = runtime();
+    if (!api.available() || !api.method || !api.declaring) return nullptr;
+    auto *reflection = api.target(handle);
+    auto *method = reflection ? api.method(reflection) : nullptr;
+    const void *entry = nullptr;
+    if (method) memcpy(&entry,method,sizeof(entry));
+    return entry ? method : nullptr;
+}
+
+LUA_API void xzlua_bind_event(lua_State *L, int slot, unsigned offset, int handle) {
+    if (slot < 0 || offset > 1 || L->top <= L->ci->func+1 || !ttisCclosure(L->top-1)) return;
+    CClosure *c = clCvalue(L->top-1);
+    if (c->xzSlot >= 0 || c->nupvalues != 3) return;
+    const auto *method = resolveMethod(handle);
+    if (method && layouts(L) && attachFrame(L,c,EventAccess,{nullptr,method,nullptr,offset}))
+        c->xzSlot = slot;
 }
 
 LUA_API void xzlua_record_field(lua_State *L, Layout *p, XZRecord *record, const char *name) {
@@ -647,18 +680,15 @@ static bool callShape(lua_State *L, int kind, const void *owner, int n, const TV
 LUA_API int xzlua_learn(lua_State *L, int id, int handle, int signature, int n, XZRecord *record) {
     const auto &api = runtime();
     auto *func = L->ci->func;
-    if (!api.available() || !api.method || !api.declaring || !ttisCclosure(func) ||
+    if (!ttisCclosure(func) ||
         L->top - func <= n || n < 1 || n > 4) return 0;
     auto *c = clCvalue(func);
     if (c->xzSlot != id || c->xzMethod) return 0;
-    void *reflection = api.target(handle);
-    void *method = reflection ? api.method(reflection) : nullptr;
+    const auto *method = resolveMethod(handle);
     if (!method) return 0;
-    const void *entry;
-    memcpy(&entry,method,sizeof(entry));  // Unity 2022.3 MethodInfo::methodPointer
     const void *owner = api.declaring(method);
     ZLuaICSlot check{};
-    if (!entry || !owner || !layouts(L)) return 0;
+    if (!owner || !layouts(L)) return 0;
     if (signature >= Notify) return attachFrame(L,c,signature,{owner,method,record});
     if (!callShape(L,signature,owner,n,func+1,&check)) return 0;
     c->xzMethod = method;
@@ -667,6 +697,23 @@ LUA_API int xzlua_learn(lua_State *L, int id, int handle, int signature, int n, 
 }
 
 int xzlua_method_ic(lua_State *L, const CClosure *fn, int n, const TValue *args, ZLuaICSlot *slot) {
+    if (fn->xzKind == EventAccess && n == 3) {
+        auto *plan = static_cast<const XZFrame *>(fn->xzMethod);
+        int sign = xzlua_event_sign(args+1);
+        const auto *o = receiver(args);
+        if (!sign || !plan->offset || !ttisfunction(args+2) || !o || o->index < 0) return 0;
+        auto *layout = static_cast<const Layout *>(o->layout);
+        slot->kind = ZLUA_IC_CALL_EVENT;
+        slot->ptrB = fn;
+        slot->ptrC = plan;
+        slot->ptrD = uvalue(args)->metatable;
+        slot->ptrF = layout->klass;
+        slot->aux16 = sign > 0 ? '+' : '-';
+        // The signed slot is a hint only. Dispatch validates object identity
+        // against the current pool before invoking a possibly reentrant accessor.
+        slot->ptrE = reinterpret_cast<const void *>(sign*(intptr_t(o->index)+1));
+        return 1;
+    }
     if (fn->xzKind >= XZ_FRAME_CALL) return 0;
     const auto *m = fn->xzMethod;
     if (!m || !callShape(L,fn->xzKind,runtime().declaring(m),n,args,slot)) return 0;

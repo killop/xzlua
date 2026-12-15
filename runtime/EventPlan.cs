@@ -38,13 +38,14 @@ namespace XLua
             return (owner, callback) => accessor.Invoke(owner, new object[] { callback });
         }
 
-        internal void Apply(object owner, Delegate callback, bool attaching, bool composite)
+        internal void Apply(object owner, Delegate callback, bool attaching, bool composite,
+            WeakReference publisher = null, WeakReference listener = null)
         {
             if (events.Closing) throw new InvalidOperationException("Lua environment is closing");
             var snapshot = attaching ? null : events.PrepareRemoval(owner, method, type, ref callback, composite);
             var invoke = attaching ? add : remove;
             invoke(owner, callback);
-            events.Record(owner, method, type, callback, attaching, composite, snapshot);
+            events.Record(owner, method, type, callback, attaching, composite, snapshot, publisher, listener);
         }
     }
 

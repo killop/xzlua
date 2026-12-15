@@ -77,10 +77,27 @@ int32_t zlua_rt_call_inst_i4_r4(lua_State *L,const void *,const void *m,void *se
 int32_t zlua_rt_call_inst_obj_r4(lua_State *L,const void *,const void *m,void *self,void *arg) {
     return interpreted<int>(L,m,self,arg);
 }
-void zlua_rt_call_inst_v3_rv3(lua_State *L,const void *,const void *m,void *self,
-                               float x,float y,float z,float *ox,float *oy,float *oz) {
-    Vec3 r = interpreted<Vec3>(L,m,self,Vec3{x,y,z});
-    *ox=r.x; *oy=r.y; *oz=r.z;
+// MSVC x64 passes a twelve-byte aggregate by address, with the hidden
+// result buffer first. Both callers supply private aligned input scratch.
+// Forward these buffers through the same exception boundary, without
+// materializing a second pair of by-value temporaries in the trampoline.
+static inline int invokeVector(const void *m, void *self, const float *input, float *out, void **error) {
+#if defined(_MSC_VER) && defined(_M_X64)
+    static_assert(sizeof(Vec3) == 3*sizeof(float));
+    void *returned;
+    return invokeNative(m,&returned,error,out,self,input);
+#else
+    Vec3 value;
+    int status = invokeNative(m,&value,error,self,Vec3{input[0],input[1],input[2]});
+    if (status == ZLUA_TRAMP_OK) memcpy(out,&value,sizeof(value));
+    return status;
+#endif
+}
+
+void zlua_rt_call_inst_v3_rv3(lua_State *L,const void *m,void *self,const Vec3 *arg,Vec3 *out) {
+    ++cachedCalls;
+    void *error = nullptr;
+    if (invokeVector(m,self,&arg->x,&out->x,&error)) zlua_rt_raise_pending_exc(L,error);
 }
 
 int zlua_jit_tramp_inst_i4_i4_r4(const void *,const void *m,void *self,int a,int b,int *out,void **error) {
@@ -97,10 +114,7 @@ int zlua_jit_tramp_inst_obj_r4(const void *,const void *m,void *self,void *arg,i
 }
 int zlua_jit_tramp_inst_v3_rv3(const void *,const void *m,void *self,const float *arg,float *out,void **error) {
     ++compiledCalls;
-    Vec3 ret;
-    int status = invokeNative(m,&ret,error,self,Vec3{arg[0],arg[1],arg[2]});
-    if (status == ZLUA_TRAMP_OK) memcpy(out,&ret,sizeof(ret));
-    return status;
+    return invokeVector(m,self,arg,out,error);
 }
 
 extern "C" {
@@ -111,21 +125,31 @@ LUA_API int xzlua_jit_enabled() { return ZLUA_VM_NATIVE_JIT; }
 
 // The xLua registry remains authoritative. Read both directions of the
 // mapping without pushing, creating references or caching event lifetimes.
-int xlua_tocsobj_safe(lua_State *,int);
-LUA_API int xzlua_event_handler(lua_State *L, int offset, int *owner) {
-    *owner = -1;
-    if (offset < 0 || offset > 1 || L->top - L->ci->func != offset+3) return 0;
-    const auto *op = L->ci->func + offset + 1;
-    if (!ttisshrstring(op) || tsvalue(op)->shrlen != 1 || !ttisfunction(op+1)) return 0;
-    char sign = getstr(tsvalue(op))[0];
-    if (sign != '+' && sign != '-') return 0;
+int xzlua_published_index(const TValue *);
+static int bridgeRef(lua_State *L,const TValue *cb) {
+    if (!ttisfunction(cb)) return 0;
     auto *registry = hvalue(&G(L)->l_registry);
-    const auto *ref = luaH_get(registry,op+1);
+    const auto *ref = luaH_get(registry,cb);
     if (!ttisnumber(ref) || !(nvalue(ref) > 0 && nvalue(ref) <= INT32_MAX)) return 0;
     int id = (int)nvalue(ref);
-    if (id != nvalue(ref) || !luaV_rawequalobj(luaH_getint(registry,id),op+1)) return 0;
-    if (offset && (*owner = xlua_tocsobj_safe(L,1)) == -1) return 0;
-    return sign == '+' ? id : -id;
+    return id == nvalue(ref) && luaV_rawequalobj(luaH_getint(registry,id),cb) ? id : 0;
+}
+
+// Every backend enters the same managed plan. A missing bridge or changed
+// receiver can deopt before execution. An exception can never become a miss.
+static int dispatchEvent(lua_State *L, const CClosure *fn, int index, void *expected,
+                         int sign, const TValue *cb, void **error) {
+    if (fn->xzKind != EventAccess || !ttisinteger(fn->upvalue+2) ||
+        ivalue(fn->upvalue+2) != fn->xzSlot) return ZLUA_TRAMP_MISS;
+    int id = bridgeRef(L,cb);
+    if (!id) return ZLUA_TRAMP_MISS;
+    auto *plan = static_cast<const XZFrame *>(fn->xzMethod);
+    int handled;
+    if (invokeNative(plan->method,&handled,error,G(L),fn->xzSlot,index,sign*id,expected))
+        return ZLUA_TRAMP_EXCEPTION;
+    if (!handled) return ZLUA_TRAMP_MISS;
+    xzlua_frame_hit(L,EventAccess);
+    return ZLUA_TRAMP_OK;
 }
 
 LUA_API void xzlua_set_error(const char *text) {
@@ -233,6 +257,18 @@ extern "C" int xzlua_frame_call(lua_State *L) {
     const int kind = fn->xzKind;
     const auto *record = plan.record;
     const auto *method = plan.method;
+    if (kind == EventAccess) {
+        if (n != plan.offset+2) return fn->f(L);
+        int sign = xzlua_event_sign(args+plan.offset);
+        if (!sign) return fn->f(L);
+        int index = plan.offset ? xzlua_published_index(args) : -1;
+        if (plan.offset && index < 0) return fn->f(L);
+        void *error = nullptr;
+        int status = dispatchEvent(L,fn,index,nullptr,sign,args+plan.offset+1,&error);
+        if (status == ZLUA_TRAMP_MISS) return fn->f(L);
+        if (status != ZLUA_TRAMP_OK) zlua_rt_raise_pending_exc(L,error);
+        return 0;
+    }
     if (record && kind != ReadRecord && !ready(L,record)) return fn->f(L);
     void *self = nullptr;
     if (kind != ConstructRecord && kind != CombineRecords) {
@@ -324,7 +360,16 @@ int zlua_jit_tramp_inst_str_r4(const void *context, const void *m, void *self, c
     ++compiledCalls;
     return callText(context,m,self,key,out,error);
 }
-int zlua_jit_tramp_event(lua_State *, const void *, const void *, void *, const void *, void *, void **) { return -1; }
+int zlua_jit_tramp_event(lua_State *L, const void *fn, const void *method, void *self,
+                         const void *callback, void *context, void **error) {
+    auto *closure = static_cast<const CClosure *>(fn);
+    auto hint = reinterpret_cast<intptr_t>(context);
+    if (!self || !hint || closure->xzMethod != method) return ZLUA_TRAMP_MISS;
+    int sign = hint > 0 ? 1 : -1;
+    int code = dispatchEvent(L,closure,(int)(sign*hint-1),self,sign,static_cast<const TValue *>(callback),error);
+    if (code == ZLUA_TRAMP_OK) { ++compiledCalls; xzlua_compiled_event(L); }
+    return code;
+}
 int zlua_index_getter(lua_State *L) { return luaL_error(L, "incompatible object layout"); }
 int zlua_index_setter(lua_State *L) { return luaL_error(L, "incompatible object layout"); }
 int zlua_fast_call_static(lua_State *L) { return luaL_error(L, "incompatible object layout"); }
