@@ -9,10 +9,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "luaconf.h"
-#include "lua.h"
+#include <luaconf.h>
+#include <lua.h>
 
-#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+#if (defined(ZLUA_VM) || defined(XZ_STANDARD)) && ZLUA_FAST_METATABLE
 
 #if defined(__cplusplus)
 extern "C" {
@@ -148,7 +148,7 @@ static inline int zlua_ic_prepare_index (ZLuaICSlot *ic, int writing) {
     case ZLUA_IC_LIST_F32: plan.element = ZLUA_ELEM_F32; plan.isList = 1; break;
     case ZLUA_IC_SZARRAY_F64: plan.element = ZLUA_ELEM_F64; plan.isList = 0; break;
     case ZLUA_IC_LIST_F64: plan.element = ZLUA_ELEM_F64; plan.isList = 1; break;
-#if ZLUA_VM_INLINE_VEC
+#if ZLUA_VM_INLINE_VEC || defined(XZ_STANDARD)
     case ZLUA_IC_SZARRAY_ZVEC2: plan.element = ZLUA_ELEM_VEC2; plan.isList = 0; break;
     case ZLUA_IC_LIST_ZVEC2: plan.element = ZLUA_ELEM_VEC2; plan.isList = 1; break;
     case ZLUA_IC_SZARRAY_ZVEC3: plan.element = ZLUA_ELEM_VEC3; plan.isList = 0; break;
@@ -210,6 +210,7 @@ LUA_API void zlua_ic_set_runtime_layout (uint32_t objPtrOffsetInUd,
                                          uint32_t arrayLenOffset,
                                          uint32_t arrayDataOffset);
 
+#ifndef XZ_STANDARD
 /* Bump global IC epoch (called on metatable unseal/mutation/private_accessible). */
 LUA_API void zlua_ic_invalidate_all (lua_State *L);
 /* Bump global IC epoch only when executing inside a Native JIT loop (avoids GC churn thrashing). */
@@ -224,6 +225,8 @@ LUA_API int zlua_rt_populate_set_ic (lua_State *L, const void *mt, const void *o
                                      ZLuaICSlot *outSlot);
 LUA_API int zlua_rt_populate_call_ic (lua_State *L, const void *cclosure, int nargs,
                                       const void *argsTv, ZLuaICSlot *outSlot);
+
+#endif
 
 /* Direct 1-hop exception-safe AOT call wrappers (zero-cost C++ try/catch on non-throwing path). */
 LUA_API int32_t zlua_rt_call_inst_i4_i4_r4 (lua_State *L, const void *fnPtr, const void *methodInfo,
@@ -249,6 +252,7 @@ LUA_API int32_t zlua_rt_call_inst_str_r4 (lua_State *L, const void *fnPtr, const
 ** cross a JIT frame. An exception with a NULL payload is an unknown error. */
 enum { ZLUA_TRAMP_MISS = -1, ZLUA_TRAMP_OK = 0, ZLUA_TRAMP_EXCEPTION = 1 };
 LUA_API void zlua_rt_raise_pending_exc (lua_State *L, void *exc);
+#ifndef XZ_STANDARD
 LUA_API int zlua_jit_tramp_inst_i4_i4_r4 (const void *fnPtr, const void *methodInfo,
                                           void *self, int32_t a0, int32_t a1,
                                           int32_t *outRet, void **outExc);
@@ -271,6 +275,7 @@ LUA_API int zlua_jit_tramp_event (lua_State *L, const void *accessorFn, const vo
                                   void *self, const void *cbTv, void *eventContext,
                                   void **outExc);
 
+#endif
 #if defined(__cplusplus)
 }
 #endif

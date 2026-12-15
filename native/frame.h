@@ -34,14 +34,30 @@ struct XZTextCache {
     struct Slot {
         uint32_t root = 0;
         void *value = nullptr;
+#ifdef XZ_STANDARD
+        // Stock Lua has no weak string sweep hook. Retain the short bytes,
+        // never a borrowed TString pointer across a collection.
+        unsigned char size = 0;
+        char bytes[LUAI_MAXSHORTLEN];
+        bool matches(const TString *s) const {
+            return value && size == s->shrlen && !memcmp(bytes,getstr(s),size);
+        }
+        void remember(const TString *s) {
+            size = s->shrlen;
+            memcpy(bytes,getstr(s),size);
+        }
+#else
         const TString *key = nullptr;
+        bool matches(const TString *s) const { return key == s; }
+        void remember(const TString *s) { key = s; }
+#endif
     } entries[64];
     uint64_t hits = 0;
 
     Slot &slot(const TString *text) { return entries[text->hash & 63]; }
     void *lookup(const TString *text) {
         const auto &s = slot(text);
-        if (s.key != text) return nullptr;
+        if (!s.matches(text)) return nullptr;
         ++hits;
         return s.value;
     }

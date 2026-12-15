@@ -251,7 +251,7 @@
              local full_type_name = CsFullTypeName(type_info.Type)%>
  				translator.RegisterPushAndGetAndUpdate<<%=full_type_name%>>(translator.Push<%=CSVariableName(type_info.Type)%>, translator.Get, translator.Update<%=CSVariableName(type_info.Type)%>);<%
 +                if not type_info.Type.IsEnum and type_info.Flag ~= CS.XLua.OptimizeFlag.PackAsTable and
-+                   full_type_name ~= "UnityEngine.Vector2" and full_type_name ~= "UnityEngine.Vector3" then
++                   full_type_name ~= "UnityEngine.Vector2" then
 +                    local offset = 0
 +                    ForEachCsList(type_info.FieldInfos, function(member)
 +                        local scalar = member.Type.FullName

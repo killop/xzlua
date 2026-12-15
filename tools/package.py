@@ -45,10 +45,10 @@ def assemble(folder, vm=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder',type=Path)
-    parser.add_argument('--engine',choices=['standard','aot','jit'],default='standard')
+    parser.add_argument('--engine',choices=['standard','bridge','aot','jit'],default='standard')
     args = parser.parse_args()
     vm = None
     if args.engine != 'standard':
         from native import compile_vm
-        vm = compile_vm(args.folder/'build',args.engine=='jit')
+        vm = compile_vm(args.folder/'build',args.engine=='jit',standard=args.engine=='bridge')
     assemble(args.folder.resolve(),vm)

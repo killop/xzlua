@@ -8,9 +8,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "luaconf.h"
-#include "lua.h"
-#include "lobject.h"
+#include <luaconf.h>
+#include <lua.h>
+#include <lobject.h>
 
 #if ZLUA_FAST_METATABLE
 
@@ -22,6 +22,7 @@ extern "C" {
 #define ZLUA_FASTMT_V3 1
 #define ZLUA_MT_HAS_UNSEAL 1
 
+#ifndef XZ_STANDARD
 /* Tagged field/property accessors; VM compares CClosure->f to these. */
 LUA_API int zlua_index_getter (lua_State *L);  /* (obj) -> value */
 LUA_API int zlua_index_setter (lua_State *L);  /* (obj, value) -> 0 */
@@ -32,6 +33,13 @@ LUA_API int zlua_fast_call_instance (lua_State *L);
 LUA_API int zlua_fast_call_overload (lua_State *L);
 LUA_API int zlua_fast_call_struct_ctor (lua_State *L);
 LUA_API int zlua_fast_call_event (lua_State *L);
+
+#endif
+static inline bool xzlua_ascii(const TString *key) {
+  for (int i=0; i<key->shrlen; ++i)
+    if (getstr(key)[i] == 0 || (unsigned char)getstr(key)[i] > 127) return false;
+  return true;
+}
 
 typedef struct ZLuaFastVal {
   int tag; /* 0=void, 1=i64, 2=f64, 3=bool, 4=zvec3, 5=short string, 6=implicit table receiver */
@@ -51,6 +59,7 @@ typedef struct ZLuaFastVal {
   } u;
 } ZLuaFastVal;
 
+#ifndef XZ_STANDARD
 typedef struct ZLuaFastBlitInfo {
   uint8_t hdr[32];
   size_t hdrSize;
@@ -116,11 +125,6 @@ LUA_API void zlua_mt_unseal (lua_State *L, int mtIndex);
 LUA_API void zlua_on_table_mutated (lua_State *L, Table *h);
 LUA_API uint32_t zlua_table_get_mutation_version (lua_State *L, int tableRef);
 LUA_API int zlua_fast_try_push_cs_str (lua_State *L, const void *csStr);
-static inline bool xzlua_ascii(const TString *key) {
-  for (int i=0; i<key->shrlen; ++i)
-    if (getstr(key)[i] == 0 || (unsigned char)getstr(key)[i] > 127) return false;
-  return true;
-}
 static inline size_t zlua_cs_str_slot(const void *csStr) {
   return (((uintptr_t)csStr >> 4) ^ ((uintptr_t)csStr >> 10)) & 63u;
 }
@@ -217,6 +221,7 @@ LUA_API int zlua_vm_try_fast_call (lua_State *L, const CClosure *cl, StkId func,
    (f) == zlua_fast_call_overload || (f) == zlua_fast_call_struct_ctor || \
    (f) == zlua_fast_call_event)
 
+#endif
 #if defined(__cplusplus)
 }
 #endif

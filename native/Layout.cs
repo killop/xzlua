@@ -34,6 +34,12 @@ namespace XLua
                 record = translator.Record(state,Shape == NativeSignature.TransformRecord ? inputTypes[0] : targetType);
                 if (record == IntPtr.Zero) Shape = NativeSignature.None;
             }
+            else if (!ObjectTranslator.InlineVectors &&
+                (Shape == NativeSignature.GetVector || Shape == NativeSignature.SetVector))
+            {
+                record = translator.Record(state,typeof(Vector3));
+                if (record == IntPtr.Zero) Shape = NativeSignature.None;
+            }
             return Shape;
         }
 
@@ -79,7 +85,7 @@ namespace XLua
             if (Scalar != null) return NativeSignature.StaticPair;
             if (info.IsStatic || targetType.IsValueType || typeof(UnityEngine.Object).IsAssignableFrom(targetType))
                 return NativeSignature.None;
-            if (inputTypes.Length == 1 && inputTypes[0] == typeof(Vector3) && info.ReturnType == typeof(Vector3))
+            if (ObjectTranslator.InlineVectors && inputTypes.Length == 1 && inputTypes[0] == typeof(Vector3) && info.ReturnType == typeof(Vector3))
                 return NativeSignature.Vector;
             if (inputTypes.Length == 1 && info.ReturnType == inputTypes[0] && translator.IsRecord(inputTypes[0]))
                 return NativeSignature.TransformRecord;
@@ -140,19 +146,29 @@ namespace XLua
             {
                 var shape = candidate.PrepareShape(state);
                 if (shape == NativeSignature.None) continue;
-                // Rank may depend on the value. For overloaded members only
-                // learn an exact int32 winner. All other tags are reselected.
-                if (overloads.Count > 1 && shape != NativeSignature.OneInteger) continue;
-                observe = true;
+                if (CanPublish(candidate)) observe = true;
             }
             if (observe) observeSlot = slot;
             return observe;
         }
 
+        // Distinct fixed arities cannot compete. A variable arity or another
+        // candidate of the same size requires the original ranking, except
+        // for the already validated exact Int32 winner.
+        bool CanPublish(OverloadMethodWrap selected)
+        {
+            if (selected.Shape == NativeSignature.None) return false;
+            if (overloads.Count == 1 || selected.Shape == NativeSignature.OneInteger) return true;
+            foreach (var other in overloads)
+                if (other != selected && (other.FixedTop < 0 || other.FixedTop == selected.FixedTop))
+                    return false;
+            return true;
+        }
+
         int ExecuteSelected(IntPtr state, OverloadMethodWrap selected)
         {
             int count = selected.Call(state);
-            if (observeSlot >= 0 && (overloads.Count == 1 || selected.Shape == NativeSignature.OneInteger)
+            if (observeSlot >= 0 && CanPublish(selected)
                 && selected.PublishCall(state,observeSlot))
                 observeSlot = -1;
             return count;
@@ -168,7 +184,9 @@ namespace XLua
         [DllImport("xlua")] static extern IntPtr xzlua_layout(IntPtr state, int typeHandle, int mt, int cls);
         [DllImport("xlua")] static extern void xzlua_field(IntPtr plan, string name, string field, Element element, int shared, int writable);
         [DllImport("xlua")] static extern void xzlua_publish_class(IntPtr state, IntPtr plan, int methods);
-        [DllImport("xlua")] static extern void xzlua_index(IntPtr plan, Element element, int list, int tag);
+        [DllImport("xlua")] static extern void xzlua_index_plan(IntPtr plan, Element element, int list, int tag, IntPtr record);
+        [DllImport("xlua")] static extern int xzlua_inline_vectors();
+        internal static readonly bool InlineVectors = xzlua_inline_vectors() != 0;
         [DllImport("xlua")] static extern void xzlua_attach(IntPtr state, IntPtr plan, int handle, int key);
         [DllImport("xlua")] static extern void xzlua_detach(IntPtr state, int index, int finalizing);
         [DllImport("xlua")] static extern void xzlua_vector_class(IntPtr state, int cls, int dimensions);
@@ -189,6 +207,7 @@ namespace XLua
 
         void RegisterPacked(Type type, string name, int offset, int size)
         {
+            if (InlineVectors && type == typeof(Vector3)) return;
             packedFields[(type,name)] = (offset,size);
         }
 
@@ -207,7 +226,7 @@ namespace XLua
         [DllImport("xlua")] static extern void xzlua_record_field(IntPtr state, IntPtr layout, IntPtr record, string name);
 
         internal bool IsRecord(Type type) => type.IsValueType && !type.IsPrimitive && !type.IsGenericType &&
-            type.IsLayoutSequential && type != typeof(Vector3) && HasCustomOp(type);
+            type.IsLayoutSequential && (!InlineVectors || type != typeof(Vector3)) && HasCustomOp(type);
 
         internal IntPtr Record(IntPtr state, Type type)
         {
@@ -272,6 +291,7 @@ namespace XLua
         int VectorTag(IntPtr state, int reference, int dimensions)
         {
             ref int tag = ref (dimensions == 3 ? ref vector3Tag : ref vector2Tag);
+            if (!InlineVectors) return 0;
             if (tag == 0) tag = xzlua_vector_tag(state,reference,dimensions);
             return tag;
         }
@@ -300,7 +320,7 @@ namespace XLua
         [DllImport("xlua")] static extern int xzlua_keep_text(IntPtr state, int handle);
         partial void ObserveField<T>(IntPtr state,T value)
         {
-            if (typeof(T)!=typeof(string) || !allowNativeCalls) return;
+            if (!InlineVectors || typeof(T)!=typeof(string) || !allowNativeCalls) return;
             string text=value as string;
             if (!CanReuse(text)) return;
             var handle=GCHandle.Alloc(text);
@@ -334,13 +354,22 @@ namespace XLua
             Element kind = ElementOf(element);
             if (plan == IntPtr.Zero || kind == Element.None) return;
             int tag = 0;
-            if (kind == Element.Vector2 || kind == Element.Vector3)
+            IntPtr record = IntPtr.Zero;
+            if (!InlineVectors && element == typeof(Vector3))
+            {
+                record = Record(state,element);
+                if (record == IntPtr.Zero) return;
+                tag = GetTypeId(state,element);
+                xzlua_record_ready(state,record,tag);
+                kind = Element.Vector3;
+            }
+            else if (kind == Element.Vector2 || kind == Element.Vector3)
             {
                 if (!HasCustomOp(element)) return;
                 tag = VectorTag(state,GetTypeId(state,element),kind == Element.Vector3 ? 3 : 2);
                 if (tag == 0) return;
             }
-            xzlua_index(plan,kind,list ? 1 : 0,tag);
+            xzlua_index_plan(plan,kind,list ? 1 : 0,tag,record);
         }
 #endif
         internal void LayoutField(IntPtr state, Type type, int mt, int cls, string name, FieldInfo field,
@@ -378,7 +407,7 @@ namespace XLua
         internal void FinishLayout(IntPtr state, Type type, int mt, int cls, int methods, bool indexed)
         {
             var kind = ElementOf(type);
-            if (kind == Element.Vector2 || kind == Element.Vector3)
+            if (InlineVectors && (kind == Element.Vector2 || kind == Element.Vector3))
                 xzlua_vector_class(state,cls,kind == Element.Vector3 ? 3 : 2);
 #if ENABLE_IL2CPP && UNITY_STANDALONE_WIN && !UNITY_EDITOR && !HOTFIX_ENABLE
             if (type == typeof(UnityEngine.Transform) ||

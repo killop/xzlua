@@ -1,0 +1,505 @@
+#if defined(_MSC_VER)
+#define ZLUA_FAST_INLINE static __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+#define ZLUA_FAST_INLINE static __inline__ __attribute__((always_inline))
+#else
+#define ZLUA_FAST_INLINE static
+#endif
+
+/* A rooted short key needs no allocation. An ASCII lookup can allocate,
+** so check GC after the last use of the slot, even on a miss. Both paths
+** use the same conversion, fallback and mutation rules. */
+struct ZLuaScalarField {
+  Table *table;
+  const TValue *slot;
+
+  ZLuaScalarField(lua_State *L, int ref, const void *ts, const char *key, size_t len)
+    : table(NULL), slot(NULL) {
+    const TValue *tv = luaH_getint(hvalue(&G(L)->l_registry), ref);
+    if (!ttistable(tv) || len > LUAI_MAXSHORTLEN || (!ts && !key))
+      return;
+    table = hvalue(tv);
+    TString *str = ts ? cast(TString *, cast(void *, ts)) : luaS_newlstr(L, key, len);
+    slot = luaH_getshortstr(table, str);
+  }
+
+  template<class Read>
+  int get(Read read) const {
+    if (!table) return -1;
+    if (ttisnil(slot)) return table->metatable ? -1 : 0;
+    return read(slot) ? 1 : -1;
+  }
+
+  template<class Write>
+  int set(lua_State *L, Write write) const {
+    if (!table || ttisnil(slot)) return 0;
+    invalidateTMcache(table);
+    write(cast(TValue *, slot));
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+    zlua_check_table_mutated(L, table);
+    zlua_jit_invalidate_active(L);
+#endif
+    return 1;
+  }
+};
+
+ZLUA_FAST_INLINE int zlua_field_get_i32 (const ZLuaScalarField& field, int32_t *out) {
+  return field.get([out](const TValue *v) {
+    if (!ttisinteger(v)) return false;
+    lua_Integer n = ivalue(v);
+    if (n < INT32_MIN || n > INT32_MAX) return false;
+    *out = (int32_t)n;
+    return true;
+  });
+}
+
+LUA_API int zlua_fast_tbl_get_i32 (lua_State *L, int tableRef, const char *key, size_t len, int32_t *out) {
+  ZLuaScalarField field(L, tableRef, NULL, key, len);
+  int rc = zlua_field_get_i32(field, out);
+  if (field.table) luaC_checkGC(L);
+  return rc;
+}
+
+LUA_API int zlua_fast_tbl_get_i32_ts (lua_State *L, int tableRef, const void *ts, int32_t *out) {
+  ZLuaScalarField field(L, tableRef, ts, NULL, 0);
+  return zlua_field_get_i32(field, out);
+}
+
+ZLUA_FAST_INLINE int zlua_field_set_i32 (lua_State *L, const ZLuaScalarField& field, int32_t val) {
+  return field.set(L, [val](TValue *v) { setivalue(v, (lua_Integer)val); });
+}
+
+LUA_API int zlua_fast_tbl_set_i32 (lua_State *L, int tableRef, const char *key, size_t len, int32_t val) {
+  ZLuaScalarField field(L, tableRef, NULL, key, len);
+  int rc = zlua_field_set_i32(L, field, val);
+  if (field.table) luaC_checkGC(L);
+  return rc;
+}
+
+LUA_API int zlua_fast_tbl_set_i32_ts (lua_State *L, int tableRef, const void *ts, int32_t val) {
+  ZLuaScalarField field(L, tableRef, ts, NULL, 0);
+  return zlua_field_set_i32(L, field, val);
+}
+
+ZLUA_FAST_INLINE int zlua_field_get_i64 (const ZLuaScalarField& field, int64_t *out) {
+  return field.get([out](const TValue *v) {
+    if (!ttisinteger(v)) return false;
+    *out = (int64_t)ivalue(v);
+    return true;
+  });
+}
+
+LUA_API int zlua_fast_tbl_get_i64 (lua_State *L, int tableRef, const char *key, size_t len, int64_t *out) {
+  ZLuaScalarField field(L, tableRef, NULL, key, len);
+  int rc = zlua_field_get_i64(field, out);
+  if (field.table) luaC_checkGC(L);
+  return rc;
+}
+
+LUA_API int zlua_fast_tbl_get_i64_ts (lua_State *L, int tableRef, const void *ts, int64_t *out) {
+  ZLuaScalarField field(L, tableRef, ts, NULL, 0);
+  return zlua_field_get_i64(field, out);
+}
+
+ZLUA_FAST_INLINE int zlua_field_set_i64 (lua_State *L, const ZLuaScalarField& field, int64_t val) {
+  return field.set(L, [val](TValue *v) { setivalue(v, (lua_Integer)val); });
+}
+
+LUA_API int zlua_fast_tbl_set_i64 (lua_State *L, int tableRef, const char *key, size_t len, int64_t val) {
+  ZLuaScalarField field(L, tableRef, NULL, key, len);
+  int rc = zlua_field_set_i64(L, field, val);
+  if (field.table) luaC_checkGC(L);
+  return rc;
+}
+
+LUA_API int zlua_fast_tbl_set_i64_ts (lua_State *L, int tableRef, const void *ts, int64_t val) {
+  ZLuaScalarField field(L, tableRef, ts, NULL, 0);
+  return zlua_field_set_i64(L, field, val);
+}
+
+ZLUA_FAST_INLINE int zlua_field_get_f64 (const ZLuaScalarField& field, double *out) {
+  return field.get([out](const TValue *v) {
+    if (ttisfloat(v)) *out = (double)fltvalue(v);
+    else if (ttisinteger(v)) *out = (double)ivalue(v);
+    else return false;
+    return true;
+  });
+}
+
+LUA_API int zlua_fast_tbl_get_f64 (lua_State *L, int tableRef, const char *key, size_t len, double *out) {
+  ZLuaScalarField field(L, tableRef, NULL, key, len);
+  int rc = zlua_field_get_f64(field, out);
+  if (field.table) luaC_checkGC(L);
+  return rc;
+}
+
+LUA_API int zlua_fast_tbl_get_f64_ts (lua_State *L, int tableRef, const void *ts, double *out) {
+  ZLuaScalarField field(L, tableRef, ts, NULL, 0);
+  return zlua_field_get_f64(field, out);
+}
+
+ZLUA_FAST_INLINE int zlua_field_set_f64 (lua_State *L, const ZLuaScalarField& field, double val) {
+  return field.set(L, [val](TValue *v) { setfltvalue(v, (lua_Number)val); });
+}
+
+LUA_API int zlua_fast_tbl_set_f64 (lua_State *L, int tableRef, const char *key, size_t len, double val) {
+  ZLuaScalarField field(L, tableRef, NULL, key, len);
+  int rc = zlua_field_set_f64(L, field, val);
+  if (field.table) luaC_checkGC(L);
+  return rc;
+}
+
+LUA_API int zlua_fast_tbl_set_f64_ts (lua_State *L, int tableRef, const void *ts, double val) {
+  ZLuaScalarField field(L, tableRef, ts, NULL, 0);
+  return zlua_field_set_f64(L, field, val);
+}
+
+ZLUA_FAST_INLINE int zlua_field_get_bool (const ZLuaScalarField& field, int *out) {
+  return field.get([out](const TValue *v) {
+    if (!ttisboolean(v)) return false;
+    *out = bvalue(v) ? 1 : 0;
+    return true;
+  });
+}
+
+LUA_API int zlua_fast_tbl_get_bool (lua_State *L, int tableRef, const char *key, size_t len, int *out) {
+  ZLuaScalarField field(L, tableRef, NULL, key, len);
+  int rc = zlua_field_get_bool(field, out);
+  if (field.table) luaC_checkGC(L);
+  return rc;
+}
+
+LUA_API int zlua_fast_tbl_get_bool_ts (lua_State *L, int tableRef, const void *ts, int *out) {
+  ZLuaScalarField field(L, tableRef, ts, NULL, 0);
+  return zlua_field_get_bool(field, out);
+}
+
+ZLUA_FAST_INLINE int zlua_field_set_bool (lua_State *L, const ZLuaScalarField& field, int val) {
+  return field.set(L, [val](TValue *v) { setbvalue(v, val != 0); });
+}
+
+LUA_API int zlua_fast_tbl_set_bool (lua_State *L, int tableRef, const char *key, size_t len, int val) {
+  ZLuaScalarField field(L, tableRef, NULL, key, len);
+  int rc = zlua_field_set_bool(L, field, val);
+  if (field.table) luaC_checkGC(L);
+  return rc;
+}
+
+LUA_API int zlua_fast_tbl_set_bool_ts (lua_State *L, int tableRef, const void *ts, int val) {
+  ZLuaScalarField field(L, tableRef, ts, NULL, 0);
+  return zlua_field_set_bool(L, field, val);
+}
+
+typedef struct ZLuaInternShortStrCtx {
+  const char *key;
+  size_t len;
+  Table *rootTbl;
+  int slotIdx;
+  TString *outTs;
+} ZLuaInternShortStrCtx;
+
+static void zlua_f_intern_shortstr (lua_State *L, void *ud) {
+  ZLuaInternShortStrCtx *ctx = cast(ZLuaInternShortStrCtx *, ud);
+  /* Anchor ts on Lua stack across luaH_setint so emergency GC cannot sweep it,
+  ** and do NOT run luaC_checkGC here (re-entrant __gc could evict rootTbl[slotIdx]
+  ** before caller commits s_tblKeyLuaStrs[slot]). */
+  luaD_checkstack(L, 1);
+  TString *ts = luaS_newlstr(L, ctx->key, ctx->len);
+  if (!ctx->rootTbl) {
+#ifdef XZ_STANDARD
+    // Root the current token in this environment, including across a GC.
+    static const char key = 0;
+    setsvalue2s(L,L->top,ts);
+    L->top++;
+    lua_rawsetp(L,LUA_REGISTRYINDEX,&key);
+    ctx->outTs = ts;
+#else
+    G(L)->xzKey = ctx->outTs = ts;
+#endif
+    return;
+  }
+  StkId anchor = L->top;
+  setsvalue2s(L, anchor, ts);
+  L->top = anchor + 1;
+  luaH_setint(L, ctx->rootTbl, ctx->slotIdx, anchor);
+  luaC_barrierback(L, ctx->rootTbl, anchor);
+  L->top--;
+  ctx->outTs = ts;
+}
+
+LUA_API void *zlua_fast_intern_shortstr (lua_State *L, const char *key, size_t len, int rootTblRef, int slotIdx) {
+  if (len > LUAI_MAXSHORTLEN)
+    return NULL;
+  Table *reg = hvalue(&G(L)->l_registry);
+  const TValue *rtv = rootTblRef ? luaH_getint(reg, rootTblRef) : NULL;
+  if (rtv && !ttistable(rtv))
+    return NULL;
+  ZLuaInternShortStrCtx ctx;
+  ctx.key = key;
+  ctx.len = len;
+  ctx.rootTbl = rtv ? hvalue(rtv) : NULL;
+  ctx.slotIdx = slotIdx;
+  ctx.outTs = NULL;
+  ptrdiff_t origTopOff = savestack(L, L->top);
+  int status = luaD_rawrunprotected(L, zlua_f_intern_shortstr, &ctx);
+  if (status != LUA_OK) {
+    L->top = restorestack(L, origTopOff);
+    return NULL;
+  }
+  return ctx.outTs;
+}
+
+typedef struct ZLuaCallS {
+  StkId func;
+  int nresults;
+} ZLuaCallS;
+
+static void zlua_f_call (lua_State *L, void *ud) {
+  ZLuaCallS *c = cast(ZLuaCallS *, ud);
+  luaD_callnoyield(L, c->func, c->nresults);
+}
+
+static inline int zlua_finish_call (lua_State *L, StkId base, int expectedRetTag, ZLuaFastVal *outRet) {
+  ptrdiff_t baseOff = savestack(L, base);
+  ZLuaCallS c;
+  int status;
+  c.func = base + 1;
+  c.nresults = (expectedRetTag != 0) ? 1 : 0;
+  status = luaD_pcall(L, zlua_f_call, &c, savestack(L, c.func), baseOff);
+  base = restorestack(L, baseOff);
+  if (status != LUA_OK)
+    return status;
+  if (expectedRetTag == 0) {
+    L->top = base;
+    return LUA_OK;
+  }
+  {
+    const TValue *rv = base + 1;
+    if (expectedRetTag == 1) {
+      if (ttisinteger(rv)) {
+        lua_Integer v = ivalue(rv);
+        if (v >= INT32_MIN && v <= INT32_MAX) {
+          outRet->u.i = v;
+          L->top = base;
+          return LUA_OK;
+        }
+      }
+    }
+    else if (expectedRetTag == 2) {
+      if (ttisinteger(rv)) {
+        outRet->u.i = ivalue(rv);
+        L->top = base;
+        return LUA_OK;
+      }
+    }
+    else if (expectedRetTag == 3) {
+      if (ttisfloat(rv)) {
+        outRet->u.n = fltvalue(rv);
+        L->top = base;
+        return LUA_OK;
+      }
+      if (ttisinteger(rv)) {
+        outRet->u.n = (lua_Number)ivalue(rv);
+        L->top = base;
+        return LUA_OK;
+      }
+    }
+    else if (expectedRetTag == 4) {
+      if (ttisboolean(rv)) {
+        outRet->u.b = bvalue(rv) ? 1 : 0;
+        L->top = base;
+        return LUA_OK;
+      }
+    }
+    else if (expectedRetTag == 5) {
+      if (ttisinteger(rv)) {
+        lua_Integer v = ivalue(rv);
+        if (v >= 0 && v <= (lua_Integer)UINT32_MAX) {
+          outRet->u.i = v;
+          L->top = base;
+          return LUA_OK;
+        }
+      }
+    }
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+    else if (expectedRetTag == 6) {
+      if (rttype(rv) == outRet->u.v3.fullTt) {
+        outRet->u.v3.x = rv->value_.v2.x;
+        outRet->u.v3.y = rv->value_.v2.y;
+        outRet->u.v3.z = rv->z_;
+        L->top = base;
+        return LUA_OK;
+      }
+    }
+#endif
+  }
+  return -1;
+}
+
+LUA_API int zlua_fast_pcall_prepared (lua_State *L, int errIdx, int expectedRetTag, ZLuaFastVal *outRet) {
+  /* Marshaling may have grown the stack since prepare_call. */
+  StkId base = L->ci->func + errIdx;
+  lua_assert(errIdx > 0 && base + 2 <= L->top);
+  return zlua_finish_call(L, base, expectedRetTag, outRet);
+}
+
+ZLUA_FAST_INLINE int pcall_prim (lua_State *L, int errRef, int funcRef,
+                                  int nargs, const ZLuaFastVal *args,
+                                  int expectedRetTag, ZLuaFastVal *outRet,
+                                  const XZVector *input = nullptr, XZVector *result = nullptr) {
+  Table *reg = hvalue(&G(L)->l_registry);
+  StkId base = L->top;
+  ptrdiff_t baseOff = savestack(L, base);
+  int needed = nargs + 4;
+  int i;
+#if defined(ZLUA_VM) && ZLUA_VM_NATIVE_JIT
+  if (L->hookmask == 0) {
+    const TValue *fnv = luaH_getint(reg, funcRef);
+    if (ttisLclosure(fnv)) {
+      Proto *p = clLvalue(fnv)->p;
+      void *entry = zlua_jit_direct_entry(L, p);
+      const uint8_t csig = entry ? p->zlua_jit_c_sig : ZLUA_JIT_CSIG_NONE;
+      if (csig == ZLUA_JIT_CSIG_I64_I64_RI64 && nargs == 2 &&
+          args[0].tag == 1 && args[1].tag == 1 &&
+          (expectedRetTag == 1 || expectedRetTag == 2 || expectedRetTag == 5)) {
+        int64_t r = ((ZLuaJitFnI64_I64_RI64)entry)(args[0].u.i, args[1].u.i);
+        if (expectedRetTag == 2 ||
+            (expectedRetTag == 1 && r >= INT32_MIN && r <= INT32_MAX) ||
+            (expectedRetTag == 5 && r >= 0 && r <= (int64_t)UINT32_MAX)) {
+          outRet->u.i = (lua_Integer)r;
+          return LUA_OK;
+        }
+      }
+      else if (csig == ZLUA_JIT_CSIG_I64_RI64 && nargs == 1 &&
+               args[0].tag == 1 &&
+               (expectedRetTag == 1 || expectedRetTag == 2 || expectedRetTag == 5)) {
+        int64_t r = ((ZLuaJitFnI64_RI64)entry)(args[0].u.i);
+        if (expectedRetTag == 2 ||
+            (expectedRetTag == 1 && r >= INT32_MIN && r <= INT32_MAX) ||
+            (expectedRetTag == 5 && r >= 0 && r <= (int64_t)UINT32_MAX)) {
+          outRet->u.i = (lua_Integer)r;
+          return LUA_OK;
+        }
+      }
+#if ZLUA_VM_INLINE_VEC
+      else if (csig == ZLUA_JIT_CSIG_V3_RV3 && nargs == 1 &&
+               args[0].tag == 4 && expectedRetTag == 6 &&
+               args[0].u.v3.fullTt == outRet->u.v3.fullTt) {
+        // A typed caller already owns two contiguous buffers. Forward them
+        // without copying through the generic argument and return unions.
+        ((ZLuaJitFnV3_RV3)entry)(input ? &input->x : &args[0].u.v3.x,
+                                  result ? &result->x : &outRet->u.v3.x);
+        return LUA_OK;
+      }
+#endif
+    }
+  }
+#endif
+  if (L->stack_last - base <= needed) {
+    if (!lua_checkstack(L, needed)) {
+      /* EXTRA_STACK guarantees >= 2 slots for ThrowPCallErrorAndPop(L, 2);
+      ** reuse pre-allocated memerrmsg to avoid unprotected allocation on OOM. */
+      setnilvalue(L->top);
+      setsvalue2s(L, L->top + 1, G(L)->memerrmsg);
+      L->top += 2;
+      return LUA_ERRMEM;
+    }
+    base = restorestack(L, baseOff);
+  }
+  if (!isLua(L->ci) && L->ci->top < base + needed)
+    L->ci->top = base + needed;
+  setobj2s(L, base, luaH_getint(reg, errRef));
+  const TValue *target = luaH_getint(reg, funcRef);
+  i = 0;
+  if (nargs && args[0].tag == 6) {
+    // Resolve the member every time, including after a table write. A miss
+    // leaves top unchanged and lets xLua handle __index and its errors.
+    if (!ttistable(target)) return -2;
+    const TValue *method = luaH_getshortstr(hvalue(target),args[0].u.key);
+    if (!ttisfunction(method)) return -2;
+    setobj2s(L, base + 1, method);
+    setobj2s(L, base + 2, target);
+    i = 1;
+  } else { setobj2s(L, base + 1, target); }
+  for (; i < nargs; i++) {
+    int t = args[i].tag;
+    if (t == 1) { setivalue(base + 2 + i, args[i].u.i); }
+    else if (t == 2) { setfltvalue(base + 2 + i, args[i].u.n); }
+    else if (t == 5) { setsvalue2s(L, base + 2 + i, args[i].u.key); }
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+    else if (t == 4) {
+      const auto &v = args[i].u.v3;
+      if (input) { setzvec3value(base + 2 + i, v.fullTt, input->x, input->y, input->z); }
+      else { setzvec3value(base + 2 + i, v.fullTt, v.x, v.y, v.z); }
+    }
+#endif
+    else { setbvalue(base + 2 + i, args[i].u.b); }
+  }
+  L->top = base + 2 + nargs;
+  int status = zlua_finish_call(L, base, expectedRetTag, outRet);
+#if ZLUA_VM_INLINE_VEC
+  if (result && status == LUA_OK) *result = {outRet->u.v3.x,outRet->u.v3.y,outRet->u.v3.z};
+#endif
+  return status;
+}
+
+LUA_API int zlua_fast_pcall_prim (lua_State *L, int errRef, int funcRef,
+                                  int nargs, const ZLuaFastVal *args,
+                                  int expectedRetTag, ZLuaFastVal *outRet) {
+  return pcall_prim(L,errRef,funcRef,nargs,args,expectedRetTag,outRet);
+}
+
+// Keep typed exports next to their common protected call implementation.
+// The compiler can fold constant argument counts and tags in the hot path.
+extern "C" {
+ZLUA_FAST_INLINE int callInt(lua_State *L, int err, int fn, ZLuaFastVal *args, int n, int *result) {
+    ZLuaFastVal out{};
+    // Use the full Lua integer result before applying xlua_tointeger narrowing.
+    int status = pcall_prim(L,err,fn,n,args,2,&out);
+    if (status == LUA_OK) *result = static_cast<int>(out.u.i);
+    return status;
+}
+
+LUA_API int xzlua_notify(lua_State *L, int err, int fn, int value) {
+    ZLuaFastVal arg{};
+    arg.tag = 1;
+    arg.u.i = value;
+    return pcall_prim(L,err,fn,1,&arg,0,nullptr);
+}
+
+LUA_API int xzlua_call_text(lua_State *L, int err, int fn, TString *key, int *result) {
+    ZLuaFastVal arg{};
+    arg.tag = 5;
+    arg.u.key = key;
+    return callInt(L,err,fn,&arg,1,result);
+}
+
+ZLUA_FAST_INLINE int callPair(lua_State *L, int err, int fn, TString *key, int a, int b, int *result) {
+    ZLuaFastVal args[3]{};
+    args[0].tag = 6;
+    args[0].u.key = key;
+    args[1].tag = args[2].tag = 1;
+    args[1].u.i = a;
+    args[2].u.i = b;
+    return callInt(L,err,fn,key ? args : args+1,key ? 3 : 2,result);
+}
+
+LUA_API int xzlua_call_pair_member(lua_State *L, int err, int fn, TString *key, int a, int b, int *result) {
+    return callPair(L,err,fn,key,a,b,result);
+}
+
+LUA_API int xzlua_call_pair(lua_State *L, int err, int fn, int a, int b, int *result) {
+    return callPair(L,err,fn,nullptr,a,b,result);
+}
+
+LUA_API int xzlua_call_vector(lua_State *L, int err, int fn, int tag, XZVector *input, XZVector *result) {
+#if !ZLUA_VM_INLINE_VEC
+    return -2;
+#else
+    ZLuaFastVal arg{}, out{};
+    arg.tag = 4;
+    arg.u.v3.fullTt = out.u.v3.fullTt = tag;
+    return pcall_prim(L,err,fn,1,&arg,6,&out,input,result);
+#endif
+}
+}

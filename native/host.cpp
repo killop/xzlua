@@ -3,17 +3,9 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#include "lua.h"
-#include "lauxlib.h"
-#include "lstate.h"
-#include "zlua_fastmt.h"
-#include "zlua_ic.h"
 #include <cstring>
 #include <type_traits>
-#include "ltable.h"
-#include "lvm.h"
-#include "frame.h"
-#include "packed.h"
+#include "bridge.h"
 
 static thread_local unsigned long long entries, cachedCalls, compiledCalls;
 static thread_local char message[1024];
@@ -68,13 +60,13 @@ static inline R interpreted(lua_State *L, const void *method, Args... args) {
     return result;
 }
 
-int32_t zlua_rt_call_inst_i4_i4_r4(lua_State *L,const void *,const void *m,void *self,int a,int b) {
+extern "C" int32_t zlua_rt_call_inst_i4_i4_r4(lua_State *L,const void *,const void *m,void *self,int a,int b) {
     return interpreted<int>(L,m,self,a,b);
 }
-int32_t zlua_rt_call_inst_i4_r4(lua_State *L,const void *,const void *m,void *self,int a) {
+extern "C" int32_t zlua_rt_call_inst_i4_r4(lua_State *L,const void *,const void *m,void *self,int a) {
     return interpreted<int>(L,m,self,a);
 }
-int32_t zlua_rt_call_inst_obj_r4(lua_State *L,const void *,const void *m,void *self,void *arg) {
+extern "C" int32_t zlua_rt_call_inst_obj_r4(lua_State *L,const void *,const void *m,void *self,void *arg) {
     return interpreted<int>(L,m,self,arg);
 }
 // MSVC x64 passes a twelve-byte aggregate by address, with the hidden
@@ -137,10 +129,10 @@ static int bridgeRef(lua_State *L,const TValue *cb) {
 
 // Every backend enters the same managed plan. A missing bridge or changed
 // receiver can deopt before execution. An exception can never become a miss.
-static int dispatchEvent(lua_State *L, const CClosure *fn, int index, void *expected,
+static int dispatchEvent(lua_State *L, const XZBound *fn, int index, void *expected,
                          int sign, const TValue *cb, void **error) {
-    if (fn->xzKind != EventAccess || !ttisinteger(fn->upvalue+2) ||
-        ivalue(fn->upvalue+2) != fn->xzSlot) return ZLUA_TRAMP_MISS;
+    if (fn->xzKind != EventAccess || !ttisinteger(xzlua_source(fn)->upvalue+2) ||
+        ivalue(xzlua_source(fn)->upvalue+2) != fn->xzSlot) return ZLUA_TRAMP_MISS;
     int id = bridgeRef(L,cb);
     if (!id) return ZLUA_TRAMP_MISS;
     auto *plan = static_cast<const XZFrame *>(fn->xzMethod);
@@ -159,8 +151,11 @@ LUA_API void xzlua_set_error(const char *text) {
 LUA_API int xzlua_bind(lua_State *L, int slot, XZScalar invoke) {
     if (L->top <= L->ci->func + 1 || !ttisCclosure(L->top - 1) || slot < 0)
         return 0;
-    CClosure *c = clCvalue(L->top - 1);
-    if (c->xzSlot >= 0 || c->zlua_ic_cached) return 0;
+    auto *c = xzlua_bound(L,clCvalue(L->top-1),true);
+    if (!c || c->xzSlot >= 0) return 0;
+#ifndef XZ_STANDARD
+    if (c->zlua_ic_cached) return 0;
+#endif
     c->xzSlot = slot;
     c->xzInvoke = invoke;
     return 1;
@@ -170,10 +165,11 @@ LUA_API int xzlua_bind(lua_State *L, int slot, XZScalar invoke) {
 // of the current stack now holds arguments, not the closure being registered.
 LUA_API void xzlua_enable_scalar(lua_State *L, int slot, XZScalar invoke) {
     if (!ttisCclosure(L->ci->func)) return;
-    auto *c = clCvalue(L->ci->func);
-    if (slot >= 0 && c->xzSlot == slot && !c->xzMethod) c->xzInvoke = invoke;
+    auto *c = xzlua_bound(L,clCvalue(L->ci->func),false);
+    if (c && slot >= 0 && c->xzSlot == slot && !c->xzMethod) c->xzInvoke = invoke;
 }
 
+#ifndef XZ_STANDARD
 int xzlua_method_ic(lua_State *, const CClosure *, int, const TValue *, ZLuaICSlot *);
 int xzlua_constructor_ic(lua_State *, const void *, int, const void *, ZLuaICSlot *);
 int zlua_rt_populate_call_ic(lua_State *L, const void *fn, int n, const void *args, ZLuaICSlot *slot) {
@@ -188,8 +184,10 @@ int zlua_rt_populate_call_ic(lua_State *L, const void *fn, int n, const void *ar
     return 1;
 }
 
+#endif
+
 static int invoke(const void *state, const void *closure, int a, int b, int *result) {
-    auto *c = static_cast<const CClosure *>(closure);
+    auto *c = static_cast<const XZBound *>(closure);
     if (c->xzMethod) {
         void *error = nullptr;
         return invokeNative(c->xzMethod,result,&error,a,b);
@@ -216,27 +214,7 @@ void zlua_rt_raise_pending_exc(lua_State *L, void *error) {
 }
 }
 
-// xLua CopyByValue buffers have an eight-byte header. Require the exact
-// serializer metatable, even for two records with identical physical layout.
-static bool unpack(const TValue *v, const XZRecord *record, Vec3 *value) {
-    if (!ttisfulluserdata(v) || uvalue(v)->metatable != record->mt ||
-        uvalue(v)->len != 8 + sizeof(Vec3)) return false;
-    auto *data = getudatamem(uvalue(v));
-    if (!xzlua_is_packed(data,uvalue(v)->len)) return false;
-    memcpy(value,data+8,sizeof(Vec3));
-    return true;
-}
-
-static bool ready(lua_State *L, const XZRecord *record) {
-    const auto *mt = luaH_getint(hvalue(&G(L)->l_registry),record->ref);
-    return record->mt && ttistable(mt) && hvalue(mt) == record->mt;
-}
-
-static int pushRecord(lua_State *L, const XZRecord *record, const Vec3 &value) {
-    auto *data = static_cast<char *>(xlua_pushstruct(L,sizeof(value),record->ref));
-    memcpy(data+8,&value,sizeof(value));
-    return 1;
-}
+#include "records.h"
 
 // A public field is data only. Copy before allocating, because a GC step
 // can run a user finalizer that mutates the owner or grows the stack.
@@ -249,8 +227,7 @@ extern "C" int xzlua_read_record(lua_State *L, const void *frame, const void *se
     return pushRecord(L,plan.record,value);
 }
 
-extern "C" int xzlua_frame_call(lua_State *L) {
-    const auto *fn = clCvalue(L->ci->func);
+extern "C" int xzlua_execute_frame(lua_State *L, const XZBound *fn) {
     const auto &plan = *static_cast<const XZFrame *>(fn->xzMethod);
     const auto *args = L->ci->func+1;
     const auto n = L->top-args;
@@ -292,12 +269,17 @@ extern "C" int xzlua_frame_call(lua_State *L) {
         break;
     }
     case GetVector:
-        if (n != 1 || !xzlua_vector_id(L)) return fn->f(L);
+        if (n != 1 || (!record && !xzlua_vector_id(L))) return fn->f(L);
         invokeNative(method,&value,&error,self);
         break;
     case SetVector:
-        if (n != 2 || !ttis_zvec3(args+1) || rttype(args+1) != xzlua_vector_id(L)) return fn->f(L);
+        if (n != 2) return fn->f(L);
+#if ZLUA_VM_INLINE_VEC
+        if (!ttis_zvec3(args+1) || rttype(args+1) != xzlua_vector_id(L)) return fn->f(L);
         a = {args[1].value_.v2.x,args[1].value_.v2.y,args[1].z_};
+#else
+        if (!record || !unpack(args+1,record,&a)) return fn->f(L);
+#endif
         invokeNative<void>(method,nullptr,&error,self,a);
         break;
     case ConstructRecord:
@@ -334,9 +316,19 @@ extern "C" int xzlua_frame_call(lua_State *L) {
         return 2;
     }
     if (record) return pushRecord(L,record,value);
+#if ZLUA_VM_INLINE_VEC
     zlua_push_zvec3(L,xzlua_vector_id(L),value.x,value.y,value.z);
     return 1;
+#else
+    return luaL_error(L,"unavailable vector result");
+#endif
 }
+
+#ifndef XZ_STANDARD
+extern "C" int xzlua_frame_call(lua_State *L) {
+    return xzlua_execute_frame(L,clCvalue(L->ci->func));
+}
+#endif
 
 // Guarded VM exits for unsupported signatures.
 void zlua_rt_call_ctor_f3(lua_State *L, const void *, const void *, float, float, float, float *, float *, float *) {
@@ -357,7 +349,7 @@ static int callText(const void *context, const void *m, void *self, const void *
     return ZLUA_TRAMP_EXCEPTION;
 }
 
-int32_t zlua_rt_call_inst_str_r4(lua_State *L, const void *context, const void *m, void *self, const void *key) {
+extern "C" int32_t zlua_rt_call_inst_str_r4(lua_State *L, const void *context, const void *m, void *self, const void *key) {
     int out;
     void *error = nullptr;
     ++cachedCalls;
@@ -368,6 +360,7 @@ int zlua_jit_tramp_inst_str_r4(const void *context, const void *m, void *self, c
     ++compiledCalls;
     return callText(context,m,self,key,out,error);
 }
+#ifndef XZ_STANDARD
 int zlua_jit_tramp_event(lua_State *L, const void *fn, const void *method, void *self,
                          const void *callback, void *context, void **error) {
     auto *closure = static_cast<const CClosure *>(fn);
@@ -392,3 +385,4 @@ int zlua_fast_array_set(lua_State *, void *, lua_Integer, int, lua_Integer, lua_
 void zlua_fast_invoke_method(lua_State *, int, const void *, int, const TValue *, ZLuaFastCallResult *out) { out->status = 0; }
 void zlua_fast_invoke_indexer_get(lua_State *, const void *, const TValue *, const TValue *, ZLuaFastCallResult *out) { out->status = 0; }
 int zlua_fast_invoke_indexer_set(lua_State *, const void *, const TValue *, const TValue *, const TValue *) { return 0; }
+#endif
