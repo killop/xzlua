@@ -2,10 +2,10 @@
 
 ### Win64 版本
 
-[打包脚本](../tools/package.py)在固定上游的临时副本中依次应用[事件转换](../patches/001-event-caster.patch)、[签名计划](../patches/002-signature-plans.patch)和[转换与表访问](../patches/003-shared-codecs.patch)。E1 和 E2 接着应用 [VM 适配](../patches/004-native-layout.patch)。三种构建最后都应用[按需绑定](../patches/005-demand-binding.patch)，共用以下托管入口。
+[打包脚本](../tools/package.py)在固定上游的临时副本中依次应用[事件转换](../patches/001-event-caster.patch)、[签名计划](../patches/002-signature-plans.patch)和[转换与表访问](../patches/003-shared-codecs.patch)。E1 和 E2 接着应用 [VM 适配](../patches/004-native-layout.patch)。三种构建最后都应用[按需绑定](../patches/005-demand-binding.patch)和[输入检查及引用释放](../patches/006-typed-input.patch)，共用以下托管入口。
 
-1. 上游负责发现成员和维持对象身份。方法、属性访问器、构造器和[非字符串索引器](../runtime/Indexer.cs)通过 `_GenMethodWrap` 建立候选。在[首次选择](../runtime/Binding.cs)时为整组候选准备输入、输出和参数方向，执行前通过 `Select` 和 `Match` 一次确定实际成员。数值优先级只适用于 `int`、`float`、`double`，同分保留候选顺序。索引器在返回值前补入 xLua 元表所需的成功标志。
-2. [生成器](../runtime/Editor/SignatureGenerator.cs)按开放签名生成 AOT 注册。普通签名用[开放委托](../runtime/SignatureCalls.cs)，纯 out 的专用双返回与 ref 分离。没有匹配的执行器时由原版反射调用已选成员，重入时另取参数数组，返回前清空引用。调用已开始后不重试。
+1. 上游负责发现成员和维持对象身份。方法、属性访问器、构造器和[非字符串索引器](../runtime/Indexer.cs)通过 `_GenMethodWrap` 建立候选。在[首次选择](../runtime/Binding.cs)时为整组候选准备输入、输出和参数方向，执行前通过 `Select` 和 `Match` 一次确定实际成员。数值优先级只适用于 `int`、`float`、`double`，同分保留候选顺序。固定参数的强类型计划只在所有输入都使用同一内置数值检查器时合并检查，命中 Int32 仍需同时满足 Lua 整数标签和取值范围。其他输入保留逐项检查。索引器在返回值前补入 xLua 元表所需的成功标志。
+2. [生成器](../runtime/Editor/SignatureGenerator.cs)按开放签名保留 AOT 入口。首次准备方法组时，生成的 `Resolve` 先按首槽分组，再匹配剩余槽与返回类型。实例方法的首槽是接收者。未使用的方法无需在初次字段访问时构造工厂或填充字典。字段、构造及事件保留注册入口。普通签名用[开放委托](../runtime/SignatureCalls.cs)，纯 out 的专用双返回与 ref 分离。没有匹配的执行器时由原版反射调用已选成员，重入时另取参数数组，返回前清空引用。调用已开始后不重试。
 3. [读写器](../runtime/Accessors.cs)优先使用同一 ObjectTranslator 的类型化转换。基础类型委托按泛型实参缓存，decimal 和自定义读写器仍留在当前环境。表键与路径的读取共享空值检查，常规读取、写入及路径访问在异常时均通过 TableFrame 恢复栈顶。VM 命中的表操作直接访问注册表，不改变栈顶。字段、三参构造和事件需要生成成员访问表达式。未生成逐类型 Wrap，但新增成员仍可能改变生成文件。[事件访问器](../runtime/EventPlan.cs)仅在访问器成功后更新当前环境的[弱订阅记录](../runtime/LuaEventSubscriptions.cs)。
 4. E1、E2 额外应用[宿主适配补丁](../patches/004-native-layout.patch)。[布局计划](../native/Layout.cs)提供当前环境允许使用的对象、字段、索引器、向量和成员。两种 VM 模式复用[同一原生适配](../native/layout.cpp)和[同一调用边界](../native/host.cpp)。
 5. [调用断言](../validation/Verify.cs)覆盖同一调用点替换函数、异常后的调用次数、重入、索引器、参数方向和退订。[运行证据](../reports/validation.json)区分强类型、反射、缓存及机器码命中。完整业务兼容、其他 ABI 和长时间换域仍需单独验收。
@@ -58,6 +58,8 @@ E1 和 E2 注册时把 xLua 的函数槽号保存在原闭包上。准备完成�
 `eventCalls` 记录原生入口成功执行的事件访问器次数，`compiledEvents` 是其中走 JIT 的子集。验证脚本包含冷、热两条路径，切换接收者、订阅过程中回调 Lua、访问器抛错和关域清理均有次数断言。两项计数都不能替代最终的监听器状态检查。
 
 ### 表和向量
+
+三种构建的强类型参数和字段读写共用[短文本转换](../runtime/ShortText.cs)。每个 ObjectTranslator 的两个方向最多各持有一条 Lua 注册表引用，在替换时复用槽位，关域时统一释放。读取按 Lua 原始相等性核对，写入按 CLR 引用身份核对。主线程与同域协程共享缓存。只有不含零字节且不超过 40 字节的 ASCII 文本可复用。定义 `XZLUA_FRESH_STRINGS` 可关闭从 Lua 到 CLR 的短文本复用。这里的托管引用与 VM 的弱键缓存分别管理。
 
 三种构建都使用原有 xLua 字符串缓冲区处理短 ASCII 文本，非 ASCII 使用 UTF-8 编码，长度单独传入以保留内嵌零字节。LuaTable 的普通查找只在实际表上执行原始读取，命中时移除临时键，缺键时使用原键进入受保护的查找。VM 读写驻留短键时复用 Lua 的短字符串哈希查找，扩容后重新查找槽位。
 
