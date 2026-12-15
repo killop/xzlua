@@ -2,13 +2,13 @@
 
 基于腾讯 xLua v2.1.16 的可安装 Unity 实现。运行时采用原版 LuaEnv、ObjectTranslator、注册表和委托桥，改造了方法选择、共享签名执行、字段绑定和事件清理。标准 Lua 5.3.5 可以使用上游插件，也可以和 ZLuaVM 共用原生桥接。用 GCOptimize 打包的自定义结构体可以直接读取受支持的基础字段，原有构造函数、运算符和别名语义保留。
 
-**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [第十三轮标准 Lua 与共享桥接](reports/Bridge.md) · [第十二轮与 ZXLua 的性能对照](reports/Text.md) · [第十一轮](reports/Signatures.md) · [第十轮](reports/Records.md) · [第九轮](reports/Lookup.md) · [第八轮](reports/Comparison.md) · [第七轮](reports/Throughput.md) · [第六轮](reports/Parity.md) · [第三至五轮](reports/Migration.md) · [前三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
+**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [第十四轮共享访问器与打包值](reports/Access.md) · [第十三轮标准 Lua 与共享桥接](reports/Bridge.md) · [第十二轮与 ZXLua 的性能对照](reports/Text.md) · [第十一轮](reports/Signatures.md) · [第十轮](reports/Records.md) · [第九轮](reports/Lookup.md) · [第八轮](reports/Comparison.md) · [第七轮](reports/Throughput.md) · [第六轮](reports/Parity.md) · [第三至五轮](reports/Migration.md) · [前三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
 
 ## 使用
 
 A 是启用逐类型生成的原版 xLua。C0 是原 ZXLua 在标准 Lua 下的普通分发。C1 和 C2 是原 ZXLua 搭配 ZLuaVM，分别关闭和开启 Native JIT。
 
-升级时在旧版本中执行 **XLua → Clear Generated Code**，成套更新脚本与插件，随后重新生成。新脚本会检查插件的向量能力，不能与旧版原生桥接混用。
+从旧版升级时先执行 **XLua → Clear Generated Code**，成套更新脚本与插件，随后重新生成。新脚本需要插件提供与打包值对应的受保护调用入口，不能与旧版原生桥接混用。
 
 四个本地产物在 `dist` 目录。每个压缩包提供一套 Assets，应用时选择其中一个。在独立 Unity 2022.3.62f2 工程中导入，避免与已有 XLua 或同名插件共存。用 LuaCallCSharp 声明需要为其保留签名的类型，用 CSharpCallLua 声明所需的委托和接口，用 GCOptimize 指定可打包值类型。执行 Unity 菜单 **XLua → Generate Code**，再构建 Win64 IL2CPP。
 
@@ -42,7 +42,7 @@ using (var env = new XLua.LuaEnv())
 - [生成器](runtime/Editor/SignatureGenerator.cs) 输出共享的开放委托签名以及可直接访问的字段、构造函数和事件绑定。生成文件仍随成员清单变化。支持最多三个输入槽，含实例接收者。闭合泛型可以保留开放委托。单键非字符串索引器接入方法选择流程。实例方法的一个输入加一个纯 out 参数在有返回值时可用强类型双返回。可选参数、params、ref、其他 out 及无法绑定的签名使用原反射调用，重入时隔离参数帧。执行后不重试。
 - [转换和表操作](patches/003-shared-codecs.patch) 缓存与环境无关的基础读写委托。decimal 和自定义类型仍按 ObjectTranslator 隔离。四种配置共用短 ASCII 字符串编码与 UTF-8 回退。LuaTable 读取普通键时先检查已有值，缺键仍通过原受保护的元方法查找。键和路径的读写在退出时恢复栈顶，包括 nil 转值类型失败和元方法异常。
 - [事件](runtime/EventPlan.cs) 使用相同的委托转换器，每个 ObjectTranslator 独立持有弱订阅记录。原生桥接的事件调用在进入业务前核对对象池槽位和委托桥，订阅、退订和清理仍走同一托管入口。可显式调用 `env.DetachEvents()`，无参 Dispose 也会清理。外部存储的自定义事件可以实现 `XLua.ILuaEventSource` 提供列表。宿主持有的委托仍受 xLua 的关闭约束，不提供 ZXLua 的全局换域 API。
-- D+、E1 和 E2 通过[布局适配](native/Layout.cs)将当前环境已注册的字段、自动属性和受支持的索引器交给共享原生层。D+ 复用 xLua 的成员查找和 Lua 5.3 的调用栈，E1、E2 使用 ZLuaVM 的内联缓存。受限方法签名在托管层选中并成功调用后才能发布。解释器和机器码使用相同的调用目标、参数范围和异常出口。详见[绑定与回退](docs/binding.md)。
+- D+、E1 和 E2 通过[布局适配](native/Layout.cs)将当前环境已注册的字段、自动属性和受支持的索引器交给共享原生层。D+ 按 xLua 的查找顺序读取当前成员表并复用 Lua 5.3 调用栈，E1、E2 使用 ZLuaVM 的内联缓存。受限方法签名在托管层选中并成功调用后才能发布。解释器和机器码使用相同的调用目标、参数范围和异常出口。详见[绑定与回退](docs/binding.md)。
 - **向量兼容性**　D、D+ 保留 xLua 的向量别名语义。E1、E2 的 UnityEngine.Vector2 和 Vector3 在启用生成的紧凑读写器时按值复制。Lua 中执行 `local b=a; b.x=9` 后，内联模式的 `a.x` 保持原值。依赖原版别名行为的项目应定义 `XZLUA_BOXED_VECTORS` 后重新编译。正式计时采用默认内联模式。
 - 在 Unity 2022.3 Win64 IL2CPP 以外，或启用 HOTFIX_ENABLE 时，托管对象字段和方法不使用直接地址。UnityEngine.Object 的字段不走偏移访问。Transform 的 Vector3 属性仍调用真实的 getter 和 setter。仅精确封闭的 Dictionary<string,int> 索引读取可调用已选定的最终虚方法。运行时仍需 xLua 原有的线程约束。
 - **字符串身份**　四个版本的强类型方法和字段都允许复用当前环境的短 ASCII 字符串。需要每次转换都创建新对象的代码可定义 `XZLUA_FRESH_STRINGS`，正式计时采用默认复用策略。
@@ -140,6 +140,6 @@ python -B -X utf8 tools/test_p0.py -v
 
 [腾讯 xLua v2.1.16](https://github.com/Tencent/xLua/tree/v2.1.16) 固定到 `e961a93675468fb402acbe34e42d4f559c89fc46`。仅引入 [清单](baselines/xlua.json) 中的源码、资源、Win64 插件、元文件和 [上游许可证](vendor/Tencent-xLua/LICENSE.TXT)。工具按 Git 原始字节校验。B1 补丁仅应用到其临时项目。
 
-D+ 从同一 xLua 提交的 [Lua 5.3.5 源码](vendor/lua-5.3.5)构建，排除独立命令行入口。编译前按[源码清单](baselines/lua53.json)验证摘要，在构建目录生成配置头。D 继续使用上游预编译插件。
+D+ 从同一 xLua 提交的 [Lua 5.3.5 源码](vendor/lua-5.3.5)构建，排除独立命令行入口。编译前按[源码清单](baselines/lua53.json)验证摘要，在构建目录生成配置头和带有[打包值终结检查](native/finalizer.h)的回收器。D+ 保留标准 Lua 解释器、指令格式与回收队列，包含这项桥接扩展。D 继续使用上游预编译插件，作为对照。
 
 现有 ZXLua 对照固定到 `36385f975020b0196109441da81f17b7ab2ac6e4` 加 36 项已跟踪改动和 5 项新增验收材料及测试。归档 [zxlua-overlay.zip](baselines/zxlua-overlay.zip) 包含二进制补丁和变更文件的实际字节。其余文件从该提交读取。恢复后检查全部 869 个文件及原工程生产指纹。初次冻结命令为 `python -B -X utf8 tools/freeze.py D:\workspace\zxlua <新的外部目录>`，只有工作区仍与锁文件相符时才可重新冻结。
