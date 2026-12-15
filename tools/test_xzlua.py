@@ -7,6 +7,7 @@ from pathlib import Path
 import deliver
 import evidence
 import package
+import native
 import race
 import summary
 from freeze import sha
@@ -17,6 +18,20 @@ ROOT = package.ROOT
 class CandidateChecks(unittest.TestCase):
     def setUp(self):
         self.doc = json.loads((ROOT/'reports/validation.json').read_text('utf8'))
+
+    def test_standard_host_uses_one_collector_with_shared_finalizer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, files = native.standard_sources(Path(tmp))
+            self.assertEqual([p for p in files if p.name=='lgc.c'], [Path(tmp)/'lgc.c'])
+            self.assertEqual([p for p in files if p.parent!=source], [Path(tmp)/'lgc.c'])
+            gc = (Path(tmp)/'lgc.c').read_text('utf8')
+            # Only the default value finalizer guard is added to the
+            # upstream collector. Collection order remains upstream-owned.
+            original = gc.replace('#include "finalizer.h"\n','').replace(
+                '  if (xzlua_finish_packed(L,tm,&v)) return;\n','')
+            self.assertEqual(original,(source/'lgc.c').read_text('utf8'))
+            for path in (Path(tmp)/'lgc.c', ROOT/'native/zluavm/lgc.cpp'):
+                self.assertEqual(path.read_text('utf8').count('xzlua_finish_packed('),1)
 
     def test_clean_package(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as temp:

@@ -117,9 +117,18 @@ def verify(plugin, jit, standard=False):
               'packed return type, size or stack')
         api('lua_setglobal', None, c.c_char_p)(b'value')
         script(b'local alias=value; value=nil; collectgarbage(); assert(getmetatable(alias)==mt); '
-               b'debug.setuservalue(alias,{marker=42}); local default=mt.__gc; hits=0; '
-               b'mt.__gc=function(x) hits=hits+debug.getuservalue(x).marker; default(x) end; '
+               b'debug.setuservalue(alias,{marker=42}); original=mt.__gc; hits=0; '
+               b'mt.__gc=function(x) hits=hits+debug.getuservalue(x).marker; original(x) end; '
                b'alias=nil; collectgarbage(); collectgarbage(); assert(hits==42 and pool==0); return true')
+        # The same pool closure must still run on ordinary userdata, even
+        # when its byte length matches a three-float packed record.
+        script(b'mt.__gc=original; return true')
+        plain = api('lua_newuserdata',ptr,c.c_size_t)(20)
+        c.memset(plain,0,20)
+        api('lua_rawgeti',i32,i32,c.c_longlong)(registry,meta)
+        check(api('lua_setmetatable',i32,i32)(-2)==1, 'ordinary metatable')
+        reset(0)
+        script(b'collectgarbage(); collectgarbage(); assert(pool==1 and hits==42); return true')
         check(top()==0, 'stack imbalance')
         print('VM adapter passed', 'standard' if standard else 'JIT' if jit else 'AOT')
     finally:

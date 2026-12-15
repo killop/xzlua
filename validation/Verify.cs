@@ -233,11 +233,38 @@ namespace XZControl
             Require(textLength("test")==4 && textLength("中文")==6 && textLength("xyz")==3,"text argument");
             var identity=env.Global.Get<Func<Vector3,Vector3>>("vecIdentity");
             Require(identity(Vector3.one)==Vector3.one && identity(Vector3.up)==Vector3.up,"vector argument");
+#if XZLUA_STANDARD_HOST && !UNITY_EDITOR
+            ulong beforeRecords=XZDiagnostics.xzlua_layout_count(env.L,9);
+#endif
             for (int i=1;i<=512;++i)
             {
                 var v=new Vector3(i,-i,0.125f);
                 Require(identity(v)==v,"warm vector buffers");
             }
+#if XZLUA_STANDARD_HOST && !UNITY_EDITOR
+            Require(XZDiagnostics.xzlua_layout_count(env.L,9)==beforeRecords+512,"packed vector callback not used");
+#endif
+            env.DoString(@"
+                local saved
+                vectorCalls=0
+                function checkedVector(v)
+                    vectorCalls=vectorCalls+1
+                    if vectorCalls==1 then saved=v; return v end
+                    if vectorCalls==2 then collectgarbage(); return saved end
+                    if vectorCalls==3 then return {x=3,y=4,z=5} end
+                    if vectorCalls==4 then error('vector failure') end
+                    return v
+                end");
+            var checkedVector=env.Global.Get<Func<Vector3,Vector3>>("checkedVector");
+            Require(checkedVector(Vector3.one)==Vector3.one && checkedVector(Vector3.up)==Vector3.one,
+                    "vector argument escaped");
+            Require(checkedVector(Vector3.one)==new Vector3(3,4,5),"vector table conversion");
+            bool vectorRaised=false;
+            try { checkedVector(Vector3.up); }
+            catch (LuaException) { vectorRaised=true; }
+            Require(vectorRaised && XLua.LuaDLL.Lua.lua_gettop(env.L)==initial &&
+                    checkedVector(Vector3.up)==Vector3.up,"vector callback stack");
+            env.DoString("assert(vectorCalls==5)");
             var pass=env.Global.Get<Func<Coordinates,Coordinates>>("recordIdentity");
             for (int i=1;i<=100;++i)
             {
@@ -400,6 +427,12 @@ namespace XZControl
             env.Global.Set("points",points);
             var iterator = list.GetEnumerator();
             Require(iterator.MoveNext(), "list initial state");
+#if XZLUA_STANDARD_HOST && !UNITY_EDITOR
+            env.DoString("assert(subject.Label=='initial')");
+            ulong beforeFields=XZDiagnostics.xzlua_layout_count(env.L,0);
+            env.DoString("collectgarbage(); assert(subject.Label=='initial' and subject.Label=='initial')");
+            Require(XZDiagnostics.xzlua_layout_count(env.L,0)==beforeFields+2,"field text cache after GC");
+#endif
             env.DoString(@"
                 local a,b,c=subject,values,items
                 local V=CS.UnityEngine.Vector3
@@ -416,7 +449,13 @@ namespace XZControl
                 assert(label()=='中文')
                 a.Label=nil
                 assert(label()==nil)
+                for i=1,129 do
+                    local s='entry'..i
+                    a.Label=s
+                    assert(label()==s and label()==s)
+                end
                 a.Label='new'
+                collectgarbage()
                 assert(label()=='new')
                 local function text(s)
                     assert(a:EchoText(s)==s and a:EchoText(s)==s)
@@ -573,11 +612,18 @@ namespace XZControl
                 local n=0
                 local mt=getmetatable(p)
                 local release=mt.__gc
-                mt.__gc=function(x) n=n+1; release(x) end
-                do local x=P(7,8,9); assert(x.Head==10) end
+                local prior=P(7,8,9)
+                assert(prior.Head==10)
+                local seen=false
+                mt.__gc=function(x)
+                    n=n+1
+                    if x.Head==10 then seen=true end
+                    release(x)
+                end
+                prior=nil
                 collectgarbage()
                 mt.__gc=release
-                assert(n>0)
+                assert(n>0 and seen)
             ");
             var returned = env.DoString("return points[0]")[0];
             Require(returned is Vector3 v && v.y==10002,"vector return");
@@ -599,6 +645,17 @@ namespace XZControl
                 assert(field(subject)==-9)
                 getters.Value=prev
                 assert(field(subject)==5005)
+                local _,methods=debug.getupvalue(old,1)
+                local _,setters=debug.getupvalue(mt.__newindex,1)
+                local oldSetter=setters.Value
+                methods.Value=81
+                assert(field(subject)==81)
+                methods.Value=nil
+                local changed=0
+                setters.Value=function(o,x) changed=x end
+                subject.Value=72
+                setters.Value=oldSetter
+                assert(changed==72 and field(subject)==5005)
             ");
         }
 
