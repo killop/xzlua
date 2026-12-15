@@ -2,7 +2,7 @@
 
 **决策目标**　验证以腾讯 xLua 为行为基准和代码基础，能否在保留 ZLuaVM、Native JIT 与 IL2CPP 调用能力的同时，取消逐类型 C# Wrap，把高频跨语言调用的托管分配降到零，并减少长期维护的规则数量。
 
-**当前状态**　2026-12-15，D、E1、E2 均已产出独立可安装的 Win64 实验版。三个版本使用同一份绑定代码，已实测 Editor Mono 与 IL2CPP Release。完整记录见[性能对照](reports/Win64.md)、[执行路径数据](reports/validation.json)和[安装与复现](README.md)。[前三轮](reports/Iterations.md)与[第四、五轮迁移](reports/Migration.md)分别保留。[第七轮](reports/Throughput.md)和[第八轮](reports/Comparison.md)单列启动、首次调用与热路径。第八轮 AOT 与 JIT 的热路径通过第 5 节性能预算，标准版仍有 33 项超出阻止门槛。三种配置都未实现逐项全胜。已验证 Win64 High 裁剪及 Development Player 的分配事件，业务实际版本、非开发版累计分配和移动平台验收仍未完成。保留原工程。
+**当前状态**　2026-12-15，D、E1、E2 均已产出独立可安装的 Win64 实验版。三个版本使用同一份绑定代码，已实测 Editor Mono 与 IL2CPP Release。完整记录见[性能对照](reports/Win64.md)、[执行路径数据](reports/validation.json)和[安装与复现](README.md)。[前三轮](reports/Iterations.md)与[第四、五轮迁移](reports/Migration.md)分别保留。[第七轮](reports/Throughput.md)、[第八轮](reports/Comparison.md)和[第九轮](reports/Lookup.md)单列启动、首次调用与热路径。第九轮 JIT 无单项告警，AOT 的 #15 超过阻止门槛，标准版仍有 33 项超出阻止门槛。三种配置都未实现逐项全胜。已验证 Win64 High 裁剪及 Development Player 的分配事件，业务实际版本、非开发版累计分配和移动平台验收仍未完成。保留原工程。
 
 | 优先级 | 要交付的结果 | 验收依据 |
 | --- | --- | --- |
@@ -203,6 +203,7 @@
 
 - [x] 事件入口复用现有对象池、委托桥和托管订阅记录。验证换接收者、槽位重用、回调重入和访问器抛错，检查执行次数及环境关闭。解释执行与 JIT 共享入口，只有 JIT 构建记录到机器码调用。
 - [x] 复用向量调用的参数缓冲区，标准版与 VM 共用短字符串编码和表查询回退规则。检查 UTF-8、嵌入零字节、元方法、短键冲突和扩容后的查找。[第八轮对照](reports/Comparison.md)保持负载、控制构建和判定脚本不变。
-- [ ] 标准版追平 C0，缩短 LuaEnv 启动耗时。AOT 仍有 5 项告警，JIT 有 2 项告警。保留严格全胜检查，分别记录对原 ZXLua 和腾讯 xLua 的结果。
+- [x] 标准版与两种 VM 构建使用同一份环境查找实现。覆盖两个并存环境、协程、关域后继续调用和导出源码一致性。整数委托与接口成员共用参数准备，见[第九轮对照](reports/Lookup.md)。
+- [ ] 标准版追平 C0，缩短 LuaEnv 启动耗时，消除 AOT 结构体运算回退。保留严格全胜检查，分别记录对原 ZXLua 和腾讯 xLua 的结果。
 
 **本轮范围**　仅评估 Win64。VM 使用带有原对象池索引的 xLua 对象头，在受支持的 IL2CPP 版本上读取有限的字段和集合布局。向量复制语义及关闭方式见[安装说明](README.md)。保留性能门槛，不能把独立运行或零 Wrap 视为可替换证明。
