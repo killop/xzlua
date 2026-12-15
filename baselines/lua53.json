@@ -1,0 +1,15 @@
+{
+  "repository": "https://github.com/Tencent/xLua.git",
+  "commit": "e961a93675468fb402acbe34e42d4f559c89fc46",
+  "path": "build/lua-5.3.5/src",
+  "include": [
+    "*.h",
+    "*.h.in",
+    "*.c"
+  ],
+  "exclude": [
+    "lua.c",
+    "luac.c"
+  ],
+  "sha256": "4a2e743c9a80d4b0224170e0cc111b2dddb4d2256c49424772727d0f326a5753"
+}

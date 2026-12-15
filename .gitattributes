@@ -1,5 +1,6 @@
 * text=auto eol=lf
 /vendor/** -text
+/vendor/lua-5.3.5/** whitespace=cr-at-eol,-blank-at-eol,-space-before-tab,-blank-at-eof
 *.dll binary
 *.patch -text whitespace=cr-at-eol,-blank-at-eol,-space-before-tab
 /native/xlua/** -text
