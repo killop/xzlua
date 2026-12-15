@@ -67,6 +67,27 @@ class ExtendedTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 extended.trials(broken)
 
+    def test_speed_report_uses_xlua_time_as_numerator(self):
+        data = bench60.prepare(self.doc)
+        table = list(csv.reader(io.StringIO(bench60.speed_csv(data).lstrip('\ufeff'))))
+        self.assertEqual(table[0],['编号','用例',*[f'{name} (×)' for name in bench60.NAMES.values()]])
+        self.assertEqual(len(table),61)
+        for row,record in zip(data['rows'],table[1:],strict=True):
+            self.assertEqual(record[:2],[str(row['id']),row['title']])
+            for g,value in zip(bench60.NAMES,record[2:],strict=True):
+                self.assertAlmostEqual(float(value),row['ns']['A']/row['ns'][g],places=8)
+
+    def test_small_differences_from_baseline(self):
+        self.assertEqual([bench60.speed_label(v) for v in (0.997,1,1.003)],['0.997×','1.00×','1.003×'])
+
+    def test_speed_summary_uses_geometric_mean(self):
+        data = bench60.prepare(self.doc)
+        for row in data['rows']:
+            row['ns']['E2'] = row['ns']['A'] * (0.5 if row['id']<=40 else 4)
+        report = bench60.markdown(data)
+        self.assertIn('| XZLua JIT（E2） | 1.00× | 2.00× | 0.25× |',report)
+        self.assertIn('| 01 | 实例整数字段读 | 1.00× |',report)
+
     def test_reproducible_report(self):
         outputs = bench60.render(self.doc)
         for name, expected in outputs.items():

@@ -115,7 +115,7 @@ python -B tools/evidence.py C:\xr-results dist C:\xr-verify C:\xr-report
 
 ### 60 项对照与腾讯 xLua
 
-[完整表](reports/Bench60.md)与[逐轮 CSV](reports/Bench60.csv)覆盖 8 组同一批次的二进制。下载或打开本地 [Bench60.html](reports/Bench60.html) 可切换基准、选择原 40 项或新增 20 项、按类别查看和筛选落后项。腾讯 xLua 使用开启逐类型代码生成的 A 组。D 使用同一上游 DLL 配合 XZLua 绑定。
+[完整表](reports/Bench60.md)和[倍数 CSV](reports/Bench60-speed.csv)按用例列出 8 个版本，默认腾讯 xLua 为 1.00×。速度倍数等于 xLua 的中位耗时除以该版本的中位耗时，越大越快。综合倍数取各项的等权几何平均。[逐轮 CSV](reports/Bench60.csv)保留原始耗时和耗时比。下载或打开本地 [Bench60.html](reports/Bench60.html) 可切换基准、选择原 40 项或新增 20 项、按类别查看和筛选落后项。腾讯 xLua 使用开启逐类型代码生成的 A 组。D 使用同一上游 DLL 配合 XZLua 绑定。
 
 先完成上述构建和 `tools/race.py` 计时。若严格逐项全胜未通过，脚本会返回 2 并保存完整的 `bench.json`。出现构建错误或缺失结果时应先修复。使用同一批 Player、原 40 项结果目录及原始日志继续运行。
 

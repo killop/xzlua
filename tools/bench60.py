@@ -74,6 +74,26 @@ def budgets(rows):
                      compare(rows,g,b)[0]) for g,b in MATCHED}
 
 
+def speed_label(v):
+    # Keep small gains and losses distinguishable from the baseline.
+    return f'{v:.3f}×' if v != 1 and round(v,2) == 1 else f'{v:.2f}×'
+
+
+def speed_rows(rows):
+    for row in rows:
+        ns = row['ns']
+        yield row['id'], row['title'], [ns['A']/ns[g] for g in NAMES]
+
+
+def speed_csv(data):
+    out = io.StringIO()
+    writer = csv.writer(out,lineterminator='\n')
+    writer.writerow(['编号','用例',*[f'{name} (×)' for name in NAMES.values()]])
+    for i,title,factors in speed_rows(data['rows']):
+        writer.writerow([i,title,*[f'{v:.8f}' for v in factors]])
+    return '\ufeff'+out.getvalue()
+
+
 def csv_report(data):
     out = io.StringIO()
     writer = csv.writer(out,lineterminator='\n')
@@ -91,22 +111,27 @@ def csv_report(data):
 def markdown(data):
     rows = data['rows']
     lines = ['# Win64 · 腾讯 xLua、ZXLua 与 XZLua 的 60 项对照','',
-             '[可切换对照的完整报告](Bench60.html) · [逐轮 CSV](Bench60.csv) · [原始数据](bench60.json) · [复现步骤](../README.md#bench60)','',
-             'Unity 2022.3.62f2，Windows x64，IL2CPP Release，Minimal 裁剪。各组均使用同一套用例。启动单列，耗时变化为各用例耗时比的等权几何平均减一，负值表示更快。','',
-             '## 以腾讯原版 xLua 为基准','',
+             '[可切换对照的完整报告](Bench60.html) · [倍数 CSV](Bench60-speed.csv) · [逐轮 CSV](Bench60.csv) · [原始数据](bench60.json) · [复现步骤](../README.md#bench60)','',
+             'Unity 2022.3.62f2，Windows x64，IL2CPP Release，Minimal 裁剪。各组均使用同一套用例。速度倍数 = 基准中位耗时 ÷ 对比版本中位耗时。2.00× 表示耗时减半，0.50× 表示耗时翻倍。综合倍数取各项的等权几何平均，启动耗时单列。','',
+             '## 综合速度（腾讯 xLua = 1.00×）','',
              '| 版本 | 全部 60 项 | 原 40 项 | 新增 20 项 | 胜 / 平 / 负 | 8 轮均快 | 启动 ms |',
              '| --- | ---: | ---: | ---: | ---: | ---: | ---: |']
     for g,name in NAMES.items():
         values = [compare([rows[i] for i in ids],g,'A') for _,ids in SUITES]
-        changes = ' | '.join(f'{v[0]-1:+.2%}' if g!='A' else '基准' for v in values)
+        changes = ' | '.join(speed_label(1/v[0]) for v in values)
         _,w,t,l,q = values[0]
         scores = f'{w} / {t} / {l} | {q}' if g!='A' else '— | —'
         lines.append(f"| {name}（{g}） | {changes} | {scores} | {data['startup'][g]:.3f} |")
-    lines+=['','## 与 ZXLua 同模式比较','',
+    lines+=['','## 逐项速度（腾讯 xLua = 1.00×）','',
+            '| 编号 | 用例 | '+' | '.join(NAMES.values())+' |','| ---: | --- |'+' ---: |'*len(NAMES)]
+    for i,title,factors in speed_rows(rows):
+        vals = ' | '.join(speed_label(v) for v in factors)
+        lines.append(f'| {i:02} | {title} | {vals} |')
+    lines+=['','## 与 ZXLua 同模式比较（对应 ZXLua 版本 = 1.00×）','',
             '| 版本 | 全部 60 项 | 原 40 项 | 新增 20 项 | 胜 / 平 / 负 | 8 轮均快 | 落后编号 |',
             '| --- | ---: | ---: | ---: | ---: | ---: | --- |']
     for g,b in MATCHED:
-        changes = ' | '.join(f'{compare([rows[i] for i in ids],g,b)[0]-1:+.2%}' for _,ids in SUITES)
+        changes = ' | '.join(speed_label(1/compare([rows[i] for i in ids],g,b)[0]) for _,ids in SUITES)
         _,w,t,l,q = compare(rows,g,b)
         ids = ', '.join(f"{r['id']:02}" for r in rows if r['ns'][g]>r['ns'][b]) or '无'
         if l>32:
@@ -121,11 +146,11 @@ def markdown(data):
         warnings,blocks,blocked = verdicts[g]
         ids = ', '.join(f'{i:02}' for i in blocks) or '无'
         lines.append(f"| {g} / {b} | {len(warnings)} | {len(blocks)} | {'阻止' if blocked else '通过'} | {ids} |")
-    lines+=['','## 各类耗时变化相对腾讯 xLua','',
+    lines+=['','## 各类速度（腾讯 xLua = 1.00×）','',
             '| 分类 | '+' | '.join(list(NAMES)[1:])+' |','| --- |'+' ---: |'*7]
     for key,ids in CATEGORIES:
         subset = [rows[i-1] for i in ids]
-        changes = ' | '.join(f"{compare(subset,g,'A')[0]-1:+.1%}" for g in list(NAMES)[1:])
+        changes = ' | '.join(speed_label(1/compare(subset,g,'A')[0]) for g in list(NAMES)[1:])
         lines.append(f'| {key}（{len(ids)}） | {changes} |')
     lines+=['','## 测量与解读','',
             '- A 使用腾讯 xLua v2.1.16，开启逐类型生成。D 使用相同的上游插件配合 XZLua 托管绑定。D+ 使用标准 Lua 解释器和共享原生桥接。C0 是 ZXLua 标准版。C1 与 E1 使用 ZLuaVM 解释执行，C2 与 E2 启用 Native JIT。不同虚拟机的差异也会影响纯 Lua 耗时。',
@@ -145,6 +170,7 @@ def render(doc):
     payload = json.dumps(data,separators=(',',':'),ensure_ascii=False).replace('<','\\u003c')
     template = (ROOT/'extras/report.html').read_text('utf8')
     return {'Bench60.md':markdown(data), 'Bench60.csv':csv_report(data),
+            'Bench60-speed.csv':speed_csv(data),
             'Bench60.html':template.replace('@@DATA@@',payload)}
 
 

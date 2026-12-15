@@ -23,8 +23,9 @@ tr.chosen,tr.chosen:hover{background:var(--bluewash)}tr.chosen button{background
 .track{display:inline-block;height:9px;background:color-mix(in srgb,currentColor 74%,transparent);border-radius:2px}
 .meter{display:inline-flex;width:125px;vertical-align:middle;margin-right:10px;align-items:center}
 .pair{border-block:1px solid var(--edge);background:var(--bluewash);padding:14px 24px;font-size:15px}
-#cases{max-height:720px}#cases th{position:sticky;top:0;z-index:1}
-#cases table{border-collapse:separate;border-spacing:0}#cases td:first-child{white-space:normal;min-width:200px}
+#cases,#matrix{max-height:720px}#cases th,#matrix th{position:sticky;top:0;z-index:1}
+#matrix th,#matrix td{padding-inline:9px}#matrix th:first-child,#matrix td:first-child{padding-left:20px}
+#cases table,#matrix table{border-collapse:separate;border-spacing:0}#cases td:first-child,#matrix td:first-child{white-space:normal;min-width:200px}
 #cases tr:first-child td{border-top:0}.tip{font-size:13px;padding:14px 24px;border-top:1px solid var(--edge)}
 .small{font-size:12px;color:var(--sub);min-width:25px;display:inline-block}
 details{margin-top:20px;color:var(--sub);padding:0 6px}summary{cursor:pointer;font-weight:600;color:var(--ink)}
@@ -40,13 +41,16 @@ td:nth-child(n+3)::before{display:block;color:var(--sub);font-size:11px;line-hei
 #overview td:nth-child(5)::before{content:"启动 ms"}
 #cases td:nth-child(3)::before{content:"比较版本"}
 #cases td:nth-child(4)::before{content:"基准版本"}
-#cases td:nth-child(5)::before{content:"耗时变化"}
+#cases td:nth-child(5)::before{content:"速度倍数"}
 #cases td:nth-child(6){grid-column:1/-1;text-align:left;color:var(--sub);font-size:12px}
 #cases td:nth-child(6)::before{content:"领先轮数　";display:inline}
-#cases td:first-child{min-width:0}
+#cases td:first-child,#matrix td:first-child{min-width:0}
+#matrix td,#matrix td:first-child{padding:0;text-align:left}
+#matrix td:first-child{grid-column:1/-1;font-weight:600}
+#matrix td[data-name]::before{display:block;content:attr(data-name);color:var(--sub);font-size:11px}
 #cases{max-height:none}
 }
-@media print{#cases{max-height:none}.scroll{overflow:visible}main{width:100%;margin:0}.meter{display:none}th,td{padding:4px}tr{break-inside:avoid}}
+@media print{#cases,#matrix{max-height:none}#matrix th,#matrix td{padding-inline:3px}.scroll{overflow:visible}main{width:100%;margin:0}.meter{display:none}th,td{padding:4px}tr{break-inside:avoid}}
 </style>
 </head>
 <body>
@@ -59,25 +63,29 @@ td:nth-child(n+3)::before{display:block;color:var(--sub);font-size:11px;line-hei
 <label>基准版本<select id="base"></select></label>
 <label>用例范围<select id="scope"><option value="all">全部 60 项</option><option value="core">原 40 项</option><option value="extra">新增 20 项</option></select></label>
 </div>
-<div class="scroll"><table><thead><tr><th>构建版本</th><th>综合耗时变化</th><th>胜 / 平 / 负</th><th>8 轮均快</th><th>启动 ms</th></tr></thead><tbody id="overview"></tbody></table></div>
-<p class="tip">点击版本名可查看逐项耗时。条长表示耗时变化的绝对值，负值表示更快。启动时间单独比较。</p>
+<div class="scroll"><table><thead><tr><th>构建版本</th><th>综合速度</th><th>胜 / 平 / 负</th><th>8 轮均快</th><th>启动 ms</th></tr></thead><tbody id="overview"></tbody></table></div>
+<p class="tip">基准为 1.00×。速度倍数 = 基准中位耗时 ÷ 对比版本中位耗时，条越长越快。启动时间单列。</p>
 </section>
 <section>
-<div class="line"><h2>逐项耗时</h2><label>比较版本<select id="subject"></select></label></div>
+<div class="line"><h2>逐项速度</h2><span class="muted" id="reference"></span></div>
+<div id="matrix" class="scroll"><table><thead><tr id="columns"></tr></thead><tbody id="factors"></tbody></table></div>
+</section>
+<section>
+<div class="line"><h2>两版逐项耗时</h2><label>比较版本<select id="subject"></select></label></div>
 <div class="pair" id="pair" aria-live="polite"></div>
 <div class="controls" id="detail">
 <label>排序<select id="sort"><option value="id">用例编号</option><option value="slow">落后最多在前</option><option value="fast">领先最多在前</option></select></label>
 <label><input type="checkbox" id="loss">仅看落后项</label>
 <span class="muted" id="count"></span>
 </div>
-<div id="cases" class="scroll"><table><thead><tr><th>用例</th><th>单位</th><th id="compareName"></th><th id="baseName"></th><th>耗时变化</th><th>领先轮数</th></tr></thead><tbody id="body"></tbody></table></div>
+<div id="cases" class="scroll"><table><thead><tr><th>用例</th><th>单位</th><th id="compareName"></th><th id="baseName"></th><th>速度倍数</th><th>领先轮数</th></tr></thead><tbody id="body"></tbody></table></div>
 </section>
 <details open><summary>测量方法与构建差异</summary>
 <ul>
 <li>腾讯 xLua v2.1.16 开启逐类型代码生成。XZLua 原插件组使用同一上游 DLL。XZLua 标准桥接组使用标准 Lua 5.3.5 解释器和共享原生桥接。AOT 与 JIT 组均使用 ZLuaVM，只有 JIT 组启用原生即时编译。</li>
-<li>每套测试交错运行 8 轮，每个版本在每个位置各出现一次。每轮预热后计时 5 次取中位数，再跨轮取中位数。单项按未舍入值比较。综合耗时变化按各项用时比的等权几何平均计算。</li>
+<li>每套测试交错运行 8 轮，每个版本在每个位置各出现一次。每轮预热后计时 5 次取中位数，再跨轮取中位数。单项按未舍入值比较。综合速度按各项速度倍数的等权几何平均计算。</li>
 <li>原 40 项使用基准程序计时。新增 20 项在同一批二进制中从 Lua 调用 Stopwatch 计时，每个样本校验计算结果。两套独立启动。启动列为原基准创建 LuaEnv 并执行脚本的耗时。</li>
-<li>第 59 项为筛选 1,000 个实体，第 60 项每批计算 20 次伤害。综合百分比不能直接换算成游戏帧率。</li>
+<li>第 59 项为筛选 1,000 个实体，第 60 项每批计算 20 次伤害。综合倍数不能直接换算成游戏帧率。</li>
 </ul></details>
 </main>
 <script type="application/json" id="data">@@DATA@@</script>
@@ -90,37 +98,45 @@ for(const g of groups){
 }
 $('subject').value='D+';
 for(const c of new Set(rows.map(r=>r.category))) $('scope').add(new Option(c,c));
-function sign(r){return r<1?'gain':r>1?'loss':'muted'}
-function pct(r){
-  const v=100*(r-1);
-  if(!v)return '持平';
-  return (v>0?'+':'−')+(Math.abs(v)<.01?'＜0.01':Math.abs(v).toFixed(2))+'%';
+function sign(v){return v>1?'gain':v<1?'loss':'muted'}
+function speed(v){
+  const label=v<.01?v.toPrecision(2):v.toFixed(2);
+  return (v!==1&&label==='1.00'?v.toFixed(3):label)+'×';
 }
+$('columns').innerHTML='<th>用例</th>'+groups.map(k=>'<th>'+names[k]+'</th>').join('');
+function caseName(r){return '<span class="small">'+String(r.id).padStart(2,'0')+'</span>'+r.title}
 function wins(r,g,b){return r.samples[g].filter((x,i)=>x<r.samples[b][i]).length}
 function update(){
   const g=$('subject').value,b=$('base').value,s=$('scope').value;
   const all=rows.filter(r=>s==='all'||s==='core'&&r.id<=40||s==='extra'&&r.id>40||s===r.category);
+  const factor=(r,k)=>r.ns[b]/r.ns[k];
+  $('reference').textContent=names[b]+' = 1.00×　·　'+all.length+' 项';
+  $('factors').innerHTML=all.map(r=>'<tr><td>'+caseName(r)+'</td>'+groups.map(k=>{
+    const v=factor(r,k);
+    return '<td data-name="'+names[k]+'" class="'+sign(v)+'">'+speed(v)+'</td>';
+  }).join('')+'</tr>').join('');
+  $('matrix').scrollTop=0;
   const stats=groups.map(k=>{
-    const rel=all.map(r=>r.ns[k]/r.ns[b]);
-    const w=rel.filter(x=>x<1).length,l=rel.filter(x=>x>1).length;
+    const rel=all.map(r=>factor(r,k));
+    const w=rel.filter(x=>x>1).length,l=rel.filter(x=>x<1).length;
     return {k,w,l,t:all.length-w-l,ratio:Math.exp(rel.reduce((n,x)=>n+Math.log(x),0)/rel.length),q:all.filter(r=>wins(r,k,b)===8).length};
   });
-  const max=Math.max(...stats.map(item=>Math.abs(item.ratio-1)))||1;
+  const max=Math.max(...stats.map(item=>item.ratio));
   $('overview').innerHTML=stats.map(({k,w,l,t,ratio,q})=>
     '<tr class="'+(k===g?'chosen':'')+'"><td><button data-group="'+k+'" aria-pressed="'+(k===g)+'">'+names[k]+' · '+k+'</button></td>'+
-    '<td class="'+sign(ratio)+'">'+(k===b?'基准':'<span class="meter"><span class="track" style="width:'+100*Math.abs(ratio-1)/max+'%"></span></span><b>'+pct(ratio)+'</b>')+'</td>'+
+    '<td class="'+sign(ratio)+'"><span class="meter"><span class="track" style="width:'+100*ratio/max+'%"></span></span><b>'+speed(ratio)+'</b></td>'+
     '<td>'+(k===b?'—':w+' / '+t+' / '+l)+'</td><td>'+(k===b?'—':q)+'</td><td>'+startup[k].toFixed(3)+'</td></tr>').join('');
   const st=stats.find(x=>x.k===g);
-  $('pair').textContent=g===b?'当前两列是同一个版本':names[g]+' 相对 '+names[b]+'　·　综合耗时 '+pct(st.ratio)+'　·　'+st.w+' 胜　'+st.t+' 平　'+st.l+' 负';
+  $('pair').textContent=g===b?'当前两列是同一个版本':names[g]+' 相对 '+names[b]+'　·　综合速度 '+speed(st.ratio)+'　·　'+st.w+' 胜　'+st.t+' 平　'+st.l+' 负';
   $('baseName').textContent=names[b];
   $('compareName').textContent=names[g];
   const visible=all.filter(r=>!$('loss').checked||r.ns[g]>r.ns[b]);
   const order=$('sort').value;
-  const ratio=r=>r.ns[g]/r.ns[b];
-  if(order!=='id')visible.sort((r,t)=>(ratio(r)-ratio(t))*(order==='slow'?-1:1));
+  const ratio=r=>factor(r,g);
+  if(order!=='id')visible.sort((r,t)=>(ratio(r)-ratio(t))*(order==='slow'?1:-1));
   $('count').textContent=visible.length+' / '+all.length+' 项';
-  $('body').innerHTML=visible.map(r=>'<tr><td><span class="small">'+String(r.id).padStart(2,'0')+'</span>'+r.title+'</td><td class="muted">'+r.unit+
-    '</td><td>'+(r.ns[g]/r.scale).toFixed(4)+'</td><td>'+(r.ns[b]/r.scale).toFixed(4)+'</td><td class="'+sign(ratio(r))+'"><b>'+pct(ratio(r))+'</b></td><td>'+wins(r,g,b)+'/8</td></tr>').join('')||'<tr><td colspan="6">当前范围内没有落后项</td></tr>';
+  $('body').innerHTML=visible.map(r=>'<tr><td>'+caseName(r)+'</td><td class="muted">'+r.unit+
+    '</td><td>'+(r.ns[g]/r.scale).toFixed(4)+'</td><td>'+(r.ns[b]/r.scale).toFixed(4)+'</td><td class="'+sign(ratio(r))+'"><b>'+speed(ratio(r))+'</b></td><td>'+wins(r,g,b)+'/8</td></tr>').join('')||'<tr><td colspan="6">当前范围内没有落后项</td></tr>';
   $('cases').scrollTop=0;
 }
 $('overview').addEventListener('click',e=>{
