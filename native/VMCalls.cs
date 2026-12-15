@@ -96,8 +96,7 @@ namespace XLua
 
         IntPtr InternKey(IntPtr state, string key)
         {
-            if (key == null || key.Length > 40) return IntPtr.Zero;
-            foreach (char c in key) if (c == 0 || c > 127) return IntPtr.Zero;
+            if (!CanReuse(key)) return IntPtr.Zero;
             var token = zlua_fast_intern_shortstr(state,key,(UIntPtr)key.Length,0,0);
             if (token != IntPtr.Zero) { lastToken=token; lastKey=key; }
             return token;

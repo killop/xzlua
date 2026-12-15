@@ -1,0 +1,43 @@
+--- a/Assets/XLua/Src/ObjectCasters.cs
++++ b/Assets/XLua/Src/ObjectCasters.cs
+@@ -36,15 +36,15 @@
+         {
+             this.translator = translator;
+-            checkersMap[typeof(sbyte)] = numberCheck;
+-            checkersMap[typeof(byte)] = numberCheck;
+-            checkersMap[typeof(short)] = numberCheck;
+-            checkersMap[typeof(ushort)] = numberCheck;
+-            checkersMap[typeof(int)] = numberCheck;
+-            checkersMap[typeof(uint)] = numberCheck;
++            checkersMap[typeof(sbyte)] = Number;
++            checkersMap[typeof(byte)] = Number;
++            checkersMap[typeof(short)] = Number;
++            checkersMap[typeof(ushort)] = Number;
++            checkersMap[typeof(int)] = Number;
++            checkersMap[typeof(uint)] = Number;
+             checkersMap[typeof(long)] = int64Check;
+             checkersMap[typeof(ulong)] = uint64Check;
+-            checkersMap[typeof(double)] = numberCheck;
+-            checkersMap[typeof(char)] = numberCheck;
+-            checkersMap[typeof(float)] = numberCheck;
++            checkersMap[typeof(double)] = Number;
++            checkersMap[typeof(char)] = Number;
++            checkersMap[typeof(float)] = Number;
+             checkersMap[typeof(decimal)] = decimalCheck;
+             checkersMap[typeof(bool)] = boolCheck;
+@@ -68,5 +68,7 @@
+         }
+ 
+-        private bool numberCheck(RealStatePtr L, int idx)
++        internal static readonly ObjectCheck Number = IsNumber;
++
++        internal static bool IsNumber(RealStatePtr L, int idx)
+         {
+             return LuaAPI.lua_type(L, idx) == LuaTypes.LUA_TNUMBER;
+--- a/Assets/XLua/Src/LuaEnv.cs
++++ b/Assets/XLua/Src/LuaEnv.cs
+@@ -418,3 +418,4 @@
+                 }
+                 
++                translator.ReleaseText(L);
+                 ObjectTranslatorPool.Instance.Remove(L);

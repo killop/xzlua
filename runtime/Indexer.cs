@@ -49,23 +49,20 @@ namespace XLua
     {
         delegate R WithOut<O,A,V,R>(O receiver, A input, out V value);
 
-        static void ResultPair<O,A,V,R>()
+        static Invoke ResultPair<O,A,V,R>(ObjectTranslator t, MethodInfo m)
         {
-            factories[(typeof(R), typeof(O), typeof(A), typeof(V).MakeByRefType())] = (t,m) =>
+            var f = Bind<WithOut<O,A,V,R>>(m);
+            if (f == null) return null;
+            var read = t.Reader<O>(true);
+            var input = t.Reader<A>();
+            var first = t.Writer<R>();
+            var second = t.Writer<V>();
+            return state =>
             {
-                var f = Bind<WithOut<O,A,V,R>>(m);
-                if (f == null) return null;
-                var read = t.Reader<O>(true);
-                var input = t.Reader<A>();
-                var first = t.Writer<R>();
-                var second = t.Writer<V>();
-                return state =>
-                {
-                    R result = f(read(state,1), input(state,2), out V value);
-                    first(state,result);
-                    second(state,value);
-                    return 2;
-                };
+                R result = f(read(state,1), input(state,2), out V value);
+                first(state,result);
+                second(state,value);
+                return 2;
             };
         }
     }

@@ -9,6 +9,10 @@ namespace XLua
     {
         internal Func<IntPtr, int, T> Reader<T>(bool receiver = false)
         {
+#if !XZLUA_FRESH_STRINGS
+            if (!receiver && typeof(T) == typeof(string))
+                return (Func<IntPtr,int,T>)(object)new Func<IntPtr,int,string>(ReadShortText);
+#endif
             if (tryGetGetFuncByType(out Func<IntPtr,int,T> read))
                 return read;
             if (receiver)
@@ -27,6 +31,8 @@ namespace XLua
 
         internal Action<IntPtr, T> Writer<T>()
         {
+            if (typeof(T) == typeof(string))
+                return (Action<IntPtr,T>)(object)new Action<IntPtr,string>(WriteShortText);
             if (tryGetPushFuncByType(out Action<IntPtr,T> write))
                 return write;
             return (s, v) => PushAny(s, v);

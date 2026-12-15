@@ -302,7 +302,7 @@ namespace XLua
         {
             if (typeof(T)!=typeof(string) || !allowNativeCalls) return;
             string text=value as string;
-            if (text==null || text.Length>40) return;
+            if (!CanReuse(text)) return;
             var handle=GCHandle.Alloc(text);
             try
             {

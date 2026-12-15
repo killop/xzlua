@@ -26,6 +26,8 @@ namespace XLua
         internal int FixedTop { get; private set; } = -1;
         Type[] inputTypes;
         bool[] packed;
+        bool numbersOnly;
+        bool singleInteger;
         SignatureCalls.Invoke direct;
         internal Func<int, int, int> Scalar { get; private set; }
 
@@ -48,7 +50,12 @@ namespace XLua
             if (outPosArray.Length != 0 && (method.IsStatic || parameters.Length != 2 ||
                 outPosArray.Length != 1 || outPosArray[0] != 1 || inPosArray.Length != 1)) return;
             direct = SignatureCalls.Prepare(translator, method, parameters);
-            if (direct != null && method.IsStatic && method is MethodInfo m &&
+            if (direct == null) return;
+            numbersOnly = true;
+            foreach (var check in checkArray)
+                if (!ReferenceEquals(check, ObjectCheckers.Number)) { numbersOnly = false; break; }
+            singleInteger = numbersOnly && inputTypes.Length == 1 && inputTypes[0] == typeof(int);
+            if (method.IsStatic && method is MethodInfo m &&
                 m.ReturnType == typeof(int) && inputTypes.Length == 2 &&
                 inputTypes[0] == typeof(int) && inputTypes[1] == typeof(int))
                 Scalar = (Func<int, int, int>)Delegate.CreateDelegate(typeof(Func<int, int, int>), m);
@@ -56,17 +63,19 @@ namespace XLua
 
         // Only inspect tags and values. Conversion and temporary reference creation
         // happen after the winner is known. Equal scores preserve xLua's order.
+        static bool IsInt32(IntPtr state, int index)
+        {
+            if (!Lua.lua_isinteger(state, index)) return false;
+            long n = Lua.lua_toint64(state, index);
+            return n >= int.MinValue && n <= int.MaxValue;
+        }
+
         static int Cost(IntPtr L, int index, Type type)
         {
             if (type == typeof(object)) return 8;
             if (type == typeof(int) || type == typeof(double) || type == typeof(float))
             {
-                bool integer = Lua.lua_isinteger(L, index);
-                if (integer)
-                {
-                    long value = Lua.lua_toint64(L, index);
-                    integer = value >= int.MinValue && value <= int.MaxValue;
-                }
+                bool integer = IsInt32(L, index);
                 if (type == typeof(int)) return integer ? 0 : 3;
                 return (integer ? 1 : 0) + (type == typeof(float) ? 1 : 0);
             }
@@ -77,6 +86,18 @@ namespace XLua
         {
             int pos = luaStackPosStart, cost = paramsType == null ? 0 : 2;
             if (top < pos - 1) return -1;
+            // Only fold a fixed plan whose actual checkers are all the built-in
+            // numeric checker. Zero is the best rank, including for tied overloads.
+            if (numbersOnly && top == FixedTop)
+            {
+                if (rank && singleInteger && IsInt32(L, top)) return 0;
+                if (!rank)
+                {
+                    for (int i = pos; i <= top; ++i)
+                        if (!ObjectCheckers.IsNumber(L, i)) return -1;
+                    return 0;
+                }
+            }
             if (direct == null && targetNeeded && !(targetType.IsValueType() || typeof(Delegate).IsAssignableFrom(targetType))
                 && !targetType.IsInstanceOfType(translator.SafeGetCSObj(L, 1))) return -1;
             for (int i = 0; i < checkArray.Length; i++)
@@ -159,10 +180,16 @@ namespace XLua
         {
             if (pending != null) PrepareGroup(L);
             int top = Lua.lua_gettop(L);
+            if (overloads.Count == 1)
+            {
+                var only = overloads[0];
+                if (only.FixedTop >= 0 && only.FixedTop != top) return null;
+                return only.Match(L, top, false) >= 0 ? only : null;
+            }
             // Only compare conversion costs if two shapes can consume this
             // stack. The sole remaining candidate still checks every input.
             int compatible = 0;
-            for (int i = 0; overloads.Count > 1 && i < overloads.Count && compatible < 2; ++i)
+            for (int i = 0; i < overloads.Count && compatible < 2; ++i)
             {
                 int fixedTop = overloads[i].FixedTop;
                 if (fixedTop < 0 || fixedTop == top) ++compatible;
