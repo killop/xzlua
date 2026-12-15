@@ -4,7 +4,7 @@ Unity 2022.3.62f2，Win64 IL2CPP Release，Minimal 裁剪。E1 是 ZLuaVM 解释
 
 **结论**　AOT 和 JIT 综合耗时分别低于同模式 ZXLua 7.11% 和 8.45%，连续 8 轮领先，均通过项目预算。AOT 字典读取从 41.714 ns 降到 38.702 ns，仍比 C1 慢 1.871 ns。标准版耗时差距从第十轮的 56.25% 降至 48.10%。三种配置启动耗时仍超过 7 ms，均未逐项全胜。
 
-## 当前结果
+## 第十二轮结果
 
 | 对照 | 第十轮 | 第十一轮 | 第十二轮 | 本轮胜 / 平 / 负 | 总体领先轮数 | 告警数 | 单项阻止数 | 性能预算 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -72,8 +72,8 @@ Unity 2022.3.62f2，Win64 IL2CPP Release，Minimal 裁剪。E1 是 ZLuaVM 解释
 
 ## 验证范围
 
-本轮重建 AOT 和 JIT 插件与 Unity Player，复测 [Editor 和 Minimal](validation.json)、[High、High Development 和关闭内联向量的 High](high.json)。D 的安装包、二进制和验证记录沿用第十一轮。三个版本均保留 81 个生成签名，没有逐类型业务 Wrap。[验收脚本](../tools/evidence.py)同时校验签名数量和生成文件摘要，保证同一夹具的三个配置采用相同的签名清单。测试覆盖修改字典值、缺键异常、换键、中文、超长文本、GC 与跨协程访问。分配事件只在计数正例有效的进程中判定。
+本轮重建 AOT 和 JIT 插件与 Unity Player，复测 Editor 和 Minimal、High、High Development 和关闭内联向量的 High。D 的安装包、二进制和验证记录沿用第十一轮。三个版本均保留 81 个生成签名，没有逐类型业务 Wrap。[验收脚本](../tools/evidence.py)同时校验签名数量和生成文件摘要，保证同一夹具的三个配置采用相同的签名清单。测试覆盖修改字典值、缺键异常、换键、中文、超长文本、GC 与跨协程访问。分配事件只在计数正例有效的进程中判定。
 
 另在独立标准版工程定义 `XZLUA_FRESH_STRINGS`，给验证类型增加一个保存上次参数并用 `ReferenceEquals` 比较的实例方法。Lua 连续传入同一非空短文本 128 次，Editor 与 Win64 IL2CPP Player 均未复用前一次的 CLR 对象。该检查独立于正式计时和默认配置的验证记录。
 
-逐项结果见[基准明细](Win64.md)与[原始记录](bench.json)。前两轮原始记录分别位于提交 `90c83e0` 和 `f1e5585` 的 `reports/bench.json`。本次验证限于 Win64，未替换原项目。
+本轮原始记录和明细见提交 `a4765c6` 的 `reports` 目录。最新实测见[基准明细](Win64.md)与[原始记录](bench.json)。前两轮原始记录分别位于提交 `90c83e0` 和 `f1e5585` 的 `reports/bench.json`。本次验证限于 Win64，未替换原项目。
