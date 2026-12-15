@@ -434,54 +434,64 @@ int stack_call (lua_State *L, int errRef, int funcRef, int nargs,
   return status;
 }
 
+#if defined(ZLUA_VM) && ZLUA_VM_NATIVE_JIT
+// Resolve on every call. A registry reference can be rebound, and hooks
+// or VM shutdown can make a previously compiled entry ineligible.
+struct XZDirect {
+  void *entry;
+  uint8_t signature;
+
+  bool integer(int n, lua_Integer a, lua_Integer b, lua_Integer &value) const {
+    if (signature == ZLUA_JIT_CSIG_I64_I64_RI64 && n == 2)
+      value = ((ZLuaJitFnI64_I64_RI64)entry)(a, b);
+    else if (signature == ZLUA_JIT_CSIG_I64_RI64 && n == 1)
+      value = ((ZLuaJitFnI64_RI64)entry)(a);
+    else return false;
+    return true;
+  }
+};
+
+ZLUA_FAST_INLINE XZDirect direct_target(lua_State *L, int ref) {
+  if (!L->hookmask) {
+    const TValue *fn = luaH_getint(hvalue(&G(L)->l_registry), ref);
+    if (ttisLclosure(fn)) {
+      Proto *p = clLvalue(fn)->p;
+      void *entry = zlua_jit_direct_entry(L, p);
+      if (entry) return {entry, p->zlua_jit_c_sig};
+    }
+  }
+  return {nullptr, ZLUA_JIT_CSIG_NONE};
+}
+#endif
+
 ZLUA_FAST_INLINE int pcall_prim (lua_State *L, int errRef, int funcRef,
                                   int nargs, const ZLuaFastVal *args,
                                   int expectedRetTag, ZLuaFastVal *outRet,
                                   const XZVector *input = nullptr, XZVector *result = nullptr,
                                   const XZRecord *record = nullptr) {
 #if defined(ZLUA_VM) && ZLUA_VM_NATIVE_JIT
-  if (!record && nargs >= 1 && nargs <= 2 &&
-      (args[0].tag == 1 || args[0].tag == 4) && L->hookmask == 0) {
-    Table *reg = hvalue(&G(L)->l_registry);
-    const TValue *fnv = luaH_getint(reg, funcRef);
-    if (ttisLclosure(fnv)) {
-      Proto *p = clLvalue(fnv)->p;
-      void *entry = zlua_jit_direct_entry(L, p);
-      const uint8_t csig = entry ? p->zlua_jit_c_sig : ZLUA_JIT_CSIG_NONE;
-      if (csig == ZLUA_JIT_CSIG_I64_I64_RI64 && nargs == 2 &&
-          args[0].tag == 1 && args[1].tag == 1 &&
-          (expectedRetTag == 1 || expectedRetTag == 2 || expectedRetTag == 5)) {
-        int64_t r = ((ZLuaJitFnI64_I64_RI64)entry)(args[0].u.i, args[1].u.i);
-        if (expectedRetTag == 2 ||
-            (expectedRetTag == 1 && r >= INT32_MIN && r <= INT32_MAX) ||
-            (expectedRetTag == 5 && r >= 0 && r <= (int64_t)UINT32_MAX)) {
-          outRet->u.i = (lua_Integer)r;
-          return LUA_OK;
-        }
-      }
-      else if (csig == ZLUA_JIT_CSIG_I64_RI64 && nargs == 1 &&
-               args[0].tag == 1 &&
-               (expectedRetTag == 1 || expectedRetTag == 2 || expectedRetTag == 5)) {
-        int64_t r = ((ZLuaJitFnI64_RI64)entry)(args[0].u.i);
-        if (expectedRetTag == 2 ||
-            (expectedRetTag == 1 && r >= INT32_MIN && r <= INT32_MAX) ||
-            (expectedRetTag == 5 && r >= 0 && r <= (int64_t)UINT32_MAX)) {
-          outRet->u.i = (lua_Integer)r;
-          return LUA_OK;
-        }
-      }
-#if ZLUA_VM_INLINE_VEC
-      else if (csig == ZLUA_JIT_CSIG_V3_RV3 && nargs == 1 &&
-               args[0].tag == 4 && expectedRetTag == 6 &&
-               args[0].u.v3.fullTt == outRet->u.v3.fullTt) {
-        // A typed caller already owns two contiguous buffers. Forward them
-        // without copying through the generic argument and return unions.
-        ((ZLuaJitFnV3_RV3)entry)(input ? &input->x : &args[0].u.v3.x,
-                                  result ? &result->x : &outRet->u.v3.x);
+  if (!record && nargs >= 1 && nargs <= 2 && (args[0].tag == 1 || args[0].tag == 4)) {
+    const XZDirect target = direct_target(L,funcRef);
+    if (args[0].tag == 1 && (nargs == 1 || args[1].tag == 1) &&
+        (expectedRetTag == 1 || expectedRetTag == 2 || expectedRetTag == 5)) {
+      lua_Integer r;
+      if (target.integer(nargs,args[0].u.i,nargs == 2 ? args[1].u.i : 0,r) &&
+          (expectedRetTag == 2 ||
+           (expectedRetTag == 1 && r >= INT32_MIN && r <= INT32_MAX) ||
+           (expectedRetTag == 5 && r >= 0 && r <= (int64_t)UINT32_MAX))) {
+        outRet->u.i = r;
         return LUA_OK;
       }
-#endif
     }
+#if ZLUA_VM_INLINE_VEC
+    else if (target.signature == ZLUA_JIT_CSIG_V3_RV3 && nargs == 1 &&
+             args[0].tag == 4 && expectedRetTag == 6 &&
+             args[0].u.v3.fullTt == outRet->u.v3.fullTt) {
+      ((ZLuaJitFnV3_RV3)target.entry)(input ? &input->x : &args[0].u.v3.x,
+                                     result ? &result->x : &outRet->u.v3.x);
+      return LUA_OK;
+    }
+#endif
   }
 #endif
   return stack_call(L,errRef,funcRef,nargs,args,expectedRetTag,outRet,input,result,record);
@@ -496,10 +506,10 @@ LUA_API int zlua_fast_pcall_prim (lua_State *L, int errRef, int funcRef,
 // Keep typed exports next to their common protected call implementation.
 // The compiler can fold constant argument counts and tags in the hot path.
 extern "C" {
-ZLUA_FAST_INLINE int callInt(lua_State *L, int err, int fn, ZLuaFastVal *args, int n, int *result) {
+ZLUA_FAST_INLINE int stackInt(lua_State *L, int err, int fn, ZLuaFastVal *args, int n, int *result) {
     ZLuaFastVal out;
     // Use the full Lua integer result before applying xlua_tointeger narrowing.
-    int status = pcall_prim(L,err,fn,n,args,2,&out);
+    int status = stack_call(L,err,fn,n,args,2,&out,nullptr,nullptr,nullptr);
     if (status == LUA_OK) *result = static_cast<int>(out.u.i);
     return status;
 }
@@ -515,10 +525,15 @@ LUA_API int xzlua_call_text(lua_State *L, int err, int fn, TString *key, int *re
     ZLuaFastVal arg{};
     arg.tag = 5;
     arg.u.key = key;
-    return callInt(L,err,fn,&arg,1,result);
+    return stackInt(L,err,fn,&arg,1,result);
 }
 
-ZLUA_FAST_INLINE int callPair(lua_State *L, int err, int fn, TString *key, int a, int b, int *result) {
+#if defined(ZLUA_VM) && ZLUA_VM_NATIVE_JIT
+static ZLUA_JIT_NOINLINE
+#else
+ZLUA_FAST_INLINE
+#endif
+int stackPair(lua_State *L, int err, int fn, TString *key, int a, int b, int *result) {
     // Only construct live slots. The common marshaller reads the union
     // member selected by each tag and never needs cleared vector storage.
     ZLuaFastVal args[3];
@@ -531,7 +546,19 @@ ZLUA_FAST_INLINE int callPair(lua_State *L, int err, int fn, TString *key, int a
     args[n++].u.i = a;
     args[n].tag = 1;
     args[n++].u.i = b;
-    return callInt(L,err,fn,args,n,result);
+    return stackInt(L,err,fn,args,n,result);
+}
+
+// Try the same signature as the generic adapter before materializing slots.
+ZLUA_FAST_INLINE int callPair(lua_State *L, int err, int fn, TString *key, int a, int b, int *result) {
+#if defined(ZLUA_VM) && ZLUA_VM_NATIVE_JIT
+    lua_Integer r;
+    if (!key && direct_target(L,fn).integer(2,a,b,r)) {
+        *result = static_cast<int>(r);
+        return LUA_OK;
+    }
+#endif
+    return stackPair(L,err,fn,key,a,b,result);
 }
 
 LUA_API int xzlua_call_pair_member(lua_State *L, int err, int fn, TString *key, int a, int b, int *result) {

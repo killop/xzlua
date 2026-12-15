@@ -80,6 +80,29 @@ def verify(plugin, jit, standard=False):
         text = api('xzlua_call_text', i32, i32, i32, ptr, c.POINTER(i32))
         check(member(err,table,key(b'op'),9,4,c.byref(out))==0 and out.value==5, 'receiver')
         check(member(err,table,key(b'missing'),9,4,c.byref(out))==-2 and top()==0, 'member miss')
+        # Warm up the same closure through both integer adapters. A hook, or
+        # rebinding the reference, must immediately change how the call runs.
+        class FastValue(c.Structure):
+            _fields_ = [('tag', i32), ('integer', c.c_int64)]
+            if not standard:  # the inline vector expands the native union
+                _fields_.append(('extra', c.c_int64))
+
+        generic = api('zlua_fast_pcall_prim', i32, i32, i32, i32, c.POINTER(FastValue),
+                      i32, c.POINTER(FastValue))
+        direct = script(b'function plus(a,b) return a+b end; return plus')
+        args = (FastValue * 2)(FastValue(1,2147483647),FastValue(1,1))
+        wide = FastValue()
+        for _ in range(128):
+            check(pair(err,direct,2147483647,1,c.byref(out))==0 and out.value==-2147483648,
+                  'typed integer narrowing')
+            check(generic(err,direct,2,args,2,c.byref(wide))==0 and wide.integer==2147483648
+                  and top()==0, 'full integer result')
+        script(b'hooked=0; debug.sethook(function() if debug.getinfo(2,"f").func==plus then '
+               b'hooked=hooked+1 end end,"c"); return true')
+        check(pair(err,direct,9,4,c.byref(out))==0 and out.value==13, 'traced call')
+        script(b'debug.sethook(); assert(hooked==1); debug.getregistry()['+str(direct).encode()+
+               b']=function(a,b) return a-b end; return true')
+        check(pair(err,direct,9,4,c.byref(out))==0 and out.value==5 and top()==0, 'rebound function')
         length = script(b'return function(s) return #s end')
         check(text(err,length,key(b'unique-key-123'),c.byref(out))==0 and out.value==14, 'text')
         func = script(b'count=0; return function(a,b) count=count+1; '
