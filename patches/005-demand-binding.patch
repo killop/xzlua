@@ -221,3 +221,39 @@
 -				if (kv.Key.Name.StartsWith("op_")) // 操作符
 +				if (kv.Key.Name.StartsWith("op_", StringComparison.Ordinal)) // 操作符
  				{
+--- a/Assets/XLua/Src/ObjectTranslatorPool.cs
++++ b/Assets/XLua/Src/ObjectTranslatorPool.cs
+@@ -64,6 +64,10 @@
+         }
+ 
+-		public ObjectTranslator Find (RealStatePtr L)
+-		{
++        public ObjectTranslator Find(RealStatePtr state) => FindCore(state, false);
++
++        internal ObjectTranslator FindGlobal(RealStatePtr global) => FindCore(global, true);
++
++        ObjectTranslator FindCore(RealStatePtr ptr, bool global)
++        {
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             lock (this)
+@@ -73,10 +77,17 @@
+                 return lastTranslator;
+ #else
+-                var ptr = LuaAPI.xlua_gl(L);
++                if (!global)
++                {
++                    // Only the main state lives as long as the translator.
++                    // Resolve coroutine pointers afresh, as Lua may reuse them.
++                    var cached = lastTranslator;
++                    if (cached != null && cached.luaEnv.rawL == ptr) return cached;
++                    ptr = LuaAPI.xlua_gl(ptr);
++                }
+                 if (lastPtr == ptr) return lastTranslator;
+-                if (translators.ContainsKey(ptr))
++                if (translators.TryGetValue(ptr, out var reference))
+                 {
+                     lastPtr = ptr;
+-                    lastTranslator = translators[ptr].Target as ObjectTranslator;
++                    lastTranslator = reference.Target as ObjectTranslator;
+                     return lastTranslator;
+                 }

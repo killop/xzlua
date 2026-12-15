@@ -934,7 +934,7 @@ LUA_API int xzlua_call_text(lua_State *L, int err, int fn, TString *key, int *re
     return callInt(L,err,fn,&arg,1,result);
 }
 
-LUA_API int xzlua_call_pair_member(lua_State *L, int err, int fn, TString *key, int a, int b, int *result) {
+ZLUA_FAST_INLINE int callPair(lua_State *L, int err, int fn, TString *key, int a, int b, int *result) {
     ZLuaFastVal args[3]{};
     args[0].tag = 6;
     args[0].u.key = key;
@@ -944,8 +944,12 @@ LUA_API int xzlua_call_pair_member(lua_State *L, int err, int fn, TString *key, 
     return callInt(L,err,fn,key ? args : args+1,key ? 3 : 2,result);
 }
 
+LUA_API int xzlua_call_pair_member(lua_State *L, int err, int fn, TString *key, int a, int b, int *result) {
+    return callPair(L,err,fn,key,a,b,result);
+}
+
 LUA_API int xzlua_call_pair(lua_State *L, int err, int fn, int a, int b, int *result) {
-    return xzlua_call_pair_member(L,err,fn,nullptr,a,b,result);
+    return callPair(L,err,fn,nullptr,a,b,result);
 }
 
 LUA_API int xzlua_call_vector(lua_State *L, int err, int fn, int tag, XZVector *input, XZVector *result) {
