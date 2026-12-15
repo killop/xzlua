@@ -2,7 +2,7 @@
 
 基于腾讯 xLua v2.1.16 的可安装 Unity 实现。运行时采用原版 LuaEnv、ObjectTranslator、注册表和委托桥，改造了方法选择、共享签名执行、字段绑定和事件清理。可在构建时使用标准 Lua 5.3.5，或使用支持对象布局、向量和原生调用的 ZLuaVM。用 GCOptimize 打包的自定义结构体可以直接读取受支持的基础字段，原有构造函数、运算符和别名语义保留。
 
-**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [第九轮与 ZXLua 的性能对照](reports/Lookup.md) · [第八轮](reports/Comparison.md) · [第七轮](reports/Throughput.md) · [第六轮](reports/Parity.md) · [第三至五轮](reports/Migration.md) · [前三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
+**状态**　[计划和验收条件](PLAN.md) · [实测性能](reports/Win64.md) · [第十轮与 ZXLua 的性能对照](reports/Records.md) · [第九轮](reports/Lookup.md) · [第八轮](reports/Comparison.md) · [第七轮](reports/Throughput.md) · [第六轮](reports/Parity.md) · [第三至五轮](reports/Migration.md) · [前三轮对照](reports/Iterations.md) · [执行路径证据](reports/validation.json) · [高裁剪实测](reports/high.json) · [完整 8 轮记录](reports/bench.json)。这批产物用于 Win64 验证，未批准替换原工程。
 
 ## 使用
 
