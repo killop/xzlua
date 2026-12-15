@@ -26,12 +26,12 @@ class CandidateChecks(unittest.TestCase):
             stamps=json.loads((ROOT/'reports/bench.json').read_text('utf8'))['stamps']
             scripts={p.relative_to(target/'Assets').as_posix():sha(p.read_bytes()) for p in src.rglob('*.cs')}
             self.assertEqual(stamps['D']['source'],scripts)
-            # Reapply all VM-only patches before comparing the script stamps.
+            # Reapply all native bridge patches before comparing the script stamps.
             vm=target/'vm'
             package.assemble(vm,target/'Assets/Plugins/x86_64/xlua.dll')
             scripts={p.relative_to(vm/'Assets').as_posix():sha(p.read_bytes())
                      for p in (vm/'Assets/XLua/Src').rglob('*.cs')}
-            for engine in ('E1','E2'):
+            for engine in ('D+','E1','E2'):
                 self.assertEqual(stamps[engine]['source'],scripts)
             pool = Path('XLua/Src/ObjectTranslatorPool.cs')
             self.assertEqual((target/'Assets'/pool).read_bytes(), (vm/'Assets'/pool).read_bytes())
@@ -129,8 +129,37 @@ class CandidateChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 deliver.read_counters(log)
 
+    def test_standard_bridge_cannot_claim_jit_or_inline_vectors(self):
+        for host, sample in self.doc['profiles']['D+']['runs'].items():
+            for counter in ('jitEnabled', 'machineEntries', 'compiledCalls', 'vectorWrites', 'constructorPlans'):
+                bad = sample['counters'].copy()
+                bad[deliver.COUNTERS.index(counter)] = 1
+                with self.subTest(host=host, counter=counter), self.assertRaises(ValueError):
+                    deliver.validate('D+', host, sample['raw'], bad)
+
+    def test_native_hosts_share_sources_but_use_distinct_plugins(self):
+        stamps = json.loads((ROOT/'reports/bench.json').read_text('utf8'))['stamps']
+        race.verify_hosts(stamps)
+        saved = stamps['D+']['dll']
+        for name in ('D','E1','E2'):
+            stamps['D+']['dll'] = stamps[name]['dll']
+            with self.assertRaisesRegex(ValueError, 'plugin controls'):
+                race.verify_hosts(stamps)
+        stamps['D+']['dll'] = saved
+        stamps['D+']['source'].popitem()
+        with self.assertRaisesRegex(ValueError, 'managed sources'):
+            race.verify_hosts(stamps)
+
+    def test_balanced_schedule(self):
+        for column in zip(*race.ORDER):
+            self.assertCountEqual(column, race.GROUPS)
+        for row in race.ORDER:
+            self.assertCountEqual(row, race.GROUPS)
+
     def test_warm_call_evidence_requires_actual_player_hits(self):
-        for profile in ('E1','E2'):
+        for profile, engine in race.CANDIDATES.items():
+            if not engine:
+                continue
             for host in ('editor','player'):
                 sample=self.doc['profiles'][profile]['runs'][host]
                 for name in ('textHits','frameCalls','recordCalls'):
@@ -141,7 +170,7 @@ class CandidateChecks(unittest.TestCase):
                             deliver.validate(profile,host,sample['raw'],bad)
 
     def test_event_hits_must_correspond_to_the_backend(self):
-        for profile in ('D','E1','E2'):
+        for profile in race.CANDIDATES:
             for host, run in self.doc['profiles'][profile]['runs'].items():
                 for name in ('eventCalls','compiledEvents'):
                     bad = run['counters'].copy()

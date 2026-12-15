@@ -6,7 +6,7 @@ import tempfile
 import zipfile
 
 from freeze import check, sha, ROOT
-from matrix import CANDIDATES
+from matrix import CANDIDATES, VM_PROFILES
 from report import files, marker, observations
 from package import assemble
 
@@ -48,7 +48,7 @@ def validate(profile, host, raw, counters, *, profiled=False, boxed=False):
     check(all((value>0)==native for value in (fields,indices,methods,texts,frames,records)), 'unexpected native bindings')
     check((events>0)==native and (compiled_events>0)==(native and profile=='E2') and
           compiled_events<=events, 'unexpected event path')
-    inline=profile!='D' and not boxed
+    inline=profile in VM_PROFILES and not boxed
     check(all((value>0)==inline for value in (vectors,constructors)), 'unexpected vector path')
     check(typed>0 and reflected>0 and effects==18192 and jit==int(profile=='E2'),
           'bad calls or engine')

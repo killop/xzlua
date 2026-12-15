@@ -17,9 +17,10 @@ PREFLIGHT = dict(event='EVENT|hits=30000|after_remove=0',
                  verify='positions=1000/1000 last_x=99.910003662109 hp=10000->6600 total_hp=164600')
 CONTROLS = ('A', 'C0', 'C1', 'C2')
 GROUPS = (*CONTROLS, *CANDIDATES)
-PAIRS = [('D','A'), ('E1','A'), ('E2','A'), ('D','C0'), ('E1','C1'), ('E2','C2')]
+MATCHED = [('D','C0'), ('D+','C0'), ('E1','C1'), ('E2','C2')]
+PAIRS = [(name, 'A') for name in CANDIDATES] + MATCHED
 ORDER = []
-for offset in (0, 2, 4, 6):
+for offset in range(0, len(GROUPS), 2):
     row = GROUPS[offset:] + GROUPS[:offset]
     ORDER.extend([row, row[::-1]])
 
@@ -108,14 +109,22 @@ def invoke(out,target,preflight=None):
     check('Exception:' not in log.read_text('utf8',errors='replace'), str(log))
     return data.read_text('utf-8-sig').strip()
 
+def verify_hosts(stamps):
+    check(stamps['D']['dll']==stamps['A']['dll'] and
+          len({stamps[g]['dll'] for g in CANDIDATES})==len(CANDIDATES), 'plugin controls')
+    shared = [g for g, engine in CANDIDATES.items() if engine]
+    source = stamps[shared[0]]['source']
+    check(bool(source) and all(stamps[g]['source'] == source for g in shared),
+          'native hosts must share managed sources')
+
+
 def race(base,product,results):
     results.mkdir(parents=True,exist_ok=False)
     upstream.verify()
     source=verify_snapshot(base/'baseline/restored')
     outputs={g:(base if g in CONTROLS else product)/g for g in GROUPS}
     stamps={g:stamp(o,g,source) for g,o in outputs.items()}
-    check(stamps['D']['dll']==stamps['A']['dll'] and
-          len({stamps[g]['dll'] for g in CANDIDATES})==3, 'VM controls')
+    verify_hosts(stamps)
     pre={}
     for group,out in outputs.items():
         pre[group]={t:invoke(out,results/(group+'-'+t),t) for t in PREFLIGHT}

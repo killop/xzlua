@@ -33,7 +33,7 @@ namespace XZControl
         [CSharpCallLua]
         public static Type[] Callbacks = {typeof(Func<Coordinates,Coordinates>),typeof(Action<int>),typeof(Func<string,int>),typeof(Func<int,int,int>),typeof(Func<Vector3,Vector3>)};
         [LuaCallCSharp]
-        public static Type[] Exports = { typeof(List<int>), typeof(List<Vector3>), typeof(Vector2), typeof(Dictionary<string,int>) };
+        public static Type[] Exports = { typeof(List<int>), typeof(List<Vector3>), typeof(Vector2), typeof(Transform), typeof(Dictionary<string,int>) };
     }
 
     [LuaCallCSharp]
@@ -375,6 +375,21 @@ namespace XZControl
 
         static void VerifyLayout(LuaEnv env)
         {
+            var go = new GameObject("XZ transform probe");
+            try
+            {
+                env.Global.Set("xzTransform",go.transform);
+                env.DoString(@"
+                    local V, t = CS.UnityEngine.Vector3, xzTransform
+                    xzTransform = nil
+                    for i=1,20 do
+                        t.position = V(i,2,3)
+                        local value = t.position
+                        value.x = 5
+                        assert(t.position.x==i and value.y==2 and value.z==3 and V(i,2).z==0)
+                    end");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
             var obj = new Calls { Value = 5, Auto = 2 };
             var list = new List<int> { 5, 7 };
             var array = new int[] { 9, 10 };
@@ -515,7 +530,9 @@ namespace XZControl
             list.Capacity=64;
             list.Add(84);
             env.DoString("assert(indexed(values,0)==84)");
-#if XZLUA_VM && !XZLUA_BOXED_VECTORS
+#if XZLUA_STANDARD_HOST
+            env.DoString("local a=CS.UnityEngine.Vector3(1,2,3); local b=a; b.x=9; assert(a.x==9 and b.x==9)");
+#elif XZLUA_VM && !XZLUA_BOXED_VECTORS
             env.DoString("local a=CS.UnityEngine.Vector3(1,2,3); local b=a; b.x=9; assert(a.x==1 and b.x==9)");
 #endif
             env.DoString(@"

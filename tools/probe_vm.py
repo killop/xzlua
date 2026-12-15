@@ -6,7 +6,7 @@ from pathlib import Path
 from freeze import check
 
 
-def verify(plugin, jit):
+def verify(plugin, jit, standard=False):
     dll = c.CDLL(str(plugin.resolve()))
     ptr, i32 = c.c_void_p, c.c_int32
 
@@ -16,6 +16,8 @@ def verify(plugin, jit):
         fn.restype = result
         return fn
 
+    check(not (jit and standard), 'standard Lua has no JIT')
+    check(export('xzlua_inline_vectors', i32)() == int(not standard), 'wrong host capabilities')
     check(export('xzlua_jit_enabled', i32)() == int(jit), 'wrong VM mode')
     registry = export('xlua_get_registry_index', i32)()
     state = export('luaL_newstate', ptr)()
@@ -119,7 +121,7 @@ def verify(plugin, jit):
                b'mt.__gc=function(x) hits=hits+debug.getuservalue(x).marker; default(x) end; '
                b'alias=nil; collectgarbage(); collectgarbage(); assert(hits==42 and pool==0); return true')
         check(top()==0, 'stack imbalance')
-        print('VM adapter passed', 'JIT' if jit else 'AOT')
+        print('VM adapter passed', 'standard' if standard else 'JIT' if jit else 'AOT')
     finally:
         api('lua_close', None)()
 
@@ -127,6 +129,8 @@ def verify(plugin, jit):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('plugin',type=Path)
-    parser.add_argument('--jit', action='store_true')
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--jit', action='store_true')
+    mode.add_argument('--standard', action='store_true')
     args=parser.parse_args()
-    verify(args.plugin,args.jit)
+    verify(args.plugin,args.jit,args.standard)

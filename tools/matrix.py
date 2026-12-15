@@ -6,7 +6,16 @@ import shutil
 import package
 import p0
 
-CANDIDATES = {'D':None,'E1':'aot','E2':'jit'}
+CANDIDATES = {'D':None,'D+':'bridge','E1':'aot','E2':'jit'}
+VM_PROFILES = tuple(p for p, engine in CANDIDATES.items() if engine in ('aot','jit'))
+
+def probe_flags(profile):
+    flags = '-define:XZLUA_TRACE\n'
+    if CANDIDATES[profile]:
+        flags += '-define:XZLUA_VM\n'
+    if profile == 'D+':
+        flags += '-define:XZLUA_STANDARD_HOST\n'
+    return flags
 
 def setup(base,profile,out):
     if profile not in CANDIDATES:
@@ -18,7 +27,7 @@ def setup(base,profile,out):
         assets=out/'project/Assets'
         shutil.copytree(p0.ROOT/'validation',assets,dirs_exist_ok=True)
         flags=assets/'csc.rsp'
-        p0.text(flags,flags.read_text()+'-define:XZLUA_TRACE\n'+('-define:XZLUA_VM\n' if engine else ''))
+        p0.text(flags,flags.read_text()+probe_flags(profile))
 
 
 def main():

@@ -2,7 +2,7 @@
 import json
 import statistics
 from pathlib import Path
-from race import compare, GROUPS, ROOT
+from race import compare, GROUPS, MATCHED, ROOT
 
 def budget(candidate,baseline,ratio):
     warnings,blocks=[],[]
@@ -30,9 +30,9 @@ def render(doc):
     rows=[
         '# Win64 IL2CPP 40 项对照',
         '',
-        'Unity 2022.3.62f2，Release，Minimal，Windows x64。每个版本单独构建，使用相同的 BenchRunner 和 BenchTypes。每个进程先预热，再对每项取 5 次计时的中位数。7 个版本交错运行 8 轮，每项最终值为 8 个进程中位数的中位数。',
+        'Unity 2022.3.62f2，Release，Minimal，Windows x64。每个版本单独构建，使用相同的 BenchRunner 和 BenchTypes。每个进程先预热，再对每项取 5 次计时的中位数。8 个版本交错运行 8 轮，每项最终值为 8 个进程中位数的中位数。',
         '',
-        '版本含义和构建方式见 [README](../README.md)。[完整原始数据](bench.json)保存每轮耗时、净堆变化、二进制摘要、生成文件和执行顺序。[调用验证](validation.json)另存 6 份独立结果。所有版本计时前均通过事件和游戏负载校验，计时中均检测接口代理结果。',
+        '版本含义和构建方式见 [README](../README.md)。[完整原始数据](bench.json)保存每轮耗时、净堆变化、二进制摘要、生成文件和执行顺序。[调用验证](validation.json)另存 8 份独立结果。所有版本计时前均通过事件和游戏负载校验，计时中均检测接口代理结果。',
         '',
         '## 严格逐项判定',
         '',
@@ -56,8 +56,8 @@ def render(doc):
         '按[计划第 5 节](../PLAN.md)和旧工程同模式比较。告警包含所有超过 5% 且至少增加 0.5 ns 的项。单项超过 10% 且至少增加 1 ns，或整体耗时比超过 1.03 就阻止替换。严格逐项全胜另行判定。','',
         '| 对照 | 告警数 | 单项阻止数 | 替换判定 | 单项阻止编号 |',
         '| --- | ---: | ---: | --- | --- |']
-    for pair in ('D/C0','E1/C1','E2/C2'):
-        candidate,baseline=pair.split('/')
+    for candidate,baseline in MATCHED:
+        pair = candidate + '/' + baseline
         warnings,blocks,blocked=budget(medians[candidate],medians[baseline],results[pair]['timeRatio'])
         failures=', '.join(f'{i:02}' for i in blocks) or '无'
         verdict='阻止' if blocked else '通过'
@@ -77,7 +77,7 @@ def render(doc):
     for i,label in enumerate(doc['labels']):
         rows.append('| `'+label+'` | '+' | '.join(f'{medians[p][i]:.4f}' for p in GROUPS)+' |')
     rows+=['','## 解释范围','',
-        'A 为开启逐类型生成的原版 xLua。C0 是旧工程标准 Lua 的普通分发。C1、C2 使用旧工程 ZLuaVM。D、E1、E2 使用 xLua 的对象及引用管理。E1、E2 共用内联向量、受限字段布局和调用计划，E1 关闭 Native JIT，E2 开启。两者和旧工程的对象布局及签名覆盖范围不同。纯 Lua 循环与跨语言调用分别列出。',
+        'A 为开启逐类型生成的原版 xLua。C0 是旧工程标准 Lua 的普通分发。C1、C2 使用旧工程 ZLuaVM。D、D+、E1、E2 使用 xLua 的对象及引用管理。D 保留原版插件，D+ 在标准 Lua 5.3.5 上接入共享原生桥接，保持向量别名语义。E1、E2 共用内联向量、受限字段布局和调用计划，E1 关闭 Native JIT，E2 开启。两者和旧工程的对象布局及签名覆盖范围不同。纯 Lua 循环与跨语言调用分别列出。',
         '',
         '基准中的 GC.GetTotalMemory 仅报告前后净变化。Editor 和[独立的 High Development Player](high.json) 的 GC.Alloc 另设空循环与正例，Release Player 没有通过分配计数正例。此报告不能证明 Player 零分配。','']
     return '\n'.join(rows)

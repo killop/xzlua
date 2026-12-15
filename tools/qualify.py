@@ -5,15 +5,16 @@ from pathlib import Path
 import shutil
 import zipfile
 import p0
+from matrix import CANDIDATES, VM_PROFILES, probe_flags
 from deliver import read_counters, read_demand, validate
 from freeze import ROOT, sha, check
 from report import marker
 
 def qualify(args):
-    archive=args.dist/('XZLua-Win64-'+{'D':'standard','E1':'aot','E2':'jit'}[args.profile]+'.zip')
+    archive=args.dist/('XZLua-Win64-'+(CANDIDATES[args.profile] or 'standard')+'.zip')
     manifest=json.loads((args.dist/'validation.json').read_text('utf8'))['profiles'][args.profile]
     check(sha(archive.read_bytes())==manifest['sha256'], 'unmatched package')
-    check(not args.boxed or (args.profile!='D' and not args.gc), 'boxed mode requires a VM Release build')
+    check(not args.boxed or (args.profile in VM_PROFILES and not args.gc), 'boxed mode requires a VM Release build')
     args.work=args.work/('boxed' if args.boxed else 'profiled' if args.gc else 'high')
     args.step='all'
     fixture=args.work/(args.profile+'-fixture')
@@ -37,7 +38,7 @@ def qualify(args):
         flags=assets/'csc.rsp'
         if args.boxed:
             p0.text(flags,flags.read_text()+'-define:XZLUA_BOXED_VECTORS\n')
-        p0.text(flags,flags.read_text()+'-define:XZLUA_TRACE\n'+('-define:XZLUA_VM\n' if profile!='D' else ''))
+        p0.text(flags,flags.read_text()+probe_flags(profile))
 
     p0.run(args,setup=setup,engine='xlua',fixture=fixture,editor_probe=False)
     out=args.work/args.profile
@@ -59,7 +60,7 @@ def qualify(args):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('profile',choices=['D','E1','E2'])
+    p.add_argument('profile',choices=list(CANDIDATES))
     p.add_argument('--unity',required=True,type=Path)
     p.add_argument('--work',required=True,type=Path)
     p.add_argument('--dist',type=Path,default=ROOT/'dist')

@@ -1,4 +1,4 @@
-"""Cross-check the three exports, raw trials and rebuilds before writing a report."""
+"""Cross-check the exports, raw trials and rebuilds before writing a report."""
 import argparse
 import json
 from pathlib import Path
@@ -6,13 +6,14 @@ from pathlib import Path
 from deliver import COUNTERS, validate, validate_demand
 from freeze import check, sha
 from p0 import text
-from race import CANDIDATES, ORDER, GROUPS, PREFLIGHT, TEST, compare, parse
+from matrix import VM_PROFILES
+from race import CANDIDATES, ORDER, GROUPS, PREFLIGHT, TEST, compare, parse, verify_hosts
 from report import files, UNITY
 from summary import render
 
 
 MODES={'high':tuple(CANDIDATES), 'profiled':tuple(CANDIDATES),
-       'boxed':tuple(k for k,vm in CANDIDATES.items() if vm)}
+       'boxed':VM_PROFILES}
 
 
 def verify(bench, manifest, high):
@@ -22,6 +23,7 @@ def verify(bench, manifest, high):
     check(bench['checks']=={g:PREFLIGHT for g in GROUPS}, 'incorrect preflight results')
     check(manifest['counters']==COUNTERS, 'counter schema mismatch')
     check(set(bench['stamps']) == set(GROUPS), 'incomplete binaries')
+    verify_hosts(bench['stamps'])
     for order, row in zip(ORDER, bench['runs'], strict=True):
         check(tuple(row) == order, 'wrong run order')
     medians, results = compare(bench['runs'])
