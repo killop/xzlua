@@ -2,9 +2,11 @@
 // Stock Lua provides these hooks in llimits.h. Only the main thread owns
 // the host plan store. All coroutine lookups follow G(L)->mainthread.
 struct lua_State;
+struct global_State;
 #ifdef __cplusplus
 extern "C" {
 #endif
+void xzlua_sweep_text(struct global_State *);
 void xzlua_state_open(struct lua_State *);
 void xzlua_state_close(struct lua_State *);
 #ifdef __cplusplus

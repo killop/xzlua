@@ -359,6 +359,7 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
   memset(g->zlua_vtypes, 0, sizeof(g->zlua_vtypes));
 #endif
 #if ZLUA_VM_NATIVE_JIT
+  g->zlua_jit_disabled = 0;
   g->zlua_jit_pool = NULL;
   g->zlua_in_jit_loop = 0;
 #endif

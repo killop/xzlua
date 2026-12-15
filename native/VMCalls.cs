@@ -87,8 +87,9 @@ namespace XLua
         IntPtr lastToken;
         internal int InlineVector3 => vector3Tag;
 
+        byte[] keyBytes;
         [DllImport("xlua")] static extern IntPtr zlua_fast_intern_shortstr(
-            IntPtr state, string key, UIntPtr length, int root, int index);
+            IntPtr state, byte[] key, UIntPtr length, int root, int index);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal IntPtr TableKey(IntPtr state, string key) =>
@@ -97,7 +98,10 @@ namespace XLua
         IntPtr InternKey(IntPtr state, string key)
         {
             if (!CanReuse(key)) return IntPtr.Zero;
-            var token = zlua_fast_intern_shortstr(state,key,(UIntPtr)key.Length,0,0);
+            // Pass a byte count, never a UTF-16 length or a NUL-terminated key.
+            if (keyBytes == null) keyBytes = new byte[40];
+            int bytes = System.Text.Encoding.UTF8.GetBytes(key,0,key.Length,keyBytes,0);
+            var token = zlua_fast_intern_shortstr(state,keyBytes,(UIntPtr)bytes,0,0);
             if (token != IntPtr.Zero) { lastToken=token; lastKey=key; }
             return token;
         }

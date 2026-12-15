@@ -126,13 +126,12 @@ struct CodePool {
 #endif
   JitVec<CodeAllocRec> allocs;
   size_t pending = 0;
-  bool disabled = false;
 #if defined(ZLUA_JIT_TEST_HOST)
   TestFailure failNext = TestNone;
 #endif
 
   explicit CodePool (global_State *g) : owner(g) {}
-  bool CanPublish () const { return !disabled && owner->zlua_in_jit_loop == 0; }
+  bool CanPublish () const { return !owner->zlua_jit_disabled && owner->zlua_in_jit_loop == 0; }
 };
 
 static CodePool *StatePool (global_State *g) {
@@ -147,7 +146,7 @@ PoolStats TestPool (lua_State *L) {
   (void)lock;
   size_t used = 0;
   for (size_t i = 0; i < pool->arena.slabs.size(); ++i) used += pool->arena.slabs[i].used;
-  return {pool->allocs.size(), pool->pending, used, pool->arena.holes.size(), pool->disabled};
+  return {pool->allocs.size(), pool->pending, used, pool->arena.holes.size(), pool->owner->zlua_jit_disabled != 0};
 }
 
 void TestFailNext (lua_State *L, TestFailure failure) {
@@ -252,7 +251,7 @@ static bool WriteCode (CodePool *pool, CodeSlab &slab, uint8_t *dst,
   if (pool->failNext == TestPublish) { pool->failNext = TestNone; ok = false; }
 #endif
   if (!ok) {
-    pool->disabled = true;
+    pool->owner->zlua_jit_disabled = true;
     return false;
   }
 #endif
@@ -1767,11 +1766,13 @@ struct LoopBuilder {
         else if (ic->kind == ZLUA_IC_CALL_INST_STR_R4 && b == 3) {
           const RegAbs &self = regs[a + 1], &a0 = regs[a + 2];
           if (self.kind != RS_VREG || self.valType != JV_PTR || self.ptr != ic->ptrD) return false;
-          if (a0.kind != RS_IMM_STR || a0.ptr != ic->ptrE) return false;
+          // Only embed a checked string owned by this prototype. Never
+          // retain the first observed argument of a polymorphic call site.
+          if (a0.kind != RS_IMM_STR || !xzlua_valid_text((const TString *)a0.ptr)) return false;
           if (!RequireObjKlass(self.vreg, ic->ptrF)) return false;
           iop.op = JOP_CALL_INST_STR_R4;
           iop.srcA = self.vreg;
-          iop.ptrC = ic->ptrE; /* TString* */
+          iop.ptrC = a0.ptr; /* TString* */
           if (nres > 0 && !CheckAndSetVRegType(a, JV_I64)) return false;
         }
         else if (ic->kind == ZLUA_IC_CALL_EVENT && b == 4 && nres <= 0) {
@@ -2091,7 +2092,7 @@ int ZLUA_JIT_NOINLINE zlua_jit_exec_or_compile_loop (lua_State *L, CallInfo *ci,
   if (slot.kind == ZLUA_IC_FORLOOP_COMPILED) {
     meta = (zlua_jit::CompiledLoopMeta *)slot.ptrA;
     if (!meta || meta->forLoopPc != forLoopPc || !pool) return 0;
-    if (pool->disabled || meta->compiledEpoch != g->zlua_ic_epoch) {
+    if (pool->owner->zlua_jit_disabled || meta->compiledEpoch != g->zlua_ic_epoch) {
       zlua_jit::RetireLoop(pool, p, meta);
       return 0;
     }
@@ -2170,16 +2171,6 @@ void ZLUA_JIT_NOINLINE zlua_jit_try_compile_direct_c (lua_State *L, Proto *p) {
     p->zlua_jit_native_c = fn;
     p->zlua_jit_c_sig = ir.sig;
   }
-}
-
-void *zlua_jit_direct_entry (lua_State *L, Proto *p) {
-  if (p->zlua_jit_c_sig == ZLUA_JIT_CSIG_NONE) {
-    if (G(L)->zlua_in_jit_loop || ++p->zlua_hot_count < ZLUA_JIT_HOT_THRESHOLD)
-      return NULL;
-    zlua_jit_try_compile_direct_c(L, p);
-  }
-  auto *pool = zlua_jit::StatePool(G(L));
-  return pool && !pool->disabled ? p->zlua_jit_native_c : NULL;
 }
 
 #endif /* ZLUA_VM && ZLUA_FAST_METATABLE && ZLUA_VM_NATIVE_JIT */

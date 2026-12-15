@@ -1,7 +1,5 @@
 // Included by layout.cpp for the unmodified Lua 5.3 core. xLua still
 // resolves every key and metamethod. Only its selected C closures change.
-#define ZLUA_VM_FORCEINLINE __forceinline
-#include "elements.h"
 #include "records.h"
 
 extern "C" {
@@ -57,7 +55,7 @@ static void publishAccessors(lua_State *L, Layout *p) {
             c->owner = p->klass;
             c->offset = m.offset;
             c->element = (uint8_t)element;
-            c->xzKind = m.kind == ZLUA_IC_OBJ_FIELD_STRING ? ReadText :
+            c->xzKind = !write && m.kind == ZLUA_IC_OBJ_FIELD_STRING ? ReadText :
                         m.shared ? StaticField : write ? WriteField : ReadField;
         }
     }
@@ -72,7 +70,9 @@ static bool fieldAccess(lua_State *L, const XZBound *c, const TValue *arg, const
     auto *address = self+c->offset;
     const auto kind = (ZLuaElementKind)c->element;
     if (input) {
-        if (!zlua_store_element(address,kind,0,input)) return false;
+        if (kind == ZLUA_ELEM_NONE) {
+            if (!xzlua_store_text(L,self,address,input)) return false;
+        } else if (!zlua_store_element(address,kind,0,input)) return false;
     } else if (c->xzKind == ReadText) {
         const void *text;
         memcpy(&text,address,sizeof(text));
@@ -127,7 +127,7 @@ static int dispatch(lua_State *L) {
     const void *m = c->xzMethod;
     int result;
     if (kind == ZLUA_IC_CALL_STATIC_I4_I4_R4)
-        result = zlua_rt_call_static_i4_i4_r4(L,L,c,(int)ivalue(args),(int)ivalue(args+1));
+        result = zlua_rt_call_static_i4_i4_r4(L,m ? nullptr : L,m ? m : c,(int)ivalue(args),(int)ivalue(args+1));
     else {
         void *self = xzlua_receiver(args,c->owner);
         switch (kind) {
@@ -193,16 +193,7 @@ int xzlua_standard_member(lua_State *L, int write) {
         luaD_callnoyield(L,target,write ? 0 : 1);
         return 1;
     }
-    if (write) return 0;
-    ZLuaICSlot field;
-    auto *ud = uvalue(arg);
-    if (!packedField(fn,ud->metatable,&field) || ud->len != 8ull+field.u32B) return 0;
-    auto *bytes = reinterpret_cast<const uint8_t *>(getudatamem(ud));
-    if (!xzlua_is_packed(bytes,ud->len) ||
-        !zlua_load_element(bytes+8+field.u32A,zlua_field_element(field.kind),0,L->top)) return 0;
-    ++L->top;
-    xzlua_packed_hit(L,0);
-    return 1;
+    return packedAccess(L,fn,arg,write ? arg+2 : nullptr);
 }
 
 // Called after xLua checks named methods and properties. Replacing the

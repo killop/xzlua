@@ -46,6 +46,10 @@ def standard_sources(out):
     if gc.count(anchor) != 1:
         raise ValueError('unexpected Lua finalizer')
     gc = gc.replace(anchor, anchor+'\n  if (xzlua_finish_packed(L,tm,&v)) return;')
+    sweep = '  luaS_clearcache(g);'
+    if gc.count(sweep) != 1:
+        raise ValueError('unexpected Lua cache sweep')
+    gc = gc.replace(sweep, '  xzlua_sweep_text(g);\n'+sweep)
     hook = '#include "ltm.h"'
     if gc.count(hook) != 1:
         raise ValueError('unexpected Lua collector headers')

@@ -10,6 +10,8 @@
 #include <cstring>
 #include <type_traits>
 #include "bridge.h"
+#define ZLUA_VM_FORCEINLINE __forceinline
+#include "elements.h"
 #include <deque>
 
 TValue *zlua_index2value(lua_State *, int);
@@ -28,6 +30,7 @@ struct Metadata {
     void *(*handle)(uint32_t) =
         resolve<void *(*)(uint32_t)>("il2cpp_gchandle_get_target");
     void *(*text)(const char*,uint32_t) = resolve<decltype(text)>("il2cpp_string_new_len");
+    void (*store)(void *,void **,void *) = resolve<decltype(store)>("il2cpp_gc_wbarrier_set_field");
     uint32_t (*retain)(void*,bool) = resolve<decltype(retain)>("il2cpp_gchandle_new");
     void (*release)(uint32_t) = resolve<decltype(release)>("il2cpp_gchandle_free");
     Query method = resolve<Query>("il2cpp_method_get_from_reflection");
@@ -175,28 +178,48 @@ extern "C" {
 #ifdef XZ_STANDARD
 void xzlua_state_open(lua_State *L) { xzlua_store(G(L)) = nullptr; }
 void xzlua_state_close(lua_State *L) { xzlua_close_layouts(G(L)); }
-#else
+#endif
 void xzlua_sweep_text(global_State *g) {
     if (auto *p = xzlua_store(g))
         for (auto &slot : p->strings.entries)
             if (slot.key && iswhite(slot.key)) slot.key = nullptr;
 }
 
-#endif
+bool xzlua_store_text(lua_State *L, uint8_t *self, uint8_t *address, const TValue *input) {
+    auto barrier = runtime().store;
+    if (!barrier) return false;
+    void *value = xzlua_read_argument(L,input);
+    if (!value) return false;
+    barrier(self,reinterpret_cast<void **>(address),value);
+    return true;
+}
+
+XZTextCache *xzlua_arguments(lua_State *L) {
+    auto *p = xzlua_store(G(L));
+    return p && runtime().text ? &p->strings : nullptr;
+}
+
+int xzlua_valid_text(const TString *s) {
+    const size_t size = tsslen(s);
+    if (size > 256 || memchr(getstr(s),0,size)) return 0;
+    // Leave malformed input to xLua's configured decoder. The native
+    // constructor is used only on a complete, validated UTF-8 sequence.
+    return !size || MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,getstr(s),(int)size,nullptr,0) > 0;
+}
 
 void *xzlua_text_arg(const void *context, const TString *text) {
     auto &cache = xzlua_text_cache(context);
     if (void *hit = cache.lookup(text)) return hit;
-    auto &slot = cache.slot(text);
     const auto &api = runtime();
-    void *s = api.text(getstr(text),text->shrlen);
+    void *s = api.text(getstr(text),(uint32_t)tsslen(text));
     if (s && api.retain && api.release) {
         uint32_t handle = api.retain(s,false);
         if (handle) {
+            auto &slot = cache.victim(text);
             if (slot.root) api.release(slot.root);
             slot.root = handle;
             slot.value = s;
-            slot.remember(text);
+            slot.key = text;
         }
     }
     return s;
@@ -263,7 +286,7 @@ LUA_API void xzlua_field(Layout *p, const char *name, const char *field, int ele
     unsigned offset = api.member(p->klass, field, shared != 0, sizes[element]);
     if (offset == UINT32_MAX) return;
     uint8_t kind = fields[element];
-    if (kind == ZLUA_IC_OBJ_FIELD_STRING) writable = 0;  // preserve GC write barriers
+    if (kind == ZLUA_IC_OBJ_FIELD_STRING && !api.store) writable = 0;
     if (shared) {
         if (!api.statics || !p->type) return;
         kind += ZLUA_IC_STATIC_FIELD_I32 - ZLUA_IC_OBJ_FIELD_I32;
@@ -372,10 +395,11 @@ int obj_indexer(lua_State *);
 int obj_newindexer(lua_State *);
 
 int xzlua_read_packed(lua_State *);
+int xzlua_write_packed(lua_State *);
 int xzlua_packed_element(int);
 
-static int packedField(const CClosure *c, Table *mt, ZLuaICSlot *slot) {
-    if (c->f != xzlua_read_packed || c->nupvalues != 5) return 0;
+static int packedField(const CClosure *c, Table *mt, ZLuaICSlot *slot, bool write = false) {
+    if (c->f != (write ? xzlua_write_packed : xzlua_read_packed) || c->nupvalues != 5) return 0;
     const auto *v = c->upvalue;
     if (!ttisinteger(v) || !ttisinteger(v+1) || !ttisinteger(v+2) ||
         !ttistable(v+3) || hvalue(v+3) != mt) return 0;
@@ -389,6 +413,38 @@ static int packedField(const CClosure *c, Table *mt, ZLuaICSlot *slot) {
     slot->u32B = (unsigned)size;
     return 1;
 }
+
+// Use the same layout and scalar codec for reads and writes, including an
+// explicit call to an accessor extracted from the metatable.
+static ZLUA_VM_FORCEINLINE bool packedAccess(lua_State *L, const CClosure *fn, const TValue *arg, const TValue *input) {
+    if (!ttisfulluserdata(arg)) return false;
+    auto *ud = uvalue(arg);
+    ZLuaICSlot field;
+    if (!packedField(fn,ud->metatable,&field,input != nullptr) || ud->len != 8ull+field.u32B) return false;
+    auto *bytes = reinterpret_cast<uint8_t *>(getudatamem(ud));
+    if (!xzlua_is_packed(bytes,ud->len)) return false;
+    auto *address = bytes+8+field.u32A;
+    const auto kind = zlua_field_element(field.kind);
+    if (input) return zlua_store_element(address,kind,0,input);
+    if (!zlua_load_element(address,kind,0,L->top)) return false;
+    ++L->top;
+    xzlua_packed_hit(L,0);
+    return true;
+}
+
+static int packedAccessor(lua_State *L, bool writing) {
+    int count = 1 + writing;
+    auto *args = L->ci->func+1;
+    if (L->top-args == count && packedAccess(L,clCvalue(L->ci->func),args,writing ? args+1 : nullptr))
+        return !writing;
+    lua_settop(L,count);
+    lua_pushvalue(L,lua_upvalueindex(5));
+    lua_insert(L,1);
+    lua_call(L,count,!writing);
+    return !writing;
+}
+int xzlua_read_packed(lua_State *L) { return packedAccessor(L,false); }
+int xzlua_write_packed(lua_State *L) { return packedAccessor(L,true); }
 
 #ifndef XZ_STANDARD
 static int accessPlan(lua_State *L, const void *tablePtr, const void *ud, const void *key,
@@ -653,7 +709,8 @@ LUA_API void xzlua_record_ready(lua_State *L, XZRecord *record, int ref) {
 }
 
 static int attachFrame(lua_State *L, XZBound *closure, int kind, XZFrame frame) {
-    if (!closure || closure->xzMethod || closure->xzInvoke || kind < Notify || kind > EventAccess) return 0;
+    if (!closure || closure->xzInvoke || kind < Notify || kind > IntegerOrText) return 0;
+    if (closure->xzMethod && kind != IntegerOrText) return 0;
     if (kind >= ConstructRecord && kind <= ReadRecord && (!frame.record || frame.record->owner != G(L))) return 0;
     if ((kind == ConstructRecord || kind == CombineRecords) && frame.owner != frame.record->klass) return 0;
     auto &plans = xzlua_store(G(L))->frames;
@@ -708,9 +765,8 @@ static bool callShape(lua_State *L, int kind, const void *owner, int n, const TV
     slot->ptrF = owner;
     switch (kind) {
     case ZLUA_IC_CALL_INST_STR_R4:
-        if (!runtime().text || !ttisshrstring(args+1) || !xzlua_ascii(tsvalue(args+1))) return false;
-        slot->ptrE = tsvalue(args+1);
-        return true;
+        if (!runtime().text || !ttisstring(args+1)) return false;
+        return xzlua_store(G(L))->strings.lookup(tsvalue(args+1)) || xzlua_valid_text(tsvalue(args+1));
     case ZLUA_IC_CALL_INST_I4_R4: return integer(args+1);
     case ZLUA_IC_CALL_INST_I4_I4_R4: return integer(args+1) && integer(args+2);
     case ZLUA_IC_CALL_INST_OBJ_R4:
@@ -733,7 +789,7 @@ LUA_API int xzlua_learn(lua_State *L, int id, int handle, int signature, int n, 
     if (!ttisCclosure(func) ||
         L->top - func <= n || n < 1 || n > 4) return 0;
     auto *c = xzlua_bound(L,clCvalue(func),false);
-    if (!c || c->xzSlot != id || c->xzMethod) return 0;
+    if (!c || c->xzSlot != id || c->xzInvoke || c->xzKind >= Notify) return 0;
     const auto *method = resolveMethod(handle);
     if (!method) return 0;
     const void *owner = api.declaring(method);
@@ -741,6 +797,17 @@ LUA_API int xzlua_learn(lua_State *L, int id, int handle, int signature, int n, 
     if (!owner || !layouts(L)) return 0;
     if (signature >= Notify) return attachFrame(L,c,signature,{owner,method,record});
     if (!callShape(L,signature,owner,n,func+1,&check)) return 0;
+    if (c->xzMethod) {
+        // Keep the two disjoint targets only after the managed selector has
+        // proved both. Existing single-tag ICs remain valid for their own tag.
+        if (api.declaring(c->xzMethod) != owner) return 0;
+        const auto integer = ZLUA_IC_CALL_INST_I4_R4, text = ZLUA_IC_CALL_INST_STR_R4;
+        if (c->xzKind == integer && signature == text)
+            return attachFrame(L,c,IntegerOrText,{owner,c->xzMethod,nullptr,0,method});
+        if (c->xzKind == text && signature == integer)
+            return attachFrame(L,c,IntegerOrText,{owner,method,nullptr,0,c->xzMethod});
+        return 0;
+    }
 #ifdef XZ_STANDARD
     c->owner = owner;
 #endif
@@ -768,15 +835,20 @@ int xzlua_method_ic(lua_State *L, const CClosure *fn, int n, const TValue *args,
         slot->ptrE = reinterpret_cast<const void *>(sign*(intptr_t(o->index)+1));
         return 1;
     }
-    if (fn->xzKind >= XZ_FRAME_CALL) return 0;
+    int kind = fn->xzKind;
     const auto *m = fn->xzMethod;
-    if (!m || !callShape(L,fn->xzKind,runtime().declaring(m),n,args,slot)) return 0;
-    slot->kind = fn->xzKind;
-    if (fn->xzKind == ZLUA_IC_CALL_STATIC_I4_I4_R4) {
-        slot->ptrB = G(L)->mainthread;
-        slot->ptrC = fn;
+    if (kind == IntegerOrText && n == 2) {
+        const auto *plan = static_cast<const XZFrame *>(m);
+        kind = ttisstring(args+1) ? ZLUA_IC_CALL_INST_STR_R4 : ZLUA_IC_CALL_INST_I4_R4;
+        m = ttisstring(args+1) ? plan->textMethod : plan->method;
+    }
+    if (kind >= XZ_FRAME_CALL || !m || !callShape(L,kind,runtime().declaring(m),n,args,slot)) return 0;
+    slot->kind = (uint8_t)kind;
+    if (kind == ZLUA_IC_CALL_STATIC_I4_I4_R4) {
+        slot->ptrB = nullptr;
+        slot->ptrC = m;
     } else {
-        if (fn->xzKind == ZLUA_IC_CALL_INST_STR_R4) slot->ptrB = &xzlua_store(G(L))->strings;
+        if (kind == ZLUA_IC_CALL_INST_STR_R4) slot->ptrB = &xzlua_store(G(L))->strings;
         else memcpy(&slot->ptrB,m,sizeof(void *));
         slot->ptrC = m;
     }

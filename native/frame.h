@@ -4,7 +4,7 @@
 // multiple returns and userdata allocation, in both VM configurations.
 enum XZFrameKind {
     Notify = XZ_FRAME_CALL, IntOut, GetVector, SetVector, ConstructRecord,
-    CombineRecords, TransformRecord, ReadRecord, EventAccess
+    CombineRecords, TransformRecord, ReadRecord, EventAccess, TextInteger, IntegerOrText
 };
 
 static inline int xzlua_event_sign(const TValue *v) {
@@ -26,42 +26,50 @@ struct XZFrame {
     const void *owner, *method;
     XZRecord *record;
     unsigned offset = 0;
+    const void *textMethod = nullptr;
 };
 
-// The Lua sweep clears weak keys. The owning layout releases each CLR
-// handle on eviction or state close. Only validated short keys enter here.
+// Both collectors retire weak keys in the atomic phase. Handles belong to
+// the environment, with bounded eviction even for streams of unique keys.
 struct XZTextCache {
     struct Slot {
-        uint32_t root = 0;
-        void *value = nullptr;
-#ifdef XZ_STANDARD
-        // Stock Lua has no weak string sweep hook. Retain the short bytes,
-        // never a borrowed TString pointer across a collection.
-        unsigned char size = 0;
-        char bytes[LUAI_MAXSHORTLEN];
-        bool matches(const TString *s) const {
-            return value && size == s->shrlen && !memcmp(bytes,getstr(s),size);
-        }
-        void remember(const TString *s) {
-            size = s->shrlen;
-            memcpy(bytes,getstr(s),size);
-        }
-#else
         const TString *key = nullptr;
-        bool matches(const TString *s) const { return key == s; }
-        void remember(const TString *s) { key = s; }
-#endif
-    } entries[64];
+        void *value = nullptr;
+        uint32_t root = 0;
+    };
+    static constexpr int Ways = 4, SetBits = 7, Sets = 1 << SetBits;
+    Slot entries[Sets*Ways];
     uint64_t hits = 0;
 
-    Slot &slot(const TString *text) { return entries[text->hash & 63]; }
-    void *lookup(const TString *text) {
-        const auto &s = slot(text);
-        if (!s.matches(text)) return nullptr;
-        ++hits;
-        return s.value;
+    Slot *bucket(const TString *s) {
+        // Lua computes a long string's hash lazily. Its address stays stable
+        // while live, even if a subsequent table operation changes s->hash.
+        uint32_t hash = uint32_t(uintptr_t(s) >> 3) * 2654435761u;
+        return entries + ((hash >> (32-SetBits)) * Ways);
+    }
+    Slot &victim(const TString *s) {
+        Slot *slots = bucket(s);
+        int i = 0;
+        while (i < Ways-1 && slots[i].key) ++i;
+        Slot old = slots[i];
+        while (i > 0) { slots[i] = slots[i-1]; --i; }
+        slots[0] = old;
+        return slots[0];
+    }
+    void *lookup(const TString *s) {
+        const auto *slots = bucket(s);
+        for (int i = 0; i < Ways; ++i)
+            if (slots[i].key == s) {
+                ++hits;
+                return slots[i].value;
+            }
+        return nullptr;
     }
 };
+
+extern "C" void *xzlua_read_argument(lua_State *, const TValue *);
+extern "C" bool xzlua_store_text(lua_State *, uint8_t *, uint8_t *, const TValue *);
+extern "C" void *xzlua_text_arg(const void *, const TString *);
 
 static inline XZTextCache &xzlua_text_cache(const void *context) {
     return *static_cast<XZTextCache *>(const_cast<void *>(context));

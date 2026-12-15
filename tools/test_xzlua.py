@@ -25,9 +25,10 @@ class CandidateChecks(unittest.TestCase):
             self.assertEqual([p for p in files if p.name=='lgc.c'], [Path(tmp)/'lgc.c'])
             self.assertEqual([p for p in files if p.parent!=source], [Path(tmp)/'lgc.c'])
             gc = (Path(tmp)/'lgc.c').read_text('utf8')
-            # Only the default value finalizer guard is added to the
-            # upstream collector. Collection order remains upstream-owned.
-            original = gc.replace('#include "finalizer.h"\n','').replace(
+            # Both hooks run at upstream collection points.
+            self.assertEqual(gc.count('xzlua_sweep_text(g);'),1)
+            self.assertIn('  xzlua_sweep_text(g);\n  luaS_clearcache(g);',gc)
+            original = gc.replace('  xzlua_sweep_text(g);\n','').replace('#include "finalizer.h"\n','').replace(
                 '  if (xzlua_finish_packed(L,tm,&v)) return;\n','')
             self.assertEqual(original,(source/'lgc.c').read_text('utf8'))
             for path in (Path(tmp)/'lgc.c', ROOT/'native/zluavm/lgc.cpp'):

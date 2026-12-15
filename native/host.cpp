@@ -187,11 +187,13 @@ int zlua_rt_populate_call_ic(lua_State *L, const void *fn, int n, const void *ar
 #endif
 
 static int invoke(const void *state, const void *closure, int a, int b, int *result) {
-    auto *c = static_cast<const XZBound *>(closure);
-    if (c->xzMethod) {
+    // A resolved static target carries only MethodInfo. The managed
+    // fallback still owns its state and xLua callback slot.
+    if (!state) {
         void *error = nullptr;
-        return invokeNative(c->xzMethod,result,&error,a,b);
+        return invokeNative(closure,result,&error,a,b);
     }
+    auto *c = static_cast<const XZBound *>(closure);
     return c->xzInvoke((lua_State *)state, c->xzSlot, a, b, result);
 }
 
@@ -227,6 +229,44 @@ extern "C" int xzlua_read_record(lua_State *L, const void *frame, const void *se
     return pushRecord(L,plan.record,value);
 }
 
+// Conversion is shared by the protected call frame, interpreter and JIT.
+// Invalid encodings, nil and large inputs must reach the managed reader.
+static void *convertText(const void *context, const TString *text, void **error) {
+    try {
+        if (void *arg = xzlua_text_arg(context,text)) return arg;
+        strcpy_s(message,"could not create CLR string");
+    } catch (const Il2CppExceptionWrapper &e) {
+        formatFailure(e.ex);
+    } catch (...) {
+        strcpy_s(message,"CLR string conversion failed");
+    }
+    *error = message;
+    return nullptr;
+}
+
+extern "C" XZTextCache *xzlua_arguments(lua_State *);
+extern "C" void *xzlua_read_argument(lua_State *L, const TValue *input) {
+    if (!ttisstring(input)) return nullptr;
+    auto *cache = xzlua_arguments(L);
+    if (!cache) return nullptr;
+    const auto *text = tsvalue(input);
+    if (void *arg = cache->lookup(text)) return arg;
+    if (!xzlua_valid_text(text)) return nullptr;
+    void *error = nullptr;
+    auto *value = convertText(cache,text,&error);
+    if (error) zlua_rt_raise_pending_exc(L,error);
+    return value;
+}
+
+static int callText(const void *context, const void *m, void *self, const void *text, int *out, void **error) {
+    void *arg = convertText(context,static_cast<const TString *>(text),error);
+    return arg ? invokeNative(m,out,error,self,arg) : ZLUA_TRAMP_EXCEPTION;
+}
+
+static bool integerArgument(const TValue *v) {
+    return ttisinteger(v) && ivalue(v) >= INT32_MIN && ivalue(v) <= INT32_MAX;
+}
+
 extern "C" int xzlua_execute_frame(lua_State *L, const XZBound *fn) {
     const auto &plan = *static_cast<const XZFrame *>(fn->xzMethod);
     const auto *args = L->ci->func+1;
@@ -259,10 +299,24 @@ extern "C" int xzlua_execute_frame(lua_State *L, const XZBound *fn) {
     // No fallback after entry. Reentrant calls can relocate the Lua stack,
     // so all inputs are copied before entry and all outputs use the new top.
     switch (kind) {
+    case IntegerOrText:
+    case TextInteger: {
+        const bool setter = kind == TextInteger;
+        if (n != (setter ? 3 : 2)) return fn->f(L);
+        if (!setter && integerArgument(args+1)) {
+            invokeNative(method,&result,&error,self,(int)ivalue(args+1));
+            break;
+        }
+        if (setter && !integerArgument(args+2)) return fn->f(L);
+        void *arg = xzlua_read_argument(L,args+1);
+        if (!arg) return fn->f(L);
+        if (setter) invokeNative<void>(method,nullptr,&error,self,arg,(int)ivalue(args+2));
+        else invokeNative(plan.textMethod,&result,&error,self,arg);
+        break;
+    }
     case Notify:
     case IntOut: {
-        if (n != 2 || !ttisinteger(args+1) || ivalue(args+1) < INT32_MIN ||
-            ivalue(args+1) > INT32_MAX) return fn->f(L);
+        if (n != 2 || !integerArgument(args+1)) return fn->f(L);
         int x = (int)ivalue(args+1);
         if (kind == Notify) invokeNative<void>(method,nullptr,&error,self,x);
         else invokeNative(method,&result,&error,self,x,&extra);
@@ -309,7 +363,8 @@ extern "C" int xzlua_execute_frame(lua_State *L, const XZBound *fn) {
     }
     if (error) zlua_rt_raise_pending_exc(L,error);
     xzlua_frame_hit(L,kind);
-    if (kind == Notify || kind == SetVector) return 0;
+    if (kind == Notify || kind == SetVector || kind == TextInteger) return 0;
+    if (kind == IntegerOrText) { lua_pushinteger(L,result); return 1; }
     if (kind == IntOut) {
         lua_pushinteger(L,result);
         lua_pushinteger(L,extra);
@@ -329,25 +384,6 @@ extern "C" int xzlua_frame_call(lua_State *L) {
     return xzlua_execute_frame(L,clCvalue(L->ci->func));
 }
 #endif
-
-// Guarded VM exits for unsupported signatures.
-void zlua_rt_call_ctor_f3(lua_State *L, const void *, const void *, float, float, float, float *, float *, float *) {
-    luaL_error(L, "unregistered vector constructor");
-}
-extern "C" void *xzlua_text_arg(const void *, const TString *);
-static int callText(const void *context, const void *m, void *self, const void *text, int *out, void **error) {
-    try {
-        void *arg = xzlua_text_arg(context,static_cast<const TString *>(text));
-        if (arg) return invokeNative(m,out,error,self,arg);
-        strcpy_s(message,"could not create CLR string");
-    } catch (const Il2CppExceptionWrapper &e) {
-        formatFailure(e.ex);
-    } catch (...) {
-        strcpy_s(message,"CLR string conversion failed");
-    }
-    *error = message;
-    return ZLUA_TRAMP_EXCEPTION;
-}
 
 extern "C" int32_t zlua_rt_call_inst_str_r4(lua_State *L, const void *context, const void *m, void *self, const void *key) {
     int out;

@@ -190,6 +190,7 @@ typedef struct global_State {
   } zlua_vtypes[128];
 #endif
 #if ZLUA_VM_NATIVE_JIT
+  lu_byte zlua_jit_disabled;  /* one decision for loop and direct entries */
   void *zlua_jit_pool;         /* W^X executable code pool owned by global_State */
   uint32_t zlua_in_jit_loop;   /* nesting depth inside active JIT loop (bumps epoch on Lua re-entry) */
 #endif

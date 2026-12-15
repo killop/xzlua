@@ -17,7 +17,8 @@ namespace XLua
     {
         None, TwoIntegers = 24, SameReceiver = 25, OneInteger = 26, StaticPair = 27, Vector = 28, Text = 33,
         // These signatures retain a real Lua C frame for reentry or allocation.
-        Notify = 64, IntOut, GetVector, SetVector, ConstructRecord, CombineRecords, TransformRecord
+        Notify = 64, IntOut, GetVector, SetVector, ConstructRecord, CombineRecords, TransformRecord,
+        TextInteger = 73
     }
 
     public partial class OverloadMethodWrap
@@ -53,12 +54,17 @@ namespace XLua
             if (!(method is MethodInfo info) || info.IsGenericMethod || info.IsAbstract)
                 return NativeSignature.None;
 #if !XZLUA_FRESH_STRINGS
-            // The closed indexer still calls its real getter, including its
-            // comparer, bounds and error behaviour. No dictionary layout access.
-            if (targetType==typeof(Dictionary<string,int>) && info.IsSpecialName &&
-                info.Name=="get_Item" && info.IsPublic && (!info.IsVirtual || info.IsFinal) &&
-                info.ReturnType==typeof(int) && inputTypes.Length==1 && inputTypes[0]==typeof(string))
-                return NativeSignature.Text;
+            // Use the selected closed accessor, never dictionary storage.
+            if (targetType == typeof(Dictionary<string,int>) && info.IsSpecialName &&
+                !info.IsStatic && info.IsPublic && (!info.IsVirtual || info.IsFinal) &&
+                inputTypes.Length >= 1 && inputTypes[0] == typeof(string))
+            {
+                if (info.Name == "get_Item" && info.ReturnType == typeof(int) && inputTypes.Length == 1)
+                    return NativeSignature.Text;
+                if (info.Name == "set_Item" && info.ReturnType == typeof(void) &&
+                    inputTypes.Length == 2 && inputTypes[1] == typeof(int))
+                    return NativeSignature.TextInteger;
+            }
 #endif
             if (info.IsVirtual || targetType.IsGenericType) return NativeSignature.None;
             if (outPosArray.Length != 0)
@@ -119,6 +125,8 @@ namespace XLua
         int observeSlot = -1;
         int registeredSlot = -1;
         bool nativeAllowed;
+        bool splitByTag;
+        OverloadMethodWrap published;
 
         internal bool RegisterSlot(IntPtr state, int slot, bool native)
         {
@@ -141,15 +149,19 @@ namespace XLua
 
         bool ObserveFirstCall(IntPtr state, int slot)
         {
-            bool observe = false;
+            foreach (var candidate in overloads) candidate.PrepareShape(state);
+            // Both exact winners are learned independently, after their first
+            // successful invocation. Nil and non-Int32 numbers still use Select.
+            splitByTag = overloads.Count == 2 &&
+                ((overloads[0].Shape == NativeSignature.Text && overloads[1].Shape == NativeSignature.OneInteger) ||
+                 (overloads[1].Shape == NativeSignature.Text && overloads[0].Shape == NativeSignature.OneInteger));
             foreach (var candidate in overloads)
             {
-                var shape = candidate.PrepareShape(state);
-                if (shape == NativeSignature.None) continue;
-                if (CanPublish(candidate)) observe = true;
+                if (!CanPublish(candidate)) continue;
+                observeSlot = slot;
+                return true;
             }
-            if (observe) observeSlot = slot;
-            return observe;
+            return false;
         }
 
         // Distinct fixed arities cannot compete. A variable arity or another
@@ -158,7 +170,7 @@ namespace XLua
         bool CanPublish(OverloadMethodWrap selected)
         {
             if (selected.Shape == NativeSignature.None) return false;
-            if (overloads.Count == 1 || selected.Shape == NativeSignature.OneInteger) return true;
+            if (overloads.Count == 1 || splitByTag || selected.Shape == NativeSignature.OneInteger) return true;
             foreach (var other in overloads)
                 if (other != selected && (other.FixedTop < 0 || other.FixedTop == selected.FixedTop))
                     return false;
@@ -168,9 +180,12 @@ namespace XLua
         int ExecuteSelected(IntPtr state, OverloadMethodWrap selected)
         {
             int count = selected.Call(state);
-            if (observeSlot >= 0 && CanPublish(selected)
+            if (observeSlot >= 0 && selected != published && CanPublish(selected)
                 && selected.PublishCall(state,observeSlot))
-                observeSlot = -1;
+            {
+                if (!splitByTag || published != null) observeSlot = -1;
+                published = selected;
+            }
             return count;
         }
     }
@@ -203,7 +218,7 @@ namespace XLua
         [DllImport("xlua")]
         static extern IntPtr xzlua_packed_buffer(IntPtr state, int index, int reference, int size);
         [DllImport("xlua")]
-        static extern void xzlua_packed_getter(IntPtr state, int mt, int offset, int size, Element kind);
+        static extern void xzlua_packed_accessor(IntPtr state, int mt, int offset, int size, Element kind, int write);
 
         void RegisterPacked(Type type, string name, int offset, int size)
         {
@@ -211,11 +226,12 @@ namespace XLua
             packedFields[(type,name)] = (offset,size);
         }
 
-        internal void BindPackedField(IntPtr state, int mt, Type type, FieldInfo field)
+        internal void BindPackedField(IntPtr state, int mt, Type type, FieldInfo field, bool writing)
         {
-            if (!packedFields.TryGetValue((type,field.Name),out var f) || !SignatureCalls.HasField(field))
+            if (field.IsStatic || !field.IsPublic || (writing && field.IsInitOnly) ||
+                !packedFields.TryGetValue((type,field.Name),out var f) || !SignatureCalls.HasField(field))
                 return;
-            xzlua_packed_getter(state,mt,f.offset,f.size,ElementOf(field.FieldType));
+            xzlua_packed_accessor(state,mt,f.offset,f.size,ElementOf(field.FieldType),writing ? 1 : 0);
         }
 
         // A record is eligible only if both the generated serializer and
@@ -385,6 +401,9 @@ namespace XLua
             var element = ElementOf(field.FieldType);
             if (element == Element.None || (element == Element.Text && (!field.IsPublic || field.IsStatic) ||
                 (element == Element.Vector2 || element == Element.Vector3) && !HasCustomOp(field.FieldType))) return;
+#if XZLUA_FRESH_STRINGS
+            if (element == Element.Text) writable = false;
+#endif
             var plan = NewLayout(state,type,mt,cls);
             if (plan != IntPtr.Zero)
                 xzlua_field(plan,name,field.Name,element,field.IsStatic ? 1 : 0,

@@ -66,6 +66,25 @@ static ZLUA_VM_FORCEINLINE int zlua_ic_is_byval (const Udata *u) {
   return zlua_ic_valid_ud(getudatamem(u), u->len, ZLUA_UD_BYVAL);
 }
 
+#if ZLUA_VM_INLINE_VEC
+// Table calls can only publish a verified, trivial vector constructor.
+// No host entry, stack relocation or reentrant callback is possible here.
+static ZLUA_VM_FORCEINLINE int zlua_ic_construct (lua_State *L, const ZLuaICSlot *ic,
+                                                StkId ra, int b, int nresults) {
+  if (b != 4 || ic->kind != ZLUA_IC_CALL_CTOR_F3 || !(ic->flags & 4) ||
+      !(ic->aux16 & ZLUA_VTYPE_TRIVIAL_CTOR) || !ttisnumber(ra+1) ||
+      !ttisnumber(ra+2) || !ttisnumber(ra+3)) return 0;
+  if (nresults != 0) {
+    const auto scalar = [](const TValue *v) {
+      return ttisfloat(v) ? (float)fltvalue(v) : (float)ivalue(v);
+    };
+    setzvec3value(ra,ic->u32B,scalar(ra+1),scalar(ra+2),scalar(ra+3));
+  }
+  if (luaD_finishresults(L,ra,1,nresults)) L->top = L->ci->top;
+  return 1;
+}
+#endif
+
 static inline int zlua_ic_try_call (lua_State *L, CallInfo *ci, const ZLuaICSlot *ic,
                                     StkId ra, int b, int nresults) {
   const uint8_t kind = ic->kind;
@@ -76,10 +95,9 @@ static inline int zlua_ic_try_call (lua_State *L, CallInfo *ci, const ZLuaICSlot
   int32_t r = 0;
 #if ZLUA_VM_INLINE_VEC
   /* A nested call can repopulate this same IC slot. Snapshot its result tag. */
-  const bool vectorResult = kind == ZLUA_IC_CALL_INST_V3_RV3 || kind == ZLUA_IC_CALL_CTOR_F3;
+  const bool vectorResult = kind == ZLUA_IC_CALL_INST_V3_RV3;
   const int fullTt = vectorResult ? (int)ic->u32B : 0;
   alignas(16) XZVector result;
-  ZLuaFastFrame frame;
 #endif
   if (kind == ZLUA_IC_CALL_INST_I4_I4_R4) {
     if (ZLUA_VM_UNLIKELY(b != 4 || !ttisfulluserdata(ra + 1) || uvalue(ra + 1)->metatable != (const Table *)ic->ptrD ||
@@ -140,7 +158,7 @@ static inline int zlua_ic_try_call (lua_State *L, CallInfo *ci, const ZLuaICSlot
   else if (kind == ZLUA_IC_CALL_INST_STR_R4) {
     if (ZLUA_VM_UNLIKELY(b != 3 || !ttisfulluserdata(ra + 1) || uvalue(ra + 1)->metatable != (const Table *)ic->ptrD ||
                          !zlua_ic_is_byobj(uvalue(ra + 1)) ||
-                         !ttisshrstring(ra + 2)))
+                         !ttisstring(ra + 2)))
       return 0;
     void *self = *(void **)((const uint8_t *)getudatamem(uvalue(ra + 1)) + g_zlua_rt_layout.objPtrOffsetInUd);
     if (ZLUA_VM_UNLIKELY(self == NULL || (ic->ptrF != NULL && *(const void * const *)self != ic->ptrF)))
@@ -149,7 +167,7 @@ static inline int zlua_ic_try_call (lua_State *L, CallInfo *ci, const ZLuaICSlot
     // boundary without looking up or decoding the same string a second time.
     const TString *text = tsvalue(ra + 2);
     void *arg = xzlua_text_cache(ic->ptrB).lookup(text);
-    if (ZLUA_VM_UNLIKELY(!arg && !xzlua_ascii(text))) return 0;
+    if (ZLUA_VM_UNLIKELY(!arg && !xzlua_valid_text(text))) return 0;
     if (!isLeaf)
       luaD_enterCframe(L, ra, nresults);
     r = arg ? zlua_rt_call_inst_obj_r4(L, ic->ptrB, ic->ptrC, self, arg)
@@ -169,26 +187,6 @@ static inline int zlua_ic_try_call (lua_State *L, CallInfo *ci, const ZLuaICSlot
       luaD_enterCframe(L, ra, nresults);
     zlua_rt_call_inst_v3_rv3(L, ic->ptrC, self, &input, &result);
   }
-  else if (kind == ZLUA_IC_CALL_CTOR_F3) {
-    if (ZLUA_VM_UNLIKELY(b != 4 || (ic->flags & 4) == 0))
-      return 0;
-    const TValue *a0 = ra + 1, *a1 = ra + 2, *a2 = ra + 3;
-    if (ZLUA_VM_UNLIKELY(!ttisnumber(a0) || !ttisnumber(a1) || !ttisnumber(a2)))
-      return 0;
-    float f0 = ttisfloat(a0) ? (float)fltvalue(a0) : (float)ivalue(a0);
-    float f1 = ttisfloat(a1) ? (float)fltvalue(a1) : (float)ivalue(a1);
-    float f2 = ttisfloat(a2) ? (float)fltvalue(a2) : (float)ivalue(a2);
-    if (ZLUA_VM_LIKELY((ic->aux16 & ZLUA_VTYPE_TRIVIAL_CTOR) != 0)) {
-      if (nresults != 0) { setzvec3value(ra,fullTt,f0,f1,f2); }
-      if (luaD_finishresults(L, ra, 1, nresults)) L->top = ci->top;
-      return 1;
-    }
-    else {
-      if (!isLeaf)
-        zlua_fast_enter_frame(L, &frame);
-      zlua_rt_call_ctor_f3(L, ic->ptrB, ic->ptrC, f0, f1, f2, &result.x, &result.y, &result.z);
-    }
-  }
 #endif
   else {
     return 0;
@@ -196,12 +194,7 @@ static inline int zlua_ic_try_call (lua_State *L, CallInfo *ci, const ZLuaICSlot
 
   if (L->ci != ci) {
     luaD_returnhook(L, L->ci);
-#if ZLUA_VM_INLINE_VEC
-    if (kind == ZLUA_IC_CALL_CTOR_F3)
-      zlua_fast_leave_frame(L, &frame);
-    else
-#endif
-      L->ci = ci;
+    L->ci = ci;
   }
   /* Both the call and the return hook can move the Lua stack. */
   ra = ci->u.l.base + GETARG_A(*(ci->u.l.savedpc - 1));
@@ -369,10 +362,14 @@ ZLUA_VM_FORCEINLINE int zlua_ic_try_get (lua_State *L, const ZLuaICSlot *ic,
   return 0;
 }
 
-ZLUA_VM_FORCEINLINE int zlua_ic_try_set (const ZLuaICSlot *ic, TValue *tbl,
+ZLUA_VM_FORCEINLINE int zlua_ic_try_set (lua_State *L, const ZLuaICSlot *ic, TValue *tbl,
                                          const TValue *key, const TValue *val) {
   const uint8_t kind = ic->kind;
   if (ic->flags & 2) return 0;
+  if (kind == ZLUA_IC_OBJ_FIELD_STRING) {
+    uint8_t *obj = zlua_ic_receiver(ic,tbl);
+    return obj && xzlua_store_text(L,obj,obj+ic->u32A,val);
+  }
   if (ic->flags & ZLUA_IC_INDEXED) return zlua_ic_index(ic, tbl, key, NULL, val);
   if ((kind >= ZLUA_IC_OBJ_FIELD_I32 && kind <= ZLUA_IC_OBJ_FIELD_BOOL) ||
       kind == ZLUA_IC_OBJ_FIELD_ZVEC3 || kind == ZLUA_IC_OBJ_FIELD_ZVEC2) {
@@ -1737,7 +1734,7 @@ void luaV_execute (lua_State *L) {
         }
         {
           ZLuaICSlot *ic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);
-          if (ZLUA_VM_LIKELY(ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(ic, upval, rb, rc))) {
+          if (ZLUA_VM_LIKELY(ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(L, ic, upval, rb, rc))) {
             vmbreak;
           }
           if (ic->kind == XZ_IC_ACCESSOR && ic->epoch == G(L)->zlua_ic_epoch &&
@@ -1783,7 +1780,7 @@ void luaV_execute (lua_State *L) {
         }
         {
           ZLuaICSlot *ic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);
-          if (ZLUA_VM_LIKELY(ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(ic, ra, rb, rc))) {
+          if (ZLUA_VM_LIKELY(ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(L, ic, ra, rb, rc))) {
             vmbreak;
           }
           if (ic->kind == XZ_IC_ACCESSOR && ic->epoch == G(L)->zlua_ic_epoch &&
@@ -2182,10 +2179,7 @@ void luaV_execute (lua_State *L) {
           const uint32_t curEpoch = G(L)->zlua_ic_epoch;
           Table *h = hvalue(ra);
           if (ZLUA_VM_LIKELY(ic->epoch == curEpoch && ic->ptrA == h)) {
-            if (ZLUA_VM_LIKELY(zlua_ic_try_call(L, ci, ic, ra, b, nresults))) {
-              base = ci->u.l.base;
-              vmbreak;
-            }
+            if (ZLUA_VM_LIKELY(zlua_ic_construct(L, ic, ra, b, nresults))) vmbreak;
           }
           else if (g_zlua_rt_layout.initialized && h->metatable != NULL &&
                    (ic->kind == ZLUA_IC_EMPTY || ic->epoch != curEpoch)) {

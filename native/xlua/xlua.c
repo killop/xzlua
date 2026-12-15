@@ -1213,33 +1213,15 @@ LUA_API void xzlua_wrap_pool_gc(lua_State *L) {
     lua_pushcclosure(L,xzlua_pool_gc,1);
 }
 
-int xzlua_read_packed(lua_State *L) {
-    CSharpStruct *s = xzlua_packed_value(L);
-    if (s && s->len == lua_tointeger(L,lua_upvalueindex(3)) && lua_getmetatable(L,1)) {
-        int exact = lua_rawequal(L,-1,lua_upvalueindex(4));
-        lua_pop(L,1);
-        if (exact) {
-            int tag = xlua_tointeger(L,lua_upvalueindex(2));
-            int offset = xlua_tointeger(L,lua_upvalueindex(1));
-            if ((tag == T_INT32 || tag == T_FLOAT || tag == T_DOUBLE) && offset >= 0 &&
-                (size_t)offset + (tag == T_DOUBLE ? 8u : 4u) <= s->len) {
-                xzlua_packed_hit(L,0);
-                return direct_getters[tag](L);
-            }
-        }
-    }
-    lua_pushvalue(L,lua_upvalueindex(5));
-    lua_pushvalue(L,1);
-    lua_call(L,1,1);
-    return 1;
-}
+extern int xzlua_read_packed(lua_State *L);
+extern int xzlua_write_packed(lua_State *L);
 
 int xzlua_packed_element(int tag) {
     return tag == T_INT32 ? 1 : tag == T_FLOAT ? 4 : tag == T_DOUBLE ? 5 : 0;
 }
 
-/* Preserve the existing getter as the fallback for boxed receivers. */
-LUA_API void xzlua_packed_getter(lua_State *L, int mt, int offset, int size, int element) {
+/* Preserve the original accessor for boxed receivers and conversions. */
+LUA_API void xzlua_packed_accessor(lua_State *L, int mt, int offset, int size, int element, int write) {
     int tag = element == 1 ? T_INT32 : element == 4 ? T_FLOAT : element == 5 ? T_DOUBLE : -1;
     if (tag < 0 || offset < 0 || size <= 0 || offset > size - (tag == T_DOUBLE ? 8 : 4)) return;
     lua_pushinteger(L,offset);
@@ -1247,7 +1229,7 @@ LUA_API void xzlua_packed_getter(lua_State *L, int mt, int offset, int size, int
     lua_pushinteger(L,size);
     lua_pushvalue(L,mt);
     lua_pushvalue(L,-5);
-    lua_pushcclosure(L,xzlua_read_packed,5);
+    lua_pushcclosure(L,write ? xzlua_write_packed : xzlua_read_packed,5);
     lua_replace(L,-2);
 }
 

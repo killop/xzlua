@@ -193,7 +193,7 @@
                       .Select(t => new { Type = t, Fields = t.GetFields(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly) })
 --- a/Assets/XLua/Src/Utils.cs
 +++ b/Assets/XLua/Src/Utils.cs
-@@ -328,7 +328,13 @@
+@@ -328,10 +328,18 @@
  				else
  				{
  					LuaAPI.xlua_pushasciistring(L, fieldName);
@@ -202,13 +202,18 @@
 +                        translator.LayoutField(L,type,obj_meta,cls_field,fieldName,field,true);
 +                    translator.PushFixCSFunction(L, genFieldGetter(type, field, translator));
 +                    if (type.IsValueType && !field.IsStatic && field.IsPublic && fieldName == field.Name)
-+                        translator.BindPackedField(L,obj_meta,type,field);
++                        translator.BindPackedField(L,obj_meta,type,field,false);
 +                    else if (!field.IsStatic && field.IsPublic && fieldName == field.Name)
 +                        translator.BindRecordField(L,type,obj_meta,cls_field,field);
  					LuaAPI.lua_rawset(L, field.IsStatic ? cls_getter : obj_getter);
  
  					LuaAPI.xlua_pushasciistring(L, fieldName);
-@@ -409,9 +415,10 @@
+ 					translator.PushFixCSFunction(L, genFieldSetter(type, field, translator));
++                    if (type.IsValueType && fieldName == field.Name)
++                        translator.BindPackedField(L,obj_meta,type,field,true);
+ 					LuaAPI.lua_rawset(L, field.IsStatic ? cls_setter : obj_setter);
+ 				}
+@@ -409,9 +417,10 @@
  				else if (method_name.StartsWith("get_") && method.IsSpecialName && method.GetParameters().Length != 1) // getter of property
  				{
  					string prop_name = method.Name.Substring(4);
@@ -222,7 +227,7 @@
  				}
  				else if (method_name.StartsWith("set_") && method.IsSpecialName && method.GetParameters().Length != 2) // setter of property
  				{
-@@ -760,7 +767,8 @@
+@@ -760,7 +769,8 @@
  			// init obj metatable
  			LuaAPI.xlua_pushasciistring(L, "__gc");
  			LuaAPI.lua_pushstdcallcfunction(L, translator.metaFunctions.GcMeta);
@@ -232,7 +237,7 @@
  
  			LuaAPI.xlua_pushasciistring(L, "__tostring");
  			LuaAPI.lua_pushstdcallcfunction(L, translator.metaFunctions.ToStringMeta);
-@@ -860,8 +868,9 @@
+@@ -860,8 +870,9 @@
  
  			LuaAPI.lua_pushvalue(L, cls_meta);
  			LuaAPI.lua_setmetatable(L, cls_field);

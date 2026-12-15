@@ -8,6 +8,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <luaconf.h>
 #include <lua.h>
@@ -196,9 +197,15 @@ static inline size_t zlua_ic_object_size (void) {
 
 static inline int zlua_ic_valid_ud (const void *memory, size_t len, int kind) {
   const uint8_t *b = (const uint8_t *)memory;
-  if (len < 3 || b[0] != kind || b[1] != 'Z' || b[2] != 'L') return 0;
   if (!g_zlua_rt_layout.initialized) return 0;
-  if (kind == ZLUA_UD_BYOBJ) return len >= zlua_ic_object_size();
+  if (kind == ZLUA_UD_BYOBJ) {
+    // Match the full object header checked by both machine-code backends.
+    if (len < zlua_ic_object_size()) return 0;
+    uint32_t magic;
+    memcpy(&magic,memory,sizeof(magic));
+    return magic == ZLUA_UD_OBJ_MAGIC;
+  }
+  if (len < 3 || b[0] != kind || b[1] != 'Z' || b[2] != 'L') return 0;
   return kind == ZLUA_UD_BYVAL && len >= (size_t)g_zlua_rt_layout.byValPayloadOffset &&
          len > (size_t)g_zlua_rt_layout.byValPooledOffset;
 }
@@ -241,9 +248,6 @@ LUA_API int32_t zlua_rt_call_static_i4_i4_r4 (lua_State *L, const void *fnPtr, c
 struct XZVector;
 LUA_API void zlua_rt_call_inst_v3_rv3 (lua_State *L, const void *methodInfo, void *self,
                                        const struct XZVector *arg, struct XZVector *result);
-LUA_API void zlua_rt_call_ctor_f3 (lua_State *L, const void *fnPtr, const void *methodInfo,
-                                   float x, float y, float z,
-                                   float *outX, float *outY, float *outZ);
 #endif
 LUA_API int32_t zlua_rt_call_inst_str_r4 (lua_State *L, const void *fnPtr, const void *methodInfo,
                                           void *self, const void *keyTs);

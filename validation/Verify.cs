@@ -105,6 +105,8 @@ namespace XZControl
         public int Shape(int a) => 10;
         public int Shape(int a, int b) => 20;
         public int Shape(int a, double b) => 30;
+        public int Route(int n) => n + 1;
+        public int Route(string text) => text?.Length ?? -1;
         public int Choose(int n) => 1;
         public int Choose(double n) => 2;
         public int Choose(Calls obj) => 3;
@@ -470,6 +472,22 @@ namespace XZControl
                 text('thread'); text('main')
                 local function length(s) local n=a:Length(s); return n end
                 local function read(k) local n=dict:get_Item(k); return n end
+                local function mix(s) return a:Route(s) end
+                assert(mix('first')==5 and mix(7)==8 and mix(nil)==-1)
+                local unicode='汉字🚀'
+                local binary='a'..string.char(0)..'b'
+                for i=1,1024 do
+                    local key = string.rep('界',i%90)..i
+                    assert(length(key)==i%90+#tostring(i))
+                    assert(mix(i)==i+1 and mix(unicode)==4)
+                    assert(length(binary)==3 and length(unicode)==4)
+                    if i%64==0 then collectgarbage() end
+                end
+                for _,n in ipairs({40,41,255,256,257}) do
+                    local s=string.rep('a',n)
+                    assert(length(s)==n and length(s)==n and mix(s)==n)
+                    text(s)
+                end
                 for i=1,100 do
                     assert(length('xyz')==3 and length('abcde')==5 and read('key')==9)
                     local x,y=a:Output(i)
@@ -496,6 +514,11 @@ namespace XZControl
                 assert(seen==69 and a.Notifications==163)
                 dict:set_Item('key',104)
                 dict:set_Item('中文',9)
+                assert(not pcall(dict.set_Item,dict,nil,17))
+                for i=1,40 do
+                    dict:set_Item(unicode,i)
+                    assert(read(unicode)==i and read('key')==104)
+                end
                 assert(read('key')==104 and read('中文')==9)
                 assert(not pcall(read,'missing') and read('key')==104)
                 for i=1,170 do

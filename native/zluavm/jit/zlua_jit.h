@@ -85,7 +85,14 @@ int ZLUA_JIT_NOINLINE zlua_jit_exec_or_compile_loop (lua_State *L, CallInfo *ci,
 
 /* Called from zlua_fast_pcall_prim when a hot Lua Proto lacks a native C entrypoint. */
 void ZLUA_JIT_NOINLINE zlua_jit_try_compile_direct_c (lua_State *L, Proto *p);
-void *zlua_jit_direct_entry (lua_State *L, Proto *p);
+static inline void *zlua_jit_direct_entry (lua_State *L, Proto *p) {
+  if (p->zlua_jit_c_sig == ZLUA_JIT_CSIG_NONE) {
+    if (G(L)->zlua_in_jit_loop || ++p->zlua_hot_count < ZLUA_JIT_HOT_THRESHOLD)
+      return NULL;
+    zlua_jit_try_compile_direct_c(L, p);
+  }
+  return G(L)->zlua_jit_pool && !G(L)->zlua_jit_disabled ? p->zlua_jit_native_c : NULL;
+}
 
 #else /* ZLUA_VM_NATIVE_JIT == 0 (iOS / WebGL / Consoles / Disabled) */
 

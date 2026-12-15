@@ -38,11 +38,7 @@ LUA_API int zlua_fast_call_struct_ctor (lua_State *L);
 LUA_API int zlua_fast_call_event (lua_State *L);
 
 #endif
-static inline bool xzlua_ascii(const TString *key) {
-  for (int i=0; i<key->shrlen; ++i)
-    if (getstr(key)[i] == 0 || (unsigned char)getstr(key)[i] > 127) return false;
-  return true;
-}
+int xzlua_valid_text(const TString *key);
 
 typedef struct ZLuaFastVal {
   int tag; /* 0=void, 1=i64, 2=f64, 3=bool, 4=zvec3, 5=short string, 6=implicit table receiver */
