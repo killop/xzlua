@@ -406,9 +406,12 @@ void print_value(lua_State *L,  char *str, int idx) {
 //param   --- [1]: obj, [2]: key
 #ifdef XZ_STANDARD
 extern int xzlua_standard_index(lua_State *, int);
-extern int xzlua_standard_get(lua_State *);
+extern int xzlua_standard_member(lua_State *, int);
 #endif
 LUA_API int obj_indexer(lua_State *L) {	
+#ifdef XZ_STANDARD
+    if (xzlua_standard_member(L,0)) return 1;
+#endif
 	if (!lua_isnil(L, lua_upvalueindex(1))) {
 		lua_pushvalue(L, 2);
 		lua_gettable(L, lua_upvalueindex(1));
@@ -422,9 +425,6 @@ LUA_API int obj_indexer(lua_State *L) {
 		lua_pushvalue(L, 2);
 		lua_gettable(L, lua_upvalueindex(2));
 		if (!lua_isnil(L, -1)) {//has getter
-#ifdef XZ_STANDARD
-            if (xzlua_standard_get(L)) return 1;
-#endif
 			lua_pushvalue(L, 1);
 			lua_call(L, 1, 1);
 			return 1;
@@ -494,6 +494,9 @@ LUA_API int gen_obj_indexer(lua_State *L) {
 //upvalue --- [1]:setters, [2]:csnewindexer, [3]:base, [4]:newindexfuncs, [5]:arrayindexer, [6]:basenewindex
 //param   --- [1]: obj, [2]: key, [3]: value
 LUA_API int obj_newindexer(lua_State *L) {
+#ifdef XZ_STANDARD
+    if (xzlua_standard_member(L,1)) return 0;
+#endif
 	if (!lua_isnil(L, lua_upvalueindex(1))) {
 		lua_pushvalue(L, 2);
 		lua_gettable(L, lua_upvalueindex(1));
@@ -857,20 +860,9 @@ typedef struct {
 	char data[1];
 } CSharpStruct;
 
-#ifndef XZ_STANDARD
 extern void *xzlua_new_packed(lua_State *L, unsigned int size, int ref);
-#endif
 LUA_API void *xlua_pushstruct(lua_State *L, unsigned int size, int meta_ref) {
-#ifdef XZ_STANDARD
-    CSharpStruct *css = (CSharpStruct *)lua_newuserdata(L, size + offsetof(CSharpStruct,data));
-    css->fake_id = -1;
-    css->len = size;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, meta_ref);
-    lua_setmetatable(L,-2);
-    return css;
-#else
     return xzlua_new_packed(L,size,meta_ref);
-#endif
 }
 
 LUA_API void xlua_pushcstable(lua_State *L, unsigned int size, int meta_ref) {

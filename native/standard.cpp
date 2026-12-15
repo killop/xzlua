@@ -12,4 +12,5 @@ TValue *zlua_index2value(lua_State *L, int index) {
 // The shared reverse calls use the stock protected-call implementation.
 #undef LUA_API
 #define LUA_API extern "C" __declspec(dllexport)
+#include "userdata.inl"
 #include "reverse.inl"

@@ -22,6 +22,9 @@ extern "C" {
 #define ZLUA_FASTMT_V3 1
 #define ZLUA_MT_HAS_UNSEAL 1
 
+static inline size_t zlua_cs_str_slot(const void *csStr) {
+  return (((uintptr_t)csStr >> 4) ^ ((uintptr_t)csStr >> 10)) & 63u;
+}
 #ifndef XZ_STANDARD
 /* Tagged field/property accessors; VM compares CClosure->f to these. */
 LUA_API int zlua_index_getter (lua_State *L);  /* (obj) -> value */
@@ -125,9 +128,6 @@ LUA_API void zlua_mt_unseal (lua_State *L, int mtIndex);
 LUA_API void zlua_on_table_mutated (lua_State *L, Table *h);
 LUA_API uint32_t zlua_table_get_mutation_version (lua_State *L, int tableRef);
 LUA_API int zlua_fast_try_push_cs_str (lua_State *L, const void *csStr);
-static inline size_t zlua_cs_str_slot(const void *csStr) {
-  return (((uintptr_t)csStr >> 4) ^ ((uintptr_t)csStr >> 10)) & 63u;
-}
 LUA_API void zlua_fast_store_cs_str_top (lua_State *L, const void *csStr);
 #endif
 

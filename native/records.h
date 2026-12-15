@@ -1,4 +1,5 @@
 #pragma once
+#include "packed.h"
 
 // xLua CopyByValue buffers have an eight-byte header. Require the exact
 // serializer metatable, even for two records with identical physical layout.

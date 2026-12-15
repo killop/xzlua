@@ -39,7 +39,19 @@ def standard_sources(out):
     if config == template:
         raise ValueError('unexpected Lua configuration')
     (out/'luaconf.h').write_text(config,encoding='utf8',newline='\n')
-    return source, sorted(source.glob('*.c'))
+    # Keep the pinned source tree immutable. Share the exact xLua finalizer
+    # guard at dequeue, without changing Lua's queue or collection schedule.
+    gc = (source/'lgc.c').read_text('utf8')
+    anchor = '  tm = luaT_gettmbyobj(L, &v, TM_GC);'
+    if gc.count(anchor) != 1:
+        raise ValueError('unexpected Lua finalizer')
+    gc = gc.replace(anchor, anchor+'\n  if (xzlua_finish_packed(L,tm,&v)) return;')
+    hook = '#include "ltm.h"'
+    if gc.count(hook) != 1:
+        raise ValueError('unexpected Lua collector headers')
+    gc = gc.replace(hook, hook+'\n#include "finalizer.h"')
+    (out/'lgc.c').write_text(gc,encoding='utf8',newline='\n')
+    return source, [out/p.name if p.name=='lgc.c' else p for p in sorted(source.glob('*.c'))]
 
 
 def compile_vm(out, jit, *, standard=False):
@@ -71,7 +83,7 @@ def compile_vm(out, jit, *, standard=False):
            '/D_CRT_SECURE_NO_WARNINGS','/D_WINSOCK_DEPRECATED_NO_WARNINGS','/DLUA_COMPAT_APIINTCASTS',
            '/DLUA_LIB','/DLUA_BUILD_AS_DLL','/DZLUA_FAST_METATABLE=1',
            '/DZLUA_VM_NATIVE_JIT='+str(int(jit)), '/DZLUA_VM_INLINE_VEC='+str(int(not standard)),
-           *(['/DXZ_STANDARD','/FI'+str(NATIVE/'standard_hooks.h'),'/I'+str(out)] if standard else []),
+           *(['/DXZ_STANDARD','/FI'+str(NATIVE/'standard_hooks.h'),'/I'+str(out),'/I'+str(NATIVE)] if standard else []),
            '/I'+str(vm),'/I'+str(xlua),'/LD','/Fe:xlua.dll']
     with (out/'compile.log').open('wb') as log:
         subprocess.run([*cmd,*src,'/link','ws2_32.lib'],cwd=out,stdout=log,stderr=subprocess.STDOUT,check=True)

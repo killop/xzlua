@@ -141,6 +141,7 @@ XZObject *object(lua_State *L, int index) {
 struct XZLayouts {
     std::vector<Layout*> types;
 #ifdef XZ_STANDARD
+    const void *fieldText[64]{};
     std::deque<XZBound> slots;  // stable addresses during reentrant registration
 #endif
     Table *vectorClass[2]{};
@@ -235,14 +236,20 @@ LUA_API Layout *xzlua_layout(lua_State *L, uint32_t typeHandle, int mt, int cls)
 }
 
 LUA_API int xzlua_keep_text(lua_State *L, uint32_t handle) {
-#ifdef XZ_STANDARD
-    return -1;
-#else
     auto *text = runtime().target(handle);
     if (!text || !ttisshrstring(L->top-1)) return -1;
+    int slot = (int)zlua_cs_str_slot(text);
+#ifdef XZ_STANDARD
+    auto *p = xzlua_store(G(L));
+    if (!p) return -1;
+    // Registry lookup keeps the string alive without a borrowed TString.
+    lua_pushvalue(L,-1);
+    lua_rawsetp(L,LUA_REGISTRYINDEX,&p->fieldText[slot]);
+    p->fieldText[slot] = text;
+#else
     zlua_fast_store_cs_str_top(L,text);
-    return (int)zlua_cs_str_slot(text);
 #endif
+    return slot;
 }
 
 LUA_API void xzlua_field(Layout *p, const char *name, const char *field, int element,

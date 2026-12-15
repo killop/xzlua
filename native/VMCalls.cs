@@ -159,6 +159,8 @@ namespace XLua
         [DllImport("xlua")] static extern int xzlua_call_pair(IntPtr state, int err, int func, int a, int b, out int result);
         [DllImport("xlua")] static extern int xzlua_call_vector(IntPtr state, int err, int func, int tag, ref Vector3 input, out Vector3 result);
 
+        [DllImport("xlua")] static extern int xzlua_call_record(IntPtr state, int err, int func, IntPtr record, ref Vector3 input, out Vector3 result);
+
         // A mismatched return leaves the error handler and the result on the
         // stack. Convert that result once. Never repeat a completed Lua call.
         static T Finish<T>(LuaEnv env, int status)
@@ -213,8 +215,15 @@ namespace XLua
         internal static bool Vector(LuaEnv env, int err, int func, Vector3 input, out Vector3 result)
         {
             int tag=env.translator.InlineVector3;
-            if (tag==0) { result=default; return false; }
-            int status=xzlua_call_vector(env.L,err,func,tag,ref input,out result);
+            int status;
+            if (tag!=0) status=xzlua_call_vector(env.L,err,func,tag,ref input,out result);
+            else
+            {
+                var record=env.translator.VectorRecord;
+                if (record==IntPtr.Zero) { result=default; return false; }
+                status=xzlua_call_record(env.L,err,func,record,ref input,out result);
+                if (status==-2) return false;
+            }
             if (status!=0) result=Finish<Vector3>(env,status);
             return true;
         }

@@ -256,10 +256,13 @@ namespace XLua
 #endif
         }
 
+        internal IntPtr VectorRecord { get; private set; }
         void BindRecord(IntPtr state, Type type, int reference)
         {
             var record = Record(state,type);
-            if (record != IntPtr.Zero) xzlua_record_ready(state,record,reference);
+            if (record == IntPtr.Zero) return;
+            xzlua_record_ready(state,record,reference);
+            if (type == typeof(Vector3)) VectorRecord = record;
         }
 
         internal void BindRecordField(IntPtr state, Type type, int mt, int cls, FieldInfo field)
@@ -315,12 +318,12 @@ namespace XLua
         readonly Dictionary<Type,IntPtr> layouts = new Dictionary<Type,IntPtr>();
 
         // Keep the exact CLR string strongly reachable for every borrowed
-        // pointer in this environment. Lua strings are weak-swept by luaS_clearcache.
+        // pointer in this environment. The host owns the matching Lua strings.
         readonly string[] texts = new string[64];
         [DllImport("xlua")] static extern int xzlua_keep_text(IntPtr state, int handle);
         partial void ObserveField<T>(IntPtr state,T value)
         {
-            if (!InlineVectors || typeof(T)!=typeof(string) || !allowNativeCalls) return;
+            if (typeof(T)!=typeof(string) || !allowNativeCalls) return;
             string text=value as string;
             if (!CanReuse(text)) return;
             var handle=GCHandle.Alloc(text);

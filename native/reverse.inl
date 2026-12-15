@@ -249,6 +249,8 @@ LUA_API void *zlua_fast_intern_shortstr (lua_State *L, const char *key, size_t l
   return ctx.outTs;
 }
 
+#include "records.h"
+
 typedef struct ZLuaCallS {
   StkId func;
   int nresults;
@@ -259,16 +261,37 @@ static void zlua_f_call (lua_State *L, void *ud) {
   luaD_callnoyield(L, c->func, c->nresults);
 }
 
-static inline int zlua_finish_call (lua_State *L, StkId base, int expectedRetTag, ZLuaFastVal *outRet) {
+struct XZRecordCall {
+  const XZRecord *record;
+  const XZVector *input;
+};
+
+// Allocate inside luaD_pcall. The argument can escape into Lua and must
+// retain its own identity. A GC step can relocate both function and result.
+static void callRecord(lua_State *L, void *ud) {
+  const auto *call = static_cast<const XZRecordCall *>(ud);
+  pushRecord(L,call->record,*call->input);
+  luaD_callnoyield(L,L->top-2,1);
+}
+
+ZLUA_FAST_INLINE int zlua_finish_call (lua_State *L, StkId base, int expectedRetTag, ZLuaFastVal *outRet,
+                                    XZRecordCall *packed = nullptr, XZVector *result = nullptr) {
   ptrdiff_t baseOff = savestack(L, base);
   ZLuaCallS c;
   int status;
   c.func = base + 1;
   c.nresults = (expectedRetTag != 0) ? 1 : 0;
-  status = luaD_pcall(L, zlua_f_call, &c, savestack(L, c.func), baseOff);
+  status = luaD_pcall(L, packed ? callRecord : zlua_f_call,
+                      packed ? static_cast<void *>(packed) : &c, savestack(L, c.func), baseOff);
   base = restorestack(L, baseOff);
   if (status != LUA_OK)
     return status;
+  if (packed) {
+    if (!unpack(base+1,packed->record,result)) return -1;
+    xzlua_frame_hit(L,TransformRecord);
+    L->top = base;
+    return LUA_OK;
+  }
   if (expectedRetTag == 0) {
     L->top = base;
     return LUA_OK;
@@ -346,14 +369,15 @@ LUA_API int zlua_fast_pcall_prepared (lua_State *L, int errIdx, int expectedRetT
 ZLUA_FAST_INLINE int pcall_prim (lua_State *L, int errRef, int funcRef,
                                   int nargs, const ZLuaFastVal *args,
                                   int expectedRetTag, ZLuaFastVal *outRet,
-                                  const XZVector *input = nullptr, XZVector *result = nullptr) {
+                                  const XZVector *input = nullptr, XZVector *result = nullptr,
+                                  const XZRecord *record = nullptr) {
   Table *reg = hvalue(&G(L)->l_registry);
   StkId base = L->top;
   ptrdiff_t baseOff = savestack(L, base);
   int needed = nargs + 4;
   int i;
 #if defined(ZLUA_VM) && ZLUA_VM_NATIVE_JIT
-  if (L->hookmask == 0) {
+  if (!record && L->hookmask == 0) {
     const TValue *fnv = luaH_getint(reg, funcRef);
     if (ttisLclosure(fnv)) {
       Proto *p = clLvalue(fnv)->p;
@@ -421,6 +445,11 @@ ZLUA_FAST_INLINE int pcall_prim (lua_State *L, int errRef, int funcRef,
     setobj2s(L, base + 2, target);
     i = 1;
   } else { setobj2s(L, base + 1, target); }
+  if (record) {
+    XZRecordCall call{record,input};
+    L->top = base + 2;
+    return zlua_finish_call(L,base,expectedRetTag,outRet,&call,result);
+  }
   for (; i < nargs; i++) {
     int t = args[i].tag;
     if (t == 1) { setivalue(base + 2 + i, args[i].u.i); }
@@ -490,6 +519,12 @@ LUA_API int xzlua_call_pair_member(lua_State *L, int err, int fn, TString *key, 
 
 LUA_API int xzlua_call_pair(lua_State *L, int err, int fn, int a, int b, int *result) {
     return callPair(L,err,fn,nullptr,a,b,result);
+}
+
+LUA_API int xzlua_call_record(lua_State *L, int err, int fn, const XZRecord *record, XZVector *input, XZVector *result) {
+    if (!record || record->owner != G(L) || !ready(L,record)) return -2;
+    // No argument is written until the protected callback is entered.
+    return pcall_prim(L,err,fn,0,nullptr,6,nullptr,input,result,record);
 }
 
 LUA_API int xzlua_call_vector(lua_State *L, int err, int fn, int tag, XZVector *input, XZVector *result) {

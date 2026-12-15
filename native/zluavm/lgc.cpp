@@ -25,7 +25,6 @@
 #include "ltable.h"
 #include "ltm.h"
 #include "lvm.h"
-#include "../packed.h"
 
 
 /*
@@ -857,13 +856,7 @@ static void dothecall (lua_State *L, void *ud) {
 }
 
 
-extern "C" int xzlua_pool_gc(lua_State *);
-extern "C" void xzlua_packed_hit(lua_State *, int);
-
-static bool xzlua_noop_finalizer(const TValue *tm, Udata *u) {
-  return tm && ttisCclosure(tm) && clCvalue(tm)->f == xzlua_pool_gc &&
-         xzlua_is_packed(getudatamem(u),u->len);
-}
+#include "../finalizer.h"
 
 static void GCTM (lua_State *L, int propagateerrors) {
   global_State *g = G(L);
@@ -871,12 +864,7 @@ static void GCTM (lua_State *L, int propagateerrors) {
   TValue v;
   setgcovalue(L, &v, udata2finalize(g));
   tm = luaT_gettmbyobj(L, &v, TM_GC);
-  /* Preserve the finalization order and check the current __gc at the
-     last possible moment. Only the default no-op needs no protected call. */
-  if (ttisfulluserdata(&v) && xzlua_noop_finalizer(tm,uvalue(&v))) {
-    xzlua_packed_hit(L,1);
-    return;
-  }
+  if (xzlua_finish_packed(L,tm,&v)) return;
   if (tm != NULL && ttisfunction(tm)) {  /* is there a finalizer? */
     int status;
     lu_byte oldah = L->allowhook;
