@@ -2,7 +2,7 @@
 
 **决策目标**　验证以腾讯 xLua 为行为基准和代码基础，能否在保留 ZLuaVM、Native JIT 与 IL2CPP 调用能力的同时，取消逐类型 C# Wrap，把高频跨语言调用的托管分配降到零，并减少长期维护的规则数量。
 
-**当前状态**　2026-12-15，D、E1、E2 均已产出独立可安装的 Win64 实验版。三个版本使用同一份绑定代码，已实测 Editor Mono 与 IL2CPP Release。完整记录见[性能对照](reports/Win64.md)、[执行路径数据](reports/validation.json)和[安装与复现](README.md)。[前三轮](reports/Iterations.md)与[第四、五轮迁移](reports/Migration.md)分别保留。[第十轮](reports/Records.md)对照了[第七轮](reports/Throughput.md)、[第八轮](reports/Comparison.md)和[第九轮](reports/Lookup.md)的结果。[第十一轮](reports/Signatures.md)验证了按需签名解析和共用输入检查。JIT 通过第 5 节性能预算，AOT 的 #25 字典读取超出单项预算。标准版仍有 33 项超出阻止门槛。三种配置都未实现逐项全胜。已验证 Win64 High 裁剪及 Development Player 的分配事件，业务实际版本、非开发版累计分配和移动平台验收仍未完成。保留原工程。
+**当前状态**　2026-12-15，D、E1、E2 均已产出独立可安装的 Win64 实验版。三个版本使用同一份绑定代码，已实测 Editor Mono 与 IL2CPP Release。完整记录见[性能对照](reports/Win64.md)、[执行路径数据](reports/validation.json)和[安装与复现](README.md)。[前三轮](reports/Iterations.md)与[第四、五轮迁移](reports/Migration.md)分别保留。[第十轮](reports/Records.md)对照了[第七轮](reports/Throughput.md)、[第八轮](reports/Comparison.md)和[第九轮](reports/Lookup.md)的结果。[第十一轮](reports/Signatures.md)验证了按需签名解析和共用输入检查。[第十二轮](reports/Text.md)消除了 AOT 的 #25 单项阻止。AOT 和 JIT 分别领先 7.11% 和 8.45%，均通过第 5 节性能预算。标准版耗时高出 48.10%，仍有 32 项超出阻止门槛。三种配置都未实现逐项全胜。已验证 Win64 High 裁剪及 Development Player 的分配事件，业务实际版本、非开发版累计分配和移动平台验收仍未完成。保留原工程。
 
 | 优先级 | 要交付的结果 | 验收依据 |
 | --- | --- | --- |
@@ -206,6 +206,7 @@
 - [x] 标准版与两种 VM 构建使用同一份环境查找实现。覆盖两个并存环境、协程、关域后继续调用和导出源码一致性。整数委托与接口成员共用参数准备，见[第九轮对照](reports/Lookup.md)。
 - [x] Win64 的三浮点结构体运算符和实例方法复用向量传参及异常出口，消除第九轮 AOT #15 超出阻止门槛的回退。复验独立返回对象、非平凡构造和运算符，见[第十轮](reports/Records.md)。
 - [x] 统一三种配置的签名解析、内置数值检查和短字符串复用。验证整数边界、失败后再调用、跨协程换键和 GC，见[第十一轮](reports/Signatures.md)。
-- [ ] 标准版追平 C0，缩短 LuaEnv 启动耗时，消除 AOT 字典读取回退并跟踪委托和表读取告警。保留严格全胜检查，分别记录对原 ZXLua 和腾讯 xLua 的结果。
+- [x] VM 解释器和 JIT 共享短字符串缓存，命中后复用对象参数调用。三种配置的基准签名源码与签名数量纳入统一验收，见[第十二轮](reports/Text.md)。
+- [ ] 标准版追平 C0，缩短 LuaEnv 启动耗时，复查 AOT 的数组、字典、委托和读表告警，以及 JIT 的委托告警。保留严格全胜检查，分别记录对原 ZXLua 和腾讯 xLua 的结果。
 
 **本轮范围**　仅评估 Win64。VM 使用带有原对象池索引的 xLua 对象头，在受支持的 IL2CPP 版本上读取有限的字段和集合布局。向量复制语义及关闭方式见[安装说明](README.md)。保留性能门槛，不能把独立运行或零 Wrap 视为可替换证明。

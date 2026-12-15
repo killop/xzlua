@@ -1,5 +1,7 @@
 # 第十一轮 Win64 性能对照
 
+历史报告。基准和验证文件保存在提交 `f1e5585`。后续结果见[第十二轮](Text.md)。
+
 Unity 2022.3.62f2，IL2CPP Release，Minimal 裁剪。AOT 关闭 Native JIT，JIT 打开。标准版保留原版 xLua 的 Win64 插件。C0、C1、C2 分别是原 ZXLua 的标准版、AOT 和 JIT。
 
 **结论**　标准版相对 C0 的耗时差距从 56.25% 降到 48.08%，其中字符串入参耗时减半。三种配置启动耗时都降至 8 ms 以内。AOT 和 JIT 在 8 轮综合耗时均领先，AOT 的 #25 字典读取比 C1 多 4.367 ns，超过项目预算。JIT 通过预算。三种配置均未逐项全胜。
@@ -14,7 +16,7 @@ Unity 2022.3.62f2，IL2CPP Release，Minimal 裁剪。AOT 关闭 Native JIT，JI
 
 负值表示耗时降低。每个进程预热后测 5 次取中位数，每项再取 8 个进程的中位数。总指标为 40 项耗时比的等权几何平均。领先轮数按同一轮的 40 项比较。两轮使用相同负载、对照二进制和交错顺序。上一轮可通过 `git show 90c83e0:reports/bench.json` 回放。
 
-按[项目预算](../PLAN.md)，单项增加超过 10% 且至少 1 ns，或总体增加超过 3%，都会阻止替换。告警门槛是超过 5% 且至少 0.5 ns。严格全胜另计，有平局或落后时仍返回 2。逐项结果和 8 轮方向一致性见[基准明细](Win64.md)与[原始记录](bench.json)。
+按[项目预算](../PLAN.md)，单项增加超过 10% 且至少 1 ns，或总体增加超过 3%，都会阻止替换。告警门槛是超过 5% 且至少 0.5 ns。严格全胜另计，有平局或落后时仍返回 2。逐项结果和 8 轮方向一致性见该提交的 `Win64.md` 与 `bench.json`。
 
 ## VM 主要变化
 
@@ -113,6 +115,6 @@ Unity 2022.3.62f2，IL2CPP Release，Minimal 裁剪。AOT 关闭 Native JIT，JI
 
 对照开启逐类型生成的腾讯原版 xLua，JIT 胜 39 项，AOT 胜 37 项，标准版胜 14 项。此项对照独立于 ZXLua。
 
-完整验证包括 [Editor 和 Minimal](validation.json)、[High、High Development 及关闭向量内联的 High](high.json)。本轮重新构建三种配置，覆盖 Int32 上下界、参数类型和数量不匹配、UTF-8、内嵌零字节、换键、GC 和跨协程回读。分配事件仅在带有效正例的验证进程中采集。
+完整验证包括 Editor 和 Minimal（`validation.json`）、High、High Development 及关闭向量内联的 High（`high.json`）。本轮重新构建三种配置，覆盖 Int32 上下界、参数类型和数量不匹配、UTF-8、内嵌零字节、换键、GC 和跨协程回读。分配事件仅在带有效正例的验证进程中采集。
 
 本轮限于 Win64。标准版、启动时间、移动端 ABI、长时换域与业务脚本兼容仍需单独验收，原工程保持不变。
