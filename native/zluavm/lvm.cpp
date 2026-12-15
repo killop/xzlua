@@ -29,6 +29,7 @@
 #include "ltable.h"
 #include "ltm.h"
 #include "lvm.h"
+#include "../arithmetic.h"
 #include "zlua_fastmt.h"
 #include "zlua_ic.h"
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
@@ -1556,6 +1557,7 @@ void luaV_execute (lua_State *L) {
     Instruction i;
     StkId ra;
     vmfetch();
+  xz_dispatch:
 #if ZLUA_USE_COMPUTED_GOTO
     vmdispatch (GET_OPCODE(i))
 #else
@@ -1857,7 +1859,8 @@ void luaV_execute (lua_State *L) {
 #endif
         vmbreak;
       }
-      vmcase(OP_ADD) {
+      vmcase(OP_ADD)
+      xz_add: {
         TValue *rb = RKB(i);
         TValue *rc = RKC(i);
         lua_Number nb; lua_Number nc;
@@ -1882,9 +1885,10 @@ void luaV_execute (lua_State *L) {
         }
 #endif
         else { Protect(luaT_trybinTM(L, rb, rc, ra, TM_ADD)); }
-        vmbreak;
+        XZ_FINISH_SUM();
       }
-      vmcase(OP_SUB) {
+      vmcase(OP_SUB)
+      xz_sub: {
         TValue *rb = RKB(i);
         TValue *rc = RKC(i);
         lua_Number nb; lua_Number nc;
@@ -1909,7 +1913,7 @@ void luaV_execute (lua_State *L) {
         }
 #endif
         else { Protect(luaT_trybinTM(L, rb, rc, ra, TM_SUB)); }
-        vmbreak;
+        XZ_FINISH_SUM();
       }
       vmcase(OP_MUL) {
         TValue *rb = RKB(i);
@@ -1923,7 +1927,7 @@ void luaV_execute (lua_State *L) {
           setfltvalue(ra, luai_nummul(L, nb, nc));
         }
         else { Protect(luaT_trybinTM(L, rb, rc, ra, TM_MUL)); }
-        vmbreak;
+        XZ_FINISH_TERM();
       }
       vmcase(OP_DIV) {  /* float division (always with floats) */
         TValue *rb = RKB(i);
@@ -1933,7 +1937,7 @@ void luaV_execute (lua_State *L) {
           setfltvalue(ra, luai_numdiv(L, nb, nc));
         }
         else { Protect(luaT_trybinTM(L, rb, rc, ra, TM_DIV)); }
-        vmbreak;
+        XZ_FINISH_TERM();
       }
       vmcase(OP_BAND) {
         TValue *rb = RKB(i);
@@ -1999,7 +2003,7 @@ void luaV_execute (lua_State *L) {
           setfltvalue(ra, m);
         }
         else { Protect(luaT_trybinTM(L, rb, rc, ra, TM_MOD)); }
-        vmbreak;
+        XZ_FINISH_TERM();
       }
       vmcase(OP_IDIV) {  /* floor division */
         TValue *rb = RKB(i);
@@ -2013,7 +2017,7 @@ void luaV_execute (lua_State *L) {
           setfltvalue(ra, luai_numidiv(L, nb, nc));
         }
         else { Protect(luaT_trybinTM(L, rb, rc, ra, TM_IDIV)); }
-        vmbreak;
+        XZ_FINISH_TERM();
       }
       vmcase(OP_POW) {
         TValue *rb = RKB(i);
@@ -2137,7 +2141,8 @@ void luaV_execute (lua_State *L) {
         }
         vmbreak;
       }
-      vmcase(OP_CALL) {
+      vmcase(OP_CALL)
+      xz_call: {
         int b = GETARG_B(i);
         int nresults = GETARG_C(i) - 1;
         if (b != 0) L->top = ra+b;  /* else previous instruction set top */
@@ -2252,7 +2257,8 @@ void luaV_execute (lua_State *L) {
         }
         vmbreak;
       }
-      vmcase(OP_RETURN) {
+      vmcase(OP_RETURN)
+      xz_return: {
         int b = GETARG_B(i);
         if (cl->p->sizep > 0) luaF_close(L, base);
         b = luaD_poscall(L, ci, ra, (b != 0 ? b - 1 : cast_int(L->top - ra)));
@@ -2266,7 +2272,8 @@ void luaV_execute (lua_State *L) {
           goto newframe;  /* restart luaV_execute over new Lua function */
         }
       }
-      vmcase(OP_FORLOOP) {
+      vmcase(OP_FORLOOP)
+      xz_loop: {
         if (ttisinteger(ra)) {  /* integer loop? */
           lua_Integer step = ivalue(ra + 2);
           lua_Integer idx = intop(+, ivalue(ra), step); /* increment index */

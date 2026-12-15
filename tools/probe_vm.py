@@ -40,6 +40,8 @@ def verify(plugin, jit, standard=False):
             check(top()==0 and load(source)==0 and call(0,1,0,0,None)==0, repr(source))
             return ref(registry)
 
+        script(Path(__file__).with_name('probe_arithmetic.lua').read_bytes())
+
         def key(text):
             token = intern(text,len(text),0,0)
             check(token and top()==0, 'unbalanced key creation')

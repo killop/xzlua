@@ -385,7 +385,12 @@ int luaD_poscall (lua_State *L, CallInfo *ci, StkId firstResult, int nres) {
   }
   res = ci->func;  /* res == final position of 1st result */
   L->ci = ci->previous;  /* back to caller */
-  /* move results to proper place */
+  /* The common exact return needs neither padding nor a copy loop. */
+  if (wanted == 1 && nres == 1) {
+    setobjs2s(L, res, firstResult);
+    L->top = res + 1;
+    return 1;
+  }
   return moveresults(L, firstResult, res, nres, wanted);
 }
 

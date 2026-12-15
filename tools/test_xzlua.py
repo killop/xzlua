@@ -23,7 +23,7 @@ class CandidateChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source, files = native.standard_sources(Path(tmp))
             self.assertEqual([p for p in files if p.name=='lgc.c'], [Path(tmp)/'lgc.c'])
-            self.assertEqual([p for p in files if p.parent!=source], [Path(tmp)/'lgc.c'])
+            self.assertEqual([p for p in files if p.parent!=source], [Path(tmp)/'lgc.c',Path(tmp)/'lvm.c'])
             gc = (Path(tmp)/'lgc.c').read_text('utf8')
             # Both hooks run at upstream collection points.
             self.assertEqual(gc.count('xzlua_sweep_text(g);'),1)
@@ -33,6 +33,25 @@ class CandidateChecks(unittest.TestCase):
             self.assertEqual(original,(source/'lgc.c').read_text('utf8'))
             for path in (Path(tmp)/'lgc.c', ROOT/'native/zluavm/lgc.cpp'):
                 self.assertEqual(path.read_text('utf8').count('xzlua_finish_packed('),1)
+
+    def test_shared_dispatch_preserves_lua_instructions(self):
+        source = (ROOT/'vendor/lua-5.3.5/lvm.c').read_text('utf8')
+        prepared = native.standard_dispatch(source)
+        with self.assertRaises(ValueError):
+            native.standard_dispatch(source.replace('vmcase(OP_ADD)', 'vmcase(OTHER)'))
+        for vm in (prepared, (ROOT/'native/zluavm/lvm.cpp').read_text('utf8')):
+            for label in ('dispatch','add','sub','call','return','loop'):
+                self.assertEqual(vm.count('xz_'+label+':'), 1)
+            for name, ops in [('TERM', ('MUL','DIV','IDIV','MOD')), ('SUM', ('ADD','SUB'))]:
+                for op in ops:
+                    body = vm.split('vmcase(OP_'+op+')',1)[1].split('vmcase(',1)[0]
+                    self.assertEqual(body.count('XZ_FINISH_'+name+'();'), 1)
+        # Removing only the dispatch changes must recover upstream byte for byte.
+        recovered = prepared.replace('#include "arithmetic.h"\n','').replace('  xz_dispatch:\n','')
+        for label in ('add','sub','call','return','loop'):
+            recovered = recovered.replace('\n      xz_'+label+':','')
+        recovered = recovered.replace('XZ_FINISH_TERM();','vmbreak;').replace('XZ_FINISH_SUM();','vmbreak;')
+        self.assertEqual(recovered,source)
 
     def test_clean_package(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as temp:

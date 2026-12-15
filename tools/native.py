@@ -55,7 +55,31 @@ def standard_sources(out):
         raise ValueError('unexpected Lua collector headers')
     gc = gc.replace(hook, hook+'\n#include "finalizer.h"')
     (out/'lgc.c').write_text(gc,encoding='utf8',newline='\n')
-    return source, [out/p.name if p.name=='lgc.c' else p for p in sorted(source.glob('*.c'))]
+    vm = standard_dispatch((source/'lvm.c').read_text('utf8'))
+    (out/'lvm.c').write_text(vm,encoding='utf8',newline='\n')
+    return source, [out/p.name if p.name in ('lgc.c','lvm.c') else p for p in sorted(source.glob('*.c'))]
+
+
+def standard_dispatch(vm):
+    """Connect the shared dispatch edges to stock Lua without changing opcodes."""
+    def replace_once(text, old, new):
+        if text.count(old) != 1:
+            raise ValueError('unexpected Lua dispatch: '+old)
+        return text.replace(old,new)
+
+    vm = replace_once(vm,'#include "lvm.h"','#include "lvm.h"\n#include "arithmetic.h"')
+    vm = replace_once(vm,'    vmfetch();\n    vmdispatch','    vmfetch();\n  xz_dispatch:\n    vmdispatch')
+    for op in ('ADD','SUB','CALL','RETURN','FORLOOP'):
+        label = 'loop' if op=='FORLOOP' else op.lower()
+        case = '      vmcase(OP_'+op+')'
+        vm = replace_once(vm,case+' {',case+'\n      xz_'+label+': {')
+    for chain, ops in [('TERM',('MUL','DIV','IDIV','MOD')),('SUM',('ADD','SUB'))]:
+        for op in ops:
+            start = vm.index('      vmcase(OP_'+op+')')
+            end = vm.index('      vmcase(',start+1)
+            body = replace_once(vm[start:end],'vmbreak;',f'XZ_FINISH_{chain}();')
+            vm = vm[:start]+body+vm[end:]
+    return vm
 
 
 def compile_vm(out, jit, *, standard=False):
