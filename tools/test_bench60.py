@@ -57,6 +57,17 @@ class ExtendedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bench60.budgets(rows[:-1])
 
+    def test_xlua_gate_is_strict_and_uses_unrounded_medians(self):
+        rows = bench60.prepare(self.doc)['rows']
+        for row in rows:
+            row['ns']['E1'] = row['ns']['A'] * 0.9999999
+        self.assertEqual(bench60.xlua_gaps(rows,'E1'),[])
+        rows[35]['ns']['E1'] = rows[35]['ns']['A']
+        rows[59]['ns']['E1'] = rows[59]['ns']['A'] * 1.0000001
+        self.assertEqual(bench60.xlua_gaps(rows,'E1'),[36,60])
+        with self.assertRaises(ValueError):
+            bench60.xlua_gaps(rows[:-1],'E1')
+
     def test_missing_xlua_or_changed_inputs(self):
         for mutate in (lambda d:d['ticks'][0].pop('A'),
                        lambda d:d['ticks'][2]['E1'][0].pop(),

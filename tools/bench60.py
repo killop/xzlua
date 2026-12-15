@@ -67,6 +67,12 @@ def compare(rows, group, base):
             sum(x>1 for x in ratios),steady)
 
 
+def xlua_gaps(rows, group):
+    # A tie, even if it formats as 1.00x, is not a win.
+    check([r['id'] for r in rows] == list(range(1,61)), 'need all 60 cases')
+    return [r['id'] for r in rows if r['ns'][group] >= r['ns']['A']]
+
+
 def budgets(rows):
     # Budget thresholds are defined in ns, before any display-unit conversion.
     check([r['id'] for r in rows] == list(range(1,61)), 'budget needs the ordered 60 cases')
@@ -180,6 +186,8 @@ if __name__=='__main__':
     parser.add_argument('--out',type=Path,default=ROOT/'reports')
     parser.add_argument('--check',nargs='+',choices=[g for g,_ in MATCHED],
                         help='Return 2 if any selected host exceeds the existing budget over 60 cases')
+    parser.add_argument('--beat-xlua',nargs='+',choices=[g for g,_ in MATCHED],
+                        help='Require every selected host to beat Tencent xLua in all 60 cases')
     args=parser.parse_args()
     given = args.source.read_text('utf8')
     doc = json.loads(given)
@@ -188,9 +196,17 @@ if __name__=='__main__':
     for name,body in {**outputs,'bench60.json':given}.items():
         (args.out/name).write_text(body,encoding='utf8',newline='\n')
     print('Generated 60-case report',args.out)
-    if args.check:
-        verdicts = budgets(prepare(doc)['rows'])
-        failed = [g for g in args.check if verdicts[g][2]]
+    if args.check or args.beat_xlua:
+        rows = prepare(doc)['rows']
+        verdicts = budgets(rows)
+        failed = [g for g in args.check or [] if verdicts[g][2]]
         if failed:
             print('60-case performance budget exceeded:', *failed)
+        for g in args.beat_xlua or []:
+            gaps = xlua_gaps(rows,g)
+            print(g, 'vs Tencent xLua:', 60-len(gaps), '/ 60 wins')
+            if gaps:
+                print('Tied or slower:', *gaps)
+                failed.append(g)
+        if failed:
             raise SystemExit(2)

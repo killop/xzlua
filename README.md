@@ -130,6 +130,12 @@ if ($LASTEXITCODE) { throw '60-case report' }
 
 离线复现时在仓库根目录执行 `python -B -X utf8 tools/bench60.py` 即可从[本轮数据](reports/bench60.json)重新生成 HTML、Markdown 和 CSV。`reports/bench.json` 是同批次的原 40 项结果。生成报告时加上 `--check D+ E1 E2` 会对这三个版本按[计划第 5 节](PLAN.md)检查全部 60 项预算，超限时保存报告并返回 2。也可加入 D 检查上游插件对照。
 
+`--beat-xlua D+ E1 E2` 独立检查这三个版本能否逐项超过腾讯 xLua。每项都比较八轮的中位耗时，平局也会返回 2，显示时的舍入不影响结果。两项检查可一起执行。
+
+```powershell
+python -B -X utf8 tools/bench60.py --check D+ E1 E2 --beat-xlua D+ E1 E2
+```
+
 ## 最初的 P0 对照
 
 需要 Windows x64、Python 3.12、Git、Unity 2022.3.62f2、Windows IL2CPP 构建支持及本机 C++ 工具链。在本仓库根目录执行。工作目录使用仓库外的短路径，每次全量构建选择新目录。旧仓库仅需可读取 [锁定提交](baselines/zxlua.json) 的 Git 对象，工作区当前内容不参与恢复。
