@@ -12,6 +12,22 @@ from freeze import check, sha, ROOT
 from report import UNITY, files
 
 SCRIPT = ROOT/'extras/extended.lua'
+VERIFY_INPUTS = ROOT/'extras/verify_inputs.lua'
+EXPECTED_INPUTS = 'INPUTS|keys=8192|gc=128|alias=ok'
+
+
+def verify_inputs(product, results):
+    # Keep correctness stress outside the measured processes. Require the
+    # actual measured binaries and the identical script for all four hosts.
+    stamps = json.loads((results/'bench.json').read_text('utf8'))['stamps']
+    digest = sha(VERIFY_INPUTS.read_bytes())
+    for group in race.CANDIDATES:
+        player = product/group
+        check(race.stamp(player,group,None)==stamps[group], 'input check player '+group)
+        target = results/('inputs-'+group)
+        check(race.invoke(player,target,VERIFY_INPUTS)==EXPECTED_INPUTS, 'input checks '+group)
+        check(sha(target.with_suffix('.txt.lua').read_bytes())==digest, 'input check script changed')
+    print('Verified input lifetime, mixed calls and packed writes on all four candidates')
 
 
 def cases():
@@ -121,4 +137,6 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('base','product','results'):
         parser.add_argument(name,type=Path)
-    run(**vars(parser.parse_args()))
+    args = parser.parse_args()
+    run(**vars(args))
+    verify_inputs(args.product,args.results)

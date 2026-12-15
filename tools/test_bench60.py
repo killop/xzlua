@@ -26,6 +26,11 @@ class ExtendedTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 extended.parse('\n'.join([lines[0],replaced,*lines[2:]]))
 
+    def test_release_evidence_matches_both_suites(self):
+        # A report from another build must not certify the current packages.
+        core = json.loads((REPORTS/'bench.json').read_text('utf8'))
+        self.assertEqual(self.doc['core'],core)
+
     def test_scope_and_units(self):
         report = bench60.prepare(self.doc)
         self.assertEqual(len(report['rows']),60)
@@ -39,6 +44,18 @@ class ExtendedTests(unittest.TestCase):
             self.assertAlmostEqual(report['rows'][40]['samples'][g][0],
                                    sorted(ticks)[2]/self.doc['frequency']*1e9/batch)
         self.assertEqual(bench60.compare(report['rows'],'A','A'),(1.0,0,60,0,0))
+
+    def test_budget_includes_extra_cases_before_unit_conversion(self):
+        rows = bench60.prepare(self.doc)['rows']
+        for row in rows:
+            row['ns'] = dict.fromkeys(bench60.GROUPS,100.0)
+        self.assertEqual(bench60.budgets(rows)['E2'],([],[],False))
+        rows[59]['ns']['E2'] = 112
+        rows[40]['ns']['E2'] = 106
+        self.assertEqual(bench60.budgets(rows)['E2'],([41,60],[60],True))
+        self.assertEqual(bench60.budgets(rows)['E1'],([],[],False))
+        with self.assertRaises(ValueError):
+            bench60.budgets(rows[:-1])
 
     def test_missing_xlua_or_changed_inputs(self):
         for mutate in (lambda d:d['ticks'][0].pop('A'),

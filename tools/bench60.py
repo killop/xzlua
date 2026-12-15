@@ -9,6 +9,7 @@ from pathlib import Path
 import extended
 from freeze import ROOT, check
 from race import GROUPS, MATCHED
+from summary import budget
 
 NAMES = {
     'A': '腾讯 xLua', 'C0': 'ZXLua 标准', 'C1': 'ZXLua AOT', 'C2': 'ZXLua JIT',
@@ -66,6 +67,13 @@ def compare(rows, group, base):
             sum(x>1 for x in ratios),steady)
 
 
+def budgets(rows):
+    # Budget thresholds are defined in ns, before any display-unit conversion.
+    check([r['id'] for r in rows] == list(range(1,61)), 'budget needs the ordered 60 cases')
+    return {g:budget([r['ns'][g] for r in rows], [r['ns'][b] for r in rows],
+                     compare(rows,g,b)[0]) for g,b in MATCHED}
+
+
 def csv_report(data):
     out = io.StringIO()
     writer = csv.writer(out,lineterminator='\n')
@@ -104,6 +112,15 @@ def markdown(data):
         if l>32:
             ids = f'共 {l} 项，见逐项表'
         lines.append(f'| {g} / {b} | {changes} | {w} / {t} / {l} | {q} | {ids} |')
+    lines+=['','## 60 项性能预算','',
+            '按[计划第 5 节](../PLAN.md)逐项比较同模式的未舍入中位数。增加超过 5% 且至少 0.5 ns 时告警。增加超过 10% 且至少 1 ns，或综合耗时增加超过 3% 时阻止替换。单项全胜另行统计。','',
+            '| 对照 | 告警数 | 超限数 | 判定 | 单项超限编号 |',
+            '| --- | ---: | ---: | --- | --- |']
+    verdicts = budgets(rows)
+    for g,b in MATCHED:
+        warnings,blocks,blocked = verdicts[g]
+        ids = ', '.join(f'{i:02}' for i in blocks) or '无'
+        lines.append(f"| {g} / {b} | {len(warnings)} | {len(blocks)} | {'阻止' if blocked else '通过'} | {ids} |")
     lines+=['','## 各类耗时变化相对腾讯 xLua','',
             '| 分类 | '+' | '.join(list(NAMES)[1:])+' |','| --- |'+' ---: |'*7]
     for key,ids in CATEGORIES:
@@ -135,10 +152,19 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source',type=Path,nargs='?',default=ROOT/'reports/bench60.json')
     parser.add_argument('--out',type=Path,default=ROOT/'reports')
+    parser.add_argument('--check',nargs='+',choices=[g for g,_ in MATCHED],
+                        help='Return 2 if any selected host exceeds the existing budget over 60 cases')
     args=parser.parse_args()
     given = args.source.read_text('utf8')
-    outputs = render(json.loads(given))
+    doc = json.loads(given)
+    outputs = render(doc)
     args.out.mkdir(parents=True,exist_ok=True)
     for name,body in {**outputs,'bench60.json':given}.items():
         (args.out/name).write_text(body,encoding='utf8',newline='\n')
     print('Generated 60-case report',args.out)
+    if args.check:
+        verdicts = budgets(prepare(doc)['rows'])
+        failed = [g for g in args.check if verdicts[g][2]]
+        if failed:
+            print('60-case performance budget exceeded:', *failed)
+            raise SystemExit(2)
