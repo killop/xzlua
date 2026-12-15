@@ -50,6 +50,7 @@ namespace XZControl
         Action listeners;
         public string Label = "initial";
         public int Length(string value) => value?.Length ?? -1;
+        public string EchoText(string value) => value;
         public Coordinates Point = new Coordinates(5,3,7);
         public Coordinates Move(Coordinates value) => new Coordinates(value.B,value.A,value.C);
         public int Attaches, Detaches, RejectAt, CallbackAt;
@@ -264,6 +265,12 @@ namespace XZControl
             var r = env.DoString(@"
                 assert(instance:Shape(3)==10 and instance:Shape(3,4)==20 and instance:Shape(3,4.5)==30)
                 assert(not pcall(function() instance:Shape({}) end))
+                assert(not pcall(function() instance:Sum(3,'2') end))
+                assert(not pcall(function() instance:Sum(nil,3) end))
+                assert(not pcall(function() instance:Sum(1) end))
+                assert(instance:Sum(1,2)==instance.Value+3)
+                assert(instance:Choose(-2147483648)==1 and instance:Choose(-2147483649)==2)
+                assert(instance:Choose(2147483647)==1 and instance:Choose(3.0)==2)
                 assert(not pcall(function() instance:Shape(1,2,3) end))
                 assert(list[0]==13 and list[1]==17)
                 list[0]=41
@@ -396,6 +403,17 @@ namespace XZControl
                 assert(label()==nil)
                 a.Label='new'
                 assert(label()=='new')
+                local function text(s)
+                    assert(a:EchoText(s)==s and a:EchoText(s)==s)
+                end
+                text(''); text('same'); text(nil); text('same')
+                text(string.rep('x',40)); text(string.rep('x',41))
+                text('unicode_中文'); text('a'..string.char(0)..'b')
+                for i=1,96 do text('key'..i) end
+                collectgarbage()
+                local ok, err=coroutine.resume(coroutine.create(function() text('key96'); text('thread') end))
+                assert(ok,err)
+                text('thread'); text('main')
                 local function length(s) local n=a:Length(s); return n end
                 local function read(k) local n=dict:get_Item(k); return n end
                 for i=1,100 do

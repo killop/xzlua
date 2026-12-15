@@ -43,6 +43,13 @@ class CandidateChecks(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 package.assemble(target)
 
+    def test_generated_signature_count_requires_methods(self):
+        members = "    Construct<T>();\n    Event<T>();\n"
+        with self.assertRaisesRegex(ValueError, 'missing generated method'):
+            race.generated_signatures(members)
+        methods = "factory = Function<T>;\n factory = Procedure;\n factory = ResultPair<T>;"
+        self.assertEqual(5, race.generated_signatures(members + methods))
+
     def test_probes(self):
         self.assertEqual(set(self.doc['profiles']),set(race.CANDIDATES))
         for profile,meta in self.doc['profiles'].items():

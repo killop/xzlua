@@ -58,6 +58,13 @@ def compare(samples):
             wins=40-len(slower)-len(tied), ties=tied, slower=slower, ratios=ratios)
     return medians,results
 
+def generated_signatures(source):
+    rows = [line.strip() for line in source.splitlines()]
+    factories = sum(line.startswith(('factory = Function', 'factory = Procedure', 'factory = ResultPair'))
+                    for line in rows)
+    check(factories > 0, 'missing generated method factories')
+    return factories + sum(line.startswith(('Construct<', 'Event<')) for line in rows)
+
 def stamp(out,group,source):
     project=out/'project'
     assets=project/'Assets'
@@ -84,9 +91,7 @@ def stamp(out,group,source):
         if group in CANDIDATES:
             for name,digest in report.files(ROOT/'runtime').items():
                 check(sha((assets/'XLua/Src/XZLua'/name).read_bytes())==digest, group+' '+name)
-            info['signatures']=len([line for line in (gen/'XZSignatures.g.cs').read_text().splitlines()
-                                    if line.strip().startswith(('Function','Procedure','Construct','Event','ResultPair'))])
-            check(info['signatures']>0,'missing signature registration')
+            info['signatures']=generated_signatures((gen/'XZSignatures.g.cs').read_text('utf8'))
             info['source']={str(p.relative_to(assets).as_posix()):sha(p.read_bytes())
                             for p in sorted((assets/'XLua/Src').rglob('*.cs'))}
     return info
