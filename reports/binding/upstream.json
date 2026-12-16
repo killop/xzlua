@@ -1,0 +1,11 @@
+{
+  "source": "zlua",
+  "url": "https://github.com/focus-creative-games/zlua.git",
+  "locked": "53c47d025ab8005140623c429771083234f6bfbb",
+  "candidate": "53c47d025ab8005140623c429771083234f6bfbb",
+  "nativeInputs": "4ec58472577a4ca50d2f67c750e6d0e26f2c783cbe6e9cc4548a2d4eb458c1b7",
+  "status": "reconstructed",
+  "upstreamChanges": {},
+  "missing": [],
+  "seconds": 0.234
+}

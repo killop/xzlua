@@ -1,0 +1,20 @@
+--- a/Assets/XLua/Src/CodeEmit.cs
++++ b/Assets/XLua/Src/CodeEmit.cs
+@@ -206,16 +206,9 @@
+                 {
+                     var assemblyName = new AssemblyName();
+                     assemblyName.Name = "XLuaCodeEmit";
+-<<<<<<< XZLua
+-#if UNITY_EDITOR && NET_STANDARD_2_1
++#if NET5_0_OR_GREATER || (UNITY_EDITOR && NET_STANDARD_2_1)
+                     codeEmitModule = AssemblyBuilder.DefineDynamicAssembly(assemblyName, AssemblyBuilderAccess.Run)
+ #else
+-||||||| locked
+-=======
+-#if NET5_0_OR_GREATER
+-                    codeEmitModule = AssemblyBuilder.DefineDynamicAssembly(assemblyName, AssemblyBuilderAccess.Run)
+-#else
+->>>>>>> candidate
+                     codeEmitModule = AppDomain.CurrentDomain.DefineDynamicAssembly(assemblyName, AssemblyBuilderAccess.Run)
+ #endif
+                         .DefineDynamicModule("XLuaCodeEmit");

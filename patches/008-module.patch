@@ -1,0 +1,584 @@
+--- a/Assets/XLua/Src/DelegateBridge.cs
++++ b/Assets/XLua/Src/DelegateBridge.cs
+@@ -127,7 +127,7 @@
+     {
+         internal static DelegateBridge[] DelegateBridgeList = new DelegateBridge[0];
+ 
+-        public static bool Gen_Flag = false;
++        public static bool Gen_Flag = SignatureCalls.ActiveId != null;
+ 
+         public DelegateBridge(int reference, LuaEnv luaenv) : base(reference, luaenv)
+         {
+@@ -142,13 +142,15 @@
+ #if HOTFIX_ENABLE
+ 
+         private int _oldTop = 0;
+-        private Stack<int> _stack = new Stack<int>();
++        private int[] _stack = new int[4];
++        private int _stackTop;
+ 
+         public void InvokeSessionStart()
+         {
+             System.Threading.Monitor.Enter(luaEnv.luaEnvLock);
+             var L = luaEnv.L;
+-            _stack.Push(_oldTop);
++            if (_stackTop == _stack.Length) Array.Resize(ref _stack, _stack.Length * 2);
++            _stack[_stackTop++] = _oldTop;
+             _oldTop = LuaAPI.lua_gettop(L);
+             LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+             LuaAPI.lua_getref(L, luaReference);
+@@ -160,7 +162,7 @@
+             if (error != 0)
+             {
+                 var lastOldTop = _oldTop;
+-                _oldTop = _stack.Pop();
++                _oldTop = _stack[--_stackTop];
+                 System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
+                 luaEnv.ThrowExceptionFromError(lastOldTop);
+             }
+@@ -169,7 +171,7 @@
+         public void InvokeSessionEnd()
+         {
+             LuaAPI.lua_settop(luaEnv.L, _oldTop);
+-            _oldTop = _stack.Pop();
++            _oldTop = _stack[--_stackTop];
+             System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
+         }
+ 
+--- a/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
++++ b/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
+@@ -15,8 +15,15 @@
+ 
+ namespace XLua
+ {
+-    public partial class DelegateBridge : DelegateBridgeBase
++    internal sealed partial class XZLuaModule
+     {
++        protected override DelegateBridge NewBridge(int reference, LuaEnv env) =>
++            new XZLuaDelegateBridge(reference, env);
++    }
++
++    internal sealed class XZLuaDelegateBridge : DelegateBridge
++    {
++        internal XZLuaDelegateBridge(int reference, LuaEnv env) : base(reference, env) {}
+ 		<%
+ 		ForEachCsList(delegates_groups, function(delegates_group, group_idx)
+ 		local delegate = delegates_group.Key
+@@ -42,12 +49,12 @@
+ 		end) %>)
+ 		{
+ #if THREAD_SAFE || HOTFIX_ENABLE
+-            lock (luaEnv.luaEnvLock)
++            lock (_envLock)
+             {
+ #endif
+-                RealStatePtr L = luaEnv.rawL;
++                RealStatePtr L = _L;
+                 int errFunc = LuaAPI.pcall_prepare(L, errorFuncRef, luaReference);
+-                <%if CallNeedTranslator(delegate, "") then %>ObjectTranslator translator = luaEnv.translator;<%end%>
++                <%if CallNeedTranslator(delegate, "") then %>ObjectTranslator translator = _translator;<%end%>
+                 <%
+                 local param_count = parameters.Length
+                 local has_v_params = param_count > 0 and parameters[param_count - 1].IsParamArray
+@@ -75,11 +82,6 @@
+ 		}
+         <%end)%>
+         
+-		static DelegateBridge()
+-		{
+-		    Gen_Flag = true;
+-		}
+-		
+ 		public override Delegate GetDelegateByType(Type type)
+ 		{
+ 		<%
+--- a/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
++++ b/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
+@@ -52,12 +52,12 @@
+ 		end) %>)
+ 		{
+ #if THREAD_SAFE || HOTFIX_ENABLE
+-            lock (luaEnv.luaEnvLock)
++            lock (_envLock)
+             {
+ #endif
+-				RealStatePtr L = luaEnv.L;
+-				int err_func = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-				<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = luaEnv.translator;<%end%>
++				RealStatePtr L = _L;
++				int err_func = LuaAPI.load_error_func(L, _errorFuncRef);
++				<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = _translator;<%end%>
+ 				
+ 				LuaAPI.lua_getref(L, luaReference);
+ 				LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
+@@ -111,12 +111,12 @@
+             get 
+             {
+ #if THREAD_SAFE || HOTFIX_ENABLE
+-                lock (luaEnv.luaEnvLock)
++                lock (_envLock)
+                 {
+ #endif
+-					RealStatePtr L = luaEnv.L;
++					RealStatePtr L = _L;
+ 					int oldTop = LuaAPI.lua_gettop(L);
+-					<%if not JustLuaType(property.PropertyType) then %>ObjectTranslator translator = luaEnv.translator;<%end%>
++					<%if not JustLuaType(property.PropertyType) then %>ObjectTranslator translator = _translator;<%end%>
+ 					LuaAPI.lua_getref(L, luaReference);
+ 					LuaAPI.xlua_pushasciistring(L, "<%=property.Name%>");
+ 					if (0 != LuaAPI.xlua_pgettable(L, -2))
+@@ -135,12 +135,12 @@
+             set
+             {
+ #if THREAD_SAFE || HOTFIX_ENABLE
+-                lock (luaEnv.luaEnvLock)
++                lock (_envLock)
+                 {
+ #endif
+-					RealStatePtr L = luaEnv.L;
++					RealStatePtr L = _L;
+ 					int oldTop = LuaAPI.lua_gettop(L);
+-					<%if not JustLuaType(property.PropertyType) then %>ObjectTranslator translator = luaEnv.translator;<%end%>
++					<%if not JustLuaType(property.PropertyType) then %>ObjectTranslator translator = _translator;<%end%>
+ 					LuaAPI.lua_getref(L, luaReference);
+ 					LuaAPI.xlua_pushasciistring(L, "<%=property.Name%>");
+ 					<%=GetPushStatement(property.PropertyType, "value")%>;
+@@ -163,12 +163,12 @@
+ 			add
+ 			{
+ #if THREAD_SAFE || HOTFIX_ENABLE
+-				lock (luaEnv.luaEnvLock)
+-				{
+-#endif
+-					RealStatePtr L = luaEnv.L;
+-					int err_func = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-					<%if CallNeedTranslator(event:GetAddMethod(), "") then %>ObjectTranslator translator = luaEnv.translator;<%end%>
++				lock (_envLock)
++				{
++#endif
++					RealStatePtr L = _L;
++					int err_func = LuaAPI.load_error_func(L, _errorFuncRef);
++					<%if CallNeedTranslator(event:GetAddMethod(), "") then %>ObjectTranslator translator = _translator;<%end%>
+ 				
+ 					LuaAPI.lua_getref(L, luaReference);
+ 					LuaAPI.xlua_pushasciistring(L, "add_<%=event.Name%>");
+@@ -206,12 +206,12 @@
+ 			remove
+ 			{
+ #if THREAD_SAFE || HOTFIX_ENABLE
+-				lock (luaEnv.luaEnvLock)
+-				{
+-#endif
+-					RealStatePtr L = luaEnv.L;
+-					int err_func = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-					<%if CallNeedTranslator(event:GetRemoveMethod(), "") then %>ObjectTranslator translator = luaEnv.translator;<%end%>
++				lock (_envLock)
++				{
++#endif
++					RealStatePtr L = _L;
++					int err_func = LuaAPI.load_error_func(L, _errorFuncRef);
++					<%if CallNeedTranslator(event:GetRemoveMethod(), "") then %>ObjectTranslator translator = _translator;<%end%>
+ 				
+ 					LuaAPI.lua_getref(L, luaReference);
+ 					LuaAPI.xlua_pushasciistring(L, "remove_<%=event.Name%>");
+@@ -267,12 +267,12 @@
+ 		    get
+ 			{
+ #if THREAD_SAFE || HOTFIX_ENABLE
+-				lock (luaEnv.luaEnvLock)
+-				{
+-#endif
+-					RealStatePtr L = luaEnv.L;
+-					int err_func = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-					<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = luaEnv.translator;<%end%>
++				lock (_envLock)
++				{
++#endif
++					RealStatePtr L = _L;
++					int err_func = LuaAPI.load_error_func(L, _errorFuncRef);
++					<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = _translator;<%end%>
+ 				
+ 					LuaAPI.lua_getref(L, luaReference);
+ 					LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
+@@ -330,12 +330,12 @@
+ 			set
+ 			{
+ #if THREAD_SAFE || HOTFIX_ENABLE
+-				lock (luaEnv.luaEnvLock)
+-				{
+-#endif
+-					RealStatePtr L = luaEnv.L;
+-					int err_func = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-					<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = luaEnv.translator;<%end%>
++				lock (_envLock)
++				{
++#endif
++					RealStatePtr L = _L;
++					int err_func = LuaAPI.load_error_func(L, _errorFuncRef);
++					<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = _translator;<%end%>
+ 				
+ 					LuaAPI.lua_getref(L, luaReference);
+ 					LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
+--- a/Assets/XLua/Src/Editor/Template/LuaRegister.tpl.txt
++++ b/Assets/XLua/Src/Editor/Template/LuaRegister.tpl.txt
+@@ -15,9 +15,9 @@
+ require "TemplateCommon"
+ %>
+ 
+-namespace XLua.CSObjectWrap
++namespace XLua
+ {
+-    public class XLua_Gen_Initer_Register__
++    internal sealed partial class XZLuaModule
+ 	{
+         <%
+         local split_method_perfix = 'wrapInit'
+@@ -29,7 +29,7 @@
+         <%if wrap_in_split_method == 0 then%>static void <%=split_method_perfix%><%=split_method_count%>(LuaEnv luaenv, ObjectTranslator translator)
+         {
+         <%end%>
+-            translator.DelayWrapLoader(typeof(<%=CsFullTypeName(wrap)%>), <%=CSVariableName(wrap)%>Wrap.__Register);
++            translator.DelayWrapLoader(typeof(<%=CsFullTypeName(wrap)%>), CSObjectWrap.<%=CSVariableName(wrap)%>Wrap.__Register);
+         <%if wrap_in_split_method == max_wrap_in_split_method then
+         wrap_in_split_method = 0
+         split_method_count = split_method_count + 1
+@@ -70,35 +70,17 @@
+         split_method_count = split_method_count + 1
+         %>}<%end%>
+         
+-        static void Init(LuaEnv luaenv, ObjectTranslator translator)
++        protected override void Initialize(LuaEnv luaenv, ObjectTranslator translator)
+         {
++            XZLuaValues.Install(translator);
+             <%for i = 1, split_method_count do%>
+             <%=split_method_perfix%><%=(i - 1)%>(luaenv, translator);
+             <%end%>
+             <%ForEachCsList(itf_bridges, function(itf_bridge)%>
+-            translator.AddInterfaceBridgeCreator(typeof(<%=CsFullTypeName(itf_bridge)%>), <%=CSVariableName(itf_bridge)%>Bridge.__Create);
++            translator.AddInterfaceBridgeCreator(typeof(<%=CsFullTypeName(itf_bridge)%>), CSObjectWrap.<%=CSVariableName(itf_bridge)%>Bridge.__Create);
+             <%end)%>
+         }
+         
+-	    static XLua_Gen_Initer_Register__()
+-        {
+-		    XLua.LuaEnv.AddIniter(Init);
+-		}
+-		
+-		
+-	}
+-	
+-}
+-namespace XLua
+-{
+-	public partial class ObjectTranslator
+-	{
+-		static XLua.CSObjectWrap.XLua_Gen_Initer_Register__ s_gen_reg_dumb_obj = new XLua.CSObjectWrap.XLua_Gen_Initer_Register__();
+-		static XLua.CSObjectWrap.XLua_Gen_Initer_Register__ gen_reg_dumb_obj {get{return s_gen_reg_dumb_obj;}}
+-	}
+-	
+-	internal partial class InternalGlobals
+-    {
+ 	    <%
+ 		local type_to_methods = {}
+ 		local seq_tbl = {}
+@@ -115,9 +97,9 @@
+ 		%><%if pi ~= 0 then%>, <%end%><%if parameter.IsOut then %>out <% elseif parameter.ParameterType.IsByRef then %>ref <% end %> <%=CsFullTypeName(parameter.ParameterType)%> <%=parameter.Name%><%
+ 		end)%>);
+ 		<%end)%>
+-	    static InternalGlobals()
++	    protected override Dictionary<Type, IEnumerable<MethodInfo>> Extensions()
+ 		{
+-		    extensionMethodMap = new Dictionary<Type, IEnumerable<MethodInfo>>()
++		    return new Dictionary<Type, IEnumerable<MethodInfo>>()
+ 			{
+ 			    <%for _, methods_info in ipairs(seq_tbl) do%>
+ 				{typeof(<%=CsFullTypeName(methods_info.type)%>), new List<MethodInfo>(){
+@@ -132,9 +114,6 @@
+ 				}},
+ 				<%end%>
+ 			};
+-			
+-			genTryArrayGetPtr = StaticLuaCallbacks.__tryArrayGet;
+-            genTryArraySetPtr = StaticLuaCallbacks.__tryArraySet;
+-		}
+-	}
++        }
++    }
+ }
+--- a/Assets/XLua/Src/Editor/Template/LuaWrapPusher.tpl.txt
++++ b/Assets/XLua/Src/Editor/Template/LuaWrapPusher.tpl.txt
+@@ -11,40 +11,48 @@
+ using System;
+ <%
+ require "TemplateCommon"
++local cold_unity = {
++    ["UnityEngine.Vector4"] = true,
++    ["UnityEngine.Color"] = true,
++    ["UnityEngine.Quaternion"] = true,
++    ["UnityEngine.Ray"] = true,
++    ["UnityEngine.Bounds"] = true,
++    ["UnityEngine.Ray2D"] = true,
++}
+ %>
+ 
+ namespace XLua
+ {
+-    public partial class ObjectTranslator
++    internal sealed class XZLuaValues : ObjectTranslator.ValueBindings
+     {
+-        <%if purevaluetypes.Count > 0 then
+-        local init_class_name = "IniterAdder" .. CSVariableName(purevaluetypes[0].Type)
+-        %>
+-        class <%=init_class_name%>
+-        {
+-            static <%=init_class_name%>()
+-            {
+-                LuaEnv.AddIniter(Init);
+-            }
+-			
+-			static void Init(LuaEnv luaenv, ObjectTranslator translator)
+-			{
+-			<%ForEachCsList(purevaluetypes, function(type_info)
++        internal static XZLuaValues For(ObjectTranslator translator) =>
++            (XZLuaValues)Installed(translator);
++
++        internal static void Install(ObjectTranslator translator)
++        {
++            <%if purevaluetypes.Count + tableoptimzetypes.Count > 0 then%>
++            new XZLuaValues(translator).Publish();
++            <%end%>
++        }
++
++        XZLuaValues(ObjectTranslator translator) : base(translator)
++        {
++            <%ForEachCsList(purevaluetypes, function(type_info)
+             if not type_info.Type.IsValueType then return end
+             local full_type_name = CsFullTypeName(type_info.Type)%>
+-				translator.RegisterPushAndGetAndUpdate<<%=full_type_name%>>(translator.Push<%=CSVariableName(type_info.Type)%>, translator.Get, translator.Update<%=CSVariableName(type_info.Type)%>);<%
++<%if cold_unity[full_type_name] then%>
++				RegisterCustom(typeof(<%=full_type_name%>),
++				    (L, obj) => Push<%=CSVariableName(type_info.Type)%>(L, (<%=full_type_name%>)obj),
++				    (L, idx) => { Get(L, idx, out <%=full_type_name%> v); return v; },
++				    (L, idx, obj) => Update<%=CSVariableName(type_info.Type)%>(L, idx, (<%=full_type_name%>)obj));<%else%>
++				translator.RegisterPushAndGetAndUpdate<<%=full_type_name%>>(Push<%=CSVariableName(type_info.Type)%>, Get, Update<%=CSVariableName(type_info.Type)%>);<%end%><%
+ 			end)%>
+ 			<%ForEachCsList(tableoptimzetypes, function(type_info)
+             local full_type_name = CsFullTypeName(type_info.Type)%>
+-				translator.RegisterCaster<<%=full_type_name%>>(translator.Get);<%
++				translator.RegisterCaster<<%=full_type_name%>>(Get);<%
+ 			end)%>
+-			}
+-        }
+-        
+-        static <%=init_class_name%> s_<%=init_class_name%>_dumb_obj = new <%=init_class_name%>();
+-        static <%=init_class_name%> <%=init_class_name%>_dumb_obj {get{return s_<%=init_class_name%>_dumb_obj;}}
+-        <%end%>
+-        
++        }
++
+         <%ForEachCsList(purevaluetypes, function(type_info)
+         local type_id_var_name = CSVariableName(type_info.Type) .. '_TypeID'
+ 		local enum_ref_var_name = CSVariableName(type_info.Type)..'_EnumRef'
+@@ -57,13 +65,13 @@
+         {
+             if (<%=type_id_var_name%> == -1)
+             {
+-			    bool is_first;
+-                <%=type_id_var_name%> = getTypeId(L, typeof(<%=full_type_name%>), out is_first);
++			    
++                <%=type_id_var_name%> = Owner.GetTypeId(L, typeof(<%=full_type_name%>));
+ 				<%if is_enum then%>
+ 				if (<%=enum_ref_var_name%> == -1)
+ 				{
+ 				    Utils.LoadCSTable(L, typeof(<%=full_type_name%>));
+-				    <%=enum_ref_var_name%> = LuaAPI.luaL_ref(L, LuaIndexes.LUA_REGISTRYINDEX);
++				    <%=enum_ref_var_name%> = LuaAPI.luaL_ref(L, RegistryIndex);
+ 				}
+ 				<%end%>
+             }
+@@ -85,7 +93,7 @@
+ 			<%end)%>
+ 			<%else%>
+             IntPtr buff = LuaAPI.xlua_pushstruct(L, <%=is_enum and 4 or type_info.Size%>, <%=type_id_var_name%>);
+-            if (!CopyByValue.Pack(buff, 0, <%=is_enum and "(int)" or ""%>val))
++            if (!<%=is_enum and "CopyByValue" or "XZLuaPacked"%>.Pack(buff, 0, <%=is_enum and "(int)" or ""%>val))
+             {
+                 throw new Exception("pack fail fail for <%=full_type_name%> ,value="+val);
+             }
+@@ -112,7 +120,7 @@
+ 				
+                 IntPtr buff = LuaAPI.lua_touserdata(L, index);<%if is_enum then%>
+ 				int e;
+-                <%end%>if (!CopyByValue.UnPack(buff, 0, out <%=is_enum and "e" or "val"%>))
++                <%end%>if (!<%=is_enum and "CopyByValue" or "XZLuaPacked"%>.UnPack(buff, 0, out <%=is_enum and "e" or "val"%>))
+                 {
+                     throw new Exception("unpack fail for <%=full_type_name%>");
+                 }<%if is_enum then%>
+@@ -121,11 +129,11 @@
+             }<%if not is_enum then%>
+ 			else if (type ==LuaTypes.LUA_TTABLE)
+ 			{
+-			    CopyByValue.UnPack(this, L, index, out val);
++			    XZLuaPacked.UnPack(Owner, L, index, out val);
+ 			}<%end%>
+             else
+             {
+-                val = (<%=full_type_name%>)objectCasters.GetCaster(typeof(<%=full_type_name%>))(L, index, null);
++                val = (<%=full_type_name%>)Cast(L, index, typeof(<%=full_type_name%>));
+             }
+         }
+ 		
+@@ -145,7 +153,7 @@
+ 				}
+ 				
+                 IntPtr buff = LuaAPI.lua_touserdata(L, index);
+-                if (!CopyByValue.Pack(buff, 0,  <%=is_enum and "(int)" or ""%>val))
++                if (!<%=is_enum and "CopyByValue" or "XZLuaPacked"%>.Pack(buff, 0,  <%=is_enum and "(int)" or ""%>val))
+                 {
+                     throw new Exception("pack fail for <%=full_type_name%> ,value="+val);
+                 }
+@@ -176,7 +184,7 @@
+ 				<%ForEachCsList(type_info.Fields, function(fieldInfo)%>
+ 				if (Utils.LoadField(L, index, "<%=fieldInfo.Name%>"))
+ 				{
+-					Get(L, top + 1, out val.<%=fieldInfo.Name%>);
++					Owner.Get(L, top + 1, out val.<%=fieldInfo.Name%>);
+ 				}
+ 				LuaAPI.lua_pop(L, 1);
+ 				<%end)%>
+@@ -194,35 +202,40 @@
+         
+     }
+ 	
+-	public partial class StaticLuaCallbacks
++	internal sealed partial class XZLuaModule
+     {
+-	    internal static bool __tryArrayGet(Type type, RealStatePtr L, ObjectTranslator translator, object obj, int index)
++	    protected override bool ArrayGet(Type type, RealStatePtr L, ObjectTranslator translator, object obj, int index)
+ 		{
+-		<%ForEachCsList(purevaluetypes, function(type_info, idx)
++		<%
++		local is_first_get = true
++		ForEachCsList(purevaluetypes, function(type_info)
+ 		if not type_info.Type.IsValueType then return end
+ 		local full_type_name = CsFullTypeName(type_info.Type)
++		if cold_unity[full_type_name] then return end
+ 		%>
+-			<%=(idx == 0 and '' or 'else ')%>if (type == typeof(<%=full_type_name%>[]))
++			<%=(is_first_get and '' or 'else ')%>if (type == typeof(<%=full_type_name%>[]))
+ 			{
+ 			    <%=full_type_name%>[] array = obj as <%=full_type_name%>[];
+-				translator.Push<%=CSVariableName(type_info.Type)%>(L, array[index]);
++				XZLuaValues.For(translator).Push<%=CSVariableName(type_info.Type)%>(L, array[index]);
+ 				return true;
+ 			}<%
++		is_first_get = false
+ 		end)%>
+             return false;
+ 		}
+ 		
+-		internal static bool __tryArraySet(Type type, RealStatePtr L, ObjectTranslator translator, object obj, int array_idx, int obj_idx)
++		protected override bool ArraySet(Type type, RealStatePtr L, ObjectTranslator translator, object obj, int array_idx, int obj_idx)
+ 		{
+ 		<%
+ 		local is_first = true
+ 		ForEachCsList(purevaluetypes, tableoptimzetypes, function(type_info)
+ 		local full_type_name = CsFullTypeName(type_info.Type)
++		if cold_unity[full_type_name] then return end
+ 		%>
+ 			<%=(is_first and '' or 'else ')%>if (type == typeof(<%=full_type_name%>[]))
+ 			{
+ 			    <%=full_type_name%>[] array = obj as <%=full_type_name%>[];
+-				translator.Get(L, obj_idx, out array[array_idx]);
++				XZLuaValues.For(translator).Get(L, obj_idx, out array[array_idx]);
+ 				return true;
+ 			}<%
+ 		    is_first = false
+--- a/Assets/XLua/Src/Editor/Template/PackUnpack.tpl.txt
++++ b/Assets/XLua/Src/Editor/Template/PackUnpack.tpl.txt
+@@ -11,11 +11,14 @@
+ using System;
+ <%
+ require "TemplateCommon"
++local function codec(t)
++    return (t.IsPrimitive or t.FullName == "System.Decimal") and "CopyByValue." or ""
++end
+ %>
+ 
+ namespace XLua
+ {
+-    public static partial class CopyByValue
++    internal static class XZLuaPacked
+     {
+         <%ForEachCsList(type_infos, function(type_info)
+         local full_type_name = CsFullTypeName(type_info.Type)
+@@ -49,7 +52,7 @@
+             if not type_info.FieldGroup then
+             ForEachCsList(type_info.FieldInfos, function(fieldInfo)
+             %>
+-            if(!Pack(buff, offset<%=(offset_inner == 0 and "" or (" + " .. offset_inner))%>, field.<%=fieldInfo.Name%>))
++            if(!<%=codec(fieldInfo.Type)%>Pack(buff, offset<%=(offset_inner == 0 and "" or (" + " .. offset_inner))%>, field.<%=fieldInfo.Name%>))
+             {
+                 return false;
+             }
+@@ -82,13 +85,13 @@
+             ForEachCsList(type_info.FieldInfos, function(fieldInfo)
+             if fieldInfo.IsField then
+             %>
+-            if(!UnPack(buff, offset<%=(offset_inner == 0 and "" or (" + " .. offset_inner))%>, out field.<%=fieldInfo.Name%>))
++            if(!<%=codec(fieldInfo.Type)%>UnPack(buff, offset<%=(offset_inner == 0 and "" or (" + " .. offset_inner))%>, out field.<%=fieldInfo.Name%>))
+             {
+                 return false;
+             }
+             <%else%>
+             var <%=fieldInfo.Name%> = field.<%=fieldInfo.Name%>;
+-            if(!UnPack(buff, offset<%=(offset_inner == 0 and "" or (" + " .. offset_inner))%>, out <%=fieldInfo.Name%>))
++            if(!<%=codec(fieldInfo.Type)%>UnPack(buff, offset<%=(offset_inner == 0 and "" or (" + " .. offset_inner))%>, out <%=fieldInfo.Name%>))
+             {
+                 return false;
+             }
+--- a/Assets/XLua/Src/Editor/Template/TemplateCommon.lua.txt
++++ b/Assets/XLua/Src/Editor/Template/TemplateCommon.lua.txt
+@@ -325,7 +325,8 @@
+     elseif testname == "System.Object" then
+         return statement .. "translator.GetObject(L, ".. idx ..", typeof(" .. CsFullTypeName(t) .."))"
+     elseif is_struct then
+-        return statement .. "translator.Get(L, ".. idx ..", out " .. var_name .. ")"
++        local target = genPushAndUpdateTypes[t] and "XLua.XZLuaValues.For(translator)" or "translator"
++        return statement .. target .. ".Get(L, ".. idx ..", out " .. var_name .. ")"
+ 	elseif t.IsGenericParameter and not t.DeclaringMethod then
+ 	    return statement .. "translator.GetByType<"..t.Name..">(L, ".. idx ..")" 
+     else
+@@ -374,7 +375,7 @@
+     if fixPush[testname] then
+         return fixPush[testname] .. "(L, ".. variable ..")" 
+     elseif genPushAndUpdateTypes[t] then
+-        return "translator.Push".. CSVariableName(t) .."(L, "..variable..")"
++        return "XLua.XZLuaValues.For(translator).Push".. CSVariableName(t) .."(L, "..variable..")"
+     elseif t.IsGenericParameter and not t.DeclaringMethod then
+ 	    return "translator.PushByType(L, "..variable..")"
+ 	elseif t.IsInterface or GetNullableUnderlyingType(t) then
+@@ -388,7 +389,7 @@
+     if t.IsByRef then t = t:GetElementType() end
+     if typeof(CS.System.Decimal) == t then error('Decimal not update!') end
+     if genPushAndUpdateTypes[t] then
+-        return "translator.Update".. CSVariableName(t) .."(L, ".. idx ..", "..variable..")"
++        return "XLua.XZLuaValues.For(translator).Update".. CSVariableName(t) .."(L, ".. idx ..", "..variable..")"
+     else
+         return "translator.Update(L, ".. idx ..", "..variable..")"
+     end
+--- a/Assets/XLua/Src/LuaBase.cs
++++ b/Assets/XLua/Src/LuaBase.cs
+@@ -26,10 +26,11 @@
+         protected readonly int luaReference;
+         protected readonly LuaEnv luaEnv;
+ 
+-#if UNITY_EDITOR || XLUA_GENERAL
+         protected int _errorFuncRef { get { return luaEnv.errorFuncRef; } }
+         protected RealStatePtr _L { get { return luaEnv.L; } }
+         protected ObjectTranslator _translator { get { return luaEnv.translator; } }
++#if THREAD_SAFE || HOTFIX_ENABLE
++        protected object _envLock { get { return luaEnv.luaEnvLock; } }
+ #endif
+ 
+         public LuaBase(int reference, LuaEnv luaenv)

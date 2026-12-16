@@ -1,0 +1,111 @@
+using System;
+using System.Collections;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using UnityEngine;
+using XLua;
+using Clock = System.Diagnostics.Stopwatch;
+
+public static class ScaleProbe
+{
+    // Win64 PROCESS_MEMORY_COUNTERS_EX, same metric as GC60.
+    [StructLayout(LayoutKind.Sequential)]
+    struct Memory
+    {
+        public uint size, faults;
+        public UIntPtr peak, working, pagedPeak, paged, nonPagedPeak, nonPaged, page, pagePeak, privateUsage;
+    }
+
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr h, ref Memory m, uint size);
+
+    static long Count(string name)
+    {
+#if XZLUA_TRACE
+        var value = typeof(XZDiagnostics).GetField(name)?.GetValue(null);
+        if (value is long n) return n;
+#endif
+        return -1;
+    }
+
+    static int Registered(string name)
+    {
+#if XZLUA_TRACE
+        var table = typeof(SignatureCalls).GetField(name,BindingFlags.NonPublic|BindingFlags.Static);
+        if (table?.GetValue(null) is ICollection c) return c.Count;
+#endif
+        return -1;
+    }
+
+    static long start;
+    static void Mark(string stage, LuaEnv env, int touched)
+    {
+        long elapsed = Clock.GetTimestamp()-start;
+        if (env != null) { env.FullGc(); env.Tick(); }
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        if (env != null) env.Tick();
+        long live = GC.GetTotalMemory(true);
+        var m = new Memory { size = (uint)Marshal.SizeOf<Memory>() };
+        if (!K32GetProcessMemoryInfo(GetCurrentProcess(),ref m,m.size)) throw new Exception("memory");
+        Debug.Log($"XZSTAGE|{stage}|{touched}|{elapsed}|{live}|{env?.Memroy ?? 0}|{m.privateUsage.ToUInt64()}|{Count("Prepared")}|{Count("FieldBinds")}|{Count("EventBinds")}|{Count("Typed")}|{Count("Reflected")}");
+        start = Clock.GetTimestamp();
+    }
+
+    const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.Instance;
+    static object Field(object x, string key) => x.GetType().GetField(key,Any).GetValue(x);
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void Check(WeakReference[] refs, int i)
+    {
+        using(var env=new LuaEnv()) {
+            Mark("open"+i,env,0);
+            var t=Field(env,"translator");
+            refs[i*2]=new WeakReference(env);
+            refs[i*2+1]=new WeakReference(t);
+            string[] bodies = {"return c", "return c()", "local obj=c(); obj:Move0(1); return obj",
+                "local obj=c(); obj:Move0(1); assert(obj.Value==1); return obj"};
+            int start = Environment.GetEnvironmentVariable("XZ_KIND")=="phases" ? 0 : 3;
+            for(int j=start; j<4; ++j) {
+                env.DoString("local function apply(c) "+bodies[j]+" end for i=0,999 do apply(CS.XZScale[string.format('Actor%05d',i)]) end");
+                Mark("phase"+j,env,1000);
+            }
+            var f=(System.Collections.IList)Field(t,"fix_cs_functions");
+            Debug.Log("XSLOTS|"+f.Count);
+        }
+        Mark("scope"+i,null,0);
+    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void Reflect()
+    {
+        var types=typeof(XZScale.Actor00000).Assembly;
+        var flags=System.Reflection.BindingFlags.DeclaredOnly|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Static;
+        int count = 0;
+        for(int i=0;i<1000;i++){
+            var type=types.GetType("XZScale.Actor"+i.ToString("D5"));
+            foreach(var m in type.GetMethods(flags))count+=m.Name.Length;
+            count+=type.GetFields(flags).Length+type.GetProperties(flags).Length+type.GetEvents(flags).Length+type.GetConstructors().Length;
+        }
+        Debug.Log("XCOUNT|"+count);
+    }
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    public static void Run() {
+        try{
+            Application.SetStackTraceLogType(LogType.Log, StackTraceLogType.None);
+            start=Clock.GetTimestamp();
+            var refs = new WeakReference[8];
+            Mark("start",null,0);
+            if(Environment.GetEnvironmentVariable("XZ_KIND")=="reflect"){Reflect();Mark("reflect",null,1000);}
+            for(int i=0;i<4;++i) {
+                Check(refs,i);
+                Mark("gone"+i,null,0);
+                string bits=""; for(int j=0;j<=(i*2+1);++j) bits+=refs[j].IsAlive?"1":"0";
+                Debug.Log("XWEAK|"+i+"|"+bits);
+            }
+            Debug.Log("XZRESULT|scale-ok");
+        }
+        catch(Exception e){Debug.LogError("XZFAIL|"+e);}
+#if !UNITY_EDITOR
+        Application.Quit();
+#endif
+    }
+}

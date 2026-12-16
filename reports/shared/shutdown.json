@@ -1,0 +1,206 @@
+{
+  "0.2.7": {
+    "package": "c50a8ea8e7422ab7d580e2b972ee56ae57919a3c5ceb18c0a2a6f8ced64441db",
+    "fixture": "a97ff24c206aad7564ba8cb585b342bfa84fa2f155900c28955a800a53f40bad",
+    "samples": [
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "fixed",
+        "i": 0,
+        "log": "998517505d80d5c6a75380905c986bca1372ff1072e9fddd550d5b8d911a12da"
+      },
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "grow",
+        "i": 0,
+        "log": "e175ddee073959610c48ec42208ca42fbf981499cac3551118acd80c137dc078"
+      },
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "fixed",
+        "i": 1,
+        "log": "f021ced282a966830bd81c8e8ac0ce2102fad8a6c05cd503525739df7c88da1e"
+      },
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "grow",
+        "i": 1,
+        "log": "16b2c3cff26b5614d38ba89b8a0ad9a9465355c5753e18058c7ab9ac0ede1539"
+      },
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "fixed",
+        "i": 2,
+        "log": "d5fd891e1f326b82facc73bfae62ff1a5003465e1fc0b4f5627e176282a06091"
+      },
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "grow",
+        "i": 2,
+        "log": "737a524a3699cbcf7229c10853c0fe3c65bf8acab468eb1ecd41ebebd0eff6c5"
+      },
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "fixed",
+        "i": 3,
+        "log": "527b92fd541d1e91f73d9a7b9c59ab308223dd54a77d6edf56cc89f100b0e293"
+      },
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "grow",
+        "i": 3,
+        "log": "52021fb58aa87628fa7962e936053c4b7b0124ed7037de7078de01d7157ddee3"
+      }
+    ]
+  },
+  "0.2.8": {
+    "package": "20b95c7a3f2fa55243bdc5e999b676ed9735c849014b7d5e3bb145261dd61616",
+    "fixture": "a97ff24c206aad7564ba8cb585b342bfa84fa2f155900c28955a800a53f40bad",
+    "samples": [
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "fixed",
+        "i": 0,
+        "log": "450e3016d462445c92ea749e2c8530cfca91d9086ebffa213e96e6b6881416c3"
+      },
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "grow",
+        "i": 0,
+        "log": "91480978dc43baed63845af648659542f086b0a10ec4ba3bd1d5729b4fc97fec"
+      },
+      {
+        "weak": [
+          54,
+          1,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "fixed",
+        "i": 1,
+        "log": "66b9e2e687d94f0d81a9a04feb8068ba35f168a594b386d854888dd49c6a8f43"
+      },
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "grow",
+        "i": 1,
+        "log": "59df9aa9dba257c422fca8224d4e4eac87d7fdea54f7d426d57a9d9f79a9ff5d"
+      },
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "fixed",
+        "i": 2,
+        "log": "e3f28c901b326fafa51895bfc4c6a406bc3da6c2f6baf2bf8a605902509caa34"
+      },
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "grow",
+        "i": 2,
+        "log": "b384f7de5be3d8e79c4b8993b56533a078ff0d0781d52ecf096e175a2f92dba4"
+      },
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "fixed",
+        "i": 3,
+        "log": "94e6dcc2b7ed5b0b144c0f624bd2c06f30e97f35c3ebf4ee9d8ece3f3c1c5694"
+      },
+      {
+        "weak": [
+          54,
+          0,
+          326,
+          0
+        ],
+        "released": 18,
+        "mode": "grow",
+        "i": 3,
+        "log": "0f937c034f689bb83177e7796c19d2c00200b17b05c7ba1a9c597c6e9f1ecfe1"
+      }
+    ]
+  }
+}

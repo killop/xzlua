@@ -6,3 +6,5 @@
 /native/xlua/** -text
 /native/zluavm/** -text
 /runtime/ZLua-License.txt -text whitespace=cr-at-eol
+*.diff -text whitespace=cr-at-eol,-blank-at-eol,-space-before-tab
+/vendor/Code-Philosophy-ZLua/** whitespace=cr-at-eol,-blank-at-eol,-space-before-tab

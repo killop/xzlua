@@ -1,0 +1,189 @@
+{
+  "target": "android-arm64",
+  "apiLevel": 21,
+  "ndkRevision": "23.1.7779620",
+  "iosJitGuardRejected": true,
+  "ps5JitGuardRejected": true,
+  "requiredExports": [
+    "lua_newstate",
+    "xlua_pushstruct",
+    "xlua_is_eq_str",
+    "luaopen_socket_core",
+    "luaopen_mime_core",
+    "xzlua_probe_abi",
+    "xzlua_probe_invoke",
+    "xzlua_set_symbol_resolver",
+    "xzlua_pool_init",
+    "xzlua_install_import_type",
+    "xzlua_record",
+    "xzlua_jit_enabled"
+  ],
+  "engines": {
+    "bridge": {
+      "path": "android-arm64/bridge/libxlua.so",
+      "arch": "arm64",
+      "bytes": 607056,
+      "sha256": "280d2ecaade7761fdf260f1cb13e0ccdd00bf9101f54402f8790a609005de113",
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "dynsyms": 528,
+      "restricted": false,
+      "luasocket": true,
+      "aapcs64HfaVerified": true,
+      "aapcs64Pod12Verified": true
+    },
+    "aot": {
+      "path": "android-arm64/aot/libxlua.so",
+      "arch": "arm64",
+      "bytes": 657392,
+      "sha256": "59338276cbf68d62ce03c341f26bb727d92b14820f7404c352883522ed8939fa",
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "dynsyms": 577,
+      "restricted": false,
+      "luasocket": true,
+      "aapcs64HfaVerified": true,
+      "aapcs64Pod12Verified": true
+    },
+    "jit": {
+      "path": "android-arm64/jit/libxlua.so",
+      "arch": "arm64",
+      "bytes": 742704,
+      "sha256": "3f55bed0ea07e2ab2bec11522e3ab51a69df69681f76c828eda05324158257d7",
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "dynsyms": 627,
+      "restricted": false,
+      "luasocket": true,
+      "aapcs64HfaVerified": true,
+      "aapcs64Pod12Verified": true
+    }
+  },
+  "sysvAmd64": {
+    "bridge": {
+      "path": "android-x86_64/bridge/libxlua.so",
+      "arch": "x86_64",
+      "bytes": 631704,
+      "sha256": "dfa1ead96cc0b2c8843ad21dd35ff1e7b000c4ada6411c595140c0ebe0168412",
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "dynsyms": 528,
+      "restricted": false,
+      "luasocket": true,
+      "sysvSseVecVerified": true,
+      "sysvIntPod12Verified": true
+    },
+    "aot": {
+      "path": "android-x86_64/aot/libxlua.so",
+      "arch": "x86_64",
+      "bytes": 681440,
+      "sha256": "5af7084afb8416c37d2340f1afec4ac38a7031a182eccb16df666fd7cf61e235",
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "dynsyms": 577,
+      "restricted": false,
+      "luasocket": true,
+      "sysvSseVecVerified": true,
+      "sysvIntPod12Verified": true
+    },
+    "jit": {
+      "path": "android-x86_64/jit/libxlua.so",
+      "arch": "x86_64",
+      "bytes": 789920,
+      "sha256": "f59e043f4b245f3ff6e5b6d20255471bc1357c4296839d225dce0346ada9dc76",
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "dynsyms": 663,
+      "restricted": false,
+      "luasocket": true,
+      "sysvSseVecVerified": true,
+      "sysvIntPod12Verified": true
+    }
+  },
+  "ps5StaticCheck": {
+    "ps5WxCompileErrorVerified": true,
+    "ps5NoDlfcnVerified": true,
+    "ps5NoHardMonoGcRootVerified": true,
+    "ps5StaticIl2cppSymbols": 59
+  },
+  "restrictedNoSocket": {
+    "arm64-bridge": {
+      "arch": "arm64",
+      "bytes": 550648,
+      "sha256": "4f1902b3154aaec146cd8d0ae86bb0b9e628c90e2518528fd7465beef0b8a409",
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "dynsyms": 425,
+      "restricted": true,
+      "luasocket": false,
+      "aapcs64HfaVerified": true,
+      "aapcs64Pod12Verified": true
+    },
+    "arm64-aot": {
+      "arch": "arm64",
+      "bytes": 600896,
+      "sha256": "8fdb319048a0e0a6c2c47a7a9857a2a544a18175b45d3a10738a51763259a9e7",
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "dynsyms": 474,
+      "restricted": true,
+      "luasocket": false,
+      "aapcs64HfaVerified": true,
+      "aapcs64Pod12Verified": true
+    },
+    "x86_64-bridge": {
+      "arch": "x86_64",
+      "bytes": 575976,
+      "sha256": "fd55f70a13f78e6415e8b7e6db7be7297e2814b8372ef806bf1dc0bcf5a73d14",
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "dynsyms": 425,
+      "restricted": true,
+      "luasocket": false,
+      "sysvSseVecVerified": true,
+      "sysvIntPod12Verified": true
+    },
+    "x86_64-aot": {
+      "arch": "x86_64",
+      "bytes": 625640,
+      "sha256": "a2e8ee4305d6803ae1f4c89b1ae914ef9602585bdc0699c3d3c811574cfd91e1",
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "dynsyms": 474,
+      "restricted": true,
+      "luasocket": false,
+      "sysvSseVecVerified": true,
+      "sysvIntPod12Verified": true
+    }
+  }
+}

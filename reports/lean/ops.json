@@ -1,0 +1,699 @@
+{
+  "Z": {
+    "build": {
+      "commit": "53c47d025ab8005140623c429771083234f6bfbb",
+      "assembly": "f1f9852ea9ec74ae90976ec2fd381cabe217d6d3fdc93643389bc3e748bf79a9",
+      "editorPlugin": "86e6c1b8624c3db627f78a99966f64b41d446099e032834102726015b17f3bfc"
+    },
+    "player": [
+      {
+        "field": 36.655,
+        "property": 36.825,
+        "setField": 39.94,
+        "setProperty": 39.51,
+        "method": 42.92,
+        "cached": 42.23,
+        "overload": 67.995,
+        "packed": 109.875,
+        "optional": 58.125,
+        "ranked": 93.75,
+        "params": 199.375
+      },
+      {
+        "field": 35.16,
+        "property": 33.575,
+        "setField": 37.1,
+        "setProperty": 38.225,
+        "method": 41.385,
+        "cached": 39.795,
+        "overload": 65.43,
+        "packed": 111.62,
+        "optional": 57.695,
+        "ranked": 93.25,
+        "params": 190.55
+      },
+      {
+        "field": 35.195,
+        "property": 35.89,
+        "setField": 38.79,
+        "setProperty": 40.955,
+        "method": 43.92,
+        "cached": 40.625,
+        "overload": 65.895,
+        "packed": 111.89,
+        "optional": 60.7,
+        "ranked": 92.59,
+        "params": 194.76
+      },
+      {
+        "field": 35.69,
+        "property": 36.28,
+        "setField": 41.215,
+        "setProperty": 39.64,
+        "method": 42.15,
+        "cached": 41.825,
+        "overload": 68.035,
+        "packed": 110.045,
+        "optional": 59.995,
+        "ranked": 94.295,
+        "params": 190.42
+      },
+      {
+        "field": 37.305,
+        "property": 38.09,
+        "setField": 60.41,
+        "setProperty": 60.045,
+        "method": 64.63,
+        "cached": 41.59,
+        "overload": 67.69,
+        "packed": 110.08,
+        "optional": 60.55,
+        "ranked": 124.285,
+        "params": 256.575
+      }
+    ],
+    "editor": [
+      {
+        "field": 250.225,
+        "property": 250.78,
+        "setField": 213.425,
+        "setProperty": 197.435,
+        "method": 218.04,
+        "cached": 184.495,
+        "overload": 2489.655,
+        "packed": 994.47,
+        "optional": 252.795,
+        "ranked": 4299.13,
+        "params": 3882.06
+      },
+      {
+        "field": 249.47,
+        "property": 253.34,
+        "setField": 195.495,
+        "setProperty": 195.525,
+        "method": 218.305,
+        "cached": 184.445,
+        "overload": 2593.28,
+        "packed": 1094.08,
+        "optional": 417.01,
+        "ranked": 6223.805,
+        "params": 3908.3
+      },
+      {
+        "field": 248.865,
+        "property": 259.845,
+        "setField": 193.19,
+        "setProperty": 202.79,
+        "method": 222.24,
+        "cached": 185.93,
+        "overload": 2488.625,
+        "packed": 1022.855,
+        "optional": 252.405,
+        "ranked": 4317.725,
+        "params": 3877.0
+      }
+    ]
+  },
+  "D+": {
+    "build": {
+      "plugin": "faf255cc9a36d8289813b0ae6f8e8ae49fadf888f1b9753c669838ab6555c7e2",
+      "assembly": "2d4f9784c73e53510116436e82a5b67075d341f627cf8e68bc0c4606272115f0",
+      "install": "local",
+      "package": "c50a8ea8e7422ab7d580e2b972ee56ae57919a3c5ceb18c0a2a6f8ced64441db",
+      "content": "983b64a51608a5f67ac0bc14c627a423641b6634322ddf4ba4ed03e97672ded3"
+    },
+    "player": [
+      {
+        "field": 34.55,
+        "property": 34.435,
+        "setField": 40.76,
+        "setProperty": 39.665,
+        "method": 39.86,
+        "cached": 33.74,
+        "overload": 40.945,
+        "packed": 101.845,
+        "optional": 42.635,
+        "ranked": 44.505,
+        "params": 90.05
+      },
+      {
+        "field": 33.41,
+        "property": 34.85,
+        "setField": 34.69,
+        "setProperty": 35.735,
+        "method": 39.955,
+        "cached": 33.54,
+        "overload": 38.89,
+        "packed": 178.76,
+        "optional": 52.405,
+        "ranked": 55.045,
+        "params": 143.355
+      },
+      {
+        "field": 33.195,
+        "property": 34.79,
+        "setField": 31.975,
+        "setProperty": 35.94,
+        "method": 39.21,
+        "cached": 33.235,
+        "overload": 39.105,
+        "packed": 104.165,
+        "optional": 43.195,
+        "ranked": 44.77,
+        "params": 94.295
+      },
+      {
+        "field": 33.03,
+        "property": 34.48,
+        "setField": 31.41,
+        "setProperty": 31.765,
+        "method": 38.515,
+        "cached": 32.355,
+        "overload": 38.525,
+        "packed": 103.765,
+        "optional": 41.655,
+        "ranked": 44.055,
+        "params": 93.455
+      },
+      {
+        "field": 34.445,
+        "property": 33.55,
+        "setField": 31.965,
+        "setProperty": 32.47,
+        "method": 39.56,
+        "cached": 33.585,
+        "overload": 39.085,
+        "packed": 102.875,
+        "optional": 40.9,
+        "ranked": 45.755,
+        "params": 90.65
+      }
+    ],
+    "editor": [
+      {
+        "field": 154.545,
+        "property": 173.18,
+        "setField": 141.52,
+        "setProperty": 177.19,
+        "method": 147.05,
+        "cached": 141.93,
+        "overload": 168.64,
+        "packed": 330.7,
+        "optional": 167.13,
+        "ranked": 367.715,
+        "params": 1054.41
+      },
+      {
+        "field": 157.035,
+        "property": 181.2,
+        "setField": 142.465,
+        "setProperty": 178.3,
+        "method": 147.185,
+        "cached": 140.83,
+        "overload": 174.555,
+        "packed": 331.23,
+        "optional": 166.085,
+        "ranked": 373.415,
+        "params": 1234.56
+      },
+      {
+        "field": 155.845,
+        "property": 177.065,
+        "setField": 142.705,
+        "setProperty": 176.35,
+        "method": 144.905,
+        "cached": 139.46,
+        "overload": 173.745,
+        "packed": 328.725,
+        "optional": 166.47,
+        "ranked": 369.765,
+        "params": 1044.96
+      }
+    ]
+  },
+  "E1": {
+    "build": {
+      "plugin": "d938dda63e73811c58452afa6e93b1ba6797b751d9dcd2aeeecc77b22a6abcb0",
+      "assembly": "4e72e7bd8a4810e526e17d2e96603f3dea606f709df079c3028f23210f9d2ce0",
+      "install": "local",
+      "package": "3c94dae047ad5971051e30f858825ff69916b86bfbd8a998e3939d761e740aac",
+      "content": "c81c0989a78c9f04db77287bea09980e3f5c094996afa4a7ad80a68a2d98b4e2"
+    },
+    "player": [
+      {
+        "field": 19.375,
+        "property": 19.43,
+        "setField": 25.34,
+        "setProperty": 20.61,
+        "method": 33.205,
+        "cached": 34.13,
+        "overload": 33.63,
+        "packed": 76.72,
+        "optional": 34.425,
+        "ranked": 38.19,
+        "params": 92.715
+      },
+      {
+        "field": 21.5,
+        "property": 21.335,
+        "setField": 25.585,
+        "setProperty": 24.535,
+        "method": 33.545,
+        "cached": 33.4,
+        "overload": 34.105,
+        "packed": 80.095,
+        "optional": 35.255,
+        "ranked": 40.21,
+        "params": 94.745
+      },
+      {
+        "field": 20.545,
+        "property": 20.29,
+        "setField": 26.01,
+        "setProperty": 25.35,
+        "method": 32.86,
+        "cached": 33.42,
+        "overload": 33.23,
+        "packed": 77.66,
+        "optional": 36.18,
+        "ranked": 39.23,
+        "params": 92.255
+      },
+      {
+        "field": 18.975,
+        "property": 20.23,
+        "setField": 25.745,
+        "setProperty": 25.86,
+        "method": 33.535,
+        "cached": 32.52,
+        "overload": 33.475,
+        "packed": 79.27,
+        "optional": 34.885,
+        "ranked": 40.53,
+        "params": 89.42
+      },
+      {
+        "field": 19.11,
+        "property": 20.26,
+        "setField": 20.32,
+        "setProperty": 20.375,
+        "method": 33.535,
+        "cached": 33.135,
+        "overload": 33.215,
+        "packed": 77.84,
+        "optional": 35.905,
+        "ranked": 40.06,
+        "params": 84.8
+      }
+    ],
+    "editor": [
+      {
+        "field": 156.155,
+        "property": 175.54,
+        "setField": 147.075,
+        "setProperty": 177.54,
+        "method": 173.67,
+        "cached": 146.475,
+        "overload": 199.305,
+        "packed": 399.69,
+        "optional": 191.665,
+        "ranked": 405.765,
+        "params": 1092.3
+      },
+      {
+        "field": 160.775,
+        "property": 180.23,
+        "setField": 147.01,
+        "setProperty": 177.845,
+        "method": 178.825,
+        "cached": 147.275,
+        "overload": 202.935,
+        "packed": 417.85,
+        "optional": 199.305,
+        "ranked": 406.37,
+        "params": 1149.35
+      },
+      {
+        "field": 157.64,
+        "property": 176.475,
+        "setField": 148.345,
+        "setProperty": 180.775,
+        "method": 178.6,
+        "cached": 217.14,
+        "overload": 276.27,
+        "packed": 403.39,
+        "optional": 194.27,
+        "ranked": 403.22,
+        "params": 1125.805
+      }
+    ]
+  },
+  "E2": {
+    "build": {
+      "plugin": "bf66bc365a911f9bc954164fc94472a07076ca201e62f6f7ad73615754f08cf5",
+      "assembly": "b800fc028b528e88a77b262872555dd30235afb60463ab1f1ca96cdb7a73b743",
+      "install": "local",
+      "package": "6c9348b6c7797af26f6b7fd5846a89281a3ae3189358fc08b7fdc7d428a55452",
+      "content": "7d6cfdded47e48c14d7e834cc603883232b896ac59e20b68164ebfcf0df9ae06"
+    },
+    "player": [
+      {
+        "field": 21.615,
+        "property": 21.52,
+        "setField": 26.095,
+        "setProperty": 25.635,
+        "method": 34.02,
+        "cached": 34.34,
+        "overload": 33.16,
+        "packed": 76.13,
+        "optional": 35.335,
+        "ranked": 37.315,
+        "params": 92.57
+      },
+      {
+        "field": 20.55,
+        "property": 19.775,
+        "setField": 22.285,
+        "setProperty": 20.895,
+        "method": 32.25,
+        "cached": 33.15,
+        "overload": 31.655,
+        "packed": 77.295,
+        "optional": 35.025,
+        "ranked": 37.22,
+        "params": 87.38
+      },
+      {
+        "field": 21.435,
+        "property": 22.115,
+        "setField": 23.985,
+        "setProperty": 22.035,
+        "method": 33.355,
+        "cached": 33.255,
+        "overload": 33.715,
+        "packed": 76.99,
+        "optional": 35.085,
+        "ranked": 38.4,
+        "params": 85.4
+      },
+      {
+        "field": 19.325,
+        "property": 19.97,
+        "setField": 19.925,
+        "setProperty": 19.195,
+        "method": 33.625,
+        "cached": 33.78,
+        "overload": 32.595,
+        "packed": 76.875,
+        "optional": 34.69,
+        "ranked": 37.11,
+        "params": 85.175
+      },
+      {
+        "field": 21.235,
+        "property": 21.34,
+        "setField": 21.915,
+        "setProperty": 19.475,
+        "method": 33.485,
+        "cached": 33.275,
+        "overload": 32.93,
+        "packed": 77.9,
+        "optional": 34.57,
+        "ranked": 37.195,
+        "params": 89.37
+      }
+    ],
+    "editor": [
+      {
+        "field": 163.725,
+        "property": 181.795,
+        "setField": 144.325,
+        "setProperty": 180.055,
+        "method": 178.38,
+        "cached": 145.935,
+        "overload": 199.91,
+        "packed": 409.695,
+        "optional": 194.54,
+        "ranked": 403.365,
+        "params": 1080.425
+      },
+      {
+        "field": 158.83,
+        "property": 178.965,
+        "setField": 143.98,
+        "setProperty": 177.955,
+        "method": 180.025,
+        "cached": 148.155,
+        "overload": 203.305,
+        "packed": 405.555,
+        "optional": 196.26,
+        "ranked": 410.225,
+        "params": 1082.9
+      },
+      {
+        "field": 159.025,
+        "property": 182.26,
+        "setField": 143.5,
+        "setProperty": 180.185,
+        "method": 179.87,
+        "cached": 147.315,
+        "overload": 206.58,
+        "packed": 406.97,
+        "optional": 198.915,
+        "ranked": 404.37,
+        "params": 1072.52
+      }
+    ]
+  },
+  "D": {
+    "build": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "9b9ffa55ad04b6fdc5534f80472a84ae1574dfd4129fb8fc89282163d3589252",
+      "install": "local",
+      "package": "7ca3c6229ce3fc1515d275466bb1b2cdecb6f3e7b40ae0075ab22f89b4217941",
+      "content": "bf96e74e9c5e4443343a3d2780ee51a76f9f6ebd36528684ad993debfff96256"
+    },
+    "player": [
+      {
+        "field": 105.89,
+        "property": 121.515,
+        "setField": 98.495,
+        "setProperty": 112.355,
+        "method": 112.735,
+        "cached": 95.145,
+        "overload": 119.735,
+        "packed": 365.465,
+        "optional": 125.12,
+        "ranked": 377.12,
+        "params": 1548.355
+      },
+      {
+        "field": 106.265,
+        "property": 116.815,
+        "setField": 96.03,
+        "setProperty": 111.655,
+        "method": 110.64,
+        "cached": 91.27,
+        "overload": 122.595,
+        "packed": 354.165,
+        "optional": 121.65,
+        "ranked": 381.94,
+        "params": 914.95
+      },
+      {
+        "field": 104.215,
+        "property": 117.48,
+        "setField": 97.695,
+        "setProperty": 112.015,
+        "method": 111.575,
+        "cached": 95.065,
+        "overload": 125.07,
+        "packed": 351.13,
+        "optional": 122.265,
+        "ranked": 383.985,
+        "params": 948.83
+      },
+      {
+        "field": 113.415,
+        "property": 121.785,
+        "setField": 98.715,
+        "setProperty": 114.525,
+        "method": 115.2,
+        "cached": 99.68,
+        "overload": 128.48,
+        "packed": 354.19,
+        "optional": 126.165,
+        "ranked": 384.99,
+        "params": 979.895
+      },
+      {
+        "field": 109.545,
+        "property": 114.86,
+        "setField": 96.205,
+        "setProperty": 112.465,
+        "method": 110.84,
+        "cached": 94.165,
+        "overload": 124.67,
+        "packed": 352.54,
+        "optional": 122.88,
+        "ranked": 471.665,
+        "params": 1768.295
+      }
+    ],
+    "editor": [
+      {
+        "field": 213.245,
+        "property": 147.3,
+        "setField": 124.56,
+        "setProperty": 149.755,
+        "method": 156.99,
+        "cached": 138.705,
+        "overload": 283.55,
+        "packed": 526.15,
+        "optional": 276.88,
+        "ranked": 557.285,
+        "params": 1386.725
+      },
+      {
+        "field": 128.88,
+        "property": 165.445,
+        "setField": 158.415,
+        "setProperty": 237.53,
+        "method": 209.59,
+        "cached": 185.055,
+        "overload": 231.005,
+        "packed": 555.72,
+        "optional": 230.22,
+        "ranked": 471.08,
+        "params": 1181.03
+      },
+      {
+        "field": 140.25,
+        "property": 155.42,
+        "setField": 128.41,
+        "setProperty": 155.77,
+        "method": 164.34,
+        "cached": 144.77,
+        "overload": 186.695,
+        "packed": 530.88,
+        "optional": 197.12,
+        "ranked": 389.235,
+        "params": 1049.645
+      }
+    ]
+  },
+  "A": {
+    "build": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "23533d6821ff41d766e57e14ee9d96a608ad0d5e5b725faae96dcbc6b63d7c1d"
+    },
+    "player": [
+      {
+        "field": 133.425,
+        "property": 124.56,
+        "setField": 71.115,
+        "setProperty": 71.175,
+        "method": 73.295,
+        "cached": 49.005,
+        "overload": 75.34,
+        "packed": 282.23,
+        "optional": 71.41,
+        "ranked": 104.085,
+        "params": 407.81
+      },
+      {
+        "field": 75.74,
+        "property": 78.325,
+        "setField": 68.845,
+        "setProperty": 69.81,
+        "method": 66.8,
+        "cached": 46.87,
+        "overload": 75.0,
+        "packed": 223.905,
+        "optional": 73.215,
+        "ranked": 88.125,
+        "params": 297.795
+      },
+      {
+        "field": 78.745,
+        "property": 79.765,
+        "setField": 71.495,
+        "setProperty": 70.42,
+        "method": 69.83,
+        "cached": 51.52,
+        "overload": 74.795,
+        "packed": 223.26,
+        "optional": 73.585,
+        "ranked": 86.27,
+        "params": 263.58
+      },
+      {
+        "field": 79.65,
+        "property": 80.58,
+        "setField": 71.665,
+        "setProperty": 73.24,
+        "method": 72.455,
+        "cached": 51.825,
+        "overload": 77.405,
+        "packed": 223.295,
+        "optional": 70.74,
+        "ranked": 84.98,
+        "params": 255.405
+      },
+      {
+        "field": 127.08,
+        "property": 80.805,
+        "setField": 71.36,
+        "setProperty": 72.71,
+        "method": 114.64,
+        "cached": 79.655,
+        "overload": 123.675,
+        "packed": 251.845,
+        "optional": 102.215,
+        "ranked": 86.82,
+        "params": 323.95
+      }
+    ],
+    "editor": [
+      {
+        "field": 115.575,
+        "property": 101.555,
+        "setField": 89.79,
+        "setProperty": 90.28,
+        "method": 169.125,
+        "cached": 76.98,
+        "overload": 113.275,
+        "packed": 437.55,
+        "optional": 203.515,
+        "ranked": 165.97,
+        "params": 577.725
+      },
+      {
+        "field": 102.365,
+        "property": 101.77,
+        "setField": 90.795,
+        "setProperty": 93.865,
+        "method": 98.83,
+        "cached": 77.9,
+        "overload": 112.425,
+        "packed": 360.92,
+        "optional": 114.23,
+        "ranked": 150.045,
+        "params": 399.98
+      },
+      {
+        "field": 101.725,
+        "property": 101.41,
+        "setField": 91.6,
+        "setProperty": 91.34,
+        "method": 98.98,
+        "cached": 80.52,
+        "overload": 110.945,
+        "packed": 361.25,
+        "optional": 112.81,
+        "ranked": 150.76,
+        "params": 396.475
+      }
+    ]
+  }
+}

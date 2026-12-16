@@ -1,0 +1,1160 @@
+{
+  "arity": {
+    "D/player/linear": [
+      {
+        "ns": {
+          "single": 102.14333333333333,
+          "small": 112.59333333333333,
+          "large": 128.51333333333332,
+          "late": 1124.54
+        },
+        "weak": [
+          54,
+          0,
+          1878,
+          0
+        ],
+        "index": [
+          0,
+          0,
+          0
+        ],
+        "assembly": "2f8597da0a1dda5e5e66acad69977e7609aafd01e57dbf12c4071d1104403adc"
+      },
+      {
+        "ns": {
+          "single": 100.25666666666666,
+          "small": 116.47333333333333,
+          "large": 131.68333333333334,
+          "late": 1110.9133333333334
+        },
+        "weak": [
+          54,
+          1,
+          1878,
+          0
+        ],
+        "index": [
+          0,
+          0,
+          0
+        ],
+        "assembly": "2f8597da0a1dda5e5e66acad69977e7609aafd01e57dbf12c4071d1104403adc"
+      },
+      {
+        "ns": {
+          "single": 99.07666666666667,
+          "small": 112.49333333333334,
+          "large": 134.55333333333334,
+          "late": 1179.22
+        },
+        "weak": [
+          54,
+          1,
+          1878,
+          0
+        ],
+        "index": [
+          0,
+          0,
+          0
+        ],
+        "assembly": "2f8597da0a1dda5e5e66acad69977e7609aafd01e57dbf12c4071d1104403adc"
+      }
+    ],
+    "D/player/indexed": [
+      {
+        "ns": {
+          "single": 96.22333333333333,
+          "small": 117.04666666666667,
+          "large": 105.71333333333334,
+          "late": 1073.11
+        },
+        "weak": [
+          54,
+          0,
+          1878,
+          0
+        ],
+        "index": [
+          1,
+          14,
+          420000
+        ],
+        "assembly": "398006e7f71f684f5405b45b35514631d68adb80c364ae524597698e6c2ea2b9"
+      },
+      {
+        "ns": {
+          "single": 97.94333333333333,
+          "small": 113.02333333333333,
+          "large": 111.14666666666666,
+          "late": 1046.0166666666667
+        },
+        "weak": [
+          54,
+          0,
+          1878,
+          0
+        ],
+        "index": [
+          1,
+          14,
+          420000
+        ],
+        "assembly": "398006e7f71f684f5405b45b35514631d68adb80c364ae524597698e6c2ea2b9"
+      },
+      {
+        "ns": {
+          "single": 94.91666666666667,
+          "small": 114.84666666666666,
+          "large": 104.9,
+          "late": 1087.1633333333334
+        },
+        "weak": [
+          54,
+          0,
+          1878,
+          0
+        ],
+        "index": [
+          1,
+          14,
+          420000
+        ],
+        "assembly": "398006e7f71f684f5405b45b35514631d68adb80c364ae524597698e6c2ea2b9"
+      }
+    ],
+    "E2/player/indexed": [
+      {
+        "ns": {
+          "single": 18.89,
+          "small": 25.05,
+          "large": 18.523333333333333,
+          "late": 1393.2366666666667
+        },
+        "weak": [
+          54,
+          0,
+          1896,
+          0
+        ],
+        "index": [
+          1,
+          14,
+          210002
+        ],
+        "assembly": "3bc59e3a4a43e6f4c4cc67a1f5d4273d3345dcc773499103861bb8f8fb21b01e"
+      },
+      {
+        "ns": {
+          "single": 16.483333333333334,
+          "small": 25.0,
+          "large": 24.91,
+          "late": 1064.1866666666667
+        },
+        "weak": [
+          54,
+          0,
+          1896,
+          0
+        ],
+        "index": [
+          1,
+          14,
+          210002
+        ],
+        "assembly": "3bc59e3a4a43e6f4c4cc67a1f5d4273d3345dcc773499103861bb8f8fb21b01e"
+      },
+      {
+        "ns": {
+          "single": 24.253333333333334,
+          "small": 17.916666666666668,
+          "large": 32.97,
+          "late": 1137.9433333333334
+        },
+        "weak": [
+          54,
+          0,
+          1896,
+          0
+        ],
+        "index": [
+          1,
+          14,
+          210002
+        ],
+        "assembly": "3bc59e3a4a43e6f4c4cc67a1f5d4273d3345dcc773499103861bb8f8fb21b01e"
+      }
+    ],
+    "E2/player/linear": [
+      {
+        "ns": {
+          "single": 16.51,
+          "small": 17.766666666666666,
+          "large": 17.773333333333333,
+          "late": 1119.0366666666666
+        },
+        "weak": [
+          54,
+          0,
+          1896,
+          0
+        ],
+        "index": [
+          0,
+          0,
+          0
+        ],
+        "assembly": "772807dbd08ad3106c76d97ac29208d7d69fac3480a4ac8c95382b287e10dc7f"
+      },
+      {
+        "ns": {
+          "single": 20.57,
+          "small": 17.856666666666666,
+          "large": 18.73,
+          "late": 1270.8966666666668
+        },
+        "weak": [
+          54,
+          0,
+          1896,
+          0
+        ],
+        "index": [
+          0,
+          0,
+          0
+        ],
+        "assembly": "772807dbd08ad3106c76d97ac29208d7d69fac3480a4ac8c95382b287e10dc7f"
+      },
+      {
+        "ns": {
+          "single": 16.883333333333333,
+          "small": 24.743333333333332,
+          "large": 21.343333333333334,
+          "late": 1160.58
+        },
+        "weak": [
+          54,
+          0,
+          1896,
+          0
+        ],
+        "index": [
+          0,
+          0,
+          0
+        ],
+        "assembly": "772807dbd08ad3106c76d97ac29208d7d69fac3480a4ac8c95382b287e10dc7f"
+      }
+    ],
+    "D/editor/linear": [
+      {
+        "ns": {
+          "single": 122.93333333333334,
+          "small": 158.5,
+          "large": 177.97,
+          "late": 2329.4533333333334
+        },
+        "weak": [
+          54,
+          0,
+          2258,
+          0
+        ],
+        "index": [
+          0,
+          0,
+          0
+        ],
+        "assembly": "2f8597da0a1dda5e5e66acad69977e7609aafd01e57dbf12c4071d1104403adc"
+      },
+      {
+        "ns": {
+          "single": 144.96666666666667,
+          "small": 365.35333333333335,
+          "large": 324.61333333333334,
+          "late": 2997.01
+        },
+        "weak": [
+          54,
+          0,
+          2258,
+          0
+        ],
+        "index": [
+          0,
+          0,
+          0
+        ],
+        "assembly": "2f8597da0a1dda5e5e66acad69977e7609aafd01e57dbf12c4071d1104403adc"
+      },
+      {
+        "ns": {
+          "single": 128.24666666666667,
+          "small": 177.16333333333333,
+          "large": 241.5,
+          "late": 2309.54
+        },
+        "weak": [
+          54,
+          0,
+          2258,
+          0
+        ],
+        "index": [
+          0,
+          0,
+          0
+        ],
+        "assembly": "2f8597da0a1dda5e5e66acad69977e7609aafd01e57dbf12c4071d1104403adc"
+      }
+    ],
+    "D/editor/indexed": [
+      {
+        "ns": {
+          "single": 123.26666666666667,
+          "small": 159.76666666666668,
+          "large": 145.58,
+          "late": 2657.4333333333334
+        },
+        "weak": [
+          54,
+          0,
+          2258,
+          0
+        ],
+        "index": [
+          1,
+          14,
+          420000
+        ],
+        "assembly": "398006e7f71f684f5405b45b35514631d68adb80c364ae524597698e6c2ea2b9"
+      },
+      {
+        "ns": {
+          "single": 125.47666666666667,
+          "small": 179.37,
+          "large": 153.27666666666667,
+          "late": 2347.8733333333334
+        },
+        "weak": [
+          54,
+          0,
+          2258,
+          0
+        ],
+        "index": [
+          1,
+          14,
+          420000
+        ],
+        "assembly": "398006e7f71f684f5405b45b35514631d68adb80c364ae524597698e6c2ea2b9"
+      },
+      {
+        "ns": {
+          "single": 120.76333333333334,
+          "small": 156.76,
+          "large": 142.31,
+          "late": 2240.4366666666665
+        },
+        "weak": [
+          54,
+          0,
+          2258,
+          0
+        ],
+        "index": [
+          1,
+          14,
+          420000
+        ],
+        "assembly": "398006e7f71f684f5405b45b35514631d68adb80c364ae524597698e6c2ea2b9"
+      }
+    ],
+    "E2/editor/indexed": [
+      {
+        "ns": {
+          "single": 145.21666666666667,
+          "small": 183.66,
+          "large": 167.85333333333332,
+          "late": 2343.133333333333
+        },
+        "weak": [
+          54,
+          0,
+          2276,
+          0
+        ],
+        "index": [
+          1,
+          14,
+          420000
+        ],
+        "assembly": "3bc59e3a4a43e6f4c4cc67a1f5d4273d3345dcc773499103861bb8f8fb21b01e"
+      },
+      {
+        "ns": {
+          "single": 152.63666666666666,
+          "small": 215.60666666666665,
+          "large": 168.85666666666665,
+          "late": 2448.286666666667
+        },
+        "weak": [
+          54,
+          0,
+          2276,
+          0
+        ],
+        "index": [
+          1,
+          14,
+          420000
+        ],
+        "assembly": "3bc59e3a4a43e6f4c4cc67a1f5d4273d3345dcc773499103861bb8f8fb21b01e"
+      },
+      {
+        "ns": {
+          "single": 151.61666666666667,
+          "small": 186.9,
+          "large": 176.35,
+          "late": 2371.1033333333335
+        },
+        "weak": [
+          54,
+          0,
+          2276,
+          0
+        ],
+        "index": [
+          1,
+          14,
+          420000
+        ],
+        "assembly": "3bc59e3a4a43e6f4c4cc67a1f5d4273d3345dcc773499103861bb8f8fb21b01e"
+      }
+    ],
+    "E2/editor/linear": [
+      {
+        "ns": {
+          "single": 156.18333333333334,
+          "small": 182.93666666666667,
+          "large": 201.13,
+          "late": 2446.616666666667
+        },
+        "weak": [
+          54,
+          0,
+          2276,
+          0
+        ],
+        "index": [
+          0,
+          0,
+          0
+        ],
+        "assembly": "772807dbd08ad3106c76d97ac29208d7d69fac3480a4ac8c95382b287e10dc7f"
+      },
+      {
+        "ns": {
+          "single": 146.09,
+          "small": 201.41,
+          "large": 201.90666666666667,
+          "late": 2572.43
+        },
+        "weak": [
+          54,
+          0,
+          2276,
+          0
+        ],
+        "index": [
+          0,
+          0,
+          0
+        ],
+        "assembly": "772807dbd08ad3106c76d97ac29208d7d69fac3480a4ac8c95382b287e10dc7f"
+      },
+      {
+        "ns": {
+          "single": 145.61666666666667,
+          "small": 181.58,
+          "large": 226.58,
+          "late": 2409.8133333333335
+        },
+        "weak": [
+          54,
+          0,
+          2276,
+          0
+        ],
+        "index": [
+          0,
+          0,
+          0
+        ],
+        "assembly": "772807dbd08ad3106c76d97ac29208d7d69fac3480a4ac8c95382b287e10dc7f"
+      }
+    ]
+  },
+  "costs": {
+    "baseline": {
+      "D": {
+        "package": "a99d2877d0a54d178b407369345bb80c984a9c3747ba0eaab295503118f177c8",
+        "assembly": "74ead13c3bd5c6d8f202ccb9488d5ab9204231f2cc880fb582b4eb2c8d946959",
+        "fixture": "1b049d4af02f3efc384bc9c3ce7daf7740736979fb2b3a8424d758350283a6c4",
+        "editor": {
+          "weak": [
+            54,
+            0,
+            2370,
+            0
+          ],
+          "openPlans": 138,
+          "openedSlots": 150,
+          "perCycle": [
+            9.0,
+            9.0,
+            -1.0,
+            773.5,
+            -1.0,
+            308.0
+          ]
+        },
+        "player": {
+          "weak": [
+            54,
+            0,
+            1990,
+            0
+          ],
+          "openPlans": 116,
+          "openedSlots": 128,
+          "perCycle": [
+            9.0,
+            9.0,
+            -1.0,
+            577.5,
+            23456.0,
+            -1.0
+          ]
+        }
+      },
+      "D+": {
+        "package": "8df5853a6ffdfdedd63f302c6976c273287ff38b6feee66103cdf09968a59f4d",
+        "assembly": "18c0ff06f49dd398d3a8499346b37d10a56fd7feeca89abb9cf27f7114e73ba5",
+        "fixture": "1b049d4af02f3efc384bc9c3ce7daf7740736979fb2b3a8424d758350283a6c4",
+        "editor": {
+          "weak": [
+            54,
+            0,
+            2388,
+            0
+          ],
+          "openPlans": 139,
+          "openedSlots": 150,
+          "perCycle": [
+            9.0,
+            9.0,
+            -1.0,
+            804.0,
+            -1.0,
+            308.0
+          ]
+        },
+        "player": {
+          "weak": [
+            54,
+            0,
+            2008,
+            0
+          ],
+          "openPlans": 117,
+          "openedSlots": 128,
+          "perCycle": [
+            9.0,
+            9.0,
+            -1.0,
+            653.5,
+            23360.0,
+            -1.0
+          ]
+        }
+      },
+      "E1": {
+        "package": "7fb041a0561e4ea5d7bb93937c11f7f56b4d75d1ff4b3bdcf2259f635af76b7c",
+        "assembly": "4df8a92dece01773badd139ab11f22b132c6d6b9983afdaf5121f7480d853da7",
+        "fixture": "1b049d4af02f3efc384bc9c3ce7daf7740736979fb2b3a8424d758350283a6c4",
+        "editor": {
+          "weak": [
+            54,
+            0,
+            2388,
+            0
+          ],
+          "openPlans": 139,
+          "openedSlots": 150,
+          "perCycle": [
+            9.0,
+            9.0,
+            -1.0,
+            779.0,
+            -1.0,
+            308.0
+          ]
+        },
+        "player": {
+          "weak": [
+            54,
+            0,
+            2008,
+            0
+          ],
+          "openPlans": 117,
+          "openedSlots": 128,
+          "perCycle": [
+            9.0,
+            9.0,
+            -1.0,
+            701.5,
+            23856.0,
+            -1.0
+          ]
+        }
+      },
+      "E2": {
+        "package": "6cdbcb97af5f71001da5bde541bfe011a01a7f9dd86508e1139cda8b4f9fbe88",
+        "assembly": "93b1a845654743c95b79d8682e4ffc0ba35b8775a7e1f493da0d9703156ec3a9",
+        "fixture": "1b049d4af02f3efc384bc9c3ce7daf7740736979fb2b3a8424d758350283a6c4",
+        "editor": {
+          "weak": [
+            54,
+            0,
+            2388,
+            0
+          ],
+          "openPlans": 139,
+          "openedSlots": 150,
+          "perCycle": [
+            9.0,
+            9.0,
+            -1.0,
+            845.5,
+            -1.0,
+            308.0
+          ]
+        },
+        "player": {
+          "weak": [
+            54,
+            0,
+            2008,
+            0
+          ],
+          "openPlans": 117,
+          "openedSlots": 128,
+          "perCycle": [
+            9.0,
+            9.0,
+            -1.0,
+            698.0,
+            23856.0,
+            -1.0
+          ]
+        }
+      }
+    },
+    "beforeCodec": {
+      "D": {
+        "package": "31ce83999180940d5c50410aa1fbd7bd1a2cf92e2a5d9c2f577b21bc3d7b3647",
+        "assembly": "398006e7f71f684f5405b45b35514631d68adb80c364ae524597698e6c2ea2b9",
+        "fixture": "a8adfe10006a9c108fdf7983c3d24f9aa249d5829f9bac45e411c0efaedb0289",
+        "editor": {
+          "weak": [
+            54,
+            0,
+            2258,
+            0
+          ],
+          "openPlans": 131,
+          "openedSlots": 143,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            358.0,
+            -1.0,
+            32.0,
+            7.0
+          ]
+        },
+        "player": {
+          "weak": [
+            54,
+            0,
+            1878,
+            0
+          ],
+          "openPlans": 109,
+          "openedSlots": 121,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            309.5,
+            3680.0,
+            -1.0,
+            7.0
+          ]
+        }
+      },
+      "D+": {
+        "package": "9256a38c9da222deddfb77bff5d3aea42951e6faa6b74095d1582584772c843d",
+        "assembly": "a8accb5edecfeea21fab0fc85a61d6fceeb7cde21d8434367b225eda3d848298",
+        "fixture": "a8adfe10006a9c108fdf7983c3d24f9aa249d5829f9bac45e411c0efaedb0289",
+        "editor": {
+          "weak": [
+            54,
+            0,
+            2276,
+            0
+          ],
+          "openPlans": 132,
+          "openedSlots": 143,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            361.5,
+            -1.0,
+            32.0,
+            7.0
+          ]
+        },
+        "player": {
+          "weak": [
+            54,
+            0,
+            1896,
+            0
+          ],
+          "openPlans": 110,
+          "openedSlots": 121,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            353.5,
+            3248.0,
+            -1.0,
+            7.0
+          ]
+        }
+      },
+      "E1": {
+        "package": "17c9b401118d3700c91d4abb7fea58ddc698b5f7f675cff636e1c841171de665",
+        "assembly": "a0d06617ec3e9c3e9595dff5cbb63579c1a0c6949512aa9582fef5f03cba03f9",
+        "fixture": "a8adfe10006a9c108fdf7983c3d24f9aa249d5829f9bac45e411c0efaedb0289",
+        "editor": {
+          "weak": [
+            54,
+            0,
+            2276,
+            0
+          ],
+          "openPlans": 132,
+          "openedSlots": 143,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            788.0,
+            -1.0,
+            32.0,
+            7.0
+          ]
+        },
+        "player": {
+          "weak": [
+            54,
+            0,
+            1896,
+            0
+          ],
+          "openPlans": 110,
+          "openedSlots": 121,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            378.5,
+            3744.0,
+            -1.0,
+            7.0
+          ]
+        }
+      },
+      "E2": {
+        "package": "79aaa571cb0c0cfb0047caa6606879993386a2d9f7e7b254eae9d4a3e2c5f077",
+        "assembly": "3bc59e3a4a43e6f4c4cc67a1f5d4273d3345dcc773499103861bb8f8fb21b01e",
+        "fixture": "a8adfe10006a9c108fdf7983c3d24f9aa249d5829f9bac45e411c0efaedb0289",
+        "editor": {
+          "weak": [
+            54,
+            0,
+            2276,
+            0
+          ],
+          "openPlans": 132,
+          "openedSlots": 143,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            361.5,
+            -1.0,
+            32.0,
+            7.0
+          ]
+        },
+        "player": {
+          "weak": [
+            54,
+            0,
+            1896,
+            0
+          ],
+          "openPlans": 110,
+          "openedSlots": 121,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            364.5,
+            3744.0,
+            -1.0,
+            7.0
+          ]
+        }
+      }
+    },
+    "release": {
+      "D": {
+        "package": "53995e9f34bb50e61b08e296d87caa392b1dac43f3364eab7779133a7c08183a",
+        "assembly": "e28ce3423f4df3684c94b134a518c16b136b00409eef864e44b3ffde00a92b74",
+        "fixture": "a8adfe10006a9c108fdf7983c3d24f9aa249d5829f9bac45e411c0efaedb0289",
+        "editor": {
+          "weak": [
+            54,
+            0,
+            2258,
+            0
+          ],
+          "openPlans": 131,
+          "openedSlots": 143,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            807.0,
+            -1.0,
+            32.0,
+            7.0
+          ]
+        },
+        "player": {
+          "weak": [
+            54,
+            0,
+            1878,
+            0
+          ],
+          "openPlans": 109,
+          "openedSlots": 121,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            723.5,
+            3680.0,
+            -1.0,
+            7.0
+          ]
+        }
+      },
+      "D+": {
+        "package": "f1cf804d6accff45926a046923bbe6a95d32db4b89af8fe475fa19ad8658f30a",
+        "assembly": "73381ca4db2c24888d0fc2f295ec4e30ff4db576f611e29570fe34b826bc6f3c",
+        "fixture": "a8adfe10006a9c108fdf7983c3d24f9aa249d5829f9bac45e411c0efaedb0289",
+        "editor": {
+          "weak": [
+            54,
+            0,
+            2276,
+            0
+          ],
+          "openPlans": 132,
+          "openedSlots": 143,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            404.5,
+            -1.0,
+            32.0,
+            7.0
+          ]
+        },
+        "player": {
+          "weak": [
+            54,
+            0,
+            1896,
+            0
+          ],
+          "openPlans": 110,
+          "openedSlots": 121,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            724.5,
+            3248.0,
+            -1.0,
+            7.0
+          ]
+        }
+      },
+      "E1": {
+        "package": "02b329fd7ba81f36bf0fbd3219f8aafc3f88386366ee63ae4fb295ee217e452a",
+        "assembly": "b15263cfedb081864a2183a4206717b9ddfa31d1860b582e8f1a7202daa53bcd",
+        "fixture": "a8adfe10006a9c108fdf7983c3d24f9aa249d5829f9bac45e411c0efaedb0289",
+        "editor": {
+          "weak": [
+            54,
+            0,
+            2276,
+            0
+          ],
+          "openPlans": 132,
+          "openedSlots": 143,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            377.5,
+            -1.0,
+            32.0,
+            7.0
+          ]
+        },
+        "player": {
+          "weak": [
+            54,
+            0,
+            1896,
+            0
+          ],
+          "openPlans": 110,
+          "openedSlots": 121,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            663.5,
+            3744.0,
+            -1.0,
+            7.0
+          ]
+        }
+      },
+      "E2": {
+        "package": "cb6d012c931fbe9d1a68aef3c92e70d8218b646fb0230d7f69f243c84e3b2f07",
+        "assembly": "1b13ff19b104de3006d85fb4e473a2db40f53c9b243fa9e81dc7767fb03f4b6d",
+        "fixture": "a8adfe10006a9c108fdf7983c3d24f9aa249d5829f9bac45e411c0efaedb0289",
+        "editor": {
+          "weak": [
+            54,
+            0,
+            2276,
+            0
+          ],
+          "openPlans": 132,
+          "openedSlots": 143,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            751.0,
+            -1.0,
+            32.0,
+            7.0
+          ]
+        },
+        "player": {
+          "weak": [
+            54,
+            1,
+            1896,
+            0
+          ],
+          "openPlans": 110,
+          "openedSlots": 121,
+          "perCycle": [
+            2.0,
+            0.0,
+            2.0,
+            706.0,
+            3744.0,
+            -1.0,
+            7.0
+          ]
+        }
+      }
+    }
+  },
+  "structBefore": {
+    "editor": {
+      "A": {
+        "ns": [
+          158.74,
+          156.15
+        ],
+        "gc": [
+          0,
+          0
+        ]
+      },
+      "D": {
+        "ns": [
+          221.33,
+          234.56
+        ],
+        "gc": [
+          0,
+          0
+        ]
+      },
+      "D+": {
+        "ns": [
+          243.2,
+          194.77
+        ],
+        "gc": [
+          0,
+          0
+        ]
+      },
+      "E1": {
+        "ns": [
+          38.82,
+          188.35
+        ],
+        "gc": [
+          0,
+          0
+        ]
+      },
+      "E2": {
+        "ns": [
+          16.39,
+          185.39
+        ],
+        "gc": [
+          0,
+          0
+        ]
+      }
+    },
+    "player": {
+      "A": {
+        "ns": [
+          90.51,
+          93.88
+        ],
+        "gc": [
+          0,
+          0
+        ]
+      },
+      "D": {
+        "ns": [
+          192.6,
+          198.04
+        ],
+        "gc": [
+          0,
+          0
+        ]
+      },
+      "D+": {
+        "ns": [
+          61.27,
+          176.55
+        ],
+        "gc": [
+          0,
+          0
+        ]
+      },
+      "E1": {
+        "ns": [
+          24.56,
+          173.25
+        ],
+        "gc": [
+          0,
+          0
+        ]
+      },
+      "E2": {
+        "ns": [
+          6.75,
+          176.0
+        ],
+        "gc": [
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "builds": {
+    "A": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "c41c5f30edfa6966e9da6d4090ac547493602f19bec94f7cd16346823edd9123"
+    },
+    "D": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "3d168fbb939afd661e57dd55535a4cd0192a9efed6be65feb42066e454db07e6",
+      "install": "local",
+      "package": "31ce83999180940d5c50410aa1fbd7bd1a2cf92e2a5d9c2f577b21bc3d7b3647",
+      "content": "7787a321f27d11b320d141233ad49338ceb80933ecdb683749eac0e244801ad0",
+      "marker": "XZLuaBindings_23084EE4FAB932A78F0C43417601D6D86C044A7F9E48CC5B884D197507128E07"
+    },
+    "D+": {
+      "plugin": "10e399b262b02687e7d79c9c68bd75fda55a068397a093653378571e0bc37129",
+      "assembly": "a9f5f51e1aaef5158728dc49549244b02eca5ae1500a703949025e2c5c755e44",
+      "install": "local",
+      "package": "9256a38c9da222deddfb77bff5d3aea42951e6faa6b74095d1582584772c843d",
+      "content": "28c4f61b516403c04df6e16455be13f4b8b38e92fc9442ecfc6e3b03aa3b51b7",
+      "marker": "XZLuaBindings_76D592953080CEFB1A141E29EB9BABC4D459662D569AE7C352C6CA351E15C298"
+    },
+    "E1": {
+      "plugin": "c5ed408413c4a5056ea4bafdc30bf8f1b45aa19e207d7ba6fdd2c8bff6e92c96",
+      "assembly": "502d8326c8e8c20ccbd97ca32e099cc94c9eb2325f4ed1a63958db999fcda5b9",
+      "install": "local",
+      "package": "17c9b401118d3700c91d4abb7fea58ddc698b5f7f675cff636e1c841171de665",
+      "content": "0aa8a73680cbb4ac834629fbc82c7207110a3aed6fdce87188c5d5927485b969",
+      "marker": "XZLuaBindings_76D592953080CEFB1A141E29EB9BABC4D459662D569AE7C352C6CA351E15C298"
+    },
+    "E2": {
+      "plugin": "19d385781bd9566cf855688c22b08f586cad1f7fbf57a9b4fa78707156d5ba6b",
+      "assembly": "bf8f82cb7bcf344ed60bd1cf791d5bbc500d0bcfe37a029af562252d45c671e7",
+      "install": "local",
+      "package": "79aaa571cb0c0cfb0047caa6606879993386a2d9f7e7b254eae9d4a3e2c5f077",
+      "content": "e8878ae7758d2107411ed1f0531ddeb695533df945e3f0c582ea1a076ad60ba5",
+      "marker": "XZLuaBindings_76D592953080CEFB1A141E29EB9BABC4D459662D569AE7C352C6CA351E15C298"
+    }
+  }
+}

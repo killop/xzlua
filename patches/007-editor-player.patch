@@ -1,0 +1,242 @@
+--- a/Assets/XLua/Src/CodeEmit.cs
++++ b/Assets/XLua/Src/CodeEmit.cs
+@@ -6,7 +6,7 @@
+  * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.
+ */
+ 
+-#if (UNITY_EDITOR || XLUA_GENERAL) && !NET_STANDARD_2_0
++#if (UNITY_EDITOR && NET_STANDARD_2_1) || ((UNITY_EDITOR || XLUA_GENERAL) && !NET_STANDARD_2_0)
+ using System.Collections.Generic;
+ using System.Reflection.Emit;
+ using System.Reflection;
+@@ -129,7 +129,6 @@
+                 {typeof(ushort), LuaAPI_xlua_tointeger},
+             };
+ 
+-            initBlackList();
+         }
+ 
+         private void emitPush(ILGenerator il, Type type, short dataPos, bool isParam, LocalBuilder L, LocalBuilder translator, bool isArg)
+@@ -207,7 +206,11 @@
+                 {
+                     var assemblyName = new AssemblyName();
+                     assemblyName.Name = "XLuaCodeEmit";
++#if UNITY_EDITOR && NET_STANDARD_2_1
++                    codeEmitModule = AssemblyBuilder.DefineDynamicAssembly(assemblyName, AssemblyBuilderAccess.Run)
++#else
+                     codeEmitModule = AppDomain.CurrentDomain.DefineDynamicAssembly(assemblyName, AssemblyBuilderAccess.Run)
++#endif
+                         .DefineDynamicModule("XLuaCodeEmit");
+                 }
+                 return codeEmitModule;
+@@ -1130,9 +1133,11 @@
+             return methodBuilder;
+         }
+ 
+-        static HashSet<MemberInfo> BlackList = new HashSet<MemberInfo>();
+-
+-        static void addToBlackList(List<string> info)
++        // Only dynamic type wrappers consult the blacklist. Delegates and interface
++        // proxies need neither this scan nor a new blacklist for each LuaEnv.
++        static readonly Lazy<HashSet<MemberInfo>> BlackList = new Lazy<HashSet<MemberInfo>>(ReadBlackList);
++
++        static void addToBlackList(HashSet<MemberInfo> membersToSkip, List<string> info)
+         {
+             try
+             {
+@@ -1161,19 +1166,20 @@
+                         }
+                         if (paramsMatch)
+                         {
+-                            BlackList.Add(member);
++                            membersToSkip.Add(member);
+                         }
+                     }
+                     else if (info.Count == 2)
+                     {
+-                        BlackList.Add(member);
++                        membersToSkip.Add(member);
+                     }
+                 }
+             } catch { }
+         }
+ 
+-        static void initBlackList()
+-        {
++        static HashSet<MemberInfo> ReadBlackList()
++        {
++            var result = new HashSet<MemberInfo>();
+             foreach (var t in Utils.GetAllTypes(true))
+             {
+                 if (!t.IsAbstract || !t.IsSealed) continue;
+@@ -1187,7 +1193,7 @@
+                     {
+                         foreach (var info in (field.GetValue(null) as List<List<string>>))
+                         {
+-                            addToBlackList(info);
++                            addToBlackList(result, info);
+                         }
+                     }
+                 }
+@@ -1201,11 +1207,12 @@
+                     {
+                         foreach (var info in (prop.GetValue(null, null) as List<List<string>>))
+                         {
+-                            addToBlackList(info);
++                            addToBlackList(result, info);
+                         }
+                     }
+                 }
+             }
++            return result;
+         }
+ 
+         static bool isMemberInBlackList(MemberInfo mb)
+@@ -1215,7 +1222,7 @@
+ 
+             if (mb.IsDefined(typeof(BlackListAttribute), false) || mb.IsDefined(typeof(ObsoleteAttribute), false)) return true;
+ 
+-            return BlackList.Contains(mb);
++            return BlackList.Value.Contains(mb);
+         }
+ 
+         static bool isMethodInBlackList(MethodBase mb)
+@@ -1225,7 +1232,7 @@
+ 
+             if (mb.IsDefined(typeof(BlackListAttribute), false) || mb.IsDefined(typeof(ObsoleteAttribute), false)) return true;
+ 
+-            return BlackList.Contains(mb);
++            return BlackList.Value.Contains(mb);
+         }
+ 
+         public Type EmitTypeWrap(Type toBeWrap)
+--- a/Assets/XLua/Src/Editor/Generator.cs
++++ b/Assets/XLua/Src/Editor/Generator.cs
+@@ -26,7 +26,7 @@
+ #if XLUA_GENERAL
+         public static string common_path = "./Gen/";
+ #else
+-        public static string common_path = Application.dataPath + "/XLua/Gen/";
++        public static string common_path = Application.dataPath + (typeof(LuaEnv).Assembly.GetName().Name == "XZLua.Runtime" ? "/XZLuaGenerated/" : "/XLua/Gen/");
+ #endif
+ 
+         static GeneratorConfig()
+@@ -1037,7 +1037,7 @@
+             }
+         }
+ 
+-#if !XLUA_GENERAL
++#if !XLUA_GENERAL && !UNITY_2022_3_OR_NEWER
+         static void clear(string path)
+         {
+             if (Directory.Exists(path))
+@@ -1080,7 +1080,7 @@
+         {
+             var enum_types = LuaCallCSharp.Where(type => type.IsEnum).Distinct();
+ 
+-            GenEnumWrap(enum_types, GeneratorConfig.common_path);
++            GenEnumWrap(new Type[0], GeneratorConfig.common_path);
+         }
+ 
+         static MethodInfo makeGenericMethodIfNeeded(MethodInfo method)
+@@ -1109,14 +1109,14 @@
+ 
+         public static void GenLuaRegister(bool minimum = false)
+         {
+-            var wraps = minimum ? new List<Type>() : LuaCallCSharp;
++            var wraps = new List<Type>();
+ 
+             var itf_bridges = CSharpCallLua.Where(t => t.IsInterface);
+ 
+             string filePath = GeneratorConfig.common_path + "XLuaGenAutoRegister.cs";
+             StreamWriter textWriter = new StreamWriter(filePath, false, Encoding.UTF8);
+ 
+-            var lookup = LuaCallCSharp.Distinct().ToDictionary(t => t);
++            var lookup = wraps.Distinct().ToDictionary(t => t);
+ 
+             var extension_methods_from_lcs = (from t in LuaCallCSharp
+                                     where isDefined(t, typeof(ExtensionAttribute))
+@@ -1587,7 +1587,7 @@
+         {
+             templateCache.Clear();
+             Directory.CreateDirectory(save_path);
+-            GenWrap(wraps, save_path);
++            SignatureGenerator.Write(wraps, gc_optimze_list, save_path, isMethodInBlackList, isMemberInBlackList);
+             GenWrapPusher(gc_optimze_list.Concat(wraps.Where(type=>type.IsEnum)).Distinct(), save_path);
+             GenPackUnpack(gc_optimze_list.Where(type => !type.IsPrimitive && SizeOf(type) != -1), save_path);
+             GenInterfaceBridge(itf_bridges, save_path);
+@@ -1635,9 +1635,9 @@
+ #endif
+ 
+ #if !XLUA_GENERAL
+-        static void callCustomGen()
+-        {
+-            foreach (var method in (from type in XLua.Utils.GetAllTypes()
++        static void callCustomGen(IEnumerable<Type> types = null)
++        {
++            foreach (var method in (from type in (types ?? XLua.Utils.GetAllTypes())
+                                from method in type.GetMethods(BindingFlags.Static | BindingFlags.Public)
+                                where method.IsDefined(typeof(GenCodeMenuAttribute), false) select method))
+             {
+@@ -1655,21 +1655,33 @@
+                 return;
+             }
+ #endif
++#if UNITY_2022_3_OR_NEWER
++            BindingGeneration.Synchronize(out _);
++#else
++            GenerateFiles();
++#endif
++            AssetDatabase.Refresh();
++        }
++
++        internal static void GenerateFiles()
++        {
+             var start = DateTime.Now;
+             Directory.CreateDirectory(GeneratorConfig.common_path);
+-            GetGenConfig(XLua.Utils.GetAllTypes());
++            var allTypes = XLua.Utils.GetAllTypes(false);
++            var types = allTypes.Where(t => !t.IsGenericTypeDefinition).ToList();
++            GetGenConfig(types);
++            SignatureGenerator.CheckNames(LuaCallCSharp.Concat(CSharpCallLua).Concat(GCOptimizeList));
+             luaenv.DoString("require 'TemplateCommon'");
+             var gen_push_types_setter = luaenv.Global.Get<LuaFunction>("SetGenPushAndUpdateTypes");
+             gen_push_types_setter.Call(GCOptimizeList.Where(t => !t.IsPrimitive && SizeOf(t) != -1).Concat(LuaCallCSharp.Where(t => t.IsEnum)).Distinct().ToList());
+             var xlua_classes_setter = luaenv.Global.Get<LuaFunction>("SetXLuaClasses");
+-            xlua_classes_setter.Call(XLua.Utils.GetAllTypes().Where(t => t.Namespace == "XLua").ToList());
+-            GenDelegateBridges(XLua.Utils.GetAllTypes(false));
++            xlua_classes_setter.Call(types.Where(t => t.Namespace == "XLua").ToList());
++            GenDelegateBridges(allTypes);
+             GenEnumWraps();
+             GenCodeForClass();
+             GenLuaRegister();
+-            callCustomGen();
++            callCustomGen(types);
+             Debug.Log("finished! use " + (DateTime.Now - start).TotalMilliseconds + " ms");
+-            AssetDatabase.Refresh();
+         }
+ 
+ #if UNITY_EDITOR_OSX || UNITY_EDITOR_WIN
+@@ -1732,7 +1744,11 @@
+         [MenuItem("XLua/Clear Generated Code", false, 2)]
+         public static void ClearAll()
+         {
++#if UNITY_2022_3_OR_NEWER
++            BindingGeneration.ClearOwned();
++#else
+             clear(GeneratorConfig.common_path);
++#endif
+         }
+ 
+         public delegate IEnumerable<CustomGenTask> GetTasks(LuaEnv lua_env, UserConfig user_cfg);
+@@ -1818,6 +1834,10 @@
+         [UnityEditor.Callbacks.PostProcessBuild(1)]
+         public static void CheckGenrate(BuildTarget target, string pathToBuiltProject)
+         {
++#if UNITY_2022_3_OR_NEWER
++            // PlayerBindings already validated the Player assembly before stripping.
++            if (PlayerBindings.Enabled(target)) return;
++#endif
+             if (EditorApplication.isCompiling || Application.isPlaying)
+             {
+                 return;

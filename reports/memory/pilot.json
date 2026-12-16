@@ -1,0 +1,583 @@
+{
+  "A": {
+    "player": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "d27d576d16774bb4d6acc8124d879f4485481bbb06b93dde57fa62eb717bd9f4"
+    },
+    "record": {
+      "log": "83d19b50568e2eb8b24dd4fff3dfc1e463afd81149c6a92168480cc85ba1de54",
+      "control": 2,
+      "positive": 112000,
+      "empty": 192,
+      "loads": {
+        "plain": {
+          "steps": 10000,
+          "width": 256,
+          "interval": 25,
+          "allocated": 0,
+          "collections": 0,
+          "start": [
+            135,
+            802816,
+            140152832
+          ],
+          "peak": [
+            136,
+            802816,
+            140152832
+          ],
+          "end": [
+            136,
+            802816,
+            140152832
+          ],
+          "post": [
+            135,
+            802816,
+            140152832
+          ],
+          "stepUs": [
+            39.5,
+            60.5,
+            320.6
+          ]
+        },
+        "mixed": {
+          "steps": 10000,
+          "width": 64,
+          "interval": 25,
+          "allocated": 61867008,
+          "collections": 459,
+          "start": [
+            135,
+            815104,
+            140673024
+          ],
+          "peak": [
+            393,
+            954368,
+            140705792
+          ],
+          "end": [
+            313,
+            856064,
+            140705792
+          ],
+          "post": [
+            135,
+            815104,
+            140705792
+          ],
+          "stepUs": [
+            1033.2,
+            1677.0,
+            3654.1
+          ]
+        },
+        "rotate": {
+          "steps": 10000,
+          "width": 256,
+          "interval": 25,
+          "allocated": 122880000,
+          "collections": 938,
+          "start": [
+            135,
+            815104,
+            140587008
+          ],
+          "peak": [
+            135,
+            942080,
+            140587008
+          ],
+          "end": [
+            135,
+            872448,
+            140587008
+          ],
+          "post": [
+            135,
+            815104,
+            140587008
+          ],
+          "stepUs": [
+            36.5,
+            123.9,
+            297.3
+          ]
+        }
+      },
+      "weakAlive": false
+    }
+  },
+  "E2": {
+    "player": {
+      "plugin": "19d385781bd9566cf855688c22b08f586cad1f7fbf57a9b4fa78707156d5ba6b",
+      "assembly": "2b9679d0d4887112581555f5dc00cb4262cecf88f9a626645a7e99f991636410",
+      "install": "local",
+      "package": "0a954ea395ec7b7530136a11925dcf23eeaa4c886b611f56ccb75837c3d22b98",
+      "content": "cf687d004900100d94e2086fa83016b7e5ebf836c85f98bb9bef26ab97e36f3e",
+      "marker": "XZLuaBindings_46A5F11A2BEDEC6915B5420EF4F5407BCED5E9CDABBD8724D0326764B95981A9"
+    },
+    "record": {
+      "log": "859c8cdc5d2bf78470ea9f4ba52d89c2007ad5f6c907ea63b62f0b1445343bb5",
+      "control": 2,
+      "positive": 112000,
+      "empty": 192,
+      "loads": {
+        "plain": {
+          "steps": 10000,
+          "width": 256,
+          "interval": 25,
+          "allocated": 0,
+          "collections": 0,
+          "start": [
+            207,
+            892928,
+            140140544
+          ],
+          "peak": [
+            208,
+            892928,
+            140140544
+          ],
+          "end": [
+            208,
+            892928,
+            140140544
+          ],
+          "post": [
+            207,
+            892928,
+            140140544
+          ],
+          "stepUs": [
+            2.0,
+            2.2,
+            41.9
+          ]
+        },
+        "mixed": {
+          "steps": 10000,
+          "width": 64,
+          "interval": 25,
+          "allocated": 1856,
+          "collections": 0,
+          "start": [
+            215,
+            913408,
+            140038144
+          ],
+          "peak": [
+            215,
+            913408,
+            140038144
+          ],
+          "end": [
+            215,
+            913408,
+            140038144
+          ],
+          "post": [
+            215,
+            913408,
+            140009472
+          ],
+          "stepUs": [
+            8.4,
+            14.4,
+            93.9
+          ]
+        },
+        "rotate": {
+          "steps": 10000,
+          "width": 256,
+          "interval": 25,
+          "allocated": 0,
+          "collections": 0,
+          "start": [
+            216,
+            921600,
+            140017664
+          ],
+          "peak": [
+            216,
+            921600,
+            140017664
+          ],
+          "end": [
+            216,
+            921600,
+            140017664
+          ],
+          "post": [
+            216,
+            921600,
+            140017664
+          ],
+          "stepUs": [
+            8.3,
+            9.2,
+            69.7
+          ]
+        }
+      },
+      "weakAlive": true
+    }
+  },
+  "D+": {
+    "player": {
+      "plugin": "10e399b262b02687e7d79c9c68bd75fda55a068397a093653378571e0bc37129",
+      "assembly": "6fd51ac048cd5e0525ee951296a90eb627a58e1063817cb749ff3641b512954d",
+      "install": "local",
+      "package": "7b84450ab08399790ed9782757426b7dbdaeb08f4da622c109007783296e9b4a",
+      "content": "ccbd712ff070c8184437d1e1f035d2ddd434b8057e66ab4dbae1f977c07abc02",
+      "marker": "XZLuaBindings_46A5F11A2BEDEC6915B5420EF4F5407BCED5E9CDABBD8724D0326764B95981A9"
+    },
+    "record": {
+      "log": "f509e0e8d74792fff2c6a8aeee23ea1cbec7847e970b88c55a81c96e3d06855a",
+      "control": 2,
+      "positive": 112000,
+      "empty": 192,
+      "loads": {
+        "plain": {
+          "steps": 10000,
+          "width": 256,
+          "interval": 25,
+          "allocated": 0,
+          "collections": 0,
+          "start": [
+            136,
+            888832,
+            140001280
+          ],
+          "peak": [
+            136,
+            888832,
+            140001280
+          ],
+          "end": [
+            136,
+            888832,
+            140001280
+          ],
+          "post": [
+            136,
+            888832,
+            140001280
+          ],
+          "stepUs": [
+            17.3,
+            19.5,
+            74.7
+          ]
+        },
+        "mixed": {
+          "steps": 10000,
+          "width": 64,
+          "interval": 25,
+          "allocated": 1856,
+          "collections": 0,
+          "start": [
+            136,
+            905216,
+            139882496
+          ],
+          "peak": [
+            1099306,
+            905216,
+            1701412864
+          ],
+          "end": [
+            1099306,
+            905216,
+            1701412864
+          ],
+          "post": [
+            136,
+            905216,
+            146178048
+          ],
+          "stepUs": [
+            321.4,
+            1041.5,
+            444307.1
+          ]
+        },
+        "rotate": {
+          "steps": 10000,
+          "width": 256,
+          "interval": 25,
+          "allocated": 0,
+          "collections": 0,
+          "start": [
+            136,
+            913408,
+            146186240
+          ],
+          "peak": [
+            136,
+            913408,
+            146186240
+          ],
+          "end": [
+            136,
+            913408,
+            146186240
+          ],
+          "post": [
+            136,
+            913408,
+            146186240
+          ],
+          "stepUs": [
+            12.3,
+            17.0,
+            39.4
+          ]
+        }
+      },
+      "weakAlive": true
+    }
+  },
+  "E1": {
+    "player": {
+      "plugin": "c5ed408413c4a5056ea4bafdc30bf8f1b45aa19e207d7ba6fdd2c8bff6e92c96",
+      "assembly": "39eb5fe256c443666059ddda41f27ef1509a10c13a76af03230145c2daea734c",
+      "install": "local",
+      "package": "3447326917690c4f1180c6c16ee294242e868444b0f73a41a940cff3db8052b2",
+      "content": "0bb07a3ffa8f313a75ae4e0824dd13560f0bd48bf59e78def3520e46ed6eb9f4",
+      "marker": "XZLuaBindings_46A5F11A2BEDEC6915B5420EF4F5407BCED5E9CDABBD8724D0326764B95981A9"
+    },
+    "record": {
+      "log": "fd7cc5918ab7d3778837f58395c073aed69a441e0fd92940579604f15af99899",
+      "control": 2,
+      "positive": 112000,
+      "empty": 192,
+      "loads": {
+        "plain": {
+          "steps": 10000,
+          "width": 256,
+          "interval": 25,
+          "allocated": 0,
+          "collections": 0,
+          "start": [
+            207,
+            892928,
+            140058624
+          ],
+          "peak": [
+            207,
+            892928,
+            140058624
+          ],
+          "end": [
+            207,
+            892928,
+            140058624
+          ],
+          "post": [
+            206,
+            892928,
+            140058624
+          ],
+          "stepUs": [
+            9.3,
+            16.8,
+            121.1
+          ]
+        },
+        "mixed": {
+          "steps": 10000,
+          "width": 64,
+          "interval": 25,
+          "allocated": 1856,
+          "collections": 0,
+          "start": [
+            214,
+            913408,
+            139956224
+          ],
+          "peak": [
+            215,
+            913408,
+            139956224
+          ],
+          "end": [
+            215,
+            913408,
+            139956224
+          ],
+          "post": [
+            214,
+            913408,
+            139927552
+          ],
+          "stepUs": [
+            29.7,
+            53.0,
+            2008.6
+          ]
+        },
+        "rotate": {
+          "steps": 10000,
+          "width": 256,
+          "interval": 25,
+          "allocated": 0,
+          "collections": 0,
+          "start": [
+            216,
+            921600,
+            139935744
+          ],
+          "peak": [
+            216,
+            921600,
+            139935744
+          ],
+          "end": [
+            216,
+            921600,
+            139935744
+          ],
+          "post": [
+            216,
+            921600,
+            139935744
+          ],
+          "stepUs": [
+            8.4,
+            9.0,
+            126.7
+          ]
+        }
+      },
+      "weakAlive": false
+    }
+  },
+  "D": {
+    "player": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "be31dae0d2c978bf687d9c2d8c0ea2d508cc3016e181b11dd00cee9cb53ec5ed",
+      "install": "local",
+      "package": "0c34bd5a27226b0b0d2182b0dfeaad714a5bc6642c20ebd79871f47d10d90e29",
+      "content": "1cee3b71381c39362f26cd9fed5e945fe91c691064e34c0dc89dca73be29a011",
+      "marker": "XZLuaBindings_86F44805B0AC0E56E1E89430EF9BBD76F9E6BCE95230723B0A77396EC6E8A217"
+    },
+    "record": {
+      "log": "9188462589912e212f6917ecece082934e902601815ba9a8d0cf51ce641a0af8",
+      "control": 2,
+      "positive": 112000,
+      "empty": 192,
+      "loads": {
+        "plain": {
+          "steps": 10000,
+          "width": 256,
+          "interval": 25,
+          "allocated": 0,
+          "collections": 0,
+          "start": [
+            134,
+            880640,
+            139554816
+          ],
+          "peak": [
+            135,
+            880640,
+            139554816
+          ],
+          "end": [
+            135,
+            880640,
+            139554816
+          ],
+          "post": [
+            134,
+            880640,
+            139554816
+          ],
+          "stepUs": [
+            65.8,
+            96.3,
+            263.8
+          ]
+        },
+        "mixed": {
+          "steps": 10000,
+          "width": 64,
+          "interval": 25,
+          "allocated": 3841392,
+          "collections": 19,
+          "start": [
+            134,
+            905216,
+            140214272
+          ],
+          "peak": [
+            1108482,
+            1064960,
+            1716363264
+          ],
+          "end": [
+            1108482,
+            1052672,
+            1716363264
+          ],
+          "post": [
+            134,
+            905216,
+            145448960
+          ],
+          "stepUs": [
+            848.6,
+            1679.2,
+            613513.4
+          ]
+        },
+        "rotate": {
+          "steps": 10000,
+          "width": 256,
+          "interval": 25,
+          "allocated": 9600000,
+          "collections": 59,
+          "start": [
+            137,
+            913408,
+            145448960
+          ],
+          "peak": [
+            137,
+            1077248,
+            145448960
+          ],
+          "end": [
+            137,
+            995328,
+            145448960
+          ],
+          "post": [
+            137,
+            913408,
+            145448960
+          ],
+          "stepUs": [
+            39.7,
+            70.3,
+            376.6
+          ]
+        }
+      },
+      "weakAlive": true
+    }
+  },
+  "fixtureHashes": {
+    "Editor/ControlBuild.cs": "757bb71f41ba0130e0b46536a6eb48904374ab5a49c526ccbea0639855d5fbe9",
+    "BenchTypes.cs": "736a0e10979528fe53185e5610b49405cdc7babeb2ac9db84a66f6fcefd56aca",
+    "XLuaBenchConfig.cs": "6d5b1b70e573d3397ca79dc4d577243e75db453fcc9918215364ce10ec7519ff",
+    "GcWorkloads.cs": "1472381dc315b3397c27565ac624a93997a2d2f879c6250b901c3a00909bdcdf",
+    "AllocationProbe.cs": "4a9615f04c6efb9ab3a4754cec4598768994b1c33bacb545bf6b61ea1a4983d4",
+    "Resources/GcExtra.txt": "e9c747478213af5b23886fbdd759fbf696c9a9a9e48cda0d9390fd0ad9c7511e",
+    "Resources/GcSoak.txt": "5d0326f3f04ff53ba8cfd6413f4eef85dea2087ff9e8a48262e6827139317300",
+    "MemoryProbe.cs": "6d84990837990c6485d2db0ea43947b6af1e8163125e852f07dc68965f32b7d4"
+  }
+}

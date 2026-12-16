@@ -1,0 +1,281 @@
+{
+  "unity": "2022.3.62f2",
+  "upstream": "e961a93675468fb402acbe34e42d4f559c89fc46",
+  "cases": "64cba303abb5f24b9d8ccb0df41c40100d76585d97b17cd69a89e9abbd669be9",
+  "profiles": {
+    "D": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "d5e32cba37652155b68f486507eebba05e02a99bdd94ef4e13c29f8a122923b7",
+      "install": "local",
+      "package": "3b055a9051f33fe0fa4c2a084cd0e67c04ad1510763e7c6c4b6609ffde387a65",
+      "content": "583e8c3e4cc2e92289ec39cdfcce93c02de46c8f41754e61b4721c6f67c29b6d",
+      "editor": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "player": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "generated": [
+        "DelegatesGensBridge.cs",
+        "EnumWrap.cs",
+        "PackUnpack.cs",
+        "WrapPusher.cs",
+        "XLuaGenAutoRegister.cs",
+        "XZSignatures.g.cs",
+        "link.xml",
+        "tableValue1InfEqualBridge.cs",
+        "tableValue1InfLessBridge.cs",
+        "tableValue1InfMoreBridge.cs",
+        "tableValue1InfTypeDiffBridge.cs",
+        "tableValue2InfBridge.cs",
+        "tableVarIncludeInfBridge.cs"
+      ],
+      "marker": "XZLuaBindings_7352E8A39BE4DB4D2E9E1A561014CF43356AB9AFE0C508AE57AD28C92AC01446",
+      "changes": {
+        "XLua/Src/CodeEmit.cs": "d0281d4ba529515a26966339456c4e7a41d05c8a83f9cab30a0496b0e7f3930c",
+        "XLua/Src/DelegateBridge.cs": "d1835f03bcd20b3f0b2179e9bfc367685cfa7d9240a7359066ff4ac597286cb7",
+        "XLua/Src/Editor/Generator.cs": "2401b1162753edd135da7ac2c1550c1ad598a5f3114901225ec582305e4220eb",
+        "XLua/Src/InternalGlobals.cs": "4de1f37b08185d37222814fd9b9e211a93f15497c8402591a09f6bba22ff5203",
+        "XLua/Src/LuaBase.cs": "7d2954e7f21a68fcbaa03c350a714bafd506373c84b0a2fc1ad31a7d7df572b4",
+        "XLua/Src/LuaDLL.cs": "db2ac17ff96558853e74f4ffe4c38c2aff7d84f3729b583b3a1d18ddbe895b90",
+        "XLua/Src/LuaEnv.cs": "6c3d2f0bf65850fb6bf054bf426e0b7284b509ed48a3e041864cf6ac45c8ed59",
+        "XLua/Src/MethodWarpsCache.cs": "93b2a883fa74b84c7b613d511a50792602872c628c65b1185a87345ed771f090",
+        "XLua/Src/ObjectTranslator.cs": "c4a12a56b92cb0e5d48ca79d4656d86dade864972e2b0fe4ea426c26a48eac2b",
+        "XLua/Src/StaticLuaCallbacks.cs": "cf3495c02efc1900d1230c35d4a64c94eece9385a1b77bfc4828a21718c56204",
+        "XLua/Src/Utils.cs": "852c03a7617deecf4bd8d56a82d062325f939bc67dc146c1a57026605a4f1f09",
+        "XLua/Src/XZLua/Accessors.cs": "53867e17b19d573d301ba878c3c17e888d24eb94b8ed9b028ca6fc35e9d67078",
+        "XLua/Src/XZLua/Binding.cs": "05e95d73c1c979a9f29d6bcc5f10eb901ab970de042dc1bc2130c99b512fecea",
+        "XLua/Src/XZLua/BindingModule.cs": "01b4c4b2e41c460fbeee396fc62938871c788f7c257886c6a04163e3c9d80d8a",
+        "XLua/Src/XZLua/Editor/CppCodeGen/CodeWriter.cs": "46ea0e6d57f03a2297602a3a16d597337db20682aaff89ec1a9f2c5374503306",
+        "XLua/Src/XZLua/Editor/PlayerBindings.cs": "f15b87bf35da318102ceba21530e1523b6ca2907a2d86e1f91eec8ddc502fca9",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "e4da63b51569341abbfb919adcdce5a46b76c64429b82f494b81a9b3f8550633",
+        "XLua/Src/XZLua/EventPlan.cs": "5ac7952f6f8f2e4448c050206a7c4c4d04fe3db9458cfc804e0af086ded486e7",
+        "XLua/Src/XZLua/Indexer.cs": "6f0350cd470bde92062684461b566a53dc59095fd6ee887cc5d09bf39c471cbb",
+        "XLua/Src/XZLua/LuaEventSubscriptions.cs": "9da0cbc91fc3dbd369c070646a5ef09c568312426876a16c0f5d30f9889d1dcf",
+        "XLua/Src/XZLua/MethodAliases.cs": "8a57ddecd98ecd1bff1e69e1de777ae21823b27391511a2d85d0201ef954baef",
+        "XLua/Src/XZLua/MethodDescription.cs": "487e5af08f99b6a3ecce79b2da5d0b56d19a83dad5d5093688f2738cffa4e1bc",
+        "XLua/Src/XZLua/Runtime/Common/ExtensionMethodUtil.cs": "0b4fc5f41d0c323361b200eaef59905a8726ec5cebe186950a1d0988231a4739",
+        "XLua/Src/XZLua/Runtime/Mono/Emit/ParamsArrayUtil.cs": "b1437ff4198727043eb2ca7ebdd8d5a653c6d242f3362fef256f8f8939542ee9",
+        "XLua/Src/XZLua/ShortText.cs": "c561f768f772f728e5b6c1d03616066a2445ede0997fe5f63cb41c1059fdddb7",
+        "XLua/Src/XZLua/SignatureCalls.cs": "39418ae628136066b62a8016542b69e5b3a73e8f7f3a1a5941111d9f712d7d9f"
+      },
+      "play": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "repeat": {
+        "coroutine": 273,
+        "main": 273
+      }
+    },
+    "D+": {
+      "plugin": "10e399b262b02687e7d79c9c68bd75fda55a068397a093653378571e0bc37129",
+      "assembly": "9323c930107a049a4fb651c32e5a6ffeb13b9b63bff7624cf35ee8c7e0fced58",
+      "install": "local",
+      "package": "a24d14ba99c92cd2774b41d9d7f68f1738f4b7d8049fa6671df1df796f0bd507",
+      "content": "e62d3b04c87d7ebce663354f2ff4adf9b5fbd109d0ecd57006d1413c4ddd0637",
+      "editor": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "player": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "generated": [
+        "DelegatesGensBridge.cs",
+        "EnumWrap.cs",
+        "PackUnpack.cs",
+        "WrapPusher.cs",
+        "XLuaGenAutoRegister.cs",
+        "XZSignatures.g.cs",
+        "link.xml",
+        "tableValue1InfEqualBridge.cs",
+        "tableValue1InfLessBridge.cs",
+        "tableValue1InfMoreBridge.cs",
+        "tableValue1InfTypeDiffBridge.cs",
+        "tableValue2InfBridge.cs",
+        "tableVarIncludeInfBridge.cs"
+      ],
+      "marker": "XZLuaBindings_551C68567417C9CB5747535316385978A8837DB164A0F84A56165F24788F50F2",
+      "changes": {
+        "XLua/Src/CodeEmit.cs": "d0281d4ba529515a26966339456c4e7a41d05c8a83f9cab30a0496b0e7f3930c",
+        "XLua/Src/DelegateBridge.cs": "0c6e1130c8951c34a06146b6f03979b2044141bb4c6f7311a1fff5d088aae591",
+        "XLua/Src/Editor/Generator.cs": "397d5d2d9b1cf28164d8aa8c2eed0af0dad8edfad391440edf0ec93351995de4",
+        "XLua/Src/InternalGlobals.cs": "4de1f37b08185d37222814fd9b9e211a93f15497c8402591a09f6bba22ff5203",
+        "XLua/Src/LuaBase.cs": "7d2954e7f21a68fcbaa03c350a714bafd506373c84b0a2fc1ad31a7d7df572b4",
+        "XLua/Src/LuaDLL.cs": "db2ac17ff96558853e74f4ffe4c38c2aff7d84f3729b583b3a1d18ddbe895b90",
+        "XLua/Src/LuaEnv.cs": "d5ca514d2d410227f4777284bd26a76aec2d017fb6ca40541f1873eabdaff70e",
+        "XLua/Src/MethodWarpsCache.cs": "d16f843fc0c59e049803a05af2379d2425760f0ba468ff3e1ddb25ff919dfcfe",
+        "XLua/Src/ObjectTranslator.cs": "e056ccd6ebb7f1d23d2124e63e4f913ebe09e18bcfe7a21007629066227aca91",
+        "XLua/Src/StaticLuaCallbacks.cs": "c2e0de0d8b69640f9d0b06b9e8d5818db1d69788b2dfd12e42320e907a7478b1",
+        "XLua/Src/Utils.cs": "5019af03e784f04759c5f188e17d765148351c92d1ca3ef7f9d52af64958ab68",
+        "XLua/Src/XZLua/Accessors.cs": "53867e17b19d573d301ba878c3c17e888d24eb94b8ed9b028ca6fc35e9d67078",
+        "XLua/Src/XZLua/Binding.cs": "05e95d73c1c979a9f29d6bcc5f10eb901ab970de042dc1bc2130c99b512fecea",
+        "XLua/Src/XZLua/BindingModule.cs": "01b4c4b2e41c460fbeee396fc62938871c788f7c257886c6a04163e3c9d80d8a",
+        "XLua/Src/XZLua/Editor/CppCodeGen/CodeWriter.cs": "46ea0e6d57f03a2297602a3a16d597337db20682aaff89ec1a9f2c5374503306",
+        "XLua/Src/XZLua/Editor/PlayerBindings.cs": "f15b87bf35da318102ceba21530e1523b6ca2907a2d86e1f91eec8ddc502fca9",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "e4da63b51569341abbfb919adcdce5a46b76c64429b82f494b81a9b3f8550633",
+        "XLua/Src/XZLua/EventPlan.cs": "5ac7952f6f8f2e4448c050206a7c4c4d04fe3db9458cfc804e0af086ded486e7",
+        "XLua/Src/XZLua/Indexer.cs": "6f0350cd470bde92062684461b566a53dc59095fd6ee887cc5d09bf39c471cbb",
+        "XLua/Src/XZLua/Layout.cs": "d1d13b8d63d5e4ad548ea33c356ad21791502c350082e8cc22ee8e8e3826a1c8",
+        "XLua/Src/XZLua/LuaEventSubscriptions.cs": "9da0cbc91fc3dbd369c070646a5ef09c568312426876a16c0f5d30f9889d1dcf",
+        "XLua/Src/XZLua/MethodAliases.cs": "8a57ddecd98ecd1bff1e69e1de777ae21823b27391511a2d85d0201ef954baef",
+        "XLua/Src/XZLua/MethodDescription.cs": "487e5af08f99b6a3ecce79b2da5d0b56d19a83dad5d5093688f2738cffa4e1bc",
+        "XLua/Src/XZLua/Runtime/Common/ExtensionMethodUtil.cs": "0b4fc5f41d0c323361b200eaef59905a8726ec5cebe186950a1d0988231a4739",
+        "XLua/Src/XZLua/Runtime/Mono/Emit/ParamsArrayUtil.cs": "b1437ff4198727043eb2ca7ebdd8d5a653c6d242f3362fef256f8f8939542ee9",
+        "XLua/Src/XZLua/ShortText.cs": "c561f768f772f728e5b6c1d03616066a2445ede0997fe5f63cb41c1059fdddb7",
+        "XLua/Src/XZLua/SignatureCalls.cs": "39418ae628136066b62a8016542b69e5b3a73e8f7f3a1a5941111d9f712d7d9f",
+        "XLua/Src/XZLua/VMCalls.cs": "e7e608e24f7a1b196dee67e54eb29d6f118e7035ee7bd70b27da4b702307e749"
+      },
+      "play": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "repeat": {
+        "coroutine": 273,
+        "main": 273
+      }
+    },
+    "E1": {
+      "plugin": "c5ed408413c4a5056ea4bafdc30bf8f1b45aa19e207d7ba6fdd2c8bff6e92c96",
+      "assembly": "b25f638e5f5ca71f4076ae7919f0f7ac247d0bb06ed9d7b1e9bc0bdd5f427966",
+      "install": "local",
+      "package": "66aa7697fe7deac9c6021ce666b587e5ab2e01615df88ab12ffc74b1bc55b7bf",
+      "content": "a4ef49f73df7c424278f9d583b926b79131f305d36df423575054044fe96b571",
+      "editor": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "player": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "generated": [
+        "DelegatesGensBridge.cs",
+        "EnumWrap.cs",
+        "PackUnpack.cs",
+        "WrapPusher.cs",
+        "XLuaGenAutoRegister.cs",
+        "XZSignatures.g.cs",
+        "link.xml",
+        "tableValue1InfEqualBridge.cs",
+        "tableValue1InfLessBridge.cs",
+        "tableValue1InfMoreBridge.cs",
+        "tableValue1InfTypeDiffBridge.cs",
+        "tableValue2InfBridge.cs",
+        "tableVarIncludeInfBridge.cs"
+      ],
+      "marker": "XZLuaBindings_551C68567417C9CB5747535316385978A8837DB164A0F84A56165F24788F50F2",
+      "changes": {
+        "XLua/Src/CodeEmit.cs": "d0281d4ba529515a26966339456c4e7a41d05c8a83f9cab30a0496b0e7f3930c",
+        "XLua/Src/DelegateBridge.cs": "0c6e1130c8951c34a06146b6f03979b2044141bb4c6f7311a1fff5d088aae591",
+        "XLua/Src/Editor/Generator.cs": "397d5d2d9b1cf28164d8aa8c2eed0af0dad8edfad391440edf0ec93351995de4",
+        "XLua/Src/InternalGlobals.cs": "4de1f37b08185d37222814fd9b9e211a93f15497c8402591a09f6bba22ff5203",
+        "XLua/Src/LuaBase.cs": "7d2954e7f21a68fcbaa03c350a714bafd506373c84b0a2fc1ad31a7d7df572b4",
+        "XLua/Src/LuaDLL.cs": "db2ac17ff96558853e74f4ffe4c38c2aff7d84f3729b583b3a1d18ddbe895b90",
+        "XLua/Src/LuaEnv.cs": "d5ca514d2d410227f4777284bd26a76aec2d017fb6ca40541f1873eabdaff70e",
+        "XLua/Src/MethodWarpsCache.cs": "d16f843fc0c59e049803a05af2379d2425760f0ba468ff3e1ddb25ff919dfcfe",
+        "XLua/Src/ObjectTranslator.cs": "e056ccd6ebb7f1d23d2124e63e4f913ebe09e18bcfe7a21007629066227aca91",
+        "XLua/Src/StaticLuaCallbacks.cs": "c2e0de0d8b69640f9d0b06b9e8d5818db1d69788b2dfd12e42320e907a7478b1",
+        "XLua/Src/Utils.cs": "5019af03e784f04759c5f188e17d765148351c92d1ca3ef7f9d52af64958ab68",
+        "XLua/Src/XZLua/Accessors.cs": "53867e17b19d573d301ba878c3c17e888d24eb94b8ed9b028ca6fc35e9d67078",
+        "XLua/Src/XZLua/Binding.cs": "05e95d73c1c979a9f29d6bcc5f10eb901ab970de042dc1bc2130c99b512fecea",
+        "XLua/Src/XZLua/BindingModule.cs": "01b4c4b2e41c460fbeee396fc62938871c788f7c257886c6a04163e3c9d80d8a",
+        "XLua/Src/XZLua/Editor/CppCodeGen/CodeWriter.cs": "46ea0e6d57f03a2297602a3a16d597337db20682aaff89ec1a9f2c5374503306",
+        "XLua/Src/XZLua/Editor/PlayerBindings.cs": "f15b87bf35da318102ceba21530e1523b6ca2907a2d86e1f91eec8ddc502fca9",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "e4da63b51569341abbfb919adcdce5a46b76c64429b82f494b81a9b3f8550633",
+        "XLua/Src/XZLua/EventPlan.cs": "5ac7952f6f8f2e4448c050206a7c4c4d04fe3db9458cfc804e0af086ded486e7",
+        "XLua/Src/XZLua/Indexer.cs": "6f0350cd470bde92062684461b566a53dc59095fd6ee887cc5d09bf39c471cbb",
+        "XLua/Src/XZLua/Layout.cs": "d1d13b8d63d5e4ad548ea33c356ad21791502c350082e8cc22ee8e8e3826a1c8",
+        "XLua/Src/XZLua/LuaEventSubscriptions.cs": "9da0cbc91fc3dbd369c070646a5ef09c568312426876a16c0f5d30f9889d1dcf",
+        "XLua/Src/XZLua/MethodAliases.cs": "8a57ddecd98ecd1bff1e69e1de777ae21823b27391511a2d85d0201ef954baef",
+        "XLua/Src/XZLua/MethodDescription.cs": "487e5af08f99b6a3ecce79b2da5d0b56d19a83dad5d5093688f2738cffa4e1bc",
+        "XLua/Src/XZLua/Runtime/Common/ExtensionMethodUtil.cs": "0b4fc5f41d0c323361b200eaef59905a8726ec5cebe186950a1d0988231a4739",
+        "XLua/Src/XZLua/Runtime/Mono/Emit/ParamsArrayUtil.cs": "b1437ff4198727043eb2ca7ebdd8d5a653c6d242f3362fef256f8f8939542ee9",
+        "XLua/Src/XZLua/ShortText.cs": "c561f768f772f728e5b6c1d03616066a2445ede0997fe5f63cb41c1059fdddb7",
+        "XLua/Src/XZLua/SignatureCalls.cs": "39418ae628136066b62a8016542b69e5b3a73e8f7f3a1a5941111d9f712d7d9f",
+        "XLua/Src/XZLua/VMCalls.cs": "e7e608e24f7a1b196dee67e54eb29d6f118e7035ee7bd70b27da4b702307e749"
+      },
+      "play": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "repeat": {
+        "coroutine": 273,
+        "main": 273
+      }
+    },
+    "E2": {
+      "plugin": "19d385781bd9566cf855688c22b08f586cad1f7fbf57a9b4fa78707156d5ba6b",
+      "assembly": "d4a516ac19303f41dfef187bc1d2b3602d5f22431dce4323f0bd5379ddb24873",
+      "install": "local",
+      "package": "2abfc3f4370ae718e1113ee477af9f62a652147374a34c913eb1115fc865d13d",
+      "content": "ea856e814c8c46ece06a13e3327b8bfd360eae83ea5e2bb32c5020e44c840eab",
+      "editor": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "player": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "generated": [
+        "DelegatesGensBridge.cs",
+        "EnumWrap.cs",
+        "PackUnpack.cs",
+        "WrapPusher.cs",
+        "XLuaGenAutoRegister.cs",
+        "XZSignatures.g.cs",
+        "link.xml",
+        "tableValue1InfEqualBridge.cs",
+        "tableValue1InfLessBridge.cs",
+        "tableValue1InfMoreBridge.cs",
+        "tableValue1InfTypeDiffBridge.cs",
+        "tableValue2InfBridge.cs",
+        "tableVarIncludeInfBridge.cs"
+      ],
+      "marker": "XZLuaBindings_551C68567417C9CB5747535316385978A8837DB164A0F84A56165F24788F50F2",
+      "changes": {
+        "XLua/Src/CodeEmit.cs": "d0281d4ba529515a26966339456c4e7a41d05c8a83f9cab30a0496b0e7f3930c",
+        "XLua/Src/DelegateBridge.cs": "0c6e1130c8951c34a06146b6f03979b2044141bb4c6f7311a1fff5d088aae591",
+        "XLua/Src/Editor/Generator.cs": "397d5d2d9b1cf28164d8aa8c2eed0af0dad8edfad391440edf0ec93351995de4",
+        "XLua/Src/InternalGlobals.cs": "4de1f37b08185d37222814fd9b9e211a93f15497c8402591a09f6bba22ff5203",
+        "XLua/Src/LuaBase.cs": "7d2954e7f21a68fcbaa03c350a714bafd506373c84b0a2fc1ad31a7d7df572b4",
+        "XLua/Src/LuaDLL.cs": "db2ac17ff96558853e74f4ffe4c38c2aff7d84f3729b583b3a1d18ddbe895b90",
+        "XLua/Src/LuaEnv.cs": "d5ca514d2d410227f4777284bd26a76aec2d017fb6ca40541f1873eabdaff70e",
+        "XLua/Src/MethodWarpsCache.cs": "d16f843fc0c59e049803a05af2379d2425760f0ba468ff3e1ddb25ff919dfcfe",
+        "XLua/Src/ObjectTranslator.cs": "e056ccd6ebb7f1d23d2124e63e4f913ebe09e18bcfe7a21007629066227aca91",
+        "XLua/Src/StaticLuaCallbacks.cs": "c2e0de0d8b69640f9d0b06b9e8d5818db1d69788b2dfd12e42320e907a7478b1",
+        "XLua/Src/Utils.cs": "5019af03e784f04759c5f188e17d765148351c92d1ca3ef7f9d52af64958ab68",
+        "XLua/Src/XZLua/Accessors.cs": "53867e17b19d573d301ba878c3c17e888d24eb94b8ed9b028ca6fc35e9d67078",
+        "XLua/Src/XZLua/Binding.cs": "05e95d73c1c979a9f29d6bcc5f10eb901ab970de042dc1bc2130c99b512fecea",
+        "XLua/Src/XZLua/BindingModule.cs": "01b4c4b2e41c460fbeee396fc62938871c788f7c257886c6a04163e3c9d80d8a",
+        "XLua/Src/XZLua/Editor/CppCodeGen/CodeWriter.cs": "46ea0e6d57f03a2297602a3a16d597337db20682aaff89ec1a9f2c5374503306",
+        "XLua/Src/XZLua/Editor/PlayerBindings.cs": "f15b87bf35da318102ceba21530e1523b6ca2907a2d86e1f91eec8ddc502fca9",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "e4da63b51569341abbfb919adcdce5a46b76c64429b82f494b81a9b3f8550633",
+        "XLua/Src/XZLua/EventPlan.cs": "5ac7952f6f8f2e4448c050206a7c4c4d04fe3db9458cfc804e0af086ded486e7",
+        "XLua/Src/XZLua/Indexer.cs": "6f0350cd470bde92062684461b566a53dc59095fd6ee887cc5d09bf39c471cbb",
+        "XLua/Src/XZLua/Layout.cs": "d1d13b8d63d5e4ad548ea33c356ad21791502c350082e8cc22ee8e8e3826a1c8",
+        "XLua/Src/XZLua/LuaEventSubscriptions.cs": "9da0cbc91fc3dbd369c070646a5ef09c568312426876a16c0f5d30f9889d1dcf",
+        "XLua/Src/XZLua/MethodAliases.cs": "8a57ddecd98ecd1bff1e69e1de777ae21823b27391511a2d85d0201ef954baef",
+        "XLua/Src/XZLua/MethodDescription.cs": "487e5af08f99b6a3ecce79b2da5d0b56d19a83dad5d5093688f2738cffa4e1bc",
+        "XLua/Src/XZLua/Runtime/Common/ExtensionMethodUtil.cs": "0b4fc5f41d0c323361b200eaef59905a8726ec5cebe186950a1d0988231a4739",
+        "XLua/Src/XZLua/Runtime/Mono/Emit/ParamsArrayUtil.cs": "b1437ff4198727043eb2ca7ebdd8d5a653c6d242f3362fef256f8f8939542ee9",
+        "XLua/Src/XZLua/ShortText.cs": "c561f768f772f728e5b6c1d03616066a2445ede0997fe5f63cb41c1059fdddb7",
+        "XLua/Src/XZLua/SignatureCalls.cs": "39418ae628136066b62a8016542b69e5b3a73e8f7f3a1a5941111d9f712d7d9f",
+        "XLua/Src/XZLua/VMCalls.cs": "e7e608e24f7a1b196dee67e54eb29d6f118e7035ee7bd70b27da4b702307e749"
+      },
+      "play": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "repeat": {
+        "coroutine": 273,
+        "main": 273
+      }
+    }
+  }
+}

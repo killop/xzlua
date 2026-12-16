@@ -1,0 +1,12 @@
+{
+  "sha256": "9675e32b7bc5896ebeca653cff2a93d938a6d7f90fe5c88326532b5953a1612b",
+  "fixture": {
+    "Editor/ControlBuild.cs": "757bb71f41ba0130e0b46536a6eb48904374ab5a49c526ccbea0639855d5fbe9",
+    "BenchTypes.cs": "736a0e10979528fe53185e5610b49405cdc7babeb2ac9db84a66f6fcefd56aca",
+    "XLuaBenchConfig.cs": "6d5b1b70e573d3397ca79dc4d577243e75db453fcc9918215364ce10ec7519ff",
+    "GcWorkloads.cs": "1472381dc315b3397c27565ac624a93997a2d2f879c6250b901c3a00909bdcdf",
+    "AllocationProbe.cs": "ae0490c0dcd0b00281cdd875cf19cd062f5cceecd9cf6e94fd641ff34d067629",
+    "Resources/GcExtra.txt": "e9c747478213af5b23886fbdd759fbf696c9a9a9e48cda0d9390fd0ad9c7511e",
+    "Resources/GcSoak.txt": "5d0326f3f04ff53ba8cfd6413f4eef85dea2087ff9e8a48262e6827139317300"
+  }
+}

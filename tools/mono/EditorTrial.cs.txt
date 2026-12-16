@@ -1,0 +1,67 @@
+// This probe is copied only to disposable Editor projects.
+using System;
+using Clock = System.Diagnostics.Stopwatch;
+using UnityEngine;
+using Unity.Profiling;
+using XLua;
+
+public static class EditorTrial
+{
+    public static void Run()
+    {
+        try
+        {
+            // Measure the first use of an already resolved method, not Lua
+            // parsing, type registration, or the cost of creating LuaEnv.
+            for (int i=0; i<14; ++i)
+            {
+                using (var env = new LuaEnv())
+                {
+                    var target=new Bench.BenchTarget();
+                    env.Global.Set("subject",target);
+                    env.DoString(@"local f=subject.Add
+                        function once() assert(f(subject,13,29)==42) end
+                        function idle() end
+                        function more()
+                            assert(subject:TakeObj(subject)==7 and subject:StrLen('abc')==3)
+                            assert(subject:Overload(3)==4 and subject:Overload('abc')==3)
+                            assert(subject.IntProp==13)
+                            subject.IntProp=17
+                            assert(subject.IntProp==17)
+                            local n,x=subject:ComputeOut(9)
+                            assert(n==10 and x==18)
+                            assert(not pcall(f,subject,1) and not pcall(f,subject,1,{}))
+                            assert(not pcall(f,nil,1,2) and f(subject,3,4)==7)
+                        end");
+                    using (var idle=env.Global.Get<LuaFunction>("idle"))
+                    using (var once=env.Global.Get<LuaFunction>("once"))
+                    {
+                        idle.Call();
+                        if (i<9)
+                        {
+                            long start=Clock.GetTimestamp();
+                            once.Call();
+                            long ticks=Clock.GetTimestamp()-start;
+                            Debug.Log($"XZFIRST|{i}|{Clock.Frequency}|{ticks}");
+                        }
+                        else
+                        {
+                            using var rec=ProfilerRecorder.StartNew(ProfilerCategory.Memory,"GC.Alloc",16384,
+                                ProfilerRecorderOptions.CollectOnlyOnCurrentThread);
+                            once.Call();
+                            int events=rec.Count;
+                            if (!rec.Valid || events==0 || events>=16384) throw new Exception("invalid GC sample");
+                            Debug.Log($"XZBINDGC|{events}");
+                        }
+                        once.Call();
+                    }
+                    env.DoString("more()");
+                    UnityEngine.Object.DestroyImmediate(target.Trans.gameObject);
+                }
+            }
+            Debug.Log($"XZTRIAL|{TrialStats.Entries}|{TrialStats.Compiled}");
+            AllocationProbe.Run();
+        }
+        catch(Exception e) { Debug.LogError("XZFAIL|" + e); }
+    }
+}

@@ -1,0 +1,122 @@
+using System;
+using System.Runtime.InteropServices;
+using UnityEngine;
+#if XZ_CURRENT
+using ZLua;
+#else
+using XLua;
+#endif
+
+public static class MemoryStudy
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct Usage
+    {
+        public uint size, faults;
+        public UIntPtr peak, working, pagedPeak, paged, nonPagedPeak, nonPaged, page, pagePeak, privateUsage;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct ModuleInfo { public IntPtr image; public uint bytes; public IntPtr entry; }
+
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern IntPtr GetModuleHandleW(string name);
+    [DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr h, ref Usage m, int size);
+    [DllImport("kernel32.dll")] static extern bool K32GetModuleInformation(IntPtr h, IntPtr module, out ModuleInfo info, int size);
+    [DllImport("kernel32.dll")] static extern bool K32QueryWorkingSetEx(IntPtr h, [In,Out] IntPtr[] pages, int bytes);
+
+    static readonly IntPtr[] buffer = new IntPtr[512];
+    static readonly IntPtr process = GetCurrentProcess();
+    static long Resident(string dll)
+    {
+        var module = GetModuleHandleW(dll);
+        if (module == IntPtr.Zero) return 0;
+        if (!K32GetModuleInformation(process,module,out var info,Marshal.SizeOf<ModuleInfo>()))
+            throw new Exception("module "+dll);
+        int stride = Environment.SystemPageSize;
+        long valid = 0;
+        for (int offset=0; offset<info.bytes;)
+        {
+            int n=0;
+            for (; n<buffer.Length/2 && offset<info.bytes; ++n,offset+=stride)
+                buffer[2*n]=IntPtr.Add(info.image,offset);
+            if (!K32QueryWorkingSetEx(process,buffer,2*n*IntPtr.Size)) throw new Exception("working set");
+            for (int i=0;i<n;++i) valid += buffer[2*i+1].ToInt64() & 1;
+        }
+        return valid*stride;
+    }
+
+#if XZ_CURRENT
+    const string Module=@"CS={XZScale=setmetatable({}, {__index=function(_,name)
+        return CSharp['Assembly-CSharp']['XZScale.'..name]
+    end})}
+    return {run=function(code) assert(load(code))() return 0 end,
+            heap=function() return math.floor(collectgarbage('count')) end}";
+    static Func<string,int> run;
+    static Func<int,int> heap;
+    static void Open()
+    {
+        LuaAppDomain.Initialize(key=>key=="study"?Module:null);
+        run=LuaAppDomain.GetFunction<Func<string,int>>("study","run");
+        heap=LuaAppDomain.GetFunction<Func<int,int>>("study","heap");
+    }
+    static void Execute(string source) { run(source); }
+    static int LuaKiB() => heap(0);
+#else
+    static LuaEnv env;
+    static void Open() { env=new LuaEnv(); }
+    static void Execute(string source) { env.DoString(source); }
+    static int LuaKiB() => env.Memroy;
+#endif
+
+    static void Mark(string stage,bool active=true)
+    {
+        if (active) Execute("collectgarbage('collect');collectgarbage('collect')");
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        var managed=GC.GetTotalMemory(true);
+        var lua=active?LuaKiB():0;
+        var u=new Usage { size=(uint)Marshal.SizeOf<Usage>() };
+        if (!K32GetProcessMemoryInfo(process,ref u,(int)u.size)) throw new Exception("memory");
+        long game=Resident("GameAssembly.dll"), plugin=Resident("xlua.dll"), unity=Resident("UnityPlayer.dll");
+        if (game==0 || unity==0) throw new Exception("missing Player image");
+        Debug.Log($"XMEM|{stage}|{u.working.ToUInt64()}|{u.peak.ToUInt64()}|{u.privateUsage.ToUInt64()}|{u.pagePeak.ToUInt64()}|{managed}|{lua}|{game}|{plugin}|{unity}");
+    }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    public static void Run()
+    {
+        try
+        {
+            Application.SetStackTraceLogType(LogType.Log,StackTraceLogType.None);
+            int n=int.Parse(Environment.GetEnvironmentVariable("XZ_TOUCH"));
+            Debug.Log($"XDEV|{Application.unityVersion}|{SystemInfo.graphicsDeviceType}|{SystemInfo.graphicsDeviceName}|{Screen.width}|{Screen.height}|{n}");
+            Mark("start",false);
+            Open();
+            Mark("empty");
+            if(n==1000 || n==50)
+            {
+                Execute("for i=0,"+(n-1)+@" do
+                    local v=CS.XZScale[string.format('Actor%05d',i)]()
+                    v:Move0(1)
+                    assert(v.Value==1)
+                    if i==0 then a=v end
+                end");
+                Mark("spread");
+                Execute("for i=1,20000 do a:Move0(1) end assert(a.Value==20001)");
+                Mark("repeat");
+            }
+            else if(n==16 || n==64)
+            {
+                int count=n*65536;
+                Execute("permanent={};for i=1,"+count+" do permanent[i]=i end assert(#permanent=="+count+" and permanent["+count+"]=="+count+")");
+                Mark("table");
+                Execute("permanent=nil");
+                Mark("released");
+            }
+            else throw new Exception("unknown workload");
+            Debug.Log("XZRESULT|memory-study-ok");
+        }
+        catch(Exception e) { Debug.LogError("XZFAIL|"+e); }
+        finally { Application.Quit(); }
+    }
+}

@@ -1,0 +1,74 @@
+{
+  "profiles": {
+    "D": {
+      "package": "3b055a9051f33fe0fa4c2a084cd0e67c04ad1510763e7c6c4b6609ffde387a65",
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "content": "583e8c3e4cc2e92289ec39cdfcce93c02de46c8f41754e61b4721c6f67c29b6d",
+      "version": "0.2.1-standard.1",
+      "changes": {
+        "XLua/Src/Utils.cs": "852c03a7617deecf4bd8d56a82d062325f939bc67dc146c1a57026605a4f1f09",
+        "XLua/Src/XZLua/Binding.cs": "05e95d73c1c979a9f29d6bcc5f10eb901ab970de042dc1bc2130c99b512fecea",
+        "XLua/Src/XZLua/BindingModule.cs": "01b4c4b2e41c460fbeee396fc62938871c788f7c257886c6a04163e3c9d80d8a",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "e4da63b51569341abbfb919adcdce5a46b76c64429b82f494b81a9b3f8550633",
+        "XLua/Src/XZLua/Indexer.cs": "6f0350cd470bde92062684461b566a53dc59095fd6ee887cc5d09bf39c471cbb",
+        "XLua/Src/XZLua/MethodDescription.cs": "487e5af08f99b6a3ecce79b2da5d0b56d19a83dad5d5093688f2738cffa4e1bc",
+        "XLua/Src/XZLua/Runtime/Common/ExtensionMethodUtil.cs": "0b4fc5f41d0c323361b200eaef59905a8726ec5cebe186950a1d0988231a4739",
+        "XLua/Src/XZLua/Runtime/Mono/Emit/ParamsArrayUtil.cs": "b1437ff4198727043eb2ca7ebdd8d5a653c6d242f3362fef256f8f8939542ee9",
+        "XLua/Src/XZLua/SignatureCalls.cs": "39418ae628136066b62a8016542b69e5b3a73e8f7f3a1a5941111d9f712d7d9f"
+      }
+    },
+    "D+": {
+      "package": "a24d14ba99c92cd2774b41d9d7f68f1738f4b7d8049fa6671df1df796f0bd507",
+      "plugin": "10e399b262b02687e7d79c9c68bd75fda55a068397a093653378571e0bc37129",
+      "content": "e62d3b04c87d7ebce663354f2ff4adf9b5fbd109d0ecd57006d1413c4ddd0637",
+      "version": "0.2.1-bridge.1",
+      "changes": {
+        "XLua/Src/Utils.cs": "5019af03e784f04759c5f188e17d765148351c92d1ca3ef7f9d52af64958ab68",
+        "XLua/Src/XZLua/Binding.cs": "05e95d73c1c979a9f29d6bcc5f10eb901ab970de042dc1bc2130c99b512fecea",
+        "XLua/Src/XZLua/BindingModule.cs": "01b4c4b2e41c460fbeee396fc62938871c788f7c257886c6a04163e3c9d80d8a",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "e4da63b51569341abbfb919adcdce5a46b76c64429b82f494b81a9b3f8550633",
+        "XLua/Src/XZLua/Indexer.cs": "6f0350cd470bde92062684461b566a53dc59095fd6ee887cc5d09bf39c471cbb",
+        "XLua/Src/XZLua/MethodDescription.cs": "487e5af08f99b6a3ecce79b2da5d0b56d19a83dad5d5093688f2738cffa4e1bc",
+        "XLua/Src/XZLua/Runtime/Common/ExtensionMethodUtil.cs": "0b4fc5f41d0c323361b200eaef59905a8726ec5cebe186950a1d0988231a4739",
+        "XLua/Src/XZLua/Runtime/Mono/Emit/ParamsArrayUtil.cs": "b1437ff4198727043eb2ca7ebdd8d5a653c6d242f3362fef256f8f8939542ee9",
+        "XLua/Src/XZLua/SignatureCalls.cs": "39418ae628136066b62a8016542b69e5b3a73e8f7f3a1a5941111d9f712d7d9f"
+      }
+    },
+    "E1": {
+      "package": "66aa7697fe7deac9c6021ce666b587e5ab2e01615df88ab12ffc74b1bc55b7bf",
+      "plugin": "c5ed408413c4a5056ea4bafdc30bf8f1b45aa19e207d7ba6fdd2c8bff6e92c96",
+      "content": "a4ef49f73df7c424278f9d583b926b79131f305d36df423575054044fe96b571",
+      "version": "0.2.1-aot.1",
+      "changes": {
+        "XLua/Src/Utils.cs": "5019af03e784f04759c5f188e17d765148351c92d1ca3ef7f9d52af64958ab68",
+        "XLua/Src/XZLua/Binding.cs": "05e95d73c1c979a9f29d6bcc5f10eb901ab970de042dc1bc2130c99b512fecea",
+        "XLua/Src/XZLua/BindingModule.cs": "01b4c4b2e41c460fbeee396fc62938871c788f7c257886c6a04163e3c9d80d8a",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "e4da63b51569341abbfb919adcdce5a46b76c64429b82f494b81a9b3f8550633",
+        "XLua/Src/XZLua/Indexer.cs": "6f0350cd470bde92062684461b566a53dc59095fd6ee887cc5d09bf39c471cbb",
+        "XLua/Src/XZLua/MethodDescription.cs": "487e5af08f99b6a3ecce79b2da5d0b56d19a83dad5d5093688f2738cffa4e1bc",
+        "XLua/Src/XZLua/Runtime/Common/ExtensionMethodUtil.cs": "0b4fc5f41d0c323361b200eaef59905a8726ec5cebe186950a1d0988231a4739",
+        "XLua/Src/XZLua/Runtime/Mono/Emit/ParamsArrayUtil.cs": "b1437ff4198727043eb2ca7ebdd8d5a653c6d242f3362fef256f8f8939542ee9",
+        "XLua/Src/XZLua/SignatureCalls.cs": "39418ae628136066b62a8016542b69e5b3a73e8f7f3a1a5941111d9f712d7d9f"
+      }
+    },
+    "E2": {
+      "package": "2abfc3f4370ae718e1113ee477af9f62a652147374a34c913eb1115fc865d13d",
+      "plugin": "19d385781bd9566cf855688c22b08f586cad1f7fbf57a9b4fa78707156d5ba6b",
+      "content": "ea856e814c8c46ece06a13e3327b8bfd360eae83ea5e2bb32c5020e44c840eab",
+      "version": "0.2.1-jit.1",
+      "changes": {
+        "XLua/Src/Utils.cs": "5019af03e784f04759c5f188e17d765148351c92d1ca3ef7f9d52af64958ab68",
+        "XLua/Src/XZLua/Binding.cs": "05e95d73c1c979a9f29d6bcc5f10eb901ab970de042dc1bc2130c99b512fecea",
+        "XLua/Src/XZLua/BindingModule.cs": "01b4c4b2e41c460fbeee396fc62938871c788f7c257886c6a04163e3c9d80d8a",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "e4da63b51569341abbfb919adcdce5a46b76c64429b82f494b81a9b3f8550633",
+        "XLua/Src/XZLua/Indexer.cs": "6f0350cd470bde92062684461b566a53dc59095fd6ee887cc5d09bf39c471cbb",
+        "XLua/Src/XZLua/MethodDescription.cs": "487e5af08f99b6a3ecce79b2da5d0b56d19a83dad5d5093688f2738cffa4e1bc",
+        "XLua/Src/XZLua/Runtime/Common/ExtensionMethodUtil.cs": "0b4fc5f41d0c323361b200eaef59905a8726ec5cebe186950a1d0988231a4739",
+        "XLua/Src/XZLua/Runtime/Mono/Emit/ParamsArrayUtil.cs": "b1437ff4198727043eb2ca7ebdd8d5a653c6d242f3362fef256f8f8939542ee9",
+        "XLua/Src/XZLua/SignatureCalls.cs": "39418ae628136066b62a8016542b69e5b3a73e8f7f3a1a5941111d9f712d7d9f"
+      }
+    }
+  },
+  "protocol": 2,
+  "zluaLock": "325be5d32111aed1bac37e977594683fe4cf78668f9c1d3890ebb233ed251590"
+}

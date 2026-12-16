@@ -4,9 +4,66 @@ using Lua = XLua.LuaDLL.Lua;
 
 namespace XLua
 {
+    /// <summary>Process-wide runtime feature toggles (snapshotted when each LuaEnv is created).</summary>
+    public static class XZRuntimeOptions
+    {
+        /// <summary>Set to false before creating a LuaEnv to force the pure managed C# path
+        /// (remote kill-switch / canary rollback without rebuilding).</summary>
+        public static bool EnableNativeFastPath { get; set; } = true;
+    }
+
+    public partial class LuaEnv
+    {
+        // xLua normally lets the element caster coerce scalar params arguments.
+        // Set per environment to require exact tags even in the variadic tail.
+        public bool StrictParams { get; set; }
+
+        /// <summary>True when this LuaEnv passed ABI self-probe and is running native fast paths.</summary>
+        public bool NativeFastPathActive => translator != null && translator.NativeBindingActive;
+    }
+
     public static partial class XZDiagnostics
     {
-        public static long Selections, Typed, Reflected, Prepared;
+        public static long ArityGroups, ArityBytes, ArityLookups;
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void Indexed(int bytes) { ++ArityGroups; ArityBytes += bytes; }
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void Bucket() { ++ArityLookups; }
+
+        public static long Analyses, MetadataHits, MetadataEntries, MetadataEvictions;
+        public static long UnsupportedShape, MissingBinding, UnsupportedPlatform, InvocationErrors;
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void Analyzed() { System.Threading.Interlocked.Increment(ref Analyses); }
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void MetadataHit() { System.Threading.Interlocked.Increment(ref MetadataHits); }
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void PublishedDescription(bool replaced)
+        {
+            if (replaced) System.Threading.Interlocked.Increment(ref MetadataEvictions);
+            else System.Threading.Interlocked.Increment(ref MetadataEntries);
+        }
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void Unsupported() { ++UnsupportedShape; }
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void Missing() { ++MissingBinding; }
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void Unavailable() { ++UnsupportedPlatform; }
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void FailedCall() { ++InvocationErrors; }
+
+        public static long ReusedInputs;
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void ReusedInput() { ReusedInputs++; }
+
+        public static long Selections, Typed, Reflected, Prepared, FieldBinds, EventBinds, ConstructorBinds, Candidates;
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void BoundCandidate() { Candidates++; }
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void BoundField() { FieldBinds++; }
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void BoundEvent() { EventBinds++; }
+        [System.Diagnostics.Conditional("XZLUA_TRACE")]
+        internal static void BoundConstructor() { ConstructorBinds++; }
         [System.Diagnostics.Conditional("XZLUA_TRACE")]
         internal static void PreparedGroup() { Prepared++; }
         [System.Diagnostics.Conditional("XZLUA_TRACE")]
@@ -18,39 +75,164 @@ namespace XLua
         }
     }
 
+    public partial class ObjectTranslator
+    {
+        internal bool NativeBindingActive
+        {
+            get
+            {
+                bool active = false;
+                QueryNativeBinding(ref active);
+                return active;
+            }
+        }
+        partial void QueryNativeBinding(ref bool active);
+
+        internal struct InputLayout
+        {
+            internal Type[] Types;
+            internal bool[] Packed;
+            internal ObjectCheck[] Checks;
+            internal ObjectCast[] Casts;
+        }
+        internal InputLayout lastInput;
+    }
+
     // This is the same declaration that owns xLua's parameter readers and writers.
     // No signature factory or VM entry selects an overload.
     public partial class OverloadMethodWrap
     {
         // -1 also covers optional arguments and params whose arity varies.
         internal int FixedTop { get; private set; } = -1;
+        // The matcher consumes only input slots. Counting from the last
+        // required input also handles optional inputs followed by params.
+        internal int MaxTop => paramsType != null ? int.MaxValue : luaStackPosStart - 1 + inputTypes.Length;
+        internal int MinTop
+        {
+            get
+            {
+                if (FixedTop >= 0) return FixedTop;
+                int count = inputTypes.Length - (paramsType == null ? 0 : 1);
+                while (count > 0 && HasDefalutValue && isOptionalArray[count-1]) --count;
+                return luaStackPosStart - 1 + count;
+            }
+        }
+
         Type[] inputTypes;
         bool[] packed;
         bool numbersOnly;
+        // Bound only for ordinary object readers. A prefix of pooled inputs
+        // can be read without executing any converter or entering user code.
+        int reusable;
+        internal bool ReusesInputs => reusable != 0;
         bool singleInteger;
+        bool unaryOperator;
+        int omittedOutputs;
         SignatureCalls.Invoke direct;
         internal Func<int, int, int> Scalar { get; private set; }
 
-        void Prepare(ParameterInfo[] parameters)
+        void BindInputs(ObjectCheckers checkers, ObjectCasters casters)
         {
-            inputTypes = new Type[inPosArray.Length];
-            packed = new bool[inPosArray.Length];
-            for (int i = 0; i < inputTypes.Length; ++i)
+            var description = MethodDescription.Describe(method);
+            inPosArray = description.In;
+            outPosArray = description.Out;
+            refPos = description.Ref;
+            isOptionalArray = description.Optional;
+            HasDefalutValue = isOptionalArray != null;
+            defaultValueArray = description.Defaults;
+            isVoid = description.Void;
+            paramsType = description.Rest;
+            inputTypes = description.Inputs;
+            packed = description.Packed;
+            argumentCount = description.Parameters.Length;
+            if (inputTypes.Length == 1)
             {
-                Type p = parameters[inPosArray[i]].ParameterType;
-                inputTypes[i] = paramsType != null && i == inputTypes.Length - 1
-                    ? paramsType : p.IsByRef ? p.GetElementType() : p;
-                packed[i] = inputTypes[i].IsValueType && !inputTypes[i].IsPrimitive;
+                var type = inputTypes[0];
+                var check = checkers.GetChecker(type);
+                var cast = casters.GetCaster(type);
+                // A custom caster may have been replaced since the previous
+                // binding. Only reuse the exact immutable converter snapshot.
+                ref var last = ref translator.lastInput;
+                if (last.Types == null || last.Types[0] != type ||
+                    !ReferenceEquals(last.Checks[0],check) || !ReferenceEquals(last.Casts[0],cast))
+                    last = new ObjectTranslator.InputLayout { Types = inputTypes, Packed = packed,
+                        Checks = new[] { check }, Casts = new[] { cast } };
+                inputTypes = last.Types;
+                packed = last.Packed;
+                checkArray = last.Checks;
+                castArray = last.Casts;
             }
+            else
+            {
+                checkArray = inputTypes.Length == 0 ? Array.Empty<ObjectCheck>() : new ObjectCheck[inputTypes.Length];
+                castArray = inputTypes.Length == 0 ? Array.Empty<ObjectCast>() : new ObjectCast[inputTypes.Length];
+                for (int i=0; i<inputTypes.Length; ++i)
+                {
+                    checkArray[i] = checkers.GetChecker(inputTypes[i]);
+                    castArray[i] = casters.GetCaster(inputTypes[i]);
+                }
+            }
+            Prepare(description);
+            if (direct == null) args = argumentCount == 0 ? Array.Empty<object>() : new object[argumentCount];
+        }
 
-            if (HasDefalutValue || paramsType != null) return;
-            FixedTop = luaStackPosStart - 1 + inputTypes.Length;
-            // ref and out can have the same CLR parameter type, but only a
-            // pure output consumes no input slot. Never share those layouts.
-            if (outPosArray.Length != 0 && (method.IsStatic || parameters.Length != 2 ||
-                outPosArray.Length != 1 || outPosArray[0] != 1 || inPosArray.Length != 1)) return;
-            direct = SignatureCalls.Prepare(translator, method, parameters);
-            if (direct == null) return;
+        // Bind the same first Lua slot for static and instance signatures.
+        internal object FirstReader<T>() =>
+            luaStackPosStart > 1 && translator.PlainReceiver(typeof(T)) ? (object)translator : Reader<T>(1);
+
+        // Compile readers once from the same input map used for reflection.
+        // A missing optional argument and a present Lua nil are distinct.
+        internal Func<IntPtr,int,T> Reader<T>(int position)
+        {
+            int input = position - luaStackPosStart;
+            if (input < 0)
+            {
+                var receiver = translator.Reader<T>(true, out bool plain);
+                if (!plain) reusable = -1; // A custom receiver may call back into Lua.
+                return receiver;
+            }
+            if (paramsType != null && input == inputTypes.Length-1)
+                return (state,slot) => (T)(object)translator.GetParams(state,slot,paramsType);
+            if (HasDefalutValue && isOptionalArray[input])
+            {
+                object value = defaultValueArray[input];
+                T fallback = value == null ? default(T) : (T)value;
+                var cast = castArray[input];
+                return (state,slot) => slot > Lua.lua_gettop(state) ? fallback : (T)cast(state,slot,null);
+            }
+            var reader = translator.Reader<T>(false, out bool ordinary);
+            if (input == reusable && ordinary && typeof(T) == inputTypes[input] && !typeof(T).IsValueType &&
+                checkArray[input].Target is InputCheck)
+                ++reusable;
+            return reader;
+        }
+
+        void Prepare(MethodDescription description)
+        {
+            bool variable = HasDefalutValue || paramsType != null;
+            if (variable)
+            {
+                // Constructors and ref/out need the original argument frame.
+                if (method.IsConstructor || outPosArray.Length != 0 ||
+                    (HasDefalutValue && Array.IndexOf(defaultValueArray, Missing.Value) >= 0))
+                {
+                    XZDiagnostics.Unsupported();
+                    return;
+                }
+            }
+            else FixedTop = luaStackPosStart - 1 + inputTypes.Length;
+            omittedOutputs = argumentCount - inputTypes.Length;
+            unaryOperator = description.Unary;
+            // Only a pure output consumes no input slot.
+            if (outPosArray.Length != 0 && (method.IsStatic || argumentCount != 2 ||
+                outPosArray.Length != 1 || outPosArray[0] != 1 || inPosArray.Length != 1))
+            {
+                XZDiagnostics.Unsupported();
+                return;
+            }
+            direct = SignatureCalls.Prepare(translator, method, description.Parameters, this);
+            if (direct == null || variable || reusable < 0) reusable = 0;
+            if (direct == null || variable) return;
             numbersOnly = true;
             foreach (var check in checkArray)
                 if (!ReferenceEquals(check, ObjectCheckers.Number)) { numbersOnly = false; break; }
@@ -82,7 +264,37 @@ namespace XLua
             return 0;
         }
 
-        internal int Match(IntPtr L, int top, bool rank)
+        // Lua passes its unary operand twice to the metamethod. xLua also
+        // accepts trailing placeholders for pure outputs, never for ref inputs.
+        internal bool AcceptsTail(IntPtr L, int top)
+        {
+            if (FixedTop < 0 || top <= FixedTop) return false;
+            if (top - FixedTop <= omittedOutputs) return true;
+            return unaryOperator && top == 2 && Lua.lua_rawequal(L, 1, 2) != 0;
+        }
+
+        internal bool HasClassReceiver(IntPtr L)
+        {
+            if (luaStackPosStart != 1 || !Lua.lua_istable(L, 1)) return false;
+            // Compare the registered table itself, not a user-provided field.
+            int top = Lua.lua_gettop(L);
+            try
+            {
+                Utils.LoadCSTable(L, targetType);
+                return Lua.lua_rawequal(L, 1, -1) != 0;
+            }
+            finally { Lua.lua_settop(L, top); }
+        }
+
+        bool CanCoerceElement(IntPtr L, int pos, int i)
+        {
+            if (translator.luaEnv.StrictParams) return false;
+            var tag = Lua.lua_type(L, pos);
+            return (tag == LuaTypes.LUA_TNUMBER && paramsType == typeof(string)) ||
+                   (tag == LuaTypes.LUA_TSTRING && ReferenceEquals(checkArray[i], ObjectCheckers.Number));
+        }
+
+        internal int Match(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values, bool single = false)
         {
             int pos = luaStackPosStart, cost = paramsType == null ? 0 : 2;
             if (top < pos - 1) return -1;
@@ -100,22 +312,37 @@ namespace XLua
             }
             if (direct == null && targetNeeded && !(targetType.IsValueType() || typeof(Delegate).IsAssignableFrom(targetType))
                 && !targetType.IsInstanceOfType(translator.SafeGetCSObj(L, 1))) return -1;
+            int available = reusable;
             for (int i = 0; i < checkArray.Length; i++)
             {
                 bool rest = i == checkArray.Length - 1 && paramsType != null;
                 if (pos > top)
                 {
-                    if (!rest && !isOptionalArray[i]) return -1;
+                    if (!rest && (!HasDefalutValue || !isOptionalArray[i])) return -1;
                     ++cost;
                     continue;
                 }
+                int first = pos;
                 do
                 {
                     // Packed struct userdata already has an exact type id. Asking
                     // the generic object checker to unpack it here would box it.
                     var input = inputTypes[i];
-                    if (!(packed[i] && translator.GetTypeOf(L, pos) == input) && !checkArray[i](L, pos))
-                        return -1;
+                    if (i < available)
+                    {
+                        if (!((InputCheck)checkArray[i].Target).Match(L,pos,out var value)) return -1;
+                        // A non-pooled input needs conversion, which may re-enter
+                        // Lua before the remaining slots are read.
+                        if (value == null) available = 0;
+                        else values.Save(pos,value);
+                    }
+                    else if (!(packed[i] && translator.GetTypeOf(L, pos) == input) && !checkArray[i](L, pos))
+                    {
+                        // For overloads xLua checks the first params element to
+                        // choose the array type. Only the winner runs GetParams.
+                        if (!rest || (pos == first && (!single || HasDefalutValue)) || !CanCoerceElement(L, pos, i)) return -1;
+                        cost += 16;
+                    }
                     if (rank) cost += Cost(L, pos, inputTypes[i]);
                     ++pos;
                 } while (rest && pos <= top);
@@ -123,12 +350,23 @@ namespace XLua
             return pos == top + 1 ? cost : -1;
         }
 
-        public bool Check(IntPtr L) => Match(L, Lua.lua_gettop(L), false) >= 0;
+        public bool Check(IntPtr L)
+        {
+            SignatureCalls.Inputs unused = default;
+            return Match(L, Lua.lua_gettop(L), false, ref unused) >= 0;
+        }
 
-        public int Call(IntPtr L)
+        public int Call(IntPtr L) => Call(L, default);
+
+        internal int Call(IntPtr L, in SignatureCalls.Inputs values)
         {
             XZDiagnostics.Selected(direct != null);
-            if (direct != null) return direct(L);
+            if (direct != null) return direct(L, in values);
+            return ReflectSelected(L);
+        }
+
+        int ReflectSelected(IntPtr L)
+        {
             // Each nested reflection call borrows an independent frame.
             var frame = args ?? new object[argumentCount];
             args = null;
@@ -145,9 +383,12 @@ namespace XLua
 
     public partial class MethodWrapsCache
     {
-        internal void PrepareGroup(System.Collections.Generic.List<OverloadMethodWrap> group)
+        internal OverloadMethodWrap PrepareCandidate(Type owner, MethodBase member)
         {
-            foreach (var candidate in group) candidate.Init(objCheckers, objCasters);
+            var candidate = new OverloadMethodWrap(translator,owner,member);
+            candidate.Init(objCheckers,objCasters);
+            XZDiagnostics.BoundCandidate();
+            return candidate;
         }
     }
 
@@ -157,7 +398,74 @@ namespace XLua
         // and open delegates only if this group is actually selected from Lua.
         // Public callers supplying initialized overloads have no pending owner.
         internal MethodWrapsCache pending;
+        internal Type pendingType;
+        MethodBase first;
+        System.Collections.Generic.List<MethodBase> rest;
         bool preparing;
+
+        // The common single-candidate case needs no candidate list at registration.
+        internal void AddCandidate(MethodBase member)
+        {
+            if (first == null) first = member;
+            else
+            {
+                if (rest == null) rest = new System.Collections.Generic.List<MethodBase>();
+                rest.Add(member);
+            }
+        }
+
+        // A single declaration keeps no candidate list. Large overload
+        // groups can skip impossible sizes before entering the same matcher.
+        OverloadMethodWrap single;
+        int CandidateCount => single == null ? overloads.Count : 1;
+        OverloadMethodWrap Candidate(int i) => single ?? overloads[i];
+
+        sealed class Multiple : System.Collections.Generic.List<OverloadMethodWrap>
+        {
+            // 0 = impossible, -1 = retain ranking, positive = index + 1.
+            internal readonly bool Overflow;
+            internal readonly sbyte[] Arity;
+
+            internal Multiple(MethodWrap owner) : base(1 + (owner.rest?.Count ?? 0))
+            {
+                var cache = owner.pending;
+                if (owner.first != null) Add(cache.PrepareCandidate(owner.pendingType,owner.first));
+                if (owner.rest != null)
+                    foreach (var member in owner.rest) Add(cache.PrepareCandidate(owner.pendingType,member));
+#if !XZLUA_LINEAR_BINDING
+                if (Count < 8 || Count > sbyte.MaxValue) return;
+                int low = int.MaxValue, high = 0;
+                for (int i=0; i<Count; ++i)
+                {
+                    var item = this[i];
+                    int min = item.MinTop;
+                    int max = item.MaxTop;
+                    if (min > 63 || (max > 63 && max != int.MaxValue)) return;
+                    low = Math.Min(low,min);
+                    high = Math.Max(high,max);
+                }
+                if (low == high) return;
+                Overflow = high == int.MaxValue;
+                if (Overflow) high = ZLua.Emit.ParamsArrayUtil.MaxExpandArityBucket;
+                var slots = new sbyte[high+1];
+                for (int i=0; i<Count; ++i)
+                {
+                    int end = Math.Min(high,this[i].MaxTop);
+                    for (int top=this[i].MinTop; top<=end; ++top)
+                        slots[top] = slots[top] == 0 ? (sbyte)(i+1) : (sbyte)-1;
+                }
+                // A dense set of ambiguous shapes has no shortcuts to retain.
+                for (int top=low; top<=high; ++top)
+                    if (slots[top]>0)
+                    {
+                        Arity = slots;
+                        XZDiagnostics.Indexed(slots.Length);
+                        break;
+                    }
+#endif
+            }
+        }
+
         partial void OnPrepared(IntPtr state);
 
         void PrepareGroup(IntPtr state)
@@ -166,25 +474,71 @@ namespace XLua
             preparing = true;
             try
             {
-                pending.PrepareGroup(overloads);
+                if (first != null && rest == null) single = pending.PrepareCandidate(pendingType,first);
+                else overloads = new Multiple(this);
+                // Retain the declarations until the entire group and any
+                // backend capabilities are ready. Retry only preparation.
                 OnPrepared(state);
+                first = null;
+                rest = null;
+                pendingType = null;
                 pending = null;
                 XZDiagnostics.PreparedGroup();
+            }
+            catch
+            {
+                single = null;
+                overloads = null;
+                throw;
             }
             finally { preparing = false; }
         }
 
-        internal Func<int, int, int> Scalar => overloads.Count == 1 ? overloads[0].Scalar : null;
+        internal Func<int,int,int> Scalar => CandidateCount == 1 ? Candidate(0).Scalar : null;
 
-        OverloadMethodWrap Select(IntPtr L)
+        OverloadMethodWrap Select(IntPtr L, int top, out SignatureCalls.Inputs values)
         {
+            values = default;
             if (pending != null) PrepareGroup(L);
-            int top = Lua.lua_gettop(L);
-            if (overloads.Count == 1)
+            var selected = SelectInputs(L, top, ref values);
+            if (selected != null || forceCheck || CandidateCount == 0) return selected;
+            values = default;
+            return SelectNormalized(L, top, ref values);
+        }
+
+        // Never rewrite a valid call (including an explicit table argument).
+        // Normalization runs only after ordinary selection fails, before any
+        // argument conversion. All executors receive the selected input layout.
+        OverloadMethodWrap SelectNormalized(IntPtr L, int top, ref SignatureCalls.Inputs values)
+        {
+            if (top > 0 && Candidate(0).HasClassReceiver(L))
             {
-                var only = overloads[0];
+                Lua.lua_remove(L, 1);
+                var exact = SelectInputs(L, --top, ref values);
+                if (exact != null) return exact;
+                values = default;
+            }
+            var selected = BestMatch(L, top, CandidateCount > 1, true, ref values);
+            if (selected != null) Lua.lua_settop(L, selected.FixedTop);
+            return selected;
+        }
+
+        OverloadMethodWrap SelectInputs(IntPtr L, int top, ref SignatureCalls.Inputs values)
+        {
+            if (CandidateCount == 1)
+            {
+                var only = Candidate(0);
                 if (only.FixedTop >= 0 && only.FixedTop != top) return null;
-                return only.Match(L, top, false) >= 0 ? only : null;
+                return only.Match(L, top, false, ref values, !forceCheck) >= 0 ? only : null;
+            }
+            if (overloads is Multiple group && group.Arity != null)
+            {
+                int slot = top < group.Arity.Length ? group.Arity[top] : (group.Overflow ? -1 : 0);
+                XZDiagnostics.Bucket();
+                if (slot == 0) return null;
+                if (slot < 0) return BestMatch(L,top,true,false,ref values);
+                var match = group[slot-1];
+                return match.Match(L,top,false,ref values) >= 0 ? match : null;
             }
             // Only compare conversion costs if two shapes can consume this
             // stack. The sole remaining candidate still checks every input.
@@ -194,19 +548,36 @@ namespace XLua
                 int fixedTop = overloads[i].FixedTop;
                 if (fixedTop < 0 || fixedTop == top) ++compatible;
             }
+            return BestMatch(L, top, compatible > 1, false, ref values);
+        }
+
+        OverloadMethodWrap BestMatch(IntPtr L, int top, bool rank, bool trailing, ref SignatureCalls.Inputs values)
+        {
             int best = int.MaxValue;
             OverloadMethodWrap selected = null;
-            for (int i = 0; i < overloads.Count; ++i)
+            SignatureCalls.Inputs matched = default;
+            for (int i = 0; i < CandidateCount; ++i)
             {
-                var candidate = overloads[i];
-                if (candidate.FixedTop >= 0 && candidate.FixedTop != top) continue;
-                int score = candidate.Match(L, top, compatible > 1);
+                var candidate = Candidate(i);
+                int inputs = top;
+                if (trailing)
+                {
+                    if (!candidate.AcceptsTail(L, top)) continue;
+                    inputs = candidate.FixedTop;
+                }
+                else if (candidate.FixedTop >= 0 && candidate.FixedTop != top) continue;
+                int score = candidate.Match(L, inputs, rank, ref matched);
                 if (score >= 0 && score < best)
                 {
+                    // A better candidate can also replace a saved object with
+                    // a conversion. Do not carry a value across candidates.
+                    if (candidate.ReusesInputs || (selected != null && selected.ReusesInputs))
+                        values = matched;
                     selected = candidate;
                     best = score;
                     if (score == 0) break;
                 }
+                if (candidate.ReusesInputs) matched = default;
             }
             return selected;
         }

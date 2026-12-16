@@ -4,7 +4,8 @@
 // multiple returns and userdata allocation, in both VM configurations.
 enum XZFrameKind {
     Notify = XZ_FRAME_CALL, IntOut, GetVector, SetVector, ConstructRecord,
-    CombineRecords, TransformRecord, ReadRecord, EventAccess, TextInteger, IntegerOrText
+    CombineRecords, TransformRecord, ReadRecord, EventAccess, TextInteger, IntegerOrText, SelectedRoute,
+    NotifySingle, NotifyDouble, NotifyEmpty
 };
 
 static inline int xzlua_event_sign(const TValue *v) {
@@ -14,13 +15,49 @@ static inline int xzlua_event_sign(const TValue *v) {
 }
 
 struct XZVector { float x, y, z; };
+struct XZPod12 { int32_t a, b, c; };
+
+enum XZRecordAbi : uint8_t {
+    XZ_ABI_POD12 = 0,
+    XZ_ABI_FLOAT3 = 1
+};
 
 struct XZRecord {
     global_State *owner;
     void *klass;
     Table *mt = nullptr;
     int ref = 0;
+    uint8_t abi = XZ_ABI_POD12;
 };
+
+extern "C" int xzlua_probe_invoke(const void *addMethod, const void *vecMethod,
+                                  const void *pod12Method, void *sentinelObj,
+                                  uint32_t *outMask);
+
+// A route contains the winner chosen by the common binder, keyed by
+// exact Lua arity and tag class. It has no scoring or conversion fallback.
+struct XZRoute {
+    const XZRoute *next;
+    const void *owner, *method;
+    void *element;
+    int count, arity, fallback;
+};
+
+inline bool xzlua_i32(const TValue *v) {
+    return ttisinteger(v) && ivalue(v) >= INT32_MIN && ivalue(v) <= INT32_MAX;
+}
+
+inline bool xzlua_route_args(const TValue *args, int n, bool text) {
+    if (text && (n < 3 || !ttisstring(args+1))) return false;
+    for (int i = text ? 2 : 1; i < n; ++i)
+        if (!xzlua_i32(args+i)) return false;
+    return true;
+}
+
+extern "C" void *xzlua_argument_array(void *, const TValue *, int);
+
+
+extern "C" int xzlua_invoke_action(lua_State *, int, const void *, const void *, void **);
 
 struct XZFrame {
     const void *owner, *method;
@@ -41,29 +78,42 @@ struct XZTextCache {
     Slot entries[Sets*Ways];
     uint64_t hits = 0;
 
-    Slot *bucket(const TString *s) {
-        // Lua computes a long string's hash lazily. Its address stays stable
-        // while live, even if a subsequent table operation changes s->hash.
-        uint32_t hash = uint32_t(uintptr_t(s) >> 3) * 2654435761u;
-        return entries + ((hash >> (32-SetBits)) * Ways);
+    // Two choices keep small working sets from evicting each other
+    // solely because the Lua allocator happened to align their addresses.
+    // Both buckets stay inside the original fixed budget.
+    static unsigned hash(const TString *s) {
+        return uint32_t(uintptr_t(s) >> 3) * 2654435761u;
+    }
+    Slot *bucket(unsigned h) {
+        return entries + ((h >> (32-SetBits)) * Ways);
+    }
+    static unsigned alternate(unsigned h) {
+        return h ^ (((h >> 12) | 1u) << (32-SetBits));
     }
     Slot &victim(const TString *s) {
-        Slot *slots = bucket(s);
-        int i = 0;
-        while (i < Ways-1 && slots[i].key) ++i;
-        Slot old = slots[i];
-        while (i > 0) { slots[i] = slots[i-1]; --i; }
-        slots[0] = old;
-        return slots[0];
+        unsigned h = hash(s);
+        Slot *first = bucket(h), *second = bucket(alternate(h));
+        for (int i=0; i<Ways; ++i) {
+            if (!first[i].key) return first[i];
+            if (!second[i].key) return second[i];
+        }
+        Slot old = first[Ways-1];
+        for (int i=Ways-1; i>0; --i) first[i] = first[i-1];
+        first[0] = old;
+        return first[0];
     }
-    void *lookup(const TString *s) {
-        const auto *slots = bucket(s);
-        for (int i = 0; i < Ways; ++i)
+    void *find(const Slot *slots, const TString *s) {
+        for (int i=0; i<Ways; ++i)
             if (slots[i].key == s) {
                 ++hits;
                 return slots[i].value;
             }
         return nullptr;
+    }
+    void *lookup(const TString *s) {
+        unsigned h = hash(s);
+        if (void *v = find(bucket(h),s)) return v;
+        return find(bucket(alternate(h)),s);
     }
 };
 

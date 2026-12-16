@@ -1,0 +1,129 @@
+using System;
+using System.Collections;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using UnityEngine;
+using XLua;
+using Clock = System.Diagnostics.Stopwatch;
+
+public static class ScaleProbe
+{
+    // Win64 PROCESS_MEMORY_COUNTERS_EX, same metric as GC60.
+    [StructLayout(LayoutKind.Sequential)]
+    struct Memory
+    {
+        public uint size, faults;
+        public UIntPtr peak, working, pagedPeak, paged, nonPagedPeak, nonPaged, page, pagePeak, privateUsage;
+    }
+
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr h, ref Memory m, uint size);
+
+    static long Count(string name)
+    {
+#if XZLUA_TRACE
+        var value = typeof(XZDiagnostics).GetField(name)?.GetValue(null);
+        if (value is long n) return n;
+#endif
+        return -1;
+    }
+
+    static int Registered(string name)
+    {
+#if XZLUA_TRACE
+        var table = typeof(SignatureCalls).GetField(name,BindingFlags.NonPublic|BindingFlags.Static);
+        if (table?.GetValue(null) is ICollection c) return c.Count;
+#endif
+        return -1;
+    }
+
+    [DllImport("GameAssembly")] static extern long il2cpp_gc_get_heap_size();
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int Inspect(int stage)
+    {
+        int count=0;
+        var flags=BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        var assembly=typeof(XZScale.Actor00000).Assembly;
+        for (int i=0; i<1000; i++) {
+            var t=assembly.GetType("XZScale.Actor"+i.ToString("D5"),true);
+            switch (stage) {
+                case 1: count+=t.IsClass?1:0; break;
+                case 2: count+=t.GetFields(flags).Length; break;
+                case 3: foreach(var e in t.GetEvents(flags)) if (e.GetAddMethod()!=null) ++count; break;
+                case 4: count+=t.GetMethods(flags).Length; break;
+            }
+        }
+        return count;
+    }
+    static long start;
+    static void Mark(string stage, LuaEnv env, int touched)
+    {
+        long elapsed = Clock.GetTimestamp()-start;
+        long raw=GC.GetTotalMemory(false);
+        if (env != null) { env.FullGc(); env.Tick(); }
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        if (env != null) env.Tick();
+        long live = GC.GetTotalMemory(true);
+        var m = new Memory { size = (uint)Marshal.SizeOf<Memory>() };
+        if (!K32GetProcessMemoryInfo(GetCurrentProcess(),ref m,m.size)) throw new Exception("memory");
+        Debug.Log($"XZSTAGE|{stage}|{touched}|{elapsed}|{live}|{env?.Memroy ?? 0}|{m.privateUsage.ToUInt64()}|{Count("Prepared")}|{Count("FieldBinds")}|{Count("EventBinds")}|{Count("Typed")}|{Count("Reflected")}");
+        Debug.Log($"XZUSED|{stage}|{raw}|{live}|{il2cpp_gc_get_heap_size()}");
+        start = Clock.GetTimestamp();
+    }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    public static void Run()
+    {
+        try
+        {
+            Application.SetStackTraceLogType(LogType.Log, StackTraceLogType.None);
+            int n = int.Parse(Environment.GetEnvironmentVariable("XZ_TOUCH"));
+            Debug.Log($"XZSCALE|{Application.unityVersion}|{Application.isEditor}|{Clock.Frequency}|{n}");
+            start = Clock.GetTimestamp();
+            Mark("start",null,0);
+            using (var env = new LuaEnv())
+            {
+                Mark("empty",env,0);
+                if (n==50) {
+                    for (int i=1; i<=4; i++) {
+                        int count=Inspect(i);
+                        Debug.Log($"XZMEMBERS|{i}|{count}");
+                        Mark("pre"+i,env,1000);
+                    }
+                }
+                env.DoString(@"function visit(f)
+                    for i=0,999 do f(CS.XZScale[string.format('Actor%05d',i)],i) end
+                end");
+                Mark("helper",env,0);
+                env.DoString("visit(function(t) assert(t~=nil) end)");
+                Mark("registered",env,1000);
+                env.DoString("a=CS.XZScale.Actor00000() visit(function(t) local x=t() x:Move0(1) assert(x.Value==1) end)");
+                Mark("temporary",env,1000);
+                env.DoString("held={} visit(function(t,i) local x=t() x:Move0(1) held[i+1]=x end) assert(#held==1000)");
+                Mark("retained",env,1000);
+                env.DoString("for i=1,#held do assert(held[i].Value==1) end held=nil");
+                Mark("released",env,1000);
+                env.DoString("held={} local t=CS.XZScale.Actor00000 for i=1,50000 do local x=t() x:Move0(i) held[i]=x end");
+                Mark("many",env,1000);
+                env.DoString("for i=1,#held do assert(held[i].Value==i) end held=nil");
+                Mark("releasedMany",env,1000);
+                Mark("settled",env,1000);
+                if (n>0) {
+                    for (int i=1; i<=4; i++) {
+                        int count=Inspect(i);
+                        Debug.Log($"XZMEMBERS|{i}|{count}");
+                        Mark("managed"+i,env,1000);
+                    }
+                }
+                env.DoString("assert(a.Value==0) a:Move0(1) assert(a.Value==1)");
+            }
+            Mark("closed",null,0);
+            Debug.Log("XZRESULT|scale-ok");
+        }
+        catch (Exception e) { Debug.LogError("XZFAIL|" + e); }
+#if !UNITY_EDITOR
+        Application.Quit();
+#endif
+    }
+}

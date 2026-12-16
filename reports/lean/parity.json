@@ -1,0 +1,143 @@
+{
+  "unity": "2022.3.62f2",
+  "bindingEnvironments": 2,
+  "schema": "8cc0c0f4083b9ba8d4008a8df484626523d4decaf5a8307d73b5e79e8d8ca8d5",
+  "cases": 809,
+  "hosts": 8,
+  "expectations": 131,
+  "warmPairs": 377,
+  "fixtures": {
+    "ParityProbe.cs": "8210698ee45f277cf219e04abece96023c6f04c8de7c9adafe1ac2a35e2b4f2d",
+    "Resources/Parity.txt": "3f37893289ef22730fc1b85899813ac099b89f918d6a99adc45112308a07c272",
+    "MixedOverloads.cs": "f09d3ffe9d88a47a390a5a6d3a516a9ce8caf790f86104292504ed7faef7ec34",
+    "BindingChecks.cs": "22a8fa464063cce5efe95e0d15ccabcfdd72e693790c7613cc9c596bdd4ab307",
+    "Actor.cs": "6c0aa885144282013a2f66813e1e404f65067f07c459a0afd6df15fad84b58a8"
+  },
+  "profiles": {
+    "D": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "e3c5021f8a44b42ca3f1d3d85c8e970b15cf6e7f157777c3fa51d1c1eafba14e",
+      "install": "local",
+      "package": "7ca3c6229ce3fc1515d275466bb1b2cdecb6f3e7b40ae0075ab22f89b4217941",
+      "content": "bf96e74e9c5e4443343a3d2780ee51a76f9f6ebd36528684ad993debfff96256",
+      "control": false,
+      "marker": "XZLuaBindings_99BEACB3FAB5E1206F3F09AAC88A6E81F9181AC98BE8AAEB816559C767553BE3",
+      "editor": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 0,
+        "typedCalls": 208747,
+        "reflectedCalls": 152,
+        "actionEnvironments": 2,
+        "routeEnvironments": 2,
+        "reusedInputs": 32,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      },
+      "player": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 0,
+        "typedCalls": 208747,
+        "reflectedCalls": 152,
+        "actionEnvironments": 2,
+        "routeEnvironments": 2,
+        "reusedInputs": 32,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      }
+    },
+    "D+": {
+      "plugin": "faf255cc9a36d8289813b0ae6f8e8ae49fadf888f1b9753c669838ab6555c7e2",
+      "assembly": "6e9de8095b9e4020491135db52ee12d243dd92d5b21988291a5898644b74c2cd",
+      "install": "local",
+      "package": "c50a8ea8e7422ab7d580e2b972ee56ae57919a3c5ceb18c0a2a6f8ced64441db",
+      "content": "983b64a51608a5f67ac0bc14c627a423641b6634322ddf4ba4ed03e97672ded3",
+      "control": false,
+      "marker": "XZLuaBindings_268385BA95A75CF831D63E451DD60BC935EAF5D2C6393BBD1A1EF4E33358C861",
+      "editor": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 28231,
+        "typedCalls": 208747,
+        "reflectedCalls": 152,
+        "actionEnvironments": 2,
+        "routeEnvironments": 2,
+        "reusedInputs": 32,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      },
+      "player": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 88252,
+        "typedCalls": 30354,
+        "reflectedCalls": 152,
+        "actionEnvironments": 2,
+        "routeEnvironments": 2,
+        "reusedInputs": 32,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      }
+    },
+    "E1": {
+      "plugin": "d938dda63e73811c58452afa6e93b1ba6797b751d9dcd2aeeecc77b22a6abcb0",
+      "assembly": "a479bbc1e0f6ce584b636f9008e661c6421411fe1a2b70b600afbcce2c2f31b6",
+      "install": "local",
+      "package": "3c94dae047ad5971051e30f858825ff69916b86bfbd8a998e3939d761e740aac",
+      "content": "c81c0989a78c9f04db77287bea09980e3f5c094996afa4a7ad80a68a2d98b4e2",
+      "control": false,
+      "marker": "XZLuaBindings_268385BA95A75CF831D63E451DD60BC935EAF5D2C6393BBD1A1EF4E33358C861",
+      "editor": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 28224,
+        "typedCalls": 208747,
+        "reflectedCalls": 152,
+        "actionEnvironments": 2,
+        "routeEnvironments": 2,
+        "reusedInputs": 32,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      },
+      "player": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 118251,
+        "typedCalls": 30486,
+        "reflectedCalls": 152,
+        "actionEnvironments": 2,
+        "routeEnvironments": 2,
+        "reusedInputs": 32,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      }
+    },
+    "E2": {
+      "plugin": "bf66bc365a911f9bc954164fc94472a07076ca201e62f6f7ad73615754f08cf5",
+      "assembly": "620a16d7ebb4f490a4757ee30d158f1468cf313b0ce0c3a6ad544e066a202348",
+      "install": "local",
+      "package": "6c9348b6c7797af26f6b7fd5846a89281a3ae3189358fc08b7fdc7d428a55452",
+      "content": "7d6cfdded47e48c14d7e834cc603883232b896ac59e20b68164ebfcf0df9ae06",
+      "control": false,
+      "marker": "XZLuaBindings_268385BA95A75CF831D63E451DD60BC935EAF5D2C6393BBD1A1EF4E33358C861",
+      "editor": {
+        "jitEntries": 38,
+        "compiledCalls": 28090,
+        "cachedCalls": 137,
+        "typedCalls": 208747,
+        "reflectedCalls": 152,
+        "actionEnvironments": 2,
+        "routeEnvironments": 2,
+        "reusedInputs": 32,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      },
+      "player": {
+        "jitEntries": 38,
+        "compiledCalls": 28090,
+        "cachedCalls": 90161,
+        "typedCalls": 30486,
+        "reflectedCalls": 152,
+        "actionEnvironments": 2,
+        "routeEnvironments": 2,
+        "reusedInputs": 32,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      }
+    }
+  },
+  "differences": []
+}

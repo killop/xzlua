@@ -1,0 +1,77 @@
+{
+  "profiles": {
+    "D": {
+      "package": "a32e17fd85801673dfb9a44b48ce5018ffa776aa79638c1bb372c9d99309e736",
+      "content": "4da985d4a40362a68af47cda91e86c7376d54e6ffa4c94c35613ce3963ecddbb",
+      "version": "0.2.9-standard.1",
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "changes": {
+        "XLua/Src/ObjectTranslator.cs": "4a2ddfb2d7ec6f5c188d668185648b177b4b5eb567450110cf011142f459260b",
+        "XLua/Src/Utils.cs": "ff0e99f03c5cdbfe1699c562bcd4fea32cccf9010df13cc46aa660ed89a6f8f2",
+        "XLua/Src/XZLua/CallbackSlots.cs": "de936069ea25d44ce95268d8a843b16ad37f6993d693414dc1e7834d79cb04e8",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "98f662fe5f17bdc555f69927f274b1b22ec30b3636776722fabd8d5a9e761874",
+        "XLua/Src/XZLua/ObjectStorage.cs": "9726f9f5978ca90a87bc26b0fa7f17665d3c27eda390ed9b61acaea2d15a4be6",
+        "XLua/Src/XZLua/SignatureCalls.cs": "9cd38c142f4da32f065ecfcd556714e8cb092a53388e83823e65ad292fee019d"
+      },
+      "assets": "ce9f7e61716691cf4619ee49c87c25ad15eb23a8932ffca5c88e8e15294fceff"
+    },
+    "D+": {
+      "package": "d8a522eaaeffb66d1785c8f187cea598718c0f0f89767c0aa0335110762bd89a",
+      "content": "5bbe011f83c36141a0c6e06d4ad6648079fef6392373a8685f94c88cf252ef50",
+      "version": "0.2.9-bridge.1",
+      "plugin": "e8ffbb61a8e4390109b11d06f4bb308087e6726a41824f45c9781426ca59a272",
+      "changes": {
+        "XLua/Src/ObjectTranslator.cs": "dcbe35732458610dc990838836ec5b3400a1bf470d31027461a98dc44d3d3951",
+        "XLua/Src/Utils.cs": "1b5f9549b602923d3addf05a043b310dfbcc4de1110d3a5e9e7f2b1e71aa4b0c",
+        "XLua/Src/XZLua/CallbackSlots.cs": "de936069ea25d44ce95268d8a843b16ad37f6993d693414dc1e7834d79cb04e8",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "98f662fe5f17bdc555f69927f274b1b22ec30b3636776722fabd8d5a9e761874",
+        "XLua/Src/XZLua/Layout.cs": "17534cb6ac77ba8b15a5cce83af485c03371330c6a94065cd3901168a0eda34b",
+        "XLua/Src/XZLua/ObjectStorage.cs": "9726f9f5978ca90a87bc26b0fa7f17665d3c27eda390ed9b61acaea2d15a4be6",
+        "XLua/Src/XZLua/SignatureCalls.cs": "9cd38c142f4da32f065ecfcd556714e8cb092a53388e83823e65ad292fee019d"
+      },
+      "assets": "8e37e45b90ec6ff4eb517871711a889396047ba5853b9f24ec8c2d6751d4bc44"
+    },
+    "E1": {
+      "package": "e8bc8aebc91ba3e83d4a2f6dea7816a833c9c66ea0f33b8197da5281ff5069d7",
+      "content": "9ccf25ecf28e318d6461788a662782c7b50ed9c7b325dde634aa8117bf0d72cb",
+      "version": "0.2.9-aot.1",
+      "plugin": "aef0864aadb8326a71d2ad88c993950a9855e5c2b7154f65048709425445e354",
+      "changes": {
+        "XLua/Src/ObjectTranslator.cs": "dcbe35732458610dc990838836ec5b3400a1bf470d31027461a98dc44d3d3951",
+        "XLua/Src/Utils.cs": "1b5f9549b602923d3addf05a043b310dfbcc4de1110d3a5e9e7f2b1e71aa4b0c",
+        "XLua/Src/XZLua/CallbackSlots.cs": "de936069ea25d44ce95268d8a843b16ad37f6993d693414dc1e7834d79cb04e8",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "98f662fe5f17bdc555f69927f274b1b22ec30b3636776722fabd8d5a9e761874",
+        "XLua/Src/XZLua/Layout.cs": "17534cb6ac77ba8b15a5cce83af485c03371330c6a94065cd3901168a0eda34b",
+        "XLua/Src/XZLua/ObjectStorage.cs": "9726f9f5978ca90a87bc26b0fa7f17665d3c27eda390ed9b61acaea2d15a4be6",
+        "XLua/Src/XZLua/SignatureCalls.cs": "9cd38c142f4da32f065ecfcd556714e8cb092a53388e83823e65ad292fee019d"
+      },
+      "assets": "83f4a1a4188c7a9bde48c1dcf0f22a8de27da55a86b2be1310ddb75540b97066"
+    },
+    "E2": {
+      "package": "e7124b6ed260cac5d48144d8339d505c4c765bcd66b6d4f3e23dac0db172e33d",
+      "content": "d05048f4872096c5abe5b590c5e35cef0fca899c9942622bb1d34631dcc98b43",
+      "version": "0.2.9-jit.1",
+      "plugin": "4a235ec06696f662419eb7389214625765df46227a7f33eefd2da6dae2427f35",
+      "changes": {
+        "XLua/Src/ObjectTranslator.cs": "dcbe35732458610dc990838836ec5b3400a1bf470d31027461a98dc44d3d3951",
+        "XLua/Src/Utils.cs": "1b5f9549b602923d3addf05a043b310dfbcc4de1110d3a5e9e7f2b1e71aa4b0c",
+        "XLua/Src/XZLua/CallbackSlots.cs": "de936069ea25d44ce95268d8a843b16ad37f6993d693414dc1e7834d79cb04e8",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "98f662fe5f17bdc555f69927f274b1b22ec30b3636776722fabd8d5a9e761874",
+        "XLua/Src/XZLua/Layout.cs": "17534cb6ac77ba8b15a5cce83af485c03371330c6a94065cd3901168a0eda34b",
+        "XLua/Src/XZLua/ObjectStorage.cs": "9726f9f5978ca90a87bc26b0fa7f17665d3c27eda390ed9b61acaea2d15a4be6",
+        "XLua/Src/XZLua/SignatureCalls.cs": "9cd38c142f4da32f065ecfcd556714e8cb092a53388e83823e65ad292fee019d"
+      },
+      "assets": "60a6606640129d7cee2450d49f94b0dad232de57d85a3db990d53fe109c49f4d"
+    }
+  },
+  "protocol": 2,
+  "native": {
+    "inputs": "844cc6df0aefcfc7fece90bd74e7f63e16113d1554a3b091079b1051750251d7",
+    "dlls": {
+      "bridge": "e8ffbb61a8e4390109b11d06f4bb308087e6726a41824f45c9781426ca59a272",
+      "aot": "aef0864aadb8326a71d2ad88c993950a9855e5c2b7154f65048709425445e354",
+      "jit": "4a235ec06696f662419eb7389214625765df46227a7f33eefd2da6dae2427f35"
+    }
+  },
+  "previousBuilds": "c0802d76af57760600863e1dff7f3119306856533822f9bc5c1cab36536e77bc"
+}

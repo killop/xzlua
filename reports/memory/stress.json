@@ -1,0 +1,159 @@
+{
+  "unity": "2022.3.62f2",
+  "profile": "E2",
+  "build": {
+    "plugin": "19d385781bd9566cf855688c22b08f586cad1f7fbf57a9b4fa78707156d5ba6b",
+    "assembly": "e5a282b32e6d760931cbbed1bff3ae7377dda8ef0d440beae1ae43ef4a7156ed",
+    "install": "local",
+    "package": "690eb6af0440738b6c02a2a2e478a31121e63e42df364dc49900a84029c8bed9",
+    "content": "1cc782c4343fb247544b1bde459265ce477e159809edbcec5b652fc8524fed46",
+    "marker": "XZLuaBindings_46A5F11A2BEDEC6915B5420EF4F5407BCED5E9CDABBD8724D0326764B95981A9"
+  },
+  "fixtures": {
+    "Editor/ControlBuild.cs": "757bb71f41ba0130e0b46536a6eb48904374ab5a49c526ccbea0639855d5fbe9",
+    "BenchTypes.cs": "736a0e10979528fe53185e5610b49405cdc7babeb2ac9db84a66f6fcefd56aca",
+    "XLuaBenchConfig.cs": "6d5b1b70e573d3397ca79dc4d577243e75db453fcc9918215364ce10ec7519ff",
+    "GcWorkloads.cs": "1472381dc315b3397c27565ac624a93997a2d2f879c6250b901c3a00909bdcdf",
+    "AllocationProbe.cs": "4a9615f04c6efb9ab3a4754cec4598768994b1c33bacb545bf6b61ea1a4983d4",
+    "Resources/GcExtra.txt": "e9c747478213af5b23886fbdd759fbf696c9a9a9e48cda0d9390fd0ad9c7511e",
+    "Resources/GcSoak.txt": "5d0326f3f04ff53ba8cfd6413f4eef85dea2087ff9e8a48262e6827139317300",
+    "MemoryProbe.cs": "66f001a97fb0b7390b1d023d2f3640346fed307450b2e0704ea87407b7a6a47d"
+  },
+  "sample": {
+    "log": "14e3395152461f791652ad1fea7bbdf5d2915837fbcbd73280e13829cc036a57",
+    "control": 2,
+    "positive": 112000,
+    "empty": 192,
+    "loads": {
+      "plain": {
+        "steps": 1000000,
+        "width": 256,
+        "interval": 25,
+        "allocated": 0,
+        "collections": 0,
+        "start": [
+          209,
+          8830976,
+          150257664
+        ],
+        "peak": [
+          209,
+          8830976,
+          150257664
+        ],
+        "end": [
+          209,
+          8830976,
+          150257664
+        ],
+        "post": [
+          208,
+          8830976,
+          150257664
+        ],
+        "stepUs": [
+          2.1,
+          3.9,
+          470.3
+        ]
+      },
+      "mixed": {
+        "steps": 1000000,
+        "width": 64,
+        "interval": 25,
+        "allocated": 1856,
+        "collections": 0,
+        "start": [
+          216,
+          8847360,
+          150257664
+        ],
+        "peak": [
+          217,
+          8847360,
+          150257664
+        ],
+        "end": [
+          217,
+          8847360,
+          150257664
+        ],
+        "post": [
+          216,
+          8847360,
+          147963904
+        ],
+        "stepUs": [
+          8.4,
+          15.1,
+          2111.4
+        ]
+      },
+      "rotate": {
+        "steps": 1000000,
+        "width": 256,
+        "interval": 25,
+        "allocated": 0,
+        "collections": 0,
+        "start": [
+          218,
+          8851456,
+          147968000
+        ],
+        "peak": [
+          218,
+          8851456,
+          147968000
+        ],
+        "end": [
+          218,
+          8851456,
+          147968000
+        ],
+        "post": [
+          218,
+          8851456,
+          147968000
+        ],
+        "stepUs": [
+          8.4,
+          15.6,
+          14585.7
+        ]
+      },
+      "resident": {
+        "steps": 1000000,
+        "width": 64,
+        "interval": 25,
+        "allocated": 1856,
+        "collections": 0,
+        "start": [
+          16602,
+          8851456,
+          164790272
+        ],
+        "peak": [
+          16603,
+          8851456,
+          164814848
+        ],
+        "end": [
+          16603,
+          8851456,
+          164814848
+        ],
+        "post": [
+          16602,
+          8851456,
+          164814848
+        ],
+        "stepUs": [
+          8.5,
+          14.6,
+          223.5
+        ]
+      }
+    },
+    "weakAlive": false
+  }
+}

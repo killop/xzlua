@@ -418,7 +418,7 @@ int luaD_precall (lua_State *L, StkId func, int nresults) {
     case LUA_TCCL:  /* C closure */
       f = clCvalue(func)->f;
 #if ZLUA_FAST_METATABLE
-      if (clCvalue(func)->xzKind >= XZ_FRAME_CALL && !L->hookmask)
+      if (clCvalue(func)->xzMethod && !L->hookmask)
         f = xzlua_frame_call;
       if (L->hookmask == 0 && zlua_is_fast_call(f)) {
         ptrdiff_t funcOff = savestack(L, func);

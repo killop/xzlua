@@ -1,0 +1,2091 @@
+{
+  "flags": [
+    "-batchmode",
+    "-force-d3d11",
+    "-screen-width",
+    "1280",
+    "-screen-height",
+    "720",
+    "-screen-fullscreen",
+    "0"
+  ],
+  "builds": {
+    "A": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "c06369336e63932ce74e1f679a6a0bb63ac33035e8763ae9106339cc4ea6c2f3",
+      "declarations": "5a7dfa2703f7cf3adbe0d4ed3e2a5661701672dc2efc2c0041a18144612c9493",
+      "probe": "fd2589f0bab19c8b6bebf137fb6ccc6e7c0bf4c555d03b3f7206c016e13ecf13",
+      "assemblyBytes": 22519296,
+      "metadataBytes": 5283104
+    },
+    "Z": {
+      "commit": "53c47d025ab8005140623c429771083234f6bfbb",
+      "assembly": "79a05a488fe4f7f9e6f12a5b65c60aba46d8726a7eab7574fe6652803f9c3767",
+      "declarations": "5a7dfa2703f7cf3adbe0d4ed3e2a5661701672dc2efc2c0041a18144612c9493",
+      "probe": "fd2589f0bab19c8b6bebf137fb6ccc6e7c0bf4c555d03b3f7206c016e13ecf13",
+      "assemblyBytes": 9053696,
+      "metadataBytes": 3125932
+    },
+    "D+": {
+      "plugin": "10e399b262b02687e7d79c9c68bd75fda55a068397a093653378571e0bc37129",
+      "assembly": "edcc80945739712e6846daf59cffa92a0d26ee1d77bc2c1718b8443eb523c627",
+      "install": "local",
+      "package": "6eafb6f50b93f32aa7007884d4e6650714924807067bf2b07921a20bd09ab0c5",
+      "content": "6020d668fa0e672b9938d4dae072df7f8f1a2cb32b0ee71365d870c1362d0f10",
+      "declarations": "5a7dfa2703f7cf3adbe0d4ed3e2a5661701672dc2efc2c0041a18144612c9493",
+      "probe": "fd2589f0bab19c8b6bebf137fb6ccc6e7c0bf4c555d03b3f7206c016e13ecf13",
+      "assemblyBytes": 10651648,
+      "metadataBytes": 3644512
+    }
+  },
+  "runs": {
+    "1000": {
+      "A": [
+        {
+          "log": "49a201b9a344a042db33a16ac8603d6995a85dd6c384f87c93a3a026d8792763",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 100306944,
+              "peakWorking": 100311040,
+              "private": 230027264,
+              "peakCommit": 230809600,
+              "managed": 364544,
+              "luaKiB": 0,
+              "game": 4136960,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 106553344,
+              "peakWorking": 106557440,
+              "private": 230895616,
+              "peakCommit": 230895616,
+              "managed": 921600,
+              "luaKiB": 51,
+              "game": 5083136,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "spread": {
+              "working": 124669952,
+              "peakWorking": 124674048,
+              "private": 236503040,
+              "peakCommit": 236503040,
+              "managed": 1224704,
+              "luaKiB": 4236,
+              "game": 15048704,
+              "plugin": 364544,
+              "unity": 9637888
+            },
+            "repeat": {
+              "working": 124669952,
+              "peakWorking": 124674048,
+              "private": 236503040,
+              "peakCommit": 236503040,
+              "managed": 1220608,
+              "luaKiB": 4236,
+              "game": 15048704,
+              "plugin": 364544,
+              "unity": 9637888
+            }
+          }
+        },
+        {
+          "log": "2e83480de89fdeba38b244babaeb988eecd2ea9ef4b842202706db2b9c16a189",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 99495936,
+              "peakWorking": 99500032,
+              "private": 228167680,
+              "peakCommit": 228950016,
+              "managed": 364544,
+              "luaKiB": 0,
+              "game": 4136960,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 105635840,
+              "peakWorking": 105639936,
+              "private": 229031936,
+              "peakCommit": 229031936,
+              "managed": 925696,
+              "luaKiB": 51,
+              "game": 5132288,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "spread": {
+              "working": 124473344,
+              "peakWorking": 124477440,
+              "private": 235229184,
+              "peakCommit": 235229184,
+              "managed": 1232896,
+              "luaKiB": 4236,
+              "game": 15097856,
+              "plugin": 364544,
+              "unity": 9637888
+            },
+            "repeat": {
+              "working": 124473344,
+              "peakWorking": 124477440,
+              "private": 235229184,
+              "peakCommit": 235229184,
+              "managed": 1228800,
+              "luaKiB": 4236,
+              "game": 15097856,
+              "plugin": 364544,
+              "unity": 9637888
+            }
+          }
+        },
+        {
+          "log": "716bc1fde9dab1264bf0b2ab0d142d64f7c1e70c4503178f790896a3770eb94d",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 99577856,
+              "peakWorking": 99581952,
+              "private": 226643968,
+              "peakCommit": 227422208,
+              "managed": 364544,
+              "luaKiB": 0,
+              "game": 4136960,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 105721856,
+              "peakWorking": 105725952,
+              "private": 227241984,
+              "peakCommit": 227422208,
+              "managed": 925696,
+              "luaKiB": 51,
+              "game": 5132288,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "spread": {
+              "working": 124510208,
+              "peakWorking": 124514304,
+              "private": 233439232,
+              "peakCommit": 233439232,
+              "managed": 1232896,
+              "luaKiB": 4236,
+              "game": 15097856,
+              "plugin": 364544,
+              "unity": 9637888
+            },
+            "repeat": {
+              "working": 124510208,
+              "peakWorking": 124514304,
+              "private": 233439232,
+              "peakCommit": 233439232,
+              "managed": 1228800,
+              "luaKiB": 4236,
+              "game": 15097856,
+              "plugin": 364544,
+              "unity": 9637888
+            }
+          }
+        }
+      ],
+      "Z": [
+        {
+          "log": "6e02bd2518494ca1edf5898636afbe0ac6b6f206b3bc5140e7bafdd4556ac63d",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 95596544,
+              "peakWorking": 95600640,
+              "private": 227819520,
+              "peakCommit": 228601856,
+              "managed": 315392,
+              "luaKiB": 0,
+              "game": 3956736,
+              "plugin": 0,
+              "unity": 9519104
+            },
+            "empty": {
+              "working": 95911936,
+              "peakWorking": 95916032,
+              "private": 227823616,
+              "peakCommit": 228601856,
+              "managed": 307200,
+              "luaKiB": 40,
+              "game": 4096000,
+              "plugin": 0,
+              "unity": 9588736
+            },
+            "spread": {
+              "working": 112898048,
+              "peakWorking": 112902144,
+              "private": 239751168,
+              "peakCommit": 239751168,
+              "managed": 307200,
+              "luaKiB": 5625,
+              "game": 4235264,
+              "plugin": 0,
+              "unity": 9588736
+            },
+            "repeat": {
+              "working": 112898048,
+              "peakWorking": 112902144,
+              "private": 239751168,
+              "peakCommit": 239751168,
+              "managed": 307200,
+              "luaKiB": 5625,
+              "game": 4235264,
+              "plugin": 0,
+              "unity": 9588736
+            }
+          }
+        },
+        {
+          "log": "b81cbdc20b086af559f42822a8e04e627b7878bb113f26805f1fd6d04d751d7c",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 95608832,
+              "peakWorking": 95612928,
+              "private": 226435072,
+              "peakCommit": 227205120,
+              "managed": 315392,
+              "luaKiB": 0,
+              "game": 3969024,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 95911936,
+              "peakWorking": 95916032,
+              "private": 226435072,
+              "peakCommit": 227205120,
+              "managed": 307200,
+              "luaKiB": 40,
+              "game": 4108288,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "spread": {
+              "working": 112812032,
+              "peakWorking": 112816128,
+              "private": 238399488,
+              "peakCommit": 238399488,
+              "managed": 307200,
+              "luaKiB": 5625,
+              "game": 4247552,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "repeat": {
+              "working": 112812032,
+              "peakWorking": 112816128,
+              "private": 238399488,
+              "peakCommit": 238399488,
+              "managed": 307200,
+              "luaKiB": 5625,
+              "game": 4247552,
+              "plugin": 0,
+              "unity": 9707520
+            }
+          }
+        },
+        {
+          "log": "9b8282ca77bb3a3d74d64cb06d158763c3fc47394aa06f80505e1b1cbe72d585",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 95776768,
+              "peakWorking": 95780864,
+              "private": 225386496,
+              "peakCommit": 226168832,
+              "managed": 315392,
+              "luaKiB": 0,
+              "game": 3969024,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 96079872,
+              "peakWorking": 96083968,
+              "private": 225386496,
+              "peakCommit": 226168832,
+              "managed": 307200,
+              "luaKiB": 40,
+              "game": 4108288,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "spread": {
+              "working": 113078272,
+              "peakWorking": 113082368,
+              "private": 237211648,
+              "peakCommit": 237211648,
+              "managed": 307200,
+              "luaKiB": 5625,
+              "game": 4247552,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "repeat": {
+              "working": 113078272,
+              "peakWorking": 113082368,
+              "private": 237211648,
+              "peakCommit": 237211648,
+              "managed": 307200,
+              "luaKiB": 5625,
+              "game": 4247552,
+              "plugin": 0,
+              "unity": 9707520
+            }
+          }
+        }
+      ],
+      "D+": [
+        {
+          "log": "2c9f1c396599144e612092d3bce9da84cedcb0e1d05b8a9b50742f4a17a5445b",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 96854016,
+              "peakWorking": 96858112,
+              "private": 226226176,
+              "peakCommit": 227004416,
+              "managed": 348160,
+              "luaKiB": 0,
+              "game": 4063232,
+              "plugin": 0,
+              "unity": 9576448
+            },
+            "empty": {
+              "working": 98746368,
+              "peakWorking": 98750464,
+              "private": 226357248,
+              "peakCommit": 227004416,
+              "managed": 491520,
+              "luaKiB": 51,
+              "game": 4771840,
+              "plugin": 249856,
+              "unity": 9576448
+            },
+            "spread": {
+              "working": 126500864,
+              "peakWorking": 126504960,
+              "private": 245477376,
+              "peakCommit": 245477376,
+              "managed": 5062656,
+              "luaKiB": 4365,
+              "game": 5734400,
+              "plugin": 266240,
+              "unity": 9576448
+            },
+            "repeat": {
+              "working": 126500864,
+              "peakWorking": 126504960,
+              "private": 245477376,
+              "peakCommit": 245477376,
+              "managed": 5058560,
+              "luaKiB": 4365,
+              "game": 5734400,
+              "plugin": 266240,
+              "unity": 9576448
+            }
+          }
+        },
+        {
+          "log": "3d4d0f8bbceba428608d34d5d63262ebd9a71b48b9e9b21113135d320c1054b0",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 96681984,
+              "peakWorking": 96686080,
+              "private": 228327424,
+              "peakCommit": 229105664,
+              "managed": 348160,
+              "luaKiB": 0,
+              "game": 4100096,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 98484224,
+              "peakWorking": 98488320,
+              "private": 228421632,
+              "peakCommit": 229105664,
+              "managed": 491520,
+              "luaKiB": 51,
+              "game": 4800512,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "spread": {
+              "working": 126238720,
+              "peakWorking": 126242816,
+              "private": 247586816,
+              "peakCommit": 247586816,
+              "managed": 5062656,
+              "luaKiB": 4365,
+              "game": 5750784,
+              "plugin": 266240,
+              "unity": 9637888
+            },
+            "repeat": {
+              "working": 126238720,
+              "peakWorking": 126242816,
+              "private": 247586816,
+              "peakCommit": 247586816,
+              "managed": 5058560,
+              "luaKiB": 4365,
+              "game": 5750784,
+              "plugin": 266240,
+              "unity": 9637888
+            }
+          }
+        },
+        {
+          "log": "70b91afe3fa633d99461430f717cc62bf19b22c106555d674be274eef426f608",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 96874496,
+              "peakWorking": 96878592,
+              "private": 227581952,
+              "peakCommit": 228364288,
+              "managed": 348160,
+              "luaKiB": 0,
+              "game": 4100096,
+              "plugin": 0,
+              "unity": 9633792
+            },
+            "empty": {
+              "working": 98578432,
+              "peakWorking": 98582528,
+              "private": 227667968,
+              "peakCommit": 228364288,
+              "managed": 491520,
+              "luaKiB": 51,
+              "game": 4800512,
+              "plugin": 249856,
+              "unity": 9633792
+            },
+            "spread": {
+              "working": 126410752,
+              "peakWorking": 126414848,
+              "private": 245919744,
+              "peakCommit": 246099968,
+              "managed": 5066752,
+              "luaKiB": 4365,
+              "game": 5750784,
+              "plugin": 266240,
+              "unity": 9633792
+            },
+            "repeat": {
+              "working": 126410752,
+              "peakWorking": 126414848,
+              "private": 245919744,
+              "peakCommit": 246099968,
+              "managed": 5062656,
+              "luaKiB": 4365,
+              "game": 5750784,
+              "plugin": 266240,
+              "unity": 9633792
+            }
+          }
+        }
+      ]
+    },
+    "50": {
+      "A": [
+        {
+          "log": "83ab6c34838f5c06fbeb88d10fa23d92076f9f79ea7c687c6c65ed0882280cc9",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 99684352,
+              "peakWorking": 99688448,
+              "private": 227102720,
+              "peakCommit": 227885056,
+              "managed": 360448,
+              "luaKiB": 0,
+              "game": 4136960,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 105910272,
+              "peakWorking": 105914368,
+              "private": 227966976,
+              "peakCommit": 227966976,
+              "managed": 925696,
+              "luaKiB": 51,
+              "game": 5132288,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "spread": {
+              "working": 106737664,
+              "peakWorking": 106741760,
+              "private": 228335616,
+              "peakCommit": 228335616,
+              "managed": 954368,
+              "luaKiB": 262,
+              "game": 5668864,
+              "plugin": 364544,
+              "unity": 9637888
+            },
+            "repeat": {
+              "working": 106737664,
+              "peakWorking": 106741760,
+              "private": 228335616,
+              "peakCommit": 228335616,
+              "managed": 950272,
+              "luaKiB": 262,
+              "game": 5668864,
+              "plugin": 364544,
+              "unity": 9637888
+            }
+          }
+        },
+        {
+          "log": "fc5e01aeaede3611d2da70023fd399aaeaa7519e70026f41ba85947455432207",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 99594240,
+              "peakWorking": 99598336,
+              "private": 228315136,
+              "peakCommit": 229093376,
+              "managed": 360448,
+              "luaKiB": 0,
+              "game": 4136960,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 105811968,
+              "peakWorking": 105816064,
+              "private": 229175296,
+              "peakCommit": 229175296,
+              "managed": 921600,
+              "luaKiB": 51,
+              "game": 5132288,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "spread": {
+              "working": 106602496,
+              "peakWorking": 106606592,
+              "private": 229548032,
+              "peakCommit": 229548032,
+              "managed": 946176,
+              "luaKiB": 262,
+              "game": 5668864,
+              "plugin": 364544,
+              "unity": 9637888
+            },
+            "repeat": {
+              "working": 106602496,
+              "peakWorking": 106606592,
+              "private": 229548032,
+              "peakCommit": 229548032,
+              "managed": 942080,
+              "luaKiB": 262,
+              "game": 5668864,
+              "plugin": 364544,
+              "unity": 9637888
+            }
+          }
+        },
+        {
+          "log": "f70d7ae7aa147b30ead3b65414efde083775b9f817adf21b9b8fe91f5195f875",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 99676160,
+              "peakWorking": 99680256,
+              "private": 228089856,
+              "peakCommit": 228872192,
+              "managed": 360448,
+              "luaKiB": 0,
+              "game": 4136960,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 105926656,
+              "peakWorking": 105930752,
+              "private": 228954112,
+              "peakCommit": 228954112,
+              "managed": 925696,
+              "luaKiB": 51,
+              "game": 5132288,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "spread": {
+              "working": 106885120,
+              "peakWorking": 106889216,
+              "private": 229466112,
+              "peakCommit": 229466112,
+              "managed": 954368,
+              "luaKiB": 262,
+              "game": 5668864,
+              "plugin": 364544,
+              "unity": 9637888
+            },
+            "repeat": {
+              "working": 106885120,
+              "peakWorking": 106889216,
+              "private": 229466112,
+              "peakCommit": 229466112,
+              "managed": 950272,
+              "luaKiB": 262,
+              "game": 5668864,
+              "plugin": 364544,
+              "unity": 9637888
+            }
+          }
+        }
+      ],
+      "Z": [
+        {
+          "log": "9c226b50e0b10591db3bec58081ff276668bec73eaea1c5bcec857ab8204892b",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 95764480,
+              "peakWorking": 95768576,
+              "private": 225370112,
+              "peakCommit": 226148352,
+              "managed": 311296,
+              "luaKiB": 0,
+              "game": 3969024,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 96071680,
+              "peakWorking": 96075776,
+              "private": 225370112,
+              "peakCommit": 226148352,
+              "managed": 307200,
+              "luaKiB": 40,
+              "game": 4108288,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "spread": {
+              "working": 96567296,
+              "peakWorking": 96571392,
+              "private": 225665024,
+              "peakCommit": 226148352,
+              "managed": 307200,
+              "luaKiB": 326,
+              "game": 4157440,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "repeat": {
+              "working": 96567296,
+              "peakWorking": 96571392,
+              "private": 225456128,
+              "peakCommit": 226148352,
+              "managed": 307200,
+              "luaKiB": 326,
+              "game": 4157440,
+              "plugin": 0,
+              "unity": 9707520
+            }
+          }
+        },
+        {
+          "log": "79e687a7914f3d89f7fc79b3a947d5f04c457bdf72f039d83a2fe88979dff12d",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 95842304,
+              "peakWorking": 95846400,
+              "private": 226988032,
+              "peakCommit": 227770368,
+              "managed": 311296,
+              "luaKiB": 0,
+              "game": 3969024,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 96153600,
+              "peakWorking": 96157696,
+              "private": 226988032,
+              "peakCommit": 227770368,
+              "managed": 307200,
+              "luaKiB": 40,
+              "game": 4108288,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "spread": {
+              "working": 96763904,
+              "peakWorking": 96768000,
+              "private": 227262464,
+              "peakCommit": 227770368,
+              "managed": 307200,
+              "luaKiB": 326,
+              "game": 4157440,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "repeat": {
+              "working": 96763904,
+              "peakWorking": 96768000,
+              "private": 227053568,
+              "peakCommit": 227770368,
+              "managed": 307200,
+              "luaKiB": 326,
+              "game": 4157440,
+              "plugin": 0,
+              "unity": 9707520
+            }
+          }
+        },
+        {
+          "log": "d07e1f0c93dc1a0b95c778b1854b4939c0e757627ba6e59396656bccf1dec950",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 95645696,
+              "peakWorking": 95649792,
+              "private": 228548608,
+              "peakCommit": 229330944,
+              "managed": 311296,
+              "luaKiB": 0,
+              "game": 3969024,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 95956992,
+              "peakWorking": 95961088,
+              "private": 228552704,
+              "peakCommit": 229330944,
+              "managed": 307200,
+              "luaKiB": 40,
+              "game": 4108288,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "spread": {
+              "working": 96649216,
+              "peakWorking": 96653312,
+              "private": 228900864,
+              "peakCommit": 229330944,
+              "managed": 307200,
+              "luaKiB": 326,
+              "game": 4157440,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "repeat": {
+              "working": 96649216,
+              "peakWorking": 96653312,
+              "private": 228691968,
+              "peakCommit": 229330944,
+              "managed": 307200,
+              "luaKiB": 326,
+              "game": 4157440,
+              "plugin": 0,
+              "unity": 9707520
+            }
+          }
+        }
+      ],
+      "D+": [
+        {
+          "log": "788a5121e685e6d17c9523fe93d8c1a13fe654dbeae692a8a73835dac119fb14",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 96669696,
+              "peakWorking": 96673792,
+              "private": 226529280,
+              "peakCommit": 227307520,
+              "managed": 344064,
+              "luaKiB": 0,
+              "game": 4100096,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 98566144,
+              "peakWorking": 98570240,
+              "private": 226590720,
+              "peakCommit": 227307520,
+              "managed": 491520,
+              "luaKiB": 51,
+              "game": 4800512,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "spread": {
+              "working": 102420480,
+              "peakWorking": 102424576,
+              "private": 229273600,
+              "peakCommit": 229273600,
+              "managed": 806912,
+              "luaKiB": 269,
+              "game": 5050368,
+              "plugin": 266240,
+              "unity": 9637888
+            },
+            "repeat": {
+              "working": 102420480,
+              "peakWorking": 102424576,
+              "private": 229273600,
+              "peakCommit": 229273600,
+              "managed": 802816,
+              "luaKiB": 269,
+              "game": 5050368,
+              "plugin": 266240,
+              "unity": 9637888
+            }
+          }
+        },
+        {
+          "log": "2cf18f4769d048a2ae3103ce32a5f91f00925621cf255f631cc42f1812cec7bc",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 96907264,
+              "peakWorking": 96911360,
+              "private": 225566720,
+              "peakCommit": 226344960,
+              "managed": 344064,
+              "luaKiB": 0,
+              "game": 4100096,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 98623488,
+              "peakWorking": 98627584,
+              "private": 225656832,
+              "peakCommit": 226344960,
+              "managed": 491520,
+              "luaKiB": 51,
+              "game": 4800512,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "spread": {
+              "working": 102412288,
+              "peakWorking": 102416384,
+              "private": 228286464,
+              "peakCommit": 228286464,
+              "managed": 806912,
+              "luaKiB": 269,
+              "game": 5050368,
+              "plugin": 266240,
+              "unity": 9637888
+            },
+            "repeat": {
+              "working": 102412288,
+              "peakWorking": 102416384,
+              "private": 228286464,
+              "peakCommit": 228286464,
+              "managed": 802816,
+              "luaKiB": 269,
+              "game": 5050368,
+              "plugin": 266240,
+              "unity": 9637888
+            }
+          }
+        },
+        {
+          "log": "40683ac9b2781d7648a9b04c9b06b606d7c217ec15127b65ef1b1390f5dad1e6",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 96677888,
+              "peakWorking": 96681984,
+              "private": 227811328,
+              "peakCommit": 228593664,
+              "managed": 344064,
+              "luaKiB": 0,
+              "game": 4100096,
+              "plugin": 0,
+              "unity": 9633792
+            },
+            "empty": {
+              "working": 98529280,
+              "peakWorking": 98533376,
+              "private": 227872768,
+              "peakCommit": 228593664,
+              "managed": 491520,
+              "luaKiB": 51,
+              "game": 4800512,
+              "plugin": 249856,
+              "unity": 9633792
+            },
+            "spread": {
+              "working": 102395904,
+              "peakWorking": 102400000,
+              "private": 230555648,
+              "peakCommit": 230555648,
+              "managed": 806912,
+              "luaKiB": 269,
+              "game": 5050368,
+              "plugin": 266240,
+              "unity": 9633792
+            },
+            "repeat": {
+              "working": 102395904,
+              "peakWorking": 102400000,
+              "private": 230555648,
+              "peakCommit": 230555648,
+              "managed": 802816,
+              "luaKiB": 269,
+              "game": 5050368,
+              "plugin": 266240,
+              "unity": 9633792
+            }
+          }
+        }
+      ]
+    },
+    "16": {
+      "A": [
+        {
+          "log": "4ad3f3614401fa0f553150f2fee830d66b2f9896c3a119b0627fd36c9c20c744",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 99356672,
+              "peakWorking": 99360768,
+              "private": 226467840,
+              "peakCommit": 227246080,
+              "managed": 360448,
+              "luaKiB": 0,
+              "game": 4136960,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 105582592,
+              "peakWorking": 105586688,
+              "private": 227336192,
+              "peakCommit": 227336192,
+              "managed": 925696,
+              "luaKiB": 51,
+              "game": 5132288,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "table": {
+              "working": 123150336,
+              "peakWorking": 123158528,
+              "private": 244948992,
+              "peakCommit": 253415424,
+              "managed": 929792,
+              "luaKiB": 16435,
+              "game": 5140480,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "released": {
+              "working": 106369024,
+              "peakWorking": 123158528,
+              "private": 228130816,
+              "peakCommit": 253415424,
+              "managed": 929792,
+              "luaKiB": 51,
+              "game": 5140480,
+              "plugin": 339968,
+              "unity": 9637888
+            }
+          }
+        },
+        {
+          "log": "2199ed8d9e4b606b835fa66b0e57103d18cbe26456826b29237dd3071a498264",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 99700736,
+              "peakWorking": 99704832,
+              "private": 229691392,
+              "peakCommit": 230473728,
+              "managed": 360448,
+              "luaKiB": 0,
+              "game": 4136960,
+              "plugin": 0,
+              "unity": 9625600
+            },
+            "empty": {
+              "working": 105943040,
+              "peakWorking": 105947136,
+              "private": 230555648,
+              "peakCommit": 230555648,
+              "managed": 925696,
+              "luaKiB": 51,
+              "game": 5132288,
+              "plugin": 339968,
+              "unity": 9625600
+            },
+            "table": {
+              "working": 123658240,
+              "peakWorking": 123682816,
+              "private": 248307712,
+              "peakCommit": 256765952,
+              "managed": 929792,
+              "luaKiB": 16435,
+              "game": 5140480,
+              "plugin": 339968,
+              "unity": 9625600
+            },
+            "released": {
+              "working": 106876928,
+              "peakWorking": 123682816,
+              "private": 231489536,
+              "peakCommit": 256765952,
+              "managed": 929792,
+              "luaKiB": 51,
+              "game": 5140480,
+              "plugin": 339968,
+              "unity": 9625600
+            }
+          }
+        },
+        {
+          "log": "2238b799f5f134cfc9670214ee102531a302d067f96ad86a906ca96863f6feb4",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 99610624,
+              "peakWorking": 99614720,
+              "private": 227033088,
+              "peakCommit": 227811328,
+              "managed": 360448,
+              "luaKiB": 0,
+              "game": 4136960,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 105893888,
+              "peakWorking": 105897984,
+              "private": 227897344,
+              "peakCommit": 227897344,
+              "managed": 925696,
+              "luaKiB": 51,
+              "game": 5132288,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "table": {
+              "working": 123478016,
+              "peakWorking": 123510784,
+              "private": 245510144,
+              "peakCommit": 253960192,
+              "managed": 929792,
+              "luaKiB": 16435,
+              "game": 5140480,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "released": {
+              "working": 106696704,
+              "peakWorking": 123510784,
+              "private": 228691968,
+              "peakCommit": 253960192,
+              "managed": 929792,
+              "luaKiB": 51,
+              "game": 5140480,
+              "plugin": 339968,
+              "unity": 9637888
+            }
+          }
+        }
+      ],
+      "Z": [
+        {
+          "log": "725207b48bbfa78672edd2105b745829c81ec4e18756694c198770b1ca914e57",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 95780864,
+              "peakWorking": 95784960,
+              "private": 228302848,
+              "peakCommit": 229081088,
+              "managed": 311296,
+              "luaKiB": 0,
+              "game": 3969024,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 96092160,
+              "peakWorking": 96096256,
+              "private": 228306944,
+              "peakCommit": 229081088,
+              "managed": 307200,
+              "luaKiB": 40,
+              "game": 4108288,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "table": {
+              "working": 113672192,
+              "peakWorking": 113692672,
+              "private": 245923840,
+              "peakCommit": 254386176,
+              "managed": 315392,
+              "luaKiB": 16424,
+              "game": 4120576,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "released": {
+              "working": 96890880,
+              "peakWorking": 113692672,
+              "private": 229105664,
+              "peakCommit": 254386176,
+              "managed": 311296,
+              "luaKiB": 40,
+              "game": 4120576,
+              "plugin": 0,
+              "unity": 9707520
+            }
+          }
+        },
+        {
+          "log": "d7806e040f025a8d22035b9f4a28a2bb1546043a55703c101d1aca9e3d4d3bc0",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 95580160,
+              "peakWorking": 95584256,
+              "private": 227364864,
+              "peakCommit": 228143104,
+              "managed": 311296,
+              "luaKiB": 0,
+              "game": 3969024,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 95883264,
+              "peakWorking": 95887360,
+              "private": 227364864,
+              "peakCommit": 228143104,
+              "managed": 307200,
+              "luaKiB": 40,
+              "game": 4108288,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "table": {
+              "working": 113471488,
+              "peakWorking": 113508352,
+              "private": 244981760,
+              "peakCommit": 253427712,
+              "managed": 315392,
+              "luaKiB": 16424,
+              "game": 4120576,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "released": {
+              "working": 96690176,
+              "peakWorking": 113508352,
+              "private": 228163584,
+              "peakCommit": 253427712,
+              "managed": 311296,
+              "luaKiB": 40,
+              "game": 4120576,
+              "plugin": 0,
+              "unity": 9707520
+            }
+          }
+        },
+        {
+          "log": "fc8037c8bf839fb42b78ca0b864c359e01394b0220ae39abd5447c195a40915f",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 95772672,
+              "peakWorking": 95776768,
+              "private": 227799040,
+              "peakCommit": 228577280,
+              "managed": 311296,
+              "luaKiB": 0,
+              "game": 3969024,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 96075776,
+              "peakWorking": 96079872,
+              "private": 227799040,
+              "peakCommit": 228577280,
+              "managed": 307200,
+              "luaKiB": 40,
+              "game": 4108288,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "table": {
+              "working": 113664000,
+              "peakWorking": 113672192,
+              "private": 245415936,
+              "peakCommit": 253837312,
+              "managed": 315392,
+              "luaKiB": 16424,
+              "game": 4120576,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "released": {
+              "working": 96882688,
+              "peakWorking": 113672192,
+              "private": 228597760,
+              "peakCommit": 253837312,
+              "managed": 311296,
+              "luaKiB": 40,
+              "game": 4120576,
+              "plugin": 0,
+              "unity": 9707520
+            }
+          }
+        }
+      ],
+      "D+": [
+        {
+          "log": "1eb38f20c2376ff5a54b1b98c04a266f45fca66c40436cb648e86a52ce657325",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 96759808,
+              "peakWorking": 96763904,
+              "private": 226029568,
+              "peakCommit": 226811904,
+              "managed": 344064,
+              "luaKiB": 0,
+              "game": 4100096,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 98549760,
+              "peakWorking": 98553856,
+              "private": 226119680,
+              "peakCommit": 226811904,
+              "managed": 491520,
+              "luaKiB": 51,
+              "game": 4800512,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "table": {
+              "working": 116432896,
+              "peakWorking": 116473856,
+              "private": 244043776,
+              "peakCommit": 252485632,
+              "managed": 495616,
+              "luaKiB": 16435,
+              "game": 4804608,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "released": {
+              "working": 99651584,
+              "peakWorking": 116473856,
+              "private": 227225600,
+              "peakCommit": 252485632,
+              "managed": 495616,
+              "luaKiB": 51,
+              "game": 4804608,
+              "plugin": 249856,
+              "unity": 9637888
+            }
+          }
+        },
+        {
+          "log": "54e048281e2bcf3a5cfe0bdc28ea593d38aba9245d0e922d7d4ac07015d1c395",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 96604160,
+              "peakWorking": 96608256,
+              "private": 229249024,
+              "peakCommit": 230031360,
+              "managed": 344064,
+              "luaKiB": 0,
+              "game": 4100096,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 98443264,
+              "peakWorking": 98447360,
+              "private": 229314560,
+              "peakCommit": 230031360,
+              "managed": 491520,
+              "luaKiB": 51,
+              "game": 4800512,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "table": {
+              "working": 116252672,
+              "peakWorking": 116322304,
+              "private": 247173120,
+              "peakCommit": 255586304,
+              "managed": 495616,
+              "luaKiB": 16435,
+              "game": 4804608,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "released": {
+              "working": 99471360,
+              "peakWorking": 116322304,
+              "private": 230354944,
+              "peakCommit": 255586304,
+              "managed": 495616,
+              "luaKiB": 51,
+              "game": 4804608,
+              "plugin": 249856,
+              "unity": 9637888
+            }
+          }
+        },
+        {
+          "log": "8ddb9421cf63c1579e97935cf647665f9dabddc9eb0c20696eb1653290ce6956",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 96657408,
+              "peakWorking": 96661504,
+              "private": 227282944,
+              "peakCommit": 228061184,
+              "managed": 344064,
+              "luaKiB": 0,
+              "game": 4100096,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 98480128,
+              "peakWorking": 98484224,
+              "private": 227344384,
+              "peakCommit": 228061184,
+              "managed": 491520,
+              "luaKiB": 51,
+              "game": 4800512,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "table": {
+              "working": 116285440,
+              "peakWorking": 116301824,
+              "private": 245198848,
+              "peakCommit": 253665280,
+              "managed": 495616,
+              "luaKiB": 16435,
+              "game": 4804608,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "released": {
+              "working": 99504128,
+              "peakWorking": 116301824,
+              "private": 228380672,
+              "peakCommit": 253665280,
+              "managed": 495616,
+              "luaKiB": 51,
+              "game": 4804608,
+              "plugin": 249856,
+              "unity": 9637888
+            }
+          }
+        }
+      ]
+    },
+    "64": {
+      "A": [
+        {
+          "log": "028dc29ac142a69e7e3babc30aa525012034c5cf69ff59a0ad9390869835fc48",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 99545088,
+              "peakWorking": 99549184,
+              "private": 227155968,
+              "peakCommit": 227938304,
+              "managed": 360448,
+              "luaKiB": 0,
+              "game": 4136960,
+              "plugin": 0,
+              "unity": 9625600
+            },
+            "empty": {
+              "working": 105803776,
+              "peakWorking": 105807872,
+              "private": 228020224,
+              "peakCommit": 228020224,
+              "managed": 925696,
+              "luaKiB": 51,
+              "game": 5132288,
+              "plugin": 339968,
+              "unity": 9625600
+            },
+            "table": {
+              "working": 173846528,
+              "peakWorking": 173891584,
+              "private": 296062976,
+              "peakCommit": 329715712,
+              "managed": 929792,
+              "luaKiB": 65587,
+              "game": 5140480,
+              "plugin": 339968,
+              "unity": 9625600
+            },
+            "released": {
+              "working": 106733568,
+              "peakWorking": 173891584,
+              "private": 228814848,
+              "peakCommit": 329715712,
+              "managed": 929792,
+              "luaKiB": 51,
+              "game": 5140480,
+              "plugin": 339968,
+              "unity": 9625600
+            }
+          }
+        },
+        {
+          "log": "599c204eb52728daebef9f6b16167801901baa2f967224d6ea829f9c8355ae1d",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 99463168,
+              "peakWorking": 99467264,
+              "private": 226861056,
+              "peakCommit": 227639296,
+              "managed": 360448,
+              "luaKiB": 0,
+              "game": 4136960,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 105721856,
+              "peakWorking": 105725952,
+              "private": 227725312,
+              "peakCommit": 227725312,
+              "managed": 925696,
+              "luaKiB": 51,
+              "game": 5132288,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "table": {
+              "working": 173637632,
+              "peakWorking": 173666304,
+              "private": 295768064,
+              "peakCommit": 329437184,
+              "managed": 929792,
+              "luaKiB": 65587,
+              "game": 5140480,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "released": {
+              "working": 106524672,
+              "peakWorking": 173666304,
+              "private": 228519936,
+              "peakCommit": 329437184,
+              "managed": 929792,
+              "luaKiB": 51,
+              "game": 5140480,
+              "plugin": 339968,
+              "unity": 9637888
+            }
+          }
+        },
+        {
+          "log": "ff0acdfd49996a989193cda763eb11e97089ef8bef1bba374d601b7ef6d267f0",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 99471360,
+              "peakWorking": 99475456,
+              "private": 226476032,
+              "peakCommit": 227254272,
+              "managed": 360448,
+              "luaKiB": 0,
+              "game": 4136960,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 105709568,
+              "peakWorking": 105713664,
+              "private": 227340288,
+              "peakCommit": 227340288,
+              "managed": 925696,
+              "luaKiB": 51,
+              "game": 5132288,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "table": {
+              "working": 173584384,
+              "peakWorking": 173649920,
+              "private": 295383040,
+              "peakCommit": 329015296,
+              "managed": 929792,
+              "luaKiB": 65587,
+              "game": 5140480,
+              "plugin": 339968,
+              "unity": 9637888
+            },
+            "released": {
+              "working": 106471424,
+              "peakWorking": 173649920,
+              "private": 228134912,
+              "peakCommit": 329015296,
+              "managed": 929792,
+              "luaKiB": 51,
+              "game": 5140480,
+              "plugin": 339968,
+              "unity": 9637888
+            }
+          }
+        }
+      ],
+      "Z": [
+        {
+          "log": "21fca153fbe56e5d6e7a210720378225c0e7484eea957f7d4cdead42e6b20291",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 95440896,
+              "peakWorking": 95444992,
+              "private": 228323328,
+              "peakCommit": 229105664,
+              "managed": 311296,
+              "luaKiB": 0,
+              "game": 3969024,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 95744000,
+              "peakWorking": 95748096,
+              "private": 228327424,
+              "peakCommit": 229105664,
+              "managed": 307200,
+              "luaKiB": 40,
+              "game": 4108288,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "table": {
+              "working": 163663872,
+              "peakWorking": 163708928,
+              "private": 296370176,
+              "peakCommit": 330022912,
+              "managed": 315392,
+              "luaKiB": 65576,
+              "game": 4120576,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "released": {
+              "working": 96550912,
+              "peakWorking": 163708928,
+              "private": 229122048,
+              "peakCommit": 330022912,
+              "managed": 311296,
+              "luaKiB": 40,
+              "game": 4120576,
+              "plugin": 0,
+              "unity": 9707520
+            }
+          }
+        },
+        {
+          "log": "b399bd2563786cd375f9db9f1b1c3a5a21cd41baa6bf2d951d995080839d61b5",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 95604736,
+              "peakWorking": 95608832,
+              "private": 229093376,
+              "peakCommit": 229871616,
+              "managed": 311296,
+              "luaKiB": 0,
+              "game": 3969024,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 95907840,
+              "peakWorking": 95911936,
+              "private": 229097472,
+              "peakCommit": 229871616,
+              "managed": 307200,
+              "luaKiB": 40,
+              "game": 4108288,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "table": {
+              "working": 163827712,
+              "peakWorking": 163897344,
+              "private": 297140224,
+              "peakCommit": 330768384,
+              "managed": 315392,
+              "luaKiB": 65576,
+              "game": 4120576,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "released": {
+              "working": 96714752,
+              "peakWorking": 163897344,
+              "private": 229892096,
+              "peakCommit": 330768384,
+              "managed": 311296,
+              "luaKiB": 40,
+              "game": 4120576,
+              "plugin": 0,
+              "unity": 9707520
+            }
+          }
+        },
+        {
+          "log": "f4e8f328b9644242ada9dc8d64846ec63e4e71dbeffdcbc4f88464384c39f907",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 95817728,
+              "peakWorking": 95821824,
+              "private": 226889728,
+              "peakCommit": 227667968,
+              "managed": 311296,
+              "luaKiB": 0,
+              "game": 3969024,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 96120832,
+              "peakWorking": 96124928,
+              "private": 226889728,
+              "peakCommit": 227667968,
+              "managed": 307200,
+              "luaKiB": 40,
+              "game": 4108288,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "table": {
+              "working": 164044800,
+              "peakWorking": 164069376,
+              "private": 294932480,
+              "peakCommit": 328605696,
+              "managed": 315392,
+              "luaKiB": 65576,
+              "game": 4120576,
+              "plugin": 0,
+              "unity": 9707520
+            },
+            "released": {
+              "working": 96931840,
+              "peakWorking": 164069376,
+              "private": 227684352,
+              "peakCommit": 328605696,
+              "managed": 311296,
+              "luaKiB": 40,
+              "game": 4120576,
+              "plugin": 0,
+              "unity": 9707520
+            }
+          }
+        }
+      ],
+      "D+": [
+        {
+          "log": "ee25b0de0abd3e88b15781ac9b9018471554016e6eacf5a9e4da313839fd470d",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 96776192,
+              "peakWorking": 96780288,
+              "private": 226779136,
+              "peakCommit": 227561472,
+              "managed": 344064,
+              "luaKiB": 0,
+              "game": 4100096,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 98619392,
+              "peakWorking": 98623488,
+              "private": 226840576,
+              "peakCommit": 227561472,
+              "managed": 491520,
+              "luaKiB": 51,
+              "game": 4800512,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "table": {
+              "working": 166723584,
+              "peakWorking": 166776832,
+              "private": 295088128,
+              "peakCommit": 328732672,
+              "managed": 495616,
+              "luaKiB": 65587,
+              "game": 4804608,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "released": {
+              "working": 99610624,
+              "peakWorking": 166776832,
+              "private": 227840000,
+              "peakCommit": 328732672,
+              "managed": 495616,
+              "luaKiB": 51,
+              "game": 4804608,
+              "plugin": 249856,
+              "unity": 9637888
+            }
+          }
+        },
+        {
+          "log": "02b7ce61b19527d0dd34df547a31ffb2aa9d0a020d5eacf7b0abd63b31e20aef",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 96784384,
+              "peakWorking": 96788480,
+              "private": 228478976,
+              "peakCommit": 229257216,
+              "managed": 344064,
+              "luaKiB": 0,
+              "game": 4100096,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 98652160,
+              "peakWorking": 98656256,
+              "private": 228544512,
+              "peakCommit": 229257216,
+              "managed": 491520,
+              "luaKiB": 51,
+              "game": 4800512,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "table": {
+              "working": 166805504,
+              "peakWorking": 166858752,
+              "private": 296833024,
+              "peakCommit": 330473472,
+              "managed": 495616,
+              "luaKiB": 65587,
+              "game": 4804608,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "released": {
+              "working": 99692544,
+              "peakWorking": 166858752,
+              "private": 229584896,
+              "peakCommit": 330473472,
+              "managed": 495616,
+              "luaKiB": 51,
+              "game": 4804608,
+              "plugin": 249856,
+              "unity": 9637888
+            }
+          }
+        },
+        {
+          "log": "8c34b7e297ee85baa546a9b2c9d5a526a125bacf4d026411ce4b6720be28cb2e",
+          "device": [
+            "2022.3.62f2",
+            "Direct3D11",
+            "NVIDIA GeForce RTX 4070",
+            "1280",
+            "720"
+          ],
+          "stages": {
+            "start": {
+              "working": 96739328,
+              "peakWorking": 96743424,
+              "private": 226226176,
+              "peakCommit": 227008512,
+              "managed": 344064,
+              "luaKiB": 0,
+              "game": 4100096,
+              "plugin": 0,
+              "unity": 9637888
+            },
+            "empty": {
+              "working": 98586624,
+              "peakWorking": 98590720,
+              "private": 226287616,
+              "peakCommit": 227008512,
+              "managed": 491520,
+              "luaKiB": 51,
+              "game": 4800512,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "table": {
+              "working": 166780928,
+              "peakWorking": 166801408,
+              "private": 294608896,
+              "peakCommit": 328286208,
+              "managed": 495616,
+              "luaKiB": 65587,
+              "game": 4804608,
+              "plugin": 249856,
+              "unity": 9637888
+            },
+            "released": {
+              "working": 99667968,
+              "peakWorking": 166801408,
+              "private": 227360768,
+              "peakCommit": 328286208,
+              "managed": 495616,
+              "luaKiB": 51,
+              "game": 4804608,
+              "plugin": 249856,
+              "unity": 9637888
+            }
+          }
+        }
+      ]
+    }
+  }
+}

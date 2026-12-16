@@ -1,0 +1,239 @@
+// Included only in the Win64 memory fixture, alongside the GC60 counters.
+#if !UNITY_EDITOR
+using System;
+using System.Runtime.CompilerServices;
+using Bench;
+using XLua;
+using UnityEngine;
+using Clock = System.Diagnostics.Stopwatch;
+
+public static partial class AllocationProbe
+{
+    const int Steps = 10000;
+    const int Interval = 25;
+    static readonly long[] ticks = new long[Steps];
+    static string script;
+    static readonly string[] Names = {"plain", "mixed", "rotate", "resident"};
+
+    const string Work = @"
+memory_first, memory_second = obj, other
+local keys = {}
+for i=1,128 do keys[i] = string.format('slot%04d',i) end
+function memory_plain(n)
+    assert(bench_inst_method_int(n)==n*(n+7)/2)
+    assert(bench_inst_method_obj(n)==7*n)
+end
+function memory_mixed(n)
+    memory_plain(n)
+    assert(bench_inst_method_str(n)==15*n)
+    assert(bench_dict_indexer_get(n)==500*n)
+    assert(bench_uvec3_method(n)==2)
+    bench_event_add_remove(4)
+    assert(bench_event_fire(8)==8)
+    assert(bench_game_ecs_1000(1)>0)
+end
+memory_resident = memory_mixed
+function memory_rotate(n)
+    local s = 0
+    for i=1,n do s = s + obj:StrLen(keys[(i-1)%128+1]) end
+    assert(s==8*n)
+end
+";
+
+    struct Point
+    {
+        internal int Lua;
+        internal long Managed, Private;
+        internal Point(LuaEnv e)
+        {
+            Lua = e == null ? 0 : e.Memroy;
+            Managed = GC.GetTotalMemory(false);
+            Private = checked((long)PrivateBytes());
+        }
+        internal void Max(Point p)
+        {
+            Lua = Math.Max(Lua,p.Lua);
+            Managed = Math.Max(Managed,p.Managed);
+            Private = Math.Max(Private,p.Private);
+        }
+        public override string ToString() => $"{Lua},{Managed},{Private}";
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Step(LuaEnv env, Action<int> action, int n)
+    {
+        action(n);
+        env.Tick();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void MeasureRun(LuaEnv env, string name)
+    {
+        var action = env.Global.Get<Action<int>>("memory_"+name);
+        int n = name=="mixed" || name=="resident" ? 64 : 256;
+        if (name=="resident")
+            env.DoString("permanent = {}; for i=1,1048576 do permanent[i]=i end");
+        for (int i=0; i<256; ++i) Step(env,action,n);
+        var L = (IntPtr)typeof(LuaEnv).GetField("rawL",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(env);
+        int top = XLua.LuaDLL.Lua.lua_gettop(L);
+        Drain(env);
+        var start = new Point(env);
+        var peak = start;
+        int collections = GC.CollectionCount(0);
+        long initial = Total();
+        for (int i=0; i<Steps; ++i)
+        {
+            long t = Clock.GetTimestamp();
+            Step(env,action,n);
+            ticks[i] = Clock.GetTimestamp()-t;
+            if ((i+1)%Interval==0)
+            {
+                peak.Max(new Point(env));
+                Require(peak.Lua-start.Lua < 131072, "Lua heap grew by 128 MiB");
+            }
+        }
+        long allocated = Total()-initial;
+        int count = GC.CollectionCount(0)-collections;
+        var end = new Point(env);
+        Drain(env);
+        var retained = new Point(env);
+        if (name=="resident")
+            env.DoString("assert(permanent[1048576]==1048576); permanent=nil");
+        Require(XLua.LuaDLL.Lua.lua_gettop(L)==top, "Lua stack drift");
+        Array.Sort(ticks);
+        Debug.Log($"XZLOAD|{name}|{Steps}|{n}|{Interval}|{allocated}|{count}|{start}|{peak}|{end}|{retained}|{Clock.Frequency}|{ticks[Steps/2]}|{ticks[Steps*99/100]}|{ticks[Steps-1]}");
+        GC.KeepAlive(action);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Populate(LuaEnv env, bool measure)
+    {
+        env.DoString(script);
+        Require(env.Global.Get<Func<string>>("bench_check")()=="OK","initial checksum");
+        if (measure)
+        {
+            foreach (string name in Names) MeasureRun(env,name);
+        }
+        else
+        {
+            var body = env.Global.Get<Action<int>>("memory_mixed");
+            for (int i=0; i<16; ++i) Step(env,body,64);
+        }
+        UnityEngine.Object.DestroyImmediate(env.Global.Get<BenchTarget>("memory_first").Trans.gameObject);
+        UnityEngine.Object.DestroyImmediate(env.Global.Get<BenchTarget>("memory_second").Trans.gameObject);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static WeakReference Cycle(bool measure)
+    {
+        var env = new LuaEnv();
+        var reference = new WeakReference(env);
+        Populate(env,measure);
+        Drain(env);
+        env.Dispose();
+        return reference;
+    }
+
+    static void CollectClosed()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
+
+    static void CheckPacing()
+    {
+        var setting = typeof(LuaEnv).GetProperty("GcOnGrowth");
+        if (setting == null) { Debug.Log("XZPACE|upstream"); return; }
+        using (var env = new LuaEnv())
+        {
+            Require((bool)setting.GetValue(env), "growth work disabled");
+            env.GcPause = 214;
+            env.GcStepmul = 253;
+            // Stack space, the step function and the original builtin must
+            // survive a stopped GC, a global replacement and a failing __gc.
+            var state = (IntPtr)typeof(LuaEnv).GetField("rawL",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(env);
+            int top = XLua.LuaDLL.Lua.lua_gettop(state);
+            env.DoString(@"
+                original_gc = collectgarbage
+                collectgarbage = function() error('unexpected global lookup') end
+                function fill()
+                    pad = {}
+                    for i=1,65536 do pad[i]=i end
+                end");
+            Drain(env);
+            env.StopGc();
+            env.DoString("hits=0; setmetatable({}, {__gc=function() hits=hits+1 end}); fill()");
+            env.Tick();
+            env.DoString("assert(hits==0 and not original_gc('isrunning')); pad=nil");
+            env.RestartGc();
+            Drain(env);
+            env.DoString("assert(hits==1)");
+            setting.SetValue(env,false);
+            env.StopGc();
+            env.DoString("setmetatable({}, {__gc=function() hits=hits+1 end}); fill()");
+            env.RestartGc();
+            env.Tick();
+            env.StopGc();
+            env.DoString("assert(hits==1)");
+            env.RestartGc();
+            setting.SetValue(env,true);
+            env.Tick();
+            env.DoString("assert(hits==2); pad=nil");
+            Drain(env);
+            env.StopGc();
+            env.DoString("setmetatable({}, {__gc=function() error('step-error') end}); fill()");
+            env.RestartGc();
+            bool caught=false;
+            try { env.Tick(); }
+            catch (LuaException e) { caught=e.Message.Contains("step-error"); }
+            Require(caught && XLua.LuaDLL.Lua.lua_gettop(state)==top, "unprotected finalizer");
+            env.DoString("assert(pad[65536]==65536); collectgarbage=original_gc; pad=nil");
+            Require(env.GcPause==214 && env.GcStepmul==253,"custom GC tuning lost");
+            Drain(env);
+        }
+        Debug.Log("XZPACE|ok");
+    }
+
+    static void MemoryRun()
+    {
+        Require(!Application.isEditor && !Debug.isDebugBuild,"Release only");
+        BenchTarget.EnsureAotInstantiations();
+        script = BenchSuite.BuildLuaScript(false).Replace("function bench_check()", Work+"\nfunction bench_check()");
+        int before = GC.CollectionCount(0);
+        CollectClosed();
+        int control = GC.CollectionCount(0)-before;
+        long baseline = Total();
+        for (int i=0;i<1000;i++) sink = new byte[64];
+        long positive = Total()-baseline;
+        Require(control>0 && positive>=64000,"GC counter calibration");
+        var point = new Point(null);
+        baseline = Total();
+        for (int i=0; i<Steps/Interval; i++) point.Max(new Point(null));
+        long empty = Total()-baseline;
+        Debug.Log($"XZCONTROL|{Application.unityVersion}|{control}|{positive}|{empty}");
+        if (Array.IndexOf(Environment.GetCommandLineArgs(),"-xzLifetime")>=0)
+        {
+            CheckPacing();
+            var refs = new WeakReference[33];
+            for (int i=0; i<refs.Length; ++i)
+            {
+                refs[i] = Cycle(false);
+                CollectClosed();
+                int alive=0;
+                for (int j=0;j<=i;++j) if (refs[j].IsAlive) ++alive;
+                Debug.Log($"XZCLOSE|{i}|{alive}|{new Point(null)}");
+            }
+        }
+        else
+        {
+            var reference = Cycle(true);
+            CollectClosed();
+            Debug.Log($"XZCLOSED|{reference.IsAlive}|{new Point(null)}");
+        }
+        Debug.Log("XZRESULT|memory-ok");
+    }
+}
+#endif

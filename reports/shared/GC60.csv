@@ -1,0 +1,121 @@
+﻿编号,场景,运行环境,每批单位,xLua,D,D+,E1,E2
+1,实例整数字段读,editor,events,0,0,0,0,0
+1,实例整数字段读,player,bytes,0,0,0,0,0
+2,实例整数字段写,editor,events,0,0,0,0,0
+2,实例整数字段写,player,bytes,0,0,0,0,0
+3,实例整数属性读,editor,events,0,0,0,0,0
+3,实例整数属性读,player,bytes,0,0,0,0,0
+4,实例整数属性写,editor,events,0,0,0,0,0
+4,实例整数属性写,player,bytes,0,0,0,0,0
+5,短字符串字段读,editor,events,0,0,0,0,0
+5,短字符串字段读,player,bytes,0,0,0,0,0
+6,静态整数字段读,editor,events,0,0,0,0,0
+6,静态整数字段读,player,bytes,0,0,0,0,0
+7,经命名空间读静态字段,editor,events,0,0,0,0,0
+7,经命名空间读静态字段,player,bytes,0,0,0,0,0
+8,Vector3 字段读,editor,events,0,0,0,0,0
+8,Vector3 字段读,player,bytes,0,0,0,0,0
+9,Vector3 三参数构造,editor,events,0,0,0,0,0
+9,Vector3 三参数构造,player,bytes,0,0,0,0,0
+10,Vector3 加法,editor,events,0,0,0,0,0
+10,Vector3 加法,player,bytes,0,0,0,0,0
+11,Vector3 实例方法,editor,events,0,0,0,0,0
+11,Vector3 实例方法,player,bytes,0,0,0,0,0
+12,Transform.position 写后读,editor,events,0,0,0,0,0
+12,Transform.position 写后读,player,bytes,0,0,0,0,0
+13,自定义 Vec3 字段读,editor,events,0,0,0,0,0
+13,自定义 Vec3 字段读,player,bytes,0,0,0,0,0
+14,自定义 Vec3 构造,editor,events,0,0,0,0,0
+14,自定义 Vec3 构造,player,bytes,0,0,0,0,0
+15,自定义 Vec3 加法,editor,events,0,0,0,0,0
+15,自定义 Vec3 加法,player,bytes,0,0,0,0,0
+16,自定义 Vec3 实例方法,editor,events,0,0,0,0,0
+16,自定义 Vec3 实例方法,player,bytes,0,0,0,0,0
+17,双整数实例方法,editor,events,0,0,0,0,0
+17,双整数实例方法,player,bytes,0,0,0,0,0
+18,对象参数,editor,events,0,0,0,0,0
+18,对象参数,player,bytes,0,0,0,0,0
+19,短字符串参数,editor,events,1000,0,0,0,0
+19,短字符串参数,player,bytes,64000,0,0,0,0
+20,双整数静态方法,editor,events,0,0,0,0,0
+20,双整数静态方法,player,bytes,0,0,0,0,0
+21,整数重载,editor,events,0,0,0,0,0
+21,整数重载,player,bytes,0,0,0,0,0
+22,含 out 参数的方法,editor,events,0,0,0,0,0
+22,含 out 参数的方法,player,bytes,0,0,0,0,0
+23,数组固定下标读写,editor,events,0,0,0,0,0
+23,数组固定下标读写,player,bytes,0,0,0,0,0
+24,List 固定下标读,editor,events,0,0,0,0,0
+24,List 固定下标读,player,bytes,0,0,0,0,0
+25,字典固定键读,editor,events,1000,0,0,0,0
+25,字典固定键读,player,bytes,32000,0,0,0,0
+26,订阅与退订,editor,events,4,2000,2000,2000,2000
+26,订阅与退订,player,bytes,656,64496,2272,304,2272
+27,事件回调,editor,events,0,2,2,2,2
+27,事件回调,player,bytes,0,64,0,0,0
+28,双整数委托,editor,events,0,0,0,0,0
+28,双整数委托,player,bytes,0,0,0,0,0
+29,Vector3 委托,editor,events,0,0,0,0,0
+29,Vector3 委托,player,bytes,0,0,0,0,0
+30,自定义 Vec3 委托,editor,events,0,0,0,0,0
+30,自定义 Vec3 委托,player,bytes,0,0,0,0,0
+31,字符串委托,editor,events,0,0,0,0,0
+31,字符串委托,player,bytes,0,0,0,0,0
+32,LuaTable 读整数,editor,events,0,0,0,0,0
+32,LuaTable 读整数,player,bytes,0,0,0,0,0
+33,LuaTable 写整数,editor,events,0,0,0,0,0
+33,LuaTable 写整数,player,bytes,0,0,0,0,0
+34,LuaFunction 双整数调用,editor,events,0,0,0,0,0
+34,LuaFunction 双整数调用,player,bytes,0,0,0,0,0
+35,接口代理,editor,events,0,0,0,0,0
+35,接口代理,player,bytes,0,0,0,0,0
+36,整数运算,editor,events,0,0,0,0,0
+36,整数运算,player,bytes,0,0,0,0,0
+37,浮点运算,editor,events,0,0,0,0,0
+37,浮点运算,player,bytes,0,0,0,0,0
+38,递归 Fib(24),editor,events,0,0,0,0,0
+38,递归 Fib(24),player,bytes,0,0,0,0,0
+39,千实体位置更新,editor,events,0,0,0,0,0
+39,千实体位置更新,player,bytes,0,0,0,0,0
+40,RPG 单次伤害,editor,events,0,0,0,0,0
+40,RPG 单次伤害,player,bytes,0,0,0,0,0
+41,两个实例交替读字段,editor,events,0,0,0,0,0
+41,两个实例交替读字段,player,bytes,0,0,0,0,0
+42,字段与属性串联读写,editor,events,0,0,0,0,0
+42,字段与属性串联读写,player,bytes,0,0,0,0,0
+43,复用方法并显式传入实例,editor,events,0,0,0,0,0
+43,复用方法并显式传入实例,player,bytes,0,0,0,0,0
+44,整数与字符串交替重载,editor,events,500,0,0,0,0
+44,整数与字符串交替重载,player,bytes,24000,0,0,0,0
+45,out 结果传入下一次调用,editor,events,0,0,0,0,0
+45,out 结果传入下一次调用,player,bytes,0,0,0,0,0
+46,四个汉字传入 C#,editor,events,1000,0,0,0,0
+46,四个汉字传入 C#,player,bytes,48000,0,0,0,0
+47,128 个短字符串轮换,editor,events,1000,0,0,0,0
+47,128 个短字符串轮换,player,bytes,48000,0,0,0,0
+48,中英文字符串字段交替写读,editor,events,1000,0,0,0,0
+48,中英文字符串字段交替写读,player,bytes,40000,0,0,0,0
+49,128 字节字符串传入 C#,editor,events,1000,0,0,0,0
+49,128 字节字符串传入 C#,player,bytes,288000,0,0,0,0
+50,数组循环下标写读,editor,events,0,0,0,0,0
+50,数组循环下标写读,player,bytes,0,0,0,0,0
+51,List 循环下标写读,editor,events,0,0,0,0,0
+51,List 循环下标写读,player,bytes,0,0,0,0,0
+52,字典四键轮换读,editor,events,1000,0,0,0,0
+52,字典四键轮换读,player,bytes,40000,0,0,0,0
+53,字典已有键写后读,editor,events,2000,0,0,0,0
+53,字典已有键写后读,player,bytes,64000,0,0,0,0
+54,Vector3 加法、调用与分量求和,editor,events,0,0,0,0,0
+54,Vector3 加法、调用与分量求和,player,bytes,0,0,0,0,0
+55,自定义 Vec3 加法、调用与分量求和,editor,events,0,0,0,0,0
+55,自定义 Vec3 加法、调用与分量求和,player,bytes,0,0,0,0,0
+56,修改位置分量并回写复读,editor,events,0,2000,0,0,0
+56,修改位置分量并回写复读,player,bytes,0,64000,0,0,0
+57,单次事件触发四个监听器,editor,events,0,0,0,0,0
+57,单次事件触发四个监听器,player,bytes,0,0,0,0,0
+58,事件回调中再调 C#,editor,events,0,0,0,0,0
+58,事件回调中再调 C#,player,bytes,0,0,0,0,0
+59,筛选千实体位置,editor,events,0,0,0,0,0
+59,筛选千实体位置,player,bytes,0,0,0,0,0
+60,20 次伤害含字典加成,editor,events,2560,0,0,0,0
+60,20 次伤害含字典加成,player,bytes,122880,0,0,0,0

@@ -1,10 +1,8 @@
 // xLua holds the only managed object registry. Never apply ZLua's object
 // offsets to an xLua userdata. Layout-backed ICs are supplied by layout.cpp.
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
 #include <cstring>
 #include <type_traits>
+#include "platform.h"
 #include "bridge.h"
 
 static thread_local unsigned long long entries, cachedCalls, compiledCalls;
@@ -21,13 +19,13 @@ struct Il2CppException;
 struct Il2CppExceptionWrapper { Il2CppException *ex; };
 
 static void formatFailure(Il2CppException *exception) {
-    static auto format = reinterpret_cast<FormatException>(
-        GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"il2cpp_format_exception"));
+    static const XZRuntimeModule mod;
+    static auto format = mod.resolve<FormatException>("il2cpp_format_exception");
     if (exception && format) {
         format(exception,message,sizeof(message));
         message[sizeof(message)-1] = 0;
     } else {
-        strcpy_s(message,"IL2CPP method raised an exception");
+        xz_copy_str(message,sizeof(message),"IL2CPP method raised an exception");
     }
 }
 
@@ -45,7 +43,7 @@ static inline int invokeNative(const void *method, R *out, void **error, Args...
     } catch (const Il2CppExceptionWrapper &e) {
         formatFailure(e.ex);
     } catch (...) {
-        strcpy_s(message,"IL2CPP method failed");
+        xz_copy_str(message,sizeof(message),"IL2CPP method failed");
     }
     *error = message;
     return ZLUA_TRAMP_EXCEPTION;
@@ -70,9 +68,8 @@ extern "C" int32_t zlua_rt_call_inst_obj_r4(lua_State *L,const void *,const void
     return interpreted<int>(L,m,self,arg);
 }
 // MSVC x64 passes a twelve-byte aggregate by address, with the hidden
-// result buffer first. Both callers supply private aligned input scratch.
-// Forward these buffers through the same exception boundary, without
-// materializing a second pair of by-value temporaries in the trampoline.
+// result buffer first. AAPCS64 (ARM64) passes homogeneous float3 (Vector3/Vec3)
+// in SIMD s0-s2 registers, while non-HFA 12-byte structs (3x int32) use x0-x2.
 static inline int invokeVector(const void *m, void *self, const float *input, float *out, void **error) {
 #if defined(_MSC_VER) && defined(_M_X64)
     static_assert(sizeof(Vec3) == 3*sizeof(float));
@@ -84,6 +81,74 @@ static inline int invokeVector(const void *m, void *self, const float *input, fl
     if (status == ZLUA_TRAMP_OK) memcpy(out,&value,sizeof(value));
     return status;
 #endif
+}
+
+static inline int invokePod12(const void *m, void *self, const void *input, void *out, void **error) {
+#if defined(_MSC_VER) && defined(_M_X64)
+    static_assert(sizeof(XZPod12) == 12);
+    void *returned;
+    return invokeNative(m,&returned,error,out,self,input);
+#else
+    XZPod12 argVal, resVal;
+    memcpy(&argVal,input,sizeof(argVal));
+    int status = invokeNative(m,&resVal,error,self,argVal);
+    if (status == ZLUA_TRAMP_OK) memcpy(out,&resVal,sizeof(resVal));
+    return status;
+#endif
+}
+
+static inline int invokeCombineRecord(const XZRecord *record, const void *m,
+                                      const Vec3 &a, const Vec3 &b, Vec3 *out, void **error) {
+#if defined(_MSC_VER) && defined(_M_X64)
+    (void)record;
+    return invokeVector(m,const_cast<Vec3 *>(&a),&b.x,&out->x,error);
+#else
+    if (record && record->abi == XZ_ABI_FLOAT3) {
+        return invokeNative(m,out,error,a,b);
+    }
+    XZPod12 pa, pb, pr;
+    memcpy(&pa,&a,sizeof(pa));
+    memcpy(&pb,&b,sizeof(pb));
+    int status = invokeNative(m,&pr,error,pa,pb);
+    if (status == ZLUA_TRAMP_OK) memcpy(out,&pr,sizeof(pr));
+    return status;
+#endif
+}
+
+extern "C" int xzlua_probe_invoke(const void *addMethod, const void *vecMethod,
+                                  const void *pod12Method, void *sentinelObj,
+                                  uint32_t *outMask) {
+    uint32_t mask = 0;
+    void *err = nullptr;
+    if (addMethod) {
+        const void *entry = nullptr;
+        memcpy(&entry, addMethod, sizeof(entry));
+        int sum = 0;
+        if (entry && invokeNative(addMethod, &sum, &err, 19, 23) == ZLUA_TRAMP_OK && sum == 42)
+            mask |= 0x10u;
+    }
+    if (vecMethod && sentinelObj) {
+        const void *entry = nullptr;
+        memcpy(&entry, vecMethod, sizeof(entry));
+        const float inV[3] = { 1.0f, 2.0f, 3.0f };
+        float outV[3] = { 0.0f, 0.0f, 0.0f };
+        err = nullptr;
+        if (entry && invokeVector(vecMethod, sentinelObj, inV, outV, &err) == ZLUA_TRAMP_OK &&
+            outV[0] == 2.0f && outV[1] == 4.0f && outV[2] == 6.0f)
+            mask |= 0x20u;
+    }
+    if (pod12Method && sentinelObj) {
+        const void *entry = nullptr;
+        memcpy(&entry, pod12Method, sizeof(entry));
+        const XZPod12 inP = { 3, 5, 7 };
+        XZPod12 outP = { 0, 0, 0 };
+        err = nullptr;
+        if (entry && invokePod12(pod12Method, sentinelObj, &inP, &outP, &err) == ZLUA_TRAMP_OK &&
+            outP.a == 4 && outP.b == 7 && outP.c == 10)
+            mask |= 0x40u;
+    }
+    if (outMask) *outMask |= mask;
+    return (mask == 0x70u) ? 1 : 0;
 }
 
 void zlua_rt_call_inst_v3_rv3(lua_State *L,const void *m,void *self,const Vec3 *arg,Vec3 *out) {
@@ -131,8 +196,7 @@ static int bridgeRef(lua_State *L,const TValue *cb) {
 // receiver can deopt before execution. An exception can never become a miss.
 static int dispatchEvent(lua_State *L, const XZBound *fn, int index, void *expected,
                          int sign, const TValue *cb, void **error) {
-    if (fn->xzKind != EventAccess || !ttisinteger(xzlua_source(fn)->upvalue+2) ||
-        ivalue(xzlua_source(fn)->upvalue+2) != fn->xzSlot) return ZLUA_TRAMP_MISS;
+    if (fn->xzKind != EventAccess || xzlua_fixed_slot(xzlua_source(fn)) != fn->xzSlot) return ZLUA_TRAMP_MISS;
     int id = bridgeRef(L,cb);
     if (!id) return ZLUA_TRAMP_MISS;
     auto *plan = static_cast<const XZFrame *>(fn->xzMethod);
@@ -145,14 +209,17 @@ static int dispatchEvent(lua_State *L, const XZBound *fn, int index, void *expec
 }
 
 LUA_API void xzlua_set_error(const char *text) {
-    strncpy_s(message, text ? text : "managed exception", _TRUNCATE);
+    xz_copy_str(message, sizeof(message), text ? text : "managed exception");
 }
 
 LUA_API int xzlua_bind(lua_State *L, int slot, XZScalar invoke) {
     if (L->top <= L->ci->func + 1 || !ttisCclosure(L->top - 1) || slot < 0)
         return 0;
-    auto *c = xzlua_bound(L,clCvalue(L->top-1),true);
-    if (!c || c->xzSlot >= 0) return 0;
+#ifdef XZ_STANDARD
+    if (!invoke) return xzlua_defer(L,clCvalue(L->top-1),slot);
+#endif
+    auto *c = xzlua_bind_plan(L,clCvalue(L->top-1));
+    if (!c || c->xzSlot >= 0 || xzlua_fixed_slot(xzlua_source(c)) != slot) return 0;
 #ifndef XZ_STANDARD
     if (c->zlua_ic_cached) return 0;
 #endif
@@ -165,7 +232,7 @@ LUA_API int xzlua_bind(lua_State *L, int slot, XZScalar invoke) {
 // of the current stack now holds arguments, not the closure being registered.
 LUA_API void xzlua_enable_scalar(lua_State *L, int slot, XZScalar invoke) {
     if (!ttisCclosure(L->ci->func)) return;
-    auto *c = xzlua_bound(L,clCvalue(L->ci->func),false);
+    auto *c = xzlua_registered(L,clCvalue(L->ci->func),slot);
     if (c && slot >= 0 && c->xzSlot == slot && !c->xzMethod) c->xzInvoke = invoke;
 }
 
@@ -234,11 +301,11 @@ extern "C" int xzlua_read_record(lua_State *L, const void *frame, const void *se
 static void *convertText(const void *context, const TString *text, void **error) {
     try {
         if (void *arg = xzlua_text_arg(context,text)) return arg;
-        strcpy_s(message,"could not create CLR string");
+        xz_copy_str(message,sizeof(message),"could not create CLR string");
     } catch (const Il2CppExceptionWrapper &e) {
         formatFailure(e.ex);
     } catch (...) {
-        strcpy_s(message,"CLR string conversion failed");
+        xz_copy_str(message,sizeof(message),"CLR string conversion failed");
     }
     *error = message;
     return nullptr;
@@ -263,17 +330,85 @@ static int callText(const void *context, const void *m, void *self, const void *
     return arg ? invokeNative(m,out,error,self,arg) : ZLUA_TRAMP_EXCEPTION;
 }
 
-static bool integerArgument(const TValue *v) {
-    return ttisinteger(v) && ivalue(v) >= INT32_MIN && ivalue(v) <= INT32_MAX;
+static int executeRoute(lua_State *L, const XZBound *fn) {
+    const TValue *args = L->ci->func + 1;
+    const int n = int(L->top-args);
+    const XZRoute *route = static_cast<const XZRoute *>(fn->xzMethod);
+    bool text = n > 1 && ttisstring(args+1);
+    while (route && (route->count != n || !!route->element != text)) route=route->next;
+    if (!route || !xzlua_route_args(args,n,text)) return fn->f(L);
+    void *self = xzlua_receiver(args,route->owner);
+    if (!self) return fn->f(L);
+    auto *m = route->method;
+    int result;
+    void *error = nullptr;
+    if (text) {
+        auto *input = xzlua_read_argument(L,args+1);
+        if (!input) return fn->f(L);
+        void *array = nullptr;
+        try { array = xzlua_argument_array(route->element,args+3,n-3); }
+        catch (const Il2CppExceptionWrapper &e) { formatFailure(e.ex); error=message; }
+        catch (...) { error=const_cast<char *>("managed array allocation failed"); }
+        if (!array) return luaL_error(L,"%s",error ? static_cast<const char*>(error)
+                                                  : "managed array allocation failed");
+        invokeNative(m,&result,&error,self,input,(int)ivalue(args+2),array);
+    } else {
+        const int a = n > 1 ? int(ivalue(args+1)) : route->fallback;
+        const int b = n > 2 ? int(ivalue(args+2)) : route->fallback;
+        const int c = n > 3 ? int(ivalue(args+3)) : route->fallback;
+        switch (route->arity) {
+            case 1: invokeNative(m,&result,&error,self,a); break;
+            case 2: invokeNative(m,&result,&error,self,a,b); break;
+            case 3: invokeNative(m,&result,&error,self,a,b,c); break;
+            default: return fn->f(L);
+        }
+    }
+    if (error) zlua_rt_raise_pending_exc(L,error);
+    xzlua_frame_hit(L,SelectedRoute);
+    lua_pushinteger(L,result);
+    return 1;
+}
+
+
+extern "C" int xzlua_invoke_ctor(const void *method, void *self, void **error) {
+    return invokeNative<void>(method, nullptr, error, self);
+}
+
+// Guard the entire frame before entering managed code. The first call
+// returns an error to its managed caller, never longjmps through P/Invoke.
+extern "C" int xzlua_invoke_action(lua_State *L, int kind, const void *method,
+                                   const void *owner, void **error) {
+    const auto *args = L->ci->func+1;
+    if (L->top-args != (kind == NotifyEmpty ? 1 : 2)) return ZLUA_TRAMP_MISS;
+    void *self = xzlua_receiver(args,owner);
+    if (!self) return ZLUA_TRAMP_MISS;
+    if (kind == NotifyEmpty) return invokeNative<void>(method,nullptr,error,self);
+    const auto *value = args+1;
+    if (kind == Notify && xzlua_i32(value))
+        return invokeNative<void>(method,nullptr,error,self,int(ivalue(value)));
+    if (kind == NotifySingle && ttisnumber(value))
+        return invokeNative<void>(method,nullptr,error,self,float(nvalue(value)));
+    if (kind == NotifyDouble && ttisnumber(value))
+        return invokeNative<void>(method,nullptr,error,self,double(nvalue(value)));
+    return ZLUA_TRAMP_MISS;
 }
 
 extern "C" int xzlua_execute_frame(lua_State *L, const XZBound *fn) {
+    if (fn->xzKind == SelectedRoute) return executeRoute(L,fn);
     const auto &plan = *static_cast<const XZFrame *>(fn->xzMethod);
     const auto *args = L->ci->func+1;
     const auto n = L->top-args;
     const int kind = fn->xzKind;
     const auto *record = plan.record;
     const auto *method = plan.method;
+    if (kind == Notify || (kind >= NotifySingle && kind <= NotifyEmpty)) {
+        void *error = nullptr;
+        int status = xzlua_invoke_action(L,kind,method,plan.owner,&error);
+        if (status == ZLUA_TRAMP_MISS) return fn->f(L);
+        if (status != ZLUA_TRAMP_OK) zlua_rt_raise_pending_exc(L,error);
+        xzlua_frame_hit(L,kind);
+        return 0;
+    }
     if (kind == EventAccess) {
         if (n != plan.offset+2) return fn->f(L);
         int sign = xzlua_event_sign(args+plan.offset);
@@ -303,23 +438,21 @@ extern "C" int xzlua_execute_frame(lua_State *L, const XZBound *fn) {
     case TextInteger: {
         const bool setter = kind == TextInteger;
         if (n != (setter ? 3 : 2)) return fn->f(L);
-        if (!setter && integerArgument(args+1)) {
+        if (!setter && xzlua_i32(args+1)) {
             invokeNative(method,&result,&error,self,(int)ivalue(args+1));
             break;
         }
-        if (setter && !integerArgument(args+2)) return fn->f(L);
+        if (setter && !xzlua_i32(args+2)) return fn->f(L);
         void *arg = xzlua_read_argument(L,args+1);
         if (!arg) return fn->f(L);
         if (setter) invokeNative<void>(method,nullptr,&error,self,arg,(int)ivalue(args+2));
         else invokeNative(plan.textMethod,&result,&error,self,arg);
         break;
     }
-    case Notify:
     case IntOut: {
-        if (n != 2 || !integerArgument(args+1)) return fn->f(L);
+        if (n != 2 || !xzlua_i32(args+1)) return fn->f(L);
         int x = (int)ivalue(args+1);
-        if (kind == Notify) invokeNative<void>(method,nullptr,&error,self,x);
-        else invokeNative(method,&result,&error,self,x,&extra);
+        invokeNative(method,&result,&error,self,x,&extra);
         break;
     }
     case GetVector:
@@ -344,17 +477,14 @@ extern "C" int xzlua_execute_frame(lua_State *L, const XZBound *fn) {
         break;
     case CombineRecords:
         if (n != 2 || !unpack(args,record,&a) || !unpack(args+1,record,&b)) return fn->f(L);
-#if defined(_MSC_VER) && defined(_M_X64)
-        // The first by-value operand uses the same register as a receiver.
-        // Both copies are private even if the Lua operands alias each other.
-        invokeVector(method,&a,&b.x,&value.x,&error);
-#else
-        invokeNative(method,&value,&error,a,b);
-#endif
+        invokeCombineRecord(record,method,a,b,&value,&error);
         break;
     case TransformRecord:
         if (n != 2 || !unpack(args+1,record,&a)) return fn->f(L);
-        invokeVector(method,self,&a.x,&value.x,&error);
+        if (record && record->abi == XZ_ABI_FLOAT3)
+            invokeVector(method,self,&a.x,&value.x,&error);
+        else
+            invokePod12(method,self,&a,&value,&error);
         break;
     case ReadRecord:
         if (n == 1 && xzlua_read_record(L,&plan,self)) return 1;
@@ -363,7 +493,7 @@ extern "C" int xzlua_execute_frame(lua_State *L, const XZBound *fn) {
     }
     if (error) zlua_rt_raise_pending_exc(L,error);
     xzlua_frame_hit(L,kind);
-    if (kind == Notify || kind == SetVector || kind == TextInteger) return 0;
+    if (kind == SetVector || kind == TextInteger) return 0;
     if (kind == IntegerOrText) { lua_pushinteger(L,result); return 1; }
     if (kind == IntOut) {
         lua_pushinteger(L,result);
@@ -381,7 +511,8 @@ extern "C" int xzlua_execute_frame(lua_State *L, const XZBound *fn) {
 
 #ifndef XZ_STANDARD
 extern "C" int xzlua_frame_call(lua_State *L) {
-    return xzlua_execute_frame(L,clCvalue(L->ci->func));
+    auto *fn = clCvalue(L->ci->func);
+    return fn->xzKind >= XZ_FRAME_CALL ? xzlua_execute_frame(L,fn) : xzlua_execute_method(L,fn);
 }
 #endif
 

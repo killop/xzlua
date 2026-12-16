@@ -8,24 +8,68 @@ int xzlua_execute_frame(lua_State *, const XZBound *);
 enum { ReadField = 1, WriteField = 2, StaticField = 3, ReadText = 4 };
 static int dispatch(lua_State *L);
 
-XZBound *xzlua_bound(lua_State *L, CClosure *c, bool create) {
-    if (c->nupvalues != 3 || !ttisinteger(c->upvalue+2)) return nullptr;
-    auto id = ivalue(c->upvalue+2);
-    if (id < 0 || id > INT32_MAX) return nullptr;
-    auto *p = create ? layouts(L) : xzlua_store(G(L));
+static XZLayouts::Entry *reserveEntry(lua_State *L, int id) {
+    if (id < 0) return nullptr;
+    auto *p = layouts(L);
     if (!p) return nullptr;
-    if (id >= p->slots.size()) {
-        if (!create) return nullptr;
-        try { p->slots.resize((size_t)id+1); }
+    if (size_t(id) >= p->slots.size()) {
+        try { p->slots.resize(size_t(id)+1); }
         catch (...) { return nullptr; }
     }
-    auto &slot = p->slots[(size_t)id];
-    if (!slot.source && create) {
-        slot.source = c;
-        slot.f = c->f;
-        c->f = dispatch;
-    }
-    return slot.source == c ? &slot : nullptr;
+    return &p->slots[size_t(id)];
+}
+
+int xzlua_defer(lua_State *L, CClosure *c, int id) {
+    if (xzlua_fixed_slot(c) != id) return 0;
+    auto *entry = reserveEntry(L,id);
+    if (!entry || entry->source) return 0;
+    entry->source = c;
+    return 1;
+}
+
+static XZBound *activate(lua_State *L, XZLayouts::Entry &entry, CClosure *c, int slot) {
+    auto &plans = xzlua_store(G(L))->active;
+    try { plans.emplace_back(); }
+    catch (...) { return nullptr; }
+    auto *plan = &plans.back();
+    plan->source = c;
+    plan->f = c->f;
+    plan->xzSlot = slot;
+    entry.source = c;
+    entry.plan = plan;
+    c->f = dispatch;
+    return plan;
+}
+
+// A lookup never allocates or grows the directory. Validate both the live
+// Lua upvalue and its original closure before using a prepared plan.
+static XZ_FORCEINLINE XZLayouts::Entry *lookupEntry(lua_State *L, const CClosure *c, int slot) {
+    auto *all = xzlua_store(G(L));
+    if (!all || size_t(slot) >= all->slots.size()) return nullptr;
+    auto &entry = all->slots[size_t(slot)];
+    return entry.source == c ? &entry : nullptr;
+}
+
+static XZ_FORCEINLINE XZBound *activePlan(lua_State *L, const CClosure *c) {
+    auto *entry = lookupEntry(L,c,xzlua_fixed_slot(c));
+    return entry ? entry->plan : nullptr;
+}
+
+XZBound *xzlua_registered(lua_State *L, CClosure *c, int id) {
+    if (xzlua_fixed_slot(c) != id) return nullptr;
+    auto *entry = lookupEntry(L,c,id);
+    if (!entry) return nullptr;
+    return entry->plan ? entry->plan : activate(L,*entry,c,id);
+}
+
+XZBound *xzlua_bind_plan(lua_State *L, CClosure *c) {
+    int id = xzlua_fixed_slot(c);
+    auto *entry = reserveEntry(L,id);
+    if (!entry || (entry->source && entry->source != c)) return nullptr;
+    if (entry->plan) return entry->plan;
+    // A deferred property already owns its slot when the type publishes
+    // its accessors. Only a fresh registration still needs the -1 sentinel.
+    return activate(L,*entry,c,entry->source ? id : -1);
 }
 
 static const void *indexFunction(const CClosure *c, bool write) {
@@ -50,7 +94,7 @@ static void publishAccessors(lua_State *L, Layout *p) {
             if (!access || access->nupvalues <= pos || !ttistable(access->upvalue+pos)) continue;
             const auto *v = luaH_getstr(hvalue(access->upvalue+pos),key);
             if (!ttisCclosure(v)) continue;
-            auto *c = xzlua_bound(L,clCvalue(v),true);
+            auto *c = xzlua_bind_plan(L,clCvalue(v));
             if (!c || c->xzMethod || c->xzInvoke || c->xzKind) continue;
             c->owner = p->klass;
             c->offset = m.offset;
@@ -63,7 +107,10 @@ static void publishAccessors(lua_State *L, Layout *p) {
 
 // The same check applies to a resolved member and an explicit call to its
 // accessor. Only a successful store may consume the assignment.
-static bool fieldAccess(lua_State *L, const XZBound *c, const TValue *arg, const TValue *input) {
+static bool fieldAccess(lua_State *L, const XZBound *c, const TValue *arg, const TValue *input,
+                        TValue *dest = nullptr) {
+    bool push = !dest;
+    if (push) dest = L->top;
     auto *self = static_cast<uint8_t *>(xzlua_receiver(arg,c->owner));
     if (!self) return false;
     auto *p = xzlua_store(G(L));
@@ -76,7 +123,7 @@ static bool fieldAccess(lua_State *L, const XZBound *c, const TValue *arg, const
     } else if (c->xzKind == ReadText) {
         const void *text;
         memcpy(&text,address,sizeof(text));
-        if (!text) { setnilvalue(L->top); }
+        if (!text) { setnilvalue(dest); }
         else {
             auto *slot = &p->fieldText[zlua_cs_str_slot(text)];
             if (*slot != text) return false;
@@ -84,16 +131,16 @@ static bool fieldAccess(lua_State *L, const XZBound *c, const TValue *arg, const
             setpvalue(&k,slot);
             const auto *value = luaH_get(hvalue(&G(L)->l_registry),&k);
             if (!ttisshrstring(value)) return false;
-            setobj2s(L,L->top,value);
+            setobj2s(L,dest,value);
         }
-    } else if (!zlua_load_element(address,kind,0,L->top)) return false;
+    } else if (!zlua_load_element(address,kind,0,dest)) return false;
     ++p->fields;
-    if (!input) ++L->top;
+    if (!input && push) ++L->top;
     return true;
 }
 
 static int dispatch(lua_State *L) {
-    auto *c = xzlua_bound(L,clCvalue(L->ci->func),false);
+    auto *c = activePlan(L,clCvalue(L->ci->func));
     if (!c) return luaL_error(L,"invalid xLua callback slot");
     if (L->hookmask) return c->f(L);
     if (c->xzKind >= XZ_FRAME_CALL) return xzlua_execute_frame(L,c);
@@ -120,80 +167,237 @@ static int dispatch(lua_State *L) {
         if (n != (write ? 2 : 1) || !fieldAccess(L,c,args,write ? args+1 : nullptr)) return c->f(L);
         return write ? 0 : 1;
     }
-    if (!c->xzMethod && !c->xzInvoke) return c->f(L);
-    int kind = c->xzInvoke ? ZLUA_IC_CALL_STATIC_I4_I4_R4 : c->xzKind;
-    ZLuaICSlot check;
-    if (!callShape(L,kind,c->owner,(int)n,args,&check)) return c->f(L);
-    const void *m = c->xzMethod;
-    int result;
-    if (kind == ZLUA_IC_CALL_STATIC_I4_I4_R4)
-        result = zlua_rt_call_static_i4_i4_r4(L,m ? nullptr : L,m ? m : c,(int)ivalue(args),(int)ivalue(args+1));
-    else {
-        void *self = xzlua_receiver(args,c->owner);
-        switch (kind) {
-        case ZLUA_IC_CALL_INST_I4_R4:
-            result = zlua_rt_call_inst_i4_r4(L,nullptr,m,self,(int)ivalue(args+1)); break;
-        case ZLUA_IC_CALL_INST_I4_I4_R4:
-            result = zlua_rt_call_inst_i4_i4_r4(L,nullptr,m,self,(int)ivalue(args+1),(int)ivalue(args+2)); break;
-        case ZLUA_IC_CALL_INST_OBJ_R4:
-            result = zlua_rt_call_inst_obj_r4(L,nullptr,m,self,xzlua_receiver(args+1,c->owner)); break;
-        case ZLUA_IC_CALL_INST_STR_R4:
-            result = zlua_rt_call_inst_str_r4(L,&p->strings,m,self,tsvalue(args+1)); break;
-        default: return c->f(L);
-        }
-    }
-    if (c->xzMethod) ++p->methods;
-    lua_pushinteger(L,result);
-    return 1;
+    return xzlua_execute_method(L,c);
 }
 
 int xzlua_read_record(lua_State *, const void *, const void *);
 
+// Direct native field access for lazy native-registered types without
+// allocating getters/setters closures in Lua tables.
+static XZ_NOINLINE bool tryNativeTypeField(lua_State *L, const Layout *plan, const TValue *arg,
+                               const TString *key, const TValue *input, TValue *dest) {
+    if (!plan || !plan->nativeType) return false;
+    const bool write = input != nullptr;
+    for (const Member &m : plan->fields) {
+        if (m.name.size() != key->shrlen ||
+            std::memcmp(m.name.data(), getstr(key), key->shrlen) != 0)
+            continue;
+        if (write && !m.writable) return false;
+        auto *self = static_cast<uint8_t *>(xzlua_receiver(arg, plan->klass));
+        if (!self) return false;
+        auto *address = self + m.offset;
+        const auto elem = zlua_field_element(m.kind);
+        auto *p = xzlua_store(G(L));
+        if (write) {
+            if (elem == ZLUA_ELEM_NONE) {
+                if (!xzlua_store_text(L, self, address, input)) return false;
+            } else if (!zlua_store_element(address, elem, 0, input)) return false;
+        } else {
+            if (elem == ZLUA_ELEM_NONE) return false;
+            TValue *out = dest ? dest : L->top;
+            if (!zlua_load_element(address, elem, 0, out)) return false;
+            if (!dest) ++L->top;
+        }
+        if (p) ++p->fields;
+        return true;
+    }
+    return false;
+}
+
+static XZ_NOINLINE int tryMethodMeta(lua_State *L, Table *meta, const TValue *arg,
+                                              TString *key, TValue *dest) {
+    const auto *v = luaH_getshortstr(meta, G(L)->tmname[TM_INDEX]);
+    if (ttisCclosure(v) && clCvalue(v)->f == xzlua_native_method_index) {
+        auto *plan = static_cast<const Layout *>(pvalue(clCvalue(v)->upvalue));
+        return tryNativeTypeField(L, plan, arg, key, nullptr, dest) ? 1 : -1;
+    }
+    if (!ttisCclosure(v) || clCvalue(v)->f != delayedMethod) return -1;
+    auto *keys = clCvalue(v)->upvalue;
+    if (!ttistable(keys) || !ttisnil(luaH_getshortstr(hvalue(keys), key))) return -1;
+    return 0;
+}
+
+static XZ_NOINLINE int tryWriteMeta(lua_State *L, Table *accMeta, const TValue *arg,
+                                             TString *key, const TValue *input, TValue *dest) {
+    const auto *v = luaH_getshortstr(accMeta, G(L)->tmname[TM_INDEX]);
+    if (ttisCclosure(v) && clCvalue(v)->f == xzlua_native_field_index) {
+        auto *plan = static_cast<const Layout *>(pvalue(clCvalue(v)->upvalue));
+        return tryNativeTypeField(L, plan, arg, key, input, dest) ? 1 : 0;
+    }
+    return 0;
+}
+
+static XZ_NOINLINE int tryMemberFallback(lua_State *L, const TValue *entry, const XZBound *c,
+                                                  const TValue *arg, const TValue *input, bool write) {
+    if (!write && c->xzKind == ReadRecord) {
+        const auto *frame = static_cast<const XZFrame *>(c->xzMethod);
+        auto *self = xzlua_receiver(arg, frame->owner);
+        return self && xzlua_read_record(L, frame, self);
+    }
+    // Retain the selected C frame for properties, including reentry,
+    // fallback and exceptions. The current C frame has LUA_MINSTACK.
+    auto *target = L->top;
+    setobj2s(L, target, entry);
+    setobj2s(L, target + 1, arg);
+    if (write) { setobj2s(L, target + 2, input); }
+    L->top = target + 2 + write;
+    luaD_callnoyield(L, target, write ? 0 : 1);
+    return 1;
+}
+
+} // extern "C"
+
+// Specialized inline CopyByValue struct field access (T_INT32=4, T_FLOAT=8, T_DOUBLE=9).
+template <bool Write, bool DirectDest>
+static XZ_FORCEINLINE int packedAccessFast(lua_State *L, const CClosure *fn, const TValue *arg,
+                                           const TValue *input, TValue *dest) {
+    if (fn->f != (Write ? xzlua_write_packed : xzlua_read_packed) || fn->nupvalues != 5) return 0;
+    if (!ttisfulluserdata(arg)) return 0;
+    Udata *ud = uvalue(arg);
+    const TValue *v = fn->upvalue;
+    if (!ttisinteger(v) || !ttisinteger(v + 1) || !ttisinteger(v + 2) ||
+        !ttistable(v + 3) || hvalue(v + 3) != ud->metatable) return 0;
+    const lua_Integer off = ivalue(v);
+    const lua_Integer tag = ivalue(v + 1);
+    const lua_Integer size = ivalue(v + 2);
+    const lua_Integer width = (tag == 9) ? 8 : 4;
+    if ((tag != 4 && tag != 8 && tag != 9) || size < 4 || size > INT32_MAX ||
+        off < 0 || off > size - width || ud->len != 8ull + static_cast<size_t>(size)) return 0;
+    uint8_t *bytes = reinterpret_cast<uint8_t *>(getudatamem(ud));
+    if (!xzlua_is_packed(bytes, ud->len)) return 0;
+    uint8_t *address = bytes + 8 + static_cast<size_t>(off);
+    if (Write) {
+        if (tag == 4) {
+            if (!ttisinteger(input) || ivalue(input) < INT32_MIN || ivalue(input) > INT32_MAX) return 0;
+            int32_t x = static_cast<int32_t>(ivalue(input));
+            memcpy(address, &x, sizeof(x));
+        } else if (tag == 8) {
+            if (!ttisnumber(input)) return 0;
+            float x = ttisfloat(input) ? static_cast<float>(fltvalue(input)) : static_cast<float>(ivalue(input));
+            memcpy(address, &x, sizeof(x));
+        } else {
+            if (!ttisnumber(input)) return 0;
+            double x = ttisfloat(input) ? static_cast<double>(fltvalue(input)) : static_cast<double>(ivalue(input));
+            memcpy(address, &x, sizeof(x));
+        }
+        return 1;
+    }
+    TValue *out = DirectDest ? dest : L->top;
+    if (tag == 4) {
+        int32_t x;
+        memcpy(&x, address, sizeof(x));
+        setivalue(out, x);
+    } else if (tag == 8) {
+        float x;
+        memcpy(&x, address, sizeof(x));
+        setfltvalue(out, x);
+    } else {
+        double x;
+        memcpy(&x, address, sizeof(x));
+        setfltvalue(out, x);
+    }
+    if (!DirectDest) ++L->top;
+    if (auto *p = xzlua_store(G(L))) ++p->packedReads;
+    return 1;
+}
+
 // Resolve plain tables in xLua order on every access. Hooks, inherited
 // members and tables with metamethods retain the original xLua lookup.
+template <bool Write, bool DirectDest>
+static XZ_FORCEINLINE int tryMemberFast(lua_State *L, const CClosure *index, const TValue *arg,
+                                       TString *key, const TValue *input, TValue *dest) {
+    if (index->nupvalues < 2) return 0;
+    const auto *up = index->upvalue;
+    if (!Write && !ttisnil(up)) {
+        if (!ttistable(up)) return 0;
+        Table *methods = hvalue(up);
+        const auto *method = luaH_getshortstr(methods, key);
+        if (!ttisnil(method)) {
+            if (DirectDest) {
+                setobj2s(L, dest, method);
+            } else {
+                setobj2s(L, L->top, method);
+                ++L->top;
+            }
+            return 1;
+        }
+        // Preserve table semantics for foreign metamethods. A declared
+        // name needs an allocating Lua frame on the very first lookup.
+        if (methods->metatable) {
+            int r = tryMethodMeta(L, methods->metatable, arg, key, DirectDest ? dest : nullptr);
+            if (r != 0) return r > 0 ? 1 : 0;
+        }
+    }
+    const auto *accessors = up + (Write ? 0 : 1);
+    if (!ttistable(accessors)) return 0;
+    Table *accTable = hvalue(accessors);
+    if (accTable->metatable) {
+        return Write ? tryWriteMeta(L, accTable->metatable, arg, key, input, DirectDest ? dest : nullptr) : 0;
+    }
+    const auto *entry = luaH_getshortstr(accTable, key);
+    if (!ttisCclosure(entry)) return 0;
+    auto *fn = clCvalue(entry);
+    if (fn->f == dispatch) {
+        const int slot = xzlua_fixed_slot(fn);
+        if (slot < 0) return 0;
+        auto *all = xzlua_store(G(L));
+        if (!all || static_cast<size_t>(slot) >= all->slots.size()) return 0;
+        const auto &e = all->slots[static_cast<size_t>(slot)];
+        const auto *c = (e.source == fn) ? e.plan : nullptr;
+        if (!c) return 0;
+        if (Write) {
+            if (c->xzKind == WriteField) {
+                if (DirectDest && c->element == ZLUA_ELEM_NONE) return 0;
+                auto *self = static_cast<uint8_t *>(xzlua_receiver(arg, c->owner));
+                if (!self) return 0;
+                auto *address = self + c->offset;
+                const auto elem = static_cast<ZLuaElementKind>(c->element);
+                if (elem == ZLUA_ELEM_NONE) {
+                    if (!xzlua_store_text(L, self, address, input)) return 0;
+                } else if (!zlua_store_element(address, elem, 0, input)) return 0;
+                ++all->fields;
+                return 1;
+            }
+        } else if (c->xzKind == ReadField) {
+            auto *self = static_cast<uint8_t *>(xzlua_receiver(arg, c->owner));
+            if (!self) return 0;
+            TValue *out = DirectDest ? dest : L->top;
+            if (!zlua_load_element(self + c->offset, static_cast<ZLuaElementKind>(c->element), 0, out)) return 0;
+            ++all->fields;
+            if (!DirectDest) ++L->top;
+            return 1;
+        } else if (!DirectDest && c->xzKind == ReadText) {
+            return fieldAccess(L, c, arg, nullptr, nullptr) ? 1 : 0;
+        }
+        if (DirectDest) return 0;
+        return tryMemberFallback(L, entry, c, arg, input, Write);
+    }
+    return packedAccessFast<Write, DirectDest>(L, fn, arg, input, DirectDest ? dest : nullptr);
+}
+
+extern "C" {
 int xzlua_standard_member(lua_State *L, int write) {
     const auto *arg = L->ci->func+1;
     if (L->hookmask || L->top-arg != 2+write || !ttisshrstring(arg+1) ||
         !ttisfulluserdata(arg) || !ttisCclosure(L->ci->func)) return 0;
     auto *index = clCvalue(L->ci->func);
-    if (index->nupvalues < 2) return 0;
-    const auto *up = index->upvalue;
-    auto *key = tsvalue(arg+1);
-    if (!write && !ttisnil(up)) {
-        if (!ttistable(up) || hvalue(up)->metatable) return 0;
-        const auto *method = luaH_getshortstr(hvalue(up),key);
-        if (!ttisnil(method)) {
-            setobj2s(L,L->top,method);
-            ++L->top;
-            return 1;
-        }
+    return write
+        ? tryMemberFast<true, false>(L, index, arg, tsvalue(arg+1), arg+2, nullptr)
+        : tryMemberFast<false, false>(L, index, arg, tsvalue(arg+1), nullptr, nullptr);
+}
+
+int xzlua_try_member(lua_State *L, const void *closure, const void *object,
+                     const void *key, void *value, int write) {
+    const auto *index = static_cast<const CClosure *>(closure);
+    auto *dest = static_cast<TValue *>(value);
+    if (write) {
+        if (index->f != obj_newindexer) return 0;
+        return tryMemberFast<true, true>(L, index, static_cast<const TValue *>(object),
+                                         tsvalue(static_cast<const TValue *>(key)), dest, dest);
     }
-    const auto *accessors = up + (write ? 0 : 1);
-    if (!ttistable(accessors) || hvalue(accessors)->metatable) return 0;
-    const auto *entry = luaH_getshortstr(hvalue(accessors),key);
-    if (!ttisCclosure(entry)) return 0;
-    auto *fn = clCvalue(entry);
-    if (fn->f == dispatch) {
-        const auto *c = xzlua_bound(L,fn,false);
-        if (!c) return 0;
-        if (write ? c->xzKind == WriteField : (c->xzKind == ReadField || c->xzKind == ReadText))
-            return fieldAccess(L,c,arg,write ? arg+2 : nullptr);
-        if (!write && c->xzKind == ReadRecord) {
-            const auto *frame = static_cast<const XZFrame *>(c->xzMethod);
-            auto *self = xzlua_receiver(arg,frame->owner);
-            return self && xzlua_read_record(L,frame,self);
-        }
-        // Retain the selected C frame for properties, including reentry,
-        // fallback and exceptions. The current C frame has LUA_MINSTACK.
-        auto *target = L->top;
-        setobj2s(L,target,entry);
-        setobj2s(L,target+1,arg);
-        if (write) { setobj2s(L,target+2,arg+2); }
-        L->top = target+2+write;
-        luaD_callnoyield(L,target,write ? 0 : 1);
-        return 1;
-    }
-    return packedAccess(L,fn,arg,write ? arg+2 : nullptr);
+    if (index->f != obj_indexer) return 0;
+    return tryMemberFast<false, true>(L, index, static_cast<const TValue *>(object),
+                                      tsvalue(static_cast<const TValue *>(key)), nullptr, dest);
 }
 
 // Called after xLua checks named methods and properties. Replacing the

@@ -1,7 +1,5 @@
 """Offline checks for the control contract. No Unity installation needed."""
 import json
-import subprocess
-import tempfile
 import unittest
 from unittest.mock import Mock, patch
 import p0
@@ -9,6 +7,7 @@ from pathlib import Path
 
 import report
 import upstream
+from workdirs import scratch, work_directory
 from freeze import ROOT, sha
 
 
@@ -16,6 +15,28 @@ class ControlTests(unittest.TestCase):
     def setUp(self):
         self.doc = json.loads((ROOT/'reports/p0.json').read_text('utf8'))
         self.profiles = self.doc['profiles']
+
+    def test_output_boundary(self):
+        with scratch() as folder:
+            root = Path(folder).resolve()
+            with patch('workdirs.TEST_ROOT', root/'test'), patch.dict('os.environ'):
+                self.assertEqual(work_directory(root/'test'/'run'), root/'test'/'run')
+                with self.assertRaises(ValueError):
+                    work_directory(root/'test'/'..'/'runtime')
+                with self.assertRaises(ValueError):
+                    work_directory(root/'test'/'source'/'out', root/'test'/'source')
+                with self.assertRaises(ValueError):
+                    work_directory(root.parent/'outside')
+                with patch.object(Path, 'resolve', return_value=root/'elsewhere'):
+                    with self.assertRaises(ValueError):
+                        work_directory(root/'test')
+
+    def test_reject_physical_system_volume(self):
+        from pathlib import PureWindowsPath
+        redirected = PureWindowsPath('C:/Users/example/xzlua/test')
+        with patch('workdirs.TEST_ROOT',redirected), patch.object(Path,'resolve',return_value=redirected):
+            with self.assertRaisesRegex(ValueError, 'non-C:'):
+                work_directory(redirected)
 
     def test_extractor_sharing_violation(self):
         error=PermissionError()
@@ -52,17 +73,17 @@ class ControlTests(unittest.TestCase):
 
     def test_upstream_and_isolated_patch(self):
         upstream.verify()
-        with tempfile.TemporaryDirectory() as folder:
+        with scratch() as folder:
             target = Path(folder)/'Assets/XLua/Src/MethodWarpsCache.cs'
             target.parent.mkdir(parents=True)
             target.write_bytes((upstream.VENDOR/target.relative_to(folder)).read_bytes())
-            subprocess.run(['git','apply',report.PATCH],cwd=folder,check=True)
+            p0.apply_control_patch(Path(folder))
             self.assertEqual(sha(target.read_bytes()),report.PATCHED)
             self.assertEqual(self.profiles['B1']['evidence']['patches'],
                              {report.PATCH.name:sha(report.PATCH.read_bytes())})
 
     def test_bad_logs(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with scratch() as folder:
             path = Path(folder)/'editor.log'
             with self.assertRaises(FileNotFoundError):
                 report.marker(path,'XZRESULT')

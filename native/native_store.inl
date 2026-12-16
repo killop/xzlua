@@ -1,0 +1,518 @@
+// Per-LuaEnv native object slot pool and compact reverse identity map.
+// Included by layout.cpp. Every LuaEnv owns its own NativeObjectStore inside
+// XZLayouts; only zeroed 32 KiB root-registered backing pages are recycled.
+#include <cstdlib>
+#include <mutex>
+
+namespace {
+
+static constexpr int kObjPageShift = 12;
+static constexpr int kObjPageSize = 1 << kObjPageShift; // 4096 slots = 32 KiB
+static constexpr int kObjPageMask = kObjPageSize - 1;
+static constexpr int kObjWordCount = kObjPageSize / 64;
+
+struct RootPagePool {
+    std::mutex mu;
+    std::vector<void **> freePages;
+    bool useRegisterRoot = false;
+    bool initialized = false;
+
+    void **acquire(const Metadata &api) {
+        std::lock_guard<std::mutex> lock(mu);
+        if (!initialized) {
+            useRegisterRoot = api.registerRoot != nullptr;
+            initialized = true;
+        }
+        if (useRegisterRoot) {
+            if (!freePages.empty()) {
+                void **page = freePages.back();
+                freePages.pop_back();
+                return page;
+            }
+            void **page = static_cast<void **>(std::calloc(kObjPageSize, sizeof(void *)));
+            if (!page) return nullptr;
+            api.registerRoot(reinterpret_cast<char *>(page),
+                             kObjPageSize * sizeof(void *), nullptr, 0, nullptr, nullptr);
+            return page;
+        }
+        if (api.allocFixed) {
+            void **page = static_cast<void **>(api.allocFixed(kObjPageSize * sizeof(void *)));
+            if (page) std::memset(page, 0, kObjPageSize * sizeof(void *));
+            return page;
+        }
+        return nullptr;
+    }
+
+    void release(const Metadata &api, void **page) {
+        if (!page) return;
+        std::memset(page, 0, kObjPageSize * sizeof(void *));
+        std::lock_guard<std::mutex> lock(mu);
+        if (useRegisterRoot) {
+            try { freePages.push_back(page); }
+            catch (...) { /* page stays zeroed and registered; never free a registered root */ }
+        } else if (api.freeFixed) {
+            api.freeFixed(page);
+        }
+    }
+};
+
+RootPagePool &rootPagePool() {
+    static RootPagePool pool;
+    return pool;
+}
+
+// Compact open-addressed identity map (void* obj -> int slot).
+// 16 bytes/entry, backward-shift deletion (no tombstones), shrinks on trim().
+struct NativeReverseMap {
+    struct Entry {
+        void *key;
+        int slot;
+        int pad;
+    };
+    Entry *table = nullptr;
+    size_t cap = 0;
+    size_t count = 0;
+    size_t peak = 0;
+    unsigned shift = 0;
+
+    static size_t hashPtr(void *key, unsigned sh) {
+        uintptr_t h = reinterpret_cast<uintptr_t>(key);
+        h ^= h >> 16;
+        h *= 0x9e3779b97f4a7c15ull;
+        return static_cast<size_t>(h >> (64 - sh));
+    }
+
+    bool rehash(size_t newCap) {
+        unsigned newShift = 0;
+        for (size_t c = newCap; c > 1; c >>= 1) ++newShift;
+        auto *next = static_cast<Entry *>(std::calloc(newCap, sizeof(Entry)));
+        if (!next) return false;
+        const size_t mask = newCap - 1;
+        if (table) {
+            for (size_t i = 0; i < cap; ++i) {
+                if (!table[i].key) continue;
+                size_t pos = hashPtr(table[i].key, newShift);
+                while (next[pos].key) pos = (pos + 1) & mask;
+                next[pos] = table[i];
+            }
+            std::free(table);
+        }
+        table = next;
+        cap = newCap;
+        shift = newShift;
+        return true;
+    }
+
+    bool find(void *key, int &outSlot) const {
+        if (!key || !table) return false;
+        const size_t mask = cap - 1;
+        size_t pos = hashPtr(key, shift);
+        for (;;) {
+            void *k = table[pos].key;
+            if (!k) return false;
+            if (k == key) {
+                outSlot = table[pos].slot;
+                return true;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    bool set(void *key, int slot) {
+        if (!key) return false;
+        if (!table) {
+            if (!rehash(64)) return false;
+        } else if ((count + 1) * 10 >= cap * 7) {
+            if (!rehash(cap * 2)) return false;
+        }
+        const size_t mask = cap - 1;
+        size_t pos = hashPtr(key, shift);
+        for (;;) {
+            void *k = table[pos].key;
+            if (!k) {
+                table[pos] = {key, slot, 0};
+                ++count;
+                if (count > peak) peak = count;
+                return true;
+            }
+            if (k == key) {
+                table[pos].slot = slot;
+                return true;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    void eraseAt(size_t pos) {
+        const size_t mask = cap - 1;
+        size_t hole = pos;
+        for (;;) {
+            pos = (pos + 1) & mask;
+            void *k = table[pos].key;
+            if (!k) {
+                table[hole] = {nullptr, 0, 0};
+                --count;
+                return;
+            }
+            size_t ideal = hashPtr(k, shift);
+            // Move entry back if ideal is cyclically at or before hole.
+            if (((pos - ideal) & mask) >= ((pos - hole) & mask)) {
+                table[hole] = table[pos];
+                hole = pos;
+            }
+        }
+    }
+
+    bool remove(void *key) {
+        if (!key || !table) return false;
+        const size_t mask = cap - 1;
+        size_t pos = hashPtr(key, shift);
+        for (;;) {
+            void *k = table[pos].key;
+            if (!k) return false;
+            if (k == key) {
+                eraseAt(pos);
+                return true;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    bool removeIf(void *key, int expectedSlot) {
+        if (!key || !table) return false;
+        const size_t mask = cap - 1;
+        size_t pos = hashPtr(key, shift);
+        for (;;) {
+            void *k = table[pos].key;
+            if (!k) return false;
+            if (k == key) {
+                if (table[pos].slot == expectedSlot) {
+                    eraseAt(pos);
+                    return true;
+                }
+                return false;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    void trim() {
+        if (peak < 4096 || count > peak / 4) return;
+        if (count == 0) {
+            std::free(table);
+            table = nullptr;
+            cap = shift = 0;
+            peak = 0;
+            return;
+        }
+        size_t target = 64;
+        while (target * 7 < count * 10 * 2) target <<= 1;
+        if (target < cap) rehash(target);
+        peak = count;
+    }
+
+    void clear() {
+        std::free(table);
+        table = nullptr;
+        cap = count = peak = shift = 0;
+    }
+
+    size_t usedBytes() const { return count * sizeof(Entry); }
+    size_t reservedBytes() const { return cap * sizeof(Entry); }
+    ~NativeReverseMap() { clear(); }
+};
+
+// Minimal non-template uintptr_t -> void* map (zero STL template bloat).
+// Key 0 is reserved as empty slot.
+struct PtrMap {
+    struct Entry { uintptr_t key; void *val; };
+    Entry *table = nullptr;
+    size_t cap = 0;
+    size_t count = 0;
+    unsigned shift = 0;
+
+    static size_t hashKey(uintptr_t k, unsigned sh) {
+        k ^= k >> 16;
+        k *= 0x9e3779b97f4a7c15ull;
+        return static_cast<size_t>(k >> (64 - sh));
+    }
+
+    bool rehash(size_t newCap) {
+        unsigned newShift = 0;
+        for (size_t c = newCap; c > 1; c >>= 1) ++newShift;
+        auto *next = static_cast<Entry *>(std::calloc(newCap, sizeof(Entry)));
+        if (!next) return false;
+        const size_t mask = newCap - 1;
+        if (table) {
+            for (size_t i = 0; i < cap; ++i) {
+                if (!table[i].key) continue;
+                size_t pos = hashKey(table[i].key, newShift);
+                while (next[pos].key) pos = (pos + 1) & mask;
+                next[pos] = table[i];
+            }
+            std::free(table);
+        }
+        table = next;
+        cap = newCap;
+        shift = newShift;
+        return true;
+    }
+
+    void *find(uintptr_t key) const {
+        if (!key || !table) return nullptr;
+        const size_t mask = cap - 1;
+        size_t pos = hashKey(key, shift);
+        for (;;) {
+            uintptr_t k = table[pos].key;
+            if (!k) return nullptr;
+            if (k == key) return table[pos].val;
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    bool set(uintptr_t key, void *val, bool overwrite = true) {
+        if (!key) return false;
+        if (!table) {
+            if (!rehash(64)) return false;
+        } else if ((count + 1) * 10 >= cap * 7) {
+            if (!rehash(cap * 2)) return false;
+        }
+        const size_t mask = cap - 1;
+        size_t pos = hashKey(key, shift);
+        for (;;) {
+            uintptr_t k = table[pos].key;
+            if (!k) {
+                table[pos] = {key, val};
+                ++count;
+                return true;
+            }
+            if (k == key) {
+                if (overwrite) table[pos].val = val;
+                return true;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    size_t usedBytes() const { return count * sizeof(Entry); }
+    size_t reservedBytes() const { return cap * sizeof(Entry); }
+    ~PtrMap() { std::free(table); }
+};
+
+struct NativeObjectStore {
+    struct Page {
+        void **slots = nullptr;
+        uint64_t liveBits[kObjWordCount]{};
+        uint64_t cleanupBits[kObjWordCount]{};
+        uint64_t unityBits[kObjWordCount]{};
+        std::vector<uint16_t> freeSlots;
+        int nextSlot = 0;
+        int live = 0;
+        int nextAvail = -1;
+    };
+
+    std::vector<Page *> pages;
+    int count = 0;
+    int available = -1;
+    int spare = -1;
+    int unityLive = 0;
+    NativeReverseMap reverse;
+
+    // 1-element object[] transfer box owned by ObjectTranslator (never freed by C++).
+    uint32_t boxHandle = 0;
+    void *boxPtr = nullptr;
+    uint32_t arrayHeader = 0;
+    int cacheRef = 0;
+    void *unityObjClass = nullptr;
+    bool active = false;
+
+    static bool testBit(const uint64_t *bits, int s) {
+        return (bits[s >> 6] & (1ull << (s & 63))) != 0;
+    }
+    static void setBit(uint64_t *bits, int s) {
+        bits[s >> 6] |= (1ull << (s & 63));
+    }
+    static void clearBit(uint64_t *bits, int s) {
+        bits[s >> 6] &= ~(1ull << (s & 63));
+    }
+
+    void *readBox() const {
+        if (!boxPtr) return nullptr;
+        void *obj = nullptr;
+        std::memcpy(&obj, static_cast<const char *>(boxPtr) + arrayHeader, sizeof(void *));
+        return obj;
+    }
+
+    void writeBox(void *obj) const {
+        if (!boxPtr) return;
+        const auto &api = runtime();
+        auto **slot = reinterpret_cast<void **>(static_cast<char *>(boxPtr) + arrayHeader);
+        if (api.store) api.store(boxPtr, slot, obj);
+        else *slot = obj;
+    }
+
+    bool isUnityObject(void *obj) const {
+        if (!obj || !unityObjClass) return false;
+        const auto &api = runtime();
+        if (!api.klass || !api.classIsSubclassOf) return false;
+        void *k = api.klass(obj);
+        return k && api.classIsSubclassOf(k, unityObjClass, false);
+    }
+
+    int add(void *obj, bool trackReverse, bool managedCleanup) {
+        const auto &api = runtime();
+        if (available < 0) {
+            auto *p = new(std::nothrow) Page;
+            if (!p) return -1;
+            try { pages.push_back(p); }
+            catch (...) { delete p; return -1; }
+            available = static_cast<int>(pages.size()) - 1;
+        }
+        const int id = available;
+        Page *page = pages[id];
+        if (!page->slots) {
+            page->slots = rootPagePool().acquire(api);
+            if (!page->slots) return -1;
+        }
+        if (id == spare) spare = -1;
+        int s;
+        if (!page->freeSlots.empty()) {
+            s = page->freeSlots.back();
+            page->freeSlots.pop_back();
+        } else {
+            s = page->nextSlot++;
+        }
+        page->slots[s] = obj;
+        setBit(page->liveBits, s);
+        if (managedCleanup) setBit(page->cleanupBits, s);
+        else clearBit(page->cleanupBits, s);
+        if (isUnityObject(obj)) {
+            setBit(page->unityBits, s);
+            ++unityLive;
+        } else {
+            clearBit(page->unityBits, s);
+        }
+        if (++page->live == kObjPageSize) {
+            available = page->nextAvail;
+            page->nextAvail = -1;
+        }
+        const int index = (id << kObjPageShift) | s;
+        if (index >= count) count = index + 1;
+        if (trackReverse && obj) reverse.set(obj, index);
+        return index;
+    }
+
+    bool tryGet(int index, void *&outObj) const {
+        if (index < 0 || index >= count) return false;
+        const Page *page = pages[index >> kObjPageShift];
+        if (!page->slots) return false;
+        const int s = index & kObjPageMask;
+        if (!testBit(page->liveBits, s)) return false;
+        outObj = page->slots[s];
+        return true;
+    }
+
+    bool hasManagedCleanup(int index) const {
+        if (index < 0 || index >= count) return false;
+        const Page *page = pages[index >> kObjPageShift];
+        if (!page->slots) return false;
+        const int s = index & kObjPageMask;
+        return testBit(page->liveBits, s) && testBit(page->cleanupBits, s);
+    }
+
+    void markManagedCleanup(int index) {
+        if (index < 0 || index >= count) return;
+        Page *page = pages[index >> kObjPageShift];
+        const int s = index & kObjPageMask;
+        if (page->slots && testBit(page->liveBits, s)) setBit(page->cleanupBits, s);
+    }
+
+    bool replace(int index, void *newObj, void *&oldObj) {
+        if (index < 0 || index >= count) return false;
+        Page *page = pages[index >> kObjPageShift];
+        if (!page->slots) return false;
+        const int s = index & kObjPageMask;
+        if (!testBit(page->liveBits, s)) return false;
+        oldObj = page->slots[s];
+        if (testBit(page->unityBits, s)) {
+            clearBit(page->unityBits, s);
+            --unityLive;
+        }
+        page->slots[s] = newObj;
+        if (isUnityObject(newObj)) {
+            setBit(page->unityBits, s);
+            ++unityLive;
+        }
+        return true;
+    }
+
+    bool remove(int index, void *&oldObj, bool &hadCleanup) {
+        if (index < 0 || index >= count) return false;
+        const int id = index >> kObjPageShift;
+        Page *page = pages[id];
+        if (!page->slots) return false;
+        const int s = index & kObjPageMask;
+        if (!testBit(page->liveBits, s)) return false;
+        oldObj = page->slots[s];
+        hadCleanup = testBit(page->cleanupBits, s);
+        page->slots[s] = nullptr;
+        clearBit(page->liveBits, s);
+        clearBit(page->cleanupBits, s);
+        if (testBit(page->unityBits, s)) {
+            clearBit(page->unityBits, s);
+            --unityLive;
+        }
+        try { page->freeSlots.push_back(static_cast<uint16_t>(s)); }
+        catch (...) {}
+        if (page->live-- == kObjPageSize) {
+            page->nextAvail = available;
+            available = id;
+        }
+        if (page->live == 0) {
+            page->nextSlot = 0;
+            page->freeSlots.clear();
+            if (spare < 0) {
+                spare = id;
+            } else {
+                rootPagePool().release(runtime(), page->slots);
+                page->slots = nullptr;
+            }
+        }
+        return true;
+    }
+
+    void clear() {
+        const auto &api = runtime();
+        for (Page *p : pages) {
+            if (p->slots) rootPagePool().release(api, p->slots);
+            delete p;
+        }
+        pages.clear();
+        reverse.clear();
+        count = 0;
+        available = spare = -1;
+        unityLive = 0;
+    }
+
+    size_t usedBytes() const {
+        size_t n = reverse.usedBytes() + pages.size() * sizeof(Page);
+        for (const Page *p : pages) {
+            if (p->slots) n += static_cast<size_t>(p->live) * sizeof(void *);
+            n += p->freeSlots.size() * sizeof(uint16_t);
+        }
+        return n;
+    }
+
+    size_t reservedBytes() const {
+        size_t n = reverse.reservedBytes() + pages.capacity() * sizeof(Page *) + pages.size() * sizeof(Page);
+        for (const Page *p : pages) {
+            if (p->slots) n += kObjPageSize * sizeof(void *);
+            n += p->freeSlots.capacity() * sizeof(uint16_t);
+        }
+        return n;
+    }
+
+    ~NativeObjectStore() { clear(); }
+};
+
+} // namespace

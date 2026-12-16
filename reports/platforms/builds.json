@@ -1,0 +1,115 @@
+{
+  "profiles": {
+    "D": {
+      "package": "60372d03e77f2d591e5e17ebae9e1cbab2a4f925f48231cc0bbaa11f02d07097",
+      "content": "df36e1d51cf73a949f77af01a655b57ab64287272fa6e8b2f15d66419f97247c",
+      "version": "0.2.12-standard.1",
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "changes": {
+        "XLua/Src/LuaDLL.cs": "76eef111b6dda634d6fef94fc96aae7169262f0d3c7c08339bbcc5e5099112b2",
+        "XLua/Src/LuaEnv.cs": "0041a9b02ccb9221244a2bff7a74071924522cb3b48a9ecdb18566438f2ac69e",
+        "XLua/Src/StaticLuaCallbacks.cs": "c63ed79abed8d3d49fd7ffaff34605b81a3d0a33106e8aa4cd020f49ef9c698e",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "5464599e44e136c4742505d55a59eb86da70315f8f10ddeb4a9e7dbb6f944277",
+        "XLua/Src/XZLua/MethodCatalog.cs": "70df3fd37b28077f5db75db184a7fea0c7a8878ab8b3ae9161171332639b52b3"
+      },
+      "assets": "1cb42e4f09dd2be81a8fb1fde29485ae5e1fe487eb3eb01549eb476747159f23"
+    },
+    "D+": {
+      "package": "0f19bae7515ac9ee890268c5820095710d5560c0823ab46cea3e360ef1720c9c",
+      "content": "5a2fc94f5ebf5fa89c13eb66677f77f19dffe65293af57b25c23c4abbb6964c4",
+      "version": "0.2.12-bridge.1",
+      "plugin": "6b6a1c4561028ad10a0e4004e2f217619ce0bb21e1497ef9a4076c7bcb09c7d1",
+      "changes": {
+        "XLua/Src/LuaDLL.cs": "76eef111b6dda634d6fef94fc96aae7169262f0d3c7c08339bbcc5e5099112b2",
+        "XLua/Src/LuaEnv.cs": "15e8b387fa1d22222967dda3c94da96eeb44d1b7f878e352bf5b83d6c6921645",
+        "XLua/Src/StaticLuaCallbacks.cs": "800cbc3646df2a4c217eca8500792bf2957b9f78a92294675de6edab82752a69",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "5464599e44e136c4742505d55a59eb86da70315f8f10ddeb4a9e7dbb6f944277",
+        "XLua/Src/XZLua/Layout.cs": "1e932a190d8d1115b35c160aa078295b70c57aa6ced590f244a7beafc4ecdac5",
+        "XLua/Src/XZLua/MethodCatalog.cs": "70df3fd37b28077f5db75db184a7fea0c7a8878ab8b3ae9161171332639b52b3",
+        "XLua/Src/XZLua/ScalarHost.cs": "8786d8849dcd077c517572c17cb3673688584f04ecdfc8dcfa82c5d5f3514cb4",
+        "XLua/Src/XZLua/VMCalls.cs": "7200c625fd275496cfb2d951c896fc2e5f5a4c3f1f631f77cdfe4c0ff7cfe1a2"
+      },
+      "assets": "fb8c7e33a9c88a58ce9b258750f3b765b0cc486ef7c9c9cbe68151c45aa3d677",
+      "extraPlugins": {
+        "android-arm64": {
+          "path": "Runtime/Plugins/Android/libs/arm64-v8a/libxlua.so",
+          "sha256": "280d2ecaade7761fdf260f1cb13e0ccdd00bf9101f54402f8790a609005de113",
+          "bytes": 607056
+        },
+        "android-x86_64": {
+          "path": "Runtime/Plugins/Android/libs/x86_64/libxlua.so",
+          "sha256": "dfa1ead96cc0b2c8843ad21dd35ff1e7b000c4ada6411c595140c0ebe0168412",
+          "bytes": 631704
+        }
+      }
+    },
+    "E1": {
+      "package": "be137397e1052cfda1dc7e3564ad00435a3f6a59753dfccc31b078311e96cc70",
+      "content": "da17d61631fcfc88b690237c66da15ec459bdcec1e15ead0f5e15a70ec8fb514",
+      "version": "0.2.12-aot.1",
+      "plugin": "b4b5d33022b682082981a3a48968c09e65db34acba5f52cbc94c644a8568f707",
+      "changes": {
+        "XLua/Src/LuaDLL.cs": "76eef111b6dda634d6fef94fc96aae7169262f0d3c7c08339bbcc5e5099112b2",
+        "XLua/Src/LuaEnv.cs": "15e8b387fa1d22222967dda3c94da96eeb44d1b7f878e352bf5b83d6c6921645",
+        "XLua/Src/StaticLuaCallbacks.cs": "800cbc3646df2a4c217eca8500792bf2957b9f78a92294675de6edab82752a69",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "5464599e44e136c4742505d55a59eb86da70315f8f10ddeb4a9e7dbb6f944277",
+        "XLua/Src/XZLua/Layout.cs": "1e932a190d8d1115b35c160aa078295b70c57aa6ced590f244a7beafc4ecdac5",
+        "XLua/Src/XZLua/MethodCatalog.cs": "70df3fd37b28077f5db75db184a7fea0c7a8878ab8b3ae9161171332639b52b3",
+        "XLua/Src/XZLua/ScalarHost.cs": "8786d8849dcd077c517572c17cb3673688584f04ecdfc8dcfa82c5d5f3514cb4",
+        "XLua/Src/XZLua/VMCalls.cs": "7200c625fd275496cfb2d951c896fc2e5f5a4c3f1f631f77cdfe4c0ff7cfe1a2"
+      },
+      "assets": "19548287d4074901b36f20ffe918679431a35607f5a3a0e7dbd41ac650b521b7",
+      "extraPlugins": {
+        "android-arm64": {
+          "path": "Runtime/Plugins/Android/libs/arm64-v8a/libxlua.so",
+          "sha256": "3329bb5aec1900cc7c44cb9c9c0461c6d23c6cdd0b5124cf3bc4d33297bd03da",
+          "bytes": 657008
+        },
+        "android-x86_64": {
+          "path": "Runtime/Plugins/Android/libs/x86_64/libxlua.so",
+          "sha256": "146cdb59539959a589d69e9b3795899a47cd9c73605e3d78fae3df04618b1b66",
+          "bytes": 679312
+        }
+      }
+    },
+    "E2": {
+      "package": "6bc86f8942132d5d28ab2922661d70e74195cfc15404afca734aeabac9432478",
+      "content": "08166a3d7aeb9d2447d58fbc1773be292df76d31366cd28cad2ae3d0bbdc272c",
+      "version": "0.2.12-jit.1",
+      "plugin": "80d5a5d97efedb88b70f9f15a762d59415f8b9afd2c33632fda21adfdecce639",
+      "changes": {
+        "XLua/Src/LuaDLL.cs": "76eef111b6dda634d6fef94fc96aae7169262f0d3c7c08339bbcc5e5099112b2",
+        "XLua/Src/LuaEnv.cs": "15e8b387fa1d22222967dda3c94da96eeb44d1b7f878e352bf5b83d6c6921645",
+        "XLua/Src/StaticLuaCallbacks.cs": "800cbc3646df2a4c217eca8500792bf2957b9f78a92294675de6edab82752a69",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "5464599e44e136c4742505d55a59eb86da70315f8f10ddeb4a9e7dbb6f944277",
+        "XLua/Src/XZLua/Layout.cs": "1e932a190d8d1115b35c160aa078295b70c57aa6ced590f244a7beafc4ecdac5",
+        "XLua/Src/XZLua/MethodCatalog.cs": "70df3fd37b28077f5db75db184a7fea0c7a8878ab8b3ae9161171332639b52b3",
+        "XLua/Src/XZLua/ScalarHost.cs": "8786d8849dcd077c517572c17cb3673688584f04ecdfc8dcfa82c5d5f3514cb4",
+        "XLua/Src/XZLua/VMCalls.cs": "7200c625fd275496cfb2d951c896fc2e5f5a4c3f1f631f77cdfe4c0ff7cfe1a2"
+      },
+      "assets": "6854fc5f40f936bc6d658581df5a5d86ad3109a6cb9c7ff4da7386c97412d46e",
+      "extraPlugins": {
+        "android-arm64": {
+          "path": "Runtime/Plugins/Android/libs/arm64-v8a/libxlua.so",
+          "sha256": "3f38fdbab3505f10d5b46048e759d82e27e0e79917caa3879f67b0c3393dc50b",
+          "bytes": 742320
+        },
+        "android-x86_64": {
+          "path": "Runtime/Plugins/Android/libs/x86_64/libxlua.so",
+          "sha256": "88d310ccde82e57019fb0164c508df4aeb8088008fb8c6a645813fd538582817",
+          "bytes": 789456
+        }
+      }
+    }
+  },
+  "protocol": 2,
+  "native": {
+    "inputs": "78259b10167ecdf00e2fa0cb980ecddee3cd895b1a98aee7a3677886bf4205bd",
+    "dlls": {
+      "bridge": "6b6a1c4561028ad10a0e4004e2f217619ce0bb21e1497ef9a4076c7bcb09c7d1",
+      "aot": "b4b5d33022b682082981a3a48968c09e65db34acba5f52cbc94c644a8568f707",
+      "jit": "80d5a5d97efedb88b70f9f15a762d59415f8b9afd2c33632fda21adfdecce639"
+    }
+  },
+  "previousBuilds": "c5471c6f346edae6bc27ce434dbdc41cd6388d0e97fc3bde257135161a0f1e0b"
+}

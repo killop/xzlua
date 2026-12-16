@@ -17,8 +17,8 @@ static bool ready(lua_State *L, const XZRecord *record) {
     return record->mt && ttistable(mt) && hvalue(mt) == record->mt;
 }
 
+extern "C" int xzlua_push_record(lua_State *L, Table *mt, const void *payload, unsigned int size);
+
 static int pushRecord(lua_State *L, const XZRecord *record, const XZVector &value) {
-    auto *data = static_cast<char *>(xlua_pushstruct(L,sizeof(value),record->ref));
-    memcpy(data+8,&value,sizeof(value));
-    return 1;
+    return xzlua_push_record(L, record->mt, &value, sizeof(value));
 }

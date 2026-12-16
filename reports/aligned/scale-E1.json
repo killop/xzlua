@@ -1,0 +1,993 @@
+{
+  "plugin": "3a6b597f8f908e5f68fad6014b81a579b30cdd918f7649db065e5d0f0a5a6cb5",
+  "assembly": "28f0645d1a292a0b4500b52f23c331c946abee68090a906c38cf673df7822194",
+  "install": "local",
+  "package": "40df7c8bcb4538e6d26399a03b74cf27310890a84901095df3ab6202ec2c886d",
+  "content": "b06d3e835063385da23268460a1d1c5ede08c6682be52cc90179d29ef3193781",
+  "aot": {
+    "GenericInstTable": 1154,
+    "GenericMethodFunctions": 7277,
+    "MethodSpecTable": 9190,
+    "layoutDefinitions": 0,
+    "objectFloatDefinitions": 0
+  },
+  "peakCommit": {
+    "process": 3100450816,
+    "job": 6057467904
+  },
+  "marker": "XZLuaBindings_10711E4A537AFA880614D051E9664215345E1E03F58B2B578DE1C0072B63EC7D",
+  "types": 1000,
+  "mixed": false,
+  "control": false,
+  "sources": "24b1d7eb642e21dbc432a9ee2915fc56d4d2027c432c2d442974d02709a2837c",
+  "probe": "0f283aacbf40fd3eef99c62046d5052b7bd1e1448f5aa1fdde8fcbc14b7b9785",
+  "signatureBytes": 334678,
+  "generatedBytes": 434916,
+  "factories": 1,
+  "owners": 1000,
+  "buildSeconds": 35.468,
+  "assemblyBytes": 8784896,
+  "metadataBytes": 3272560,
+  "indexed": true,
+  "runs": {
+    "player": {
+      "0": [
+        {
+          "frequency": 10000000,
+          "stages": {
+            "start": {
+              "types": 0,
+              "ticks": 78,
+              "managed": 278528,
+              "luaKiB": 0,
+              "private": 138244096,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "empty": {
+              "types": 0,
+              "ticks": 106843,
+              "managed": 421888,
+              "luaKiB": 68,
+              "private": 138620928,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "closed": {
+              "types": 0,
+              "ticks": 1896,
+              "managed": 389120,
+              "luaKiB": 0,
+              "private": 138620928,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "reopen": {
+              "types": 0,
+              "ticks": 3680,
+              "managed": 425984,
+              "luaKiB": 68,
+              "private": 138620928,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            }
+          },
+          "tables": null,
+          "seconds": 1.8600000003352761
+        },
+        {
+          "frequency": 10000000,
+          "stages": {
+            "start": {
+              "types": 0,
+              "ticks": 80,
+              "managed": 278528,
+              "luaKiB": 0,
+              "private": 138203136,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "empty": {
+              "types": 0,
+              "ticks": 40701,
+              "managed": 421888,
+              "luaKiB": 68,
+              "private": 138579968,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "closed": {
+              "types": 0,
+              "ticks": 1850,
+              "managed": 389120,
+              "luaKiB": 0,
+              "private": 138579968,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "reopen": {
+              "types": 0,
+              "ticks": 3674,
+              "managed": 425984,
+              "luaKiB": 68,
+              "private": 138579968,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            }
+          },
+          "tables": null,
+          "seconds": 0.2190000000409782
+        },
+        {
+          "frequency": 10000000,
+          "stages": {
+            "start": {
+              "types": 0,
+              "ticks": 84,
+              "managed": 278528,
+              "luaKiB": 0,
+              "private": 138153984,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "empty": {
+              "types": 0,
+              "ticks": 41210,
+              "managed": 421888,
+              "luaKiB": 68,
+              "private": 138526720,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "closed": {
+              "types": 0,
+              "ticks": 1696,
+              "managed": 389120,
+              "luaKiB": 0,
+              "private": 138526720,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "reopen": {
+              "types": 0,
+              "ticks": 4247,
+              "managed": 425984,
+              "luaKiB": 68,
+              "private": 138526720,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            }
+          },
+          "tables": null,
+          "seconds": 0.1559999999590218
+        }
+      ],
+      "50": [
+        {
+          "frequency": 10000000,
+          "stages": {
+            "start": {
+              "types": 0,
+              "ticks": 84,
+              "managed": 278528,
+              "luaKiB": 0,
+              "private": 138256384,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "empty": {
+              "types": 0,
+              "ticks": 41403,
+              "managed": 421888,
+              "luaKiB": 68,
+              "private": 138633216,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "type": {
+              "types": 1,
+              "ticks": 369,
+              "managed": 421888,
+              "luaKiB": 70,
+              "private": 138633216,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "one": {
+              "types": 1,
+              "ticks": 129,
+              "managed": 421888,
+              "luaKiB": 71,
+              "private": 138633216,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "method": {
+              "types": 1,
+              "ticks": 141,
+              "managed": 421888,
+              "luaKiB": 71,
+              "private": 138534912,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1,
+              "reflected": 0
+            },
+            "spread": {
+              "types": 50,
+              "ticks": 3954,
+              "managed": 425984,
+              "luaKiB": 219,
+              "private": 138711040,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 50,
+              "reflected": 0
+            },
+            "warm": {
+              "types": 50,
+              "ticks": 2509,
+              "managed": 425984,
+              "luaKiB": 221,
+              "private": 138711040,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 50,
+              "reflected": 0
+            },
+            "repeat": {
+              "types": 50,
+              "ticks": 2755,
+              "managed": 421888,
+              "luaKiB": 221,
+              "private": 138711040,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 50,
+              "reflected": 0
+            },
+            "closed": {
+              "types": 0,
+              "ticks": 5344,
+              "managed": 389120,
+              "luaKiB": 0,
+              "private": 138711040,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 50,
+              "reflected": 0
+            },
+            "reopen": {
+              "types": 1,
+              "ticks": 4839,
+              "managed": 425984,
+              "luaKiB": 71,
+              "private": 138801152,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 51,
+              "reflected": 0
+            }
+          },
+          "tables": [
+            -1,
+            -1,
+            -1
+          ],
+          "seconds": 0.1559999999590218
+        },
+        {
+          "frequency": 10000000,
+          "stages": {
+            "start": {
+              "types": 0,
+              "ticks": 89,
+              "managed": 278528,
+              "luaKiB": 0,
+              "private": 138235904,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "empty": {
+              "types": 0,
+              "ticks": 44109,
+              "managed": 421888,
+              "luaKiB": 68,
+              "private": 138612736,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "type": {
+              "types": 1,
+              "ticks": 435,
+              "managed": 421888,
+              "luaKiB": 70,
+              "private": 138612736,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "one": {
+              "types": 1,
+              "ticks": 126,
+              "managed": 421888,
+              "luaKiB": 71,
+              "private": 138612736,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "method": {
+              "types": 1,
+              "ticks": 116,
+              "managed": 421888,
+              "luaKiB": 71,
+              "private": 138514432,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1,
+              "reflected": 0
+            },
+            "spread": {
+              "types": 50,
+              "ticks": 3902,
+              "managed": 425984,
+              "luaKiB": 219,
+              "private": 138665984,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 50,
+              "reflected": 0
+            },
+            "warm": {
+              "types": 50,
+              "ticks": 2612,
+              "managed": 425984,
+              "luaKiB": 221,
+              "private": 138665984,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 50,
+              "reflected": 0
+            },
+            "repeat": {
+              "types": 50,
+              "ticks": 2671,
+              "managed": 421888,
+              "luaKiB": 221,
+              "private": 138665984,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 50,
+              "reflected": 0
+            },
+            "closed": {
+              "types": 0,
+              "ticks": 2583,
+              "managed": 389120,
+              "luaKiB": 0,
+              "private": 138665984,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 50,
+              "reflected": 0
+            },
+            "reopen": {
+              "types": 1,
+              "ticks": 4034,
+              "managed": 425984,
+              "luaKiB": 71,
+              "private": 138756096,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 51,
+              "reflected": 0
+            }
+          },
+          "tables": [
+            -1,
+            -1,
+            -1
+          ],
+          "seconds": 0.1559999999590218
+        },
+        {
+          "frequency": 10000000,
+          "stages": {
+            "start": {
+              "types": 0,
+              "ticks": 85,
+              "managed": 278528,
+              "luaKiB": 0,
+              "private": 138174464,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "empty": {
+              "types": 0,
+              "ticks": 44805,
+              "managed": 421888,
+              "luaKiB": 68,
+              "private": 138551296,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "type": {
+              "types": 1,
+              "ticks": 471,
+              "managed": 421888,
+              "luaKiB": 70,
+              "private": 138551296,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "one": {
+              "types": 1,
+              "ticks": 104,
+              "managed": 421888,
+              "luaKiB": 71,
+              "private": 138551296,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "method": {
+              "types": 1,
+              "ticks": 106,
+              "managed": 421888,
+              "luaKiB": 71,
+              "private": 138452992,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1,
+              "reflected": 0
+            },
+            "spread": {
+              "types": 50,
+              "ticks": 4250,
+              "managed": 425984,
+              "luaKiB": 219,
+              "private": 138706944,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 50,
+              "reflected": 0
+            },
+            "warm": {
+              "types": 50,
+              "ticks": 4196,
+              "managed": 425984,
+              "luaKiB": 221,
+              "private": 138706944,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 50,
+              "reflected": 0
+            },
+            "repeat": {
+              "types": 50,
+              "ticks": 2640,
+              "managed": 421888,
+              "luaKiB": 221,
+              "private": 138706944,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 50,
+              "reflected": 0
+            },
+            "closed": {
+              "types": 0,
+              "ticks": 2556,
+              "managed": 389120,
+              "luaKiB": 0,
+              "private": 138706944,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 50,
+              "reflected": 0
+            },
+            "reopen": {
+              "types": 1,
+              "ticks": 4489,
+              "managed": 425984,
+              "luaKiB": 71,
+              "private": 138797056,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 51,
+              "reflected": 0
+            }
+          },
+          "tables": [
+            -1,
+            -1,
+            -1
+          ],
+          "seconds": 0.1559999999590218
+        }
+      ],
+      "1000": [
+        {
+          "frequency": 10000000,
+          "stages": {
+            "start": {
+              "types": 0,
+              "ticks": 88,
+              "managed": 278528,
+              "luaKiB": 0,
+              "private": 138235904,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "empty": {
+              "types": 0,
+              "ticks": 45034,
+              "managed": 421888,
+              "luaKiB": 68,
+              "private": 138612736,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "type": {
+              "types": 1,
+              "ticks": 646,
+              "managed": 421888,
+              "luaKiB": 70,
+              "private": 138612736,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "one": {
+              "types": 1,
+              "ticks": 203,
+              "managed": 421888,
+              "luaKiB": 71,
+              "private": 138612736,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "method": {
+              "types": 1,
+              "ticks": 191,
+              "managed": 421888,
+              "luaKiB": 71,
+              "private": 138514432,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1,
+              "reflected": 0
+            },
+            "spread": {
+              "types": 1000,
+              "ticks": 72742,
+              "managed": 425984,
+              "luaKiB": 3028,
+              "private": 142884864,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1000,
+              "reflected": 0
+            },
+            "warm": {
+              "types": 1000,
+              "ticks": 2723,
+              "managed": 425984,
+              "luaKiB": 3029,
+              "private": 142884864,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1000,
+              "reflected": 0
+            },
+            "repeat": {
+              "types": 1000,
+              "ticks": 2611,
+              "managed": 421888,
+              "luaKiB": 3029,
+              "private": 142884864,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1000,
+              "reflected": 0
+            },
+            "closed": {
+              "types": 0,
+              "ticks": 32062,
+              "managed": 389120,
+              "luaKiB": 0,
+              "private": 139620352,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1000,
+              "reflected": 0
+            },
+            "reopen": {
+              "types": 1,
+              "ticks": 5234,
+              "managed": 425984,
+              "luaKiB": 71,
+              "private": 139776000,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1001,
+              "reflected": 0
+            }
+          },
+          "tables": [
+            -1,
+            -1,
+            -1
+          ],
+          "seconds": 0.20299999974668026
+        },
+        {
+          "frequency": 10000000,
+          "stages": {
+            "start": {
+              "types": 0,
+              "ticks": 83,
+              "managed": 278528,
+              "luaKiB": 0,
+              "private": 138207232,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "empty": {
+              "types": 0,
+              "ticks": 41625,
+              "managed": 421888,
+              "luaKiB": 68,
+              "private": 138584064,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "type": {
+              "types": 1,
+              "ticks": 432,
+              "managed": 421888,
+              "luaKiB": 70,
+              "private": 138584064,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "one": {
+              "types": 1,
+              "ticks": 108,
+              "managed": 421888,
+              "luaKiB": 71,
+              "private": 138584064,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "method": {
+              "types": 1,
+              "ticks": 103,
+              "managed": 421888,
+              "luaKiB": 71,
+              "private": 138485760,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1,
+              "reflected": 0
+            },
+            "spread": {
+              "types": 1000,
+              "ticks": 70440,
+              "managed": 425984,
+              "luaKiB": 3028,
+              "private": 142868480,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1000,
+              "reflected": 0
+            },
+            "warm": {
+              "types": 1000,
+              "ticks": 2577,
+              "managed": 425984,
+              "luaKiB": 3029,
+              "private": 142868480,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1000,
+              "reflected": 0
+            },
+            "repeat": {
+              "types": 1000,
+              "ticks": 2531,
+              "managed": 421888,
+              "luaKiB": 3029,
+              "private": 142868480,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1000,
+              "reflected": 0
+            },
+            "closed": {
+              "types": 0,
+              "ticks": 13731,
+              "managed": 389120,
+              "luaKiB": 0,
+              "private": 140255232,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1000,
+              "reflected": 0
+            },
+            "reopen": {
+              "types": 1,
+              "ticks": 4507,
+              "managed": 425984,
+              "luaKiB": 71,
+              "private": 140390400,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1001,
+              "reflected": 0
+            }
+          },
+          "tables": [
+            -1,
+            -1,
+            -1
+          ],
+          "seconds": 0.1559999999590218
+        },
+        {
+          "frequency": 10000000,
+          "stages": {
+            "start": {
+              "types": 0,
+              "ticks": 91,
+              "managed": 278528,
+              "luaKiB": 0,
+              "private": 138215424,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "empty": {
+              "types": 0,
+              "ticks": 42701,
+              "managed": 421888,
+              "luaKiB": 68,
+              "private": 138592256,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "type": {
+              "types": 1,
+              "ticks": 441,
+              "managed": 421888,
+              "luaKiB": 70,
+              "private": 138592256,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "one": {
+              "types": 1,
+              "ticks": 152,
+              "managed": 421888,
+              "luaKiB": 71,
+              "private": 138592256,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 0,
+              "reflected": 0
+            },
+            "method": {
+              "types": 1,
+              "ticks": 133,
+              "managed": 421888,
+              "luaKiB": 71,
+              "private": 138493952,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1,
+              "reflected": 0
+            },
+            "spread": {
+              "types": 1000,
+              "ticks": 88032,
+              "managed": 425984,
+              "luaKiB": 3028,
+              "private": 142966784,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1000,
+              "reflected": 0
+            },
+            "warm": {
+              "types": 1000,
+              "ticks": 3065,
+              "managed": 425984,
+              "luaKiB": 3029,
+              "private": 142966784,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1000,
+              "reflected": 0
+            },
+            "repeat": {
+              "types": 1000,
+              "ticks": 2743,
+              "managed": 421888,
+              "luaKiB": 3029,
+              "private": 142966784,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1000,
+              "reflected": 0
+            },
+            "closed": {
+              "types": 0,
+              "ticks": 15315,
+              "managed": 389120,
+              "luaKiB": 0,
+              "private": 138960896,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1000,
+              "reflected": 0
+            },
+            "reopen": {
+              "types": 1,
+              "ticks": 4912,
+              "managed": 425984,
+              "luaKiB": 71,
+              "private": 139096064,
+              "prepared": 0,
+              "fields": 0,
+              "events": 0,
+              "typed": 1001,
+              "reflected": 0
+            }
+          },
+          "tables": [
+            -1,
+            -1,
+            -1
+          ],
+          "seconds": 0.15700000012293458
+        }
+      ]
+    }
+  }
+}

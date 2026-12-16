@@ -1,146 +1,54 @@
---- a/Assets/XLua/Src/MethodWarpsCache.cs
-+++ b/Assets/XLua/Src/MethodWarpsCache.cs
-@@ -242,7 +242,7 @@
-     public partial class MethodWrap
-     {
-         private string methodName;
--        private List<OverloadMethodWrap> overloads = new List<OverloadMethodWrap>();
-+        private List<OverloadMethodWrap> overloads;
-         private bool forceCheck;
+--- a/Assets/XLua/Src/InternalGlobals.cs
++++ b/Assets/XLua/Src/InternalGlobals.cs
+@@ -58,7 +58,7 @@
  
-         public MethodWrap(string methodName, List<OverloadMethodWrap> overloads, bool forceCheck)
-@@ -271,7 +271,7 @@
-         }
-     }
+         internal static volatile Dictionary<Type, IEnumerable<MethodInfo>> extensionMethodMap = null;
  
--    public class MethodWrapsCache
-+    public partial class MethodWrapsCache
-     {
-         ObjectTranslator translator;
-         ObjectCheckers objCheckers;
-@@ -506,10 +506,9 @@
-                     continue;
+-#if GEN_CODE_MINIMIZE
++#if !USE_UNI_LUA || GEN_CODE_MINIMIZE
+         internal static volatile LuaDLL.CSharpWrapperCaller CSharpWrapperCallerPtr = new LuaDLL.CSharpWrapperCaller(StaticLuaCallbacks.CSharpWrapperCallerImpl);
+ #endif
  
-                 var overload = new OverloadMethodWrap(translator, type, mb);
--                overload.Init(objCheckers, objCasters);
-                 overloads.Add(overload);
+--- a/Assets/XLua/Src/ObjectTranslatorPool.cs
++++ b/Assets/XLua/Src/ObjectTranslatorPool.cs
+@@ -63,8 +63,12 @@
              }
--            return new MethodWrap(methodName, overloads, forceCheck);
-+            return new MethodWrap(methodName, overloads, forceCheck) { pending = this };
          }
  
-         private static bool tryMakeGenericMethod(ref MethodBase method)
---- a/Assets/XLua/Src/ObjectTranslator.cs
-+++ b/Assets/XLua/Src/ObjectTranslator.cs
-@@ -197,3 +197,3 @@
-             {
--                if (assemblie.FullName.StartsWith(name) && !assemblies.Contains(assemblie))
-+                if (assemblie.FullName.StartsWith(name, StringComparison.Ordinal) && !assemblies.Contains(assemblie))
-                 {
-@@ -1397,3 +1397,7 @@
-                 fix_cs_functions.Add(func);
-+                #if USE_UNI_LUA || XLUA_GENERAL || (UNITY_WSA && !UNITY_EDITOR)
-                 LuaAPI.lua_pushstdcallcfunction(L, metaFunctions.FixCSFunctionWraper, 1);
-+#else
-+                LuaAPI.xlua_push_csharp_function(L, metaFunctions.FixedPointer, 1);
-+#endif
-                 if (func.Target is MethodWrap plan)
---- a/Assets/XLua/Src/LuaDLL.cs
-+++ b/Assets/XLua/Src/LuaDLL.cs
-@@ -301,16 +301,26 @@
-             else
-             {
- #if !THREAD_SAFE && !HOTFIX_ENABLE
--                if (Encoding.UTF8.GetByteCount(str) > InternalGlobals.strBuff.Length)
-+                byte[] buffer = InternalGlobals.strBuff;
-+                int count = str.Length;
-+                if (count <= buffer.Length)
-                 {
--                    byte[] bytes = Encoding.UTF8.GetBytes(str);
--                    xlua_pushlstring(L, bytes, bytes.Length);
-+                    int i = 0;
-+                    for (; i < count && str[i] <= 127; ++i) buffer[i] = (byte)str[i];
-+                    if (i == count)
-+                    {
-+                        xlua_pushlstring(L,buffer,count);
-+                        return;
-+                    }
-+                    if (count <= buffer.Length / 3 || Encoding.UTF8.GetByteCount(str) <= buffer.Length)
-+                    {
-+                        int size = Encoding.UTF8.GetBytes(str,0,count,buffer,0);
-+                        xlua_pushlstring(L,buffer,size);
-+                        return;
-+                    }
-                 }
--                else
--                {
--                    int bytes_len = Encoding.UTF8.GetBytes(str, 0, str.Length, InternalGlobals.strBuff, 0);
--                    xlua_pushlstring(L, InternalGlobals.strBuff, bytes_len);
--                }
-+                byte[] bytes = Encoding.UTF8.GetBytes(str);
-+                xlua_pushlstring(L,bytes,bytes.Length);
+-		public ObjectTranslator Find (RealStatePtr L)
+-		{
++        public ObjectTranslator Find(RealStatePtr state) => FindCore(state, false);
++
++        internal ObjectTranslator FindGlobal(RealStatePtr global) => FindCore(global, true);
++
++        ObjectTranslator FindCore(RealStatePtr ptr, bool global)
++        {
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             lock (this)
+ #endif
+@@ -72,12 +76,19 @@
+ #if SINGLE_ENV
+                 return lastTranslator;
  #else
-                 var bytes = Encoding.UTF8.GetBytes(str);
-                 xlua_pushlstring(L, bytes, bytes.Length);
-@@ -322,33 +332,7 @@
-         [DllImport(LUADLL, CallingConvention = CallingConvention.Cdecl)]
-         public static extern void xlua_pushlstring(IntPtr L, byte[] str, int size);
- 
--        public static void xlua_pushasciistring(IntPtr L, string str) // for inner use only
--        {
--            if (str == null)
--            {
--                lua_pushnil(L);
--            }
--            else
--            {
--#if NATIVE_LUA_PUSHSTRING
--                lua_pushstring(L, str);
--#else
--#if !THREAD_SAFE && !HOTFIX_ENABLE
--                int str_len = str.Length;
--                if (InternalGlobals.strBuff.Length < str_len)
--                {
--                    InternalGlobals.strBuff = new byte[str_len];
--                }
--
--                int bytes_len = Encoding.UTF8.GetBytes(str, 0, str_len, InternalGlobals.strBuff, 0);
--                xlua_pushlstring(L, InternalGlobals.strBuff, bytes_len);
--#else
--                var bytes = Encoding.UTF8.GetBytes(str);
--                xlua_pushlstring(L, bytes, bytes.Length);
--#endif
--#endif
--            }
--        }
-+        public static void xlua_pushasciistring(IntPtr L, string str) => lua_pushstring(L,str);
- 
-         public static void lua_pushstring(IntPtr L, byte[] str)
-         {
---- a/Assets/XLua/Src/LuaTable.cs
-+++ b/Assets/XLua/Src/LuaTable.cs
-@@ -52,6 +52,21 @@
-         {
-             LuaAPI.lua_getref(state, luaReference);
-             luaEnv.translator.PushByType(state, key);
-+#if !USE_UNI_LUA
-+            // A present value never invokes __index. Keep the original key
-+            // for a miss so custom serializers and metamethods run once.
-+            if (LuaAPI.lua_istable(state,-2))
-+            {
-+                LuaAPI.lua_pushvalue(state,-1);
-+                LuaAPI.lua_rawget(state,-3);
-+                if (!LuaAPI.lua_isnil(state,-1))
+-                var ptr = LuaAPI.xlua_gl(L);
++                if (!global)
 +                {
-+                    LuaAPI.lua_remove(state,-2);
-+                    return;
++                    // Only the main state lives as long as the translator.
++                    // Resolve coroutine pointers afresh, as Lua may reuse them.
++                    var cached = lastTranslator;
++                    if (cached != null && cached.luaEnv.rawL == ptr) return cached;
++                    ptr = LuaAPI.xlua_gl(ptr);
 +                }
-+                LuaAPI.lua_pop(state,1);
-+            }
-+#endif
-             if (LuaAPI.xlua_pgettable(state, -2) != 0)
-                 throw new Exception("get field [" + key + "] error:" + LuaAPI.lua_tostring(state, -1));
-         }
+                 if (lastPtr == ptr) return lastTranslator;
+-                if (translators.ContainsKey(ptr))
++                if (translators.TryGetValue(ptr, out var reference))
+                 {
+                     lastPtr = ptr;
+-                    lastTranslator = translators[ptr].Target as ObjectTranslator;
++                    lastTranslator = reference.Target as ObjectTranslator;
+                     return lastTranslator;
+                 }
+                 
 --- a/Assets/XLua/Src/StaticLuaCallbacks.cs
 +++ b/Assets/XLua/Src/StaticLuaCallbacks.cs
 @@ -30,6 +30,11 @@
@@ -175,85 +83,665 @@
                  LuaCSFunction func = (LuaCSFunction)translator.GetFixCSFunction(idx);
                  return func(L);
              }
+@@ -116,18 +125,22 @@
+             }
+         }
+ 
+-#if GEN_CODE_MINIMIZE
++#if !USE_UNI_LUA || GEN_CODE_MINIMIZE
+         [MonoPInvokeCallback(typeof(LuaDLL.CSharpWrapperCaller))]
+         internal static int CSharpWrapperCallerImpl(RealStatePtr L, int funcidx, int top)
+         {
+             try
+             {
+                 ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+-                return translator.CallCSharpWrapper(L, funcidx, top);
+-            }
+-            catch (Exception e)
+-            {
+-                return LuaAPI.luaL_error(L, "c# exception:" + e);
++#if GEN_CODE_MINIMIZE
++                if (funcidx >= 0) return translator.CallCSharpWrapper(L, funcidx, top);
++#endif
++                // The translator owns both deferred and ready slots.
++                return translator.InvokeSlot(L,~funcidx,top);
++            }
++            catch (Exception e)
++            {
++                return LuaAPI.luaL_error(L, (funcidx < 0 ? "c# exception in FixCSFunction:" : "c# exception:") + e);
+             }
+         }
+ #endif
+@@ -636,7 +649,7 @@
+         }
+ #endif
+ 
+-#if (!UNITY_SWITCH && !UNITY_WEBGL) || UNITY_EDITOR
++#if (!UNITY_SWITCH && !UNITY_WEBGL && !UNITY_PS5 && !XLUA_NO_LUASOCKET) || UNITY_EDITOR
+         [MonoPInvokeCallback(typeof(LuaCSFunction))]
+         internal static int LoadSocketCore(RealStatePtr L)
+         {
+@@ -1132,8 +1145,7 @@
+                 {
+                     return LuaAPI.luaL_error(L, "ToFunction: #1 argument must be a MethodBase");
+                 }
+-                translator.PushFixCSFunction(L,
+-                        new LuaCSFunction(translator.methodWrapsCache._GenMethodWrap(m.DeclaringType, m.Name, new MethodBase[] { m }).Call));
++                translator.PushMethodAlias(L, m);
+                 return 1;
+             }
+             catch (Exception e)
+@@ -1162,8 +1174,7 @@
+                     typeArguments[i] = type;
+                 }
+                 var method = genericMethod.MakeGenericMethod(typeArguments);
+-                translator.PushFixCSFunction(L,
+-                        new LuaCSFunction(translator.methodWrapsCache._GenMethodWrap(method.DeclaringType, method.Name, new MethodBase[] { method }).Call));
++                translator.PushMethodAlias(L, method);
+                 return 1;
+             }
+             catch (Exception e)
 --- a/Assets/XLua/Src/Utils.cs
 +++ b/Assets/XLua/Src/Utils.cs
-@@ -291,3 +291,3 @@
+@@ -9,7 +9,9 @@
+ using System.Collections.Generic;
+ using System;
+ using System.Reflection;
++#if UNITY_WSA && !UNITY_EDITOR
+ using System.Linq;
++#endif
+ using System.Runtime.CompilerServices;
+ 
+ #if USE_UNI_LUA
+@@ -113,14 +115,17 @@
+ 			{
+ 				try
+ 				{
+-#if (UNITY_EDITOR || XLUA_GENERAL) && !NET_STANDARD_2_0
++#if (UNITY_EDITOR && NET_STANDARD_2_1) || ((UNITY_EDITOR || XLUA_GENERAL) && !NET_STANDARD_2_0)
+ 					if (!(assemblies[i].ManifestModule is System.Reflection.Emit.ModuleBuilder))
+ 					{
+ #endif
+-						allTypes.AddRange(assemblies[i].GetTypes()
+-						.Where(type => exclude_generic_definition ? !type.IsGenericTypeDefinition() : true)
+-						);
+-#if (UNITY_EDITOR || XLUA_GENERAL) && !NET_STANDARD_2_0
++						var asmTypes = assemblies[i].GetTypes();
++						for (int t = 0; t < asmTypes.Length; t++)
++						{
++							if (!exclude_generic_definition || !asmTypes[t].IsGenericTypeDefinition())
++								allTypes.Add(asmTypes[t]);
++						}
++#if (UNITY_EDITOR && NET_STANDARD_2_1) || ((UNITY_EDITOR || XLUA_GENERAL) && !NET_STANDARD_2_0)
+ 					}
+ #endif
+ 				}
+@@ -133,8 +138,10 @@
+ 		}
+ #endif
+ 
+-		static LuaCSFunction genFieldGetter(Type type, FieldInfo field)
+-		{
++		internal static LuaCSFunction genFieldGetter(Type type, FieldInfo field, ObjectTranslator owner)
++		{
++			var direct = SignatureCalls.Accessor(owner, field, false);
++			if (direct != null) return direct;
+ 			if (field.IsStatic)
+ 			{
+ 				return (RealStatePtr L) =>
+@@ -161,8 +168,10 @@
+ 			}
+ 		}
+ 
+-		static LuaCSFunction genFieldSetter(Type type, FieldInfo field)
+-		{
++		internal static LuaCSFunction genFieldSetter(Type type, FieldInfo field, ObjectTranslator owner)
++		{
++			var direct = SignatureCalls.Accessor(owner, field, true);
++			if (direct != null) return direct;
+ 			if (field.IsStatic)
+ 			{
+ 				return (RealStatePtr L) =>
+@@ -204,114 +213,6 @@
+ 			}
+ 		}
+ 
+-		static LuaCSFunction genItemGetter(Type type, PropertyInfo[] props)
+-		{
+-			props = props.Where(prop => !prop.GetIndexParameters()[0].ParameterType.IsAssignableFrom(typeof(string))).ToArray();
+-			if (props.Length == 0)
+-			{
+-				return null;
+-			}
+-			Type[] params_type = new Type[props.Length];
+-			for (int i = 0; i < props.Length; i++)
+-			{
+-				params_type[i] = props[i].GetIndexParameters()[0].ParameterType;
+-			}
+-			object[] arg = new object[1] { null };
+-			return (RealStatePtr L) =>
+-			{
+-				ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+-				object obj = translator.FastGetCSObj(L, 1);
+-				if (obj == null || !type.IsInstanceOfType(obj))
+-				{
+-					return LuaAPI.luaL_error(L, "Expected type " + type + ", but got " + (obj == null ? "null" : obj.GetType().ToString()) + ", while get prop " + props[0].Name);
+-				}
+-
+-				for (int i = 0; i < props.Length; i++)
+-				{
+-					if (!translator.Assignable(L, 2, params_type[i]))
+-					{
+-						continue;
+-					}
+-					else
+-					{
+-						PropertyInfo prop = props[i];
+-						try
+-						{
+-							object index = translator.GetObject(L, 2, params_type[i]);
+-							arg[0] = index;
+-							object ret = prop.GetValue(obj, arg);
+-							LuaAPI.lua_pushboolean(L, true);
+-							translator.PushAny(L, ret);
+-							return 2;
+-						}
+-						catch (Exception e)
+-						{
+-							return LuaAPI.luaL_error(L, "try to get " + type + "." + prop.Name + " throw a exception:" + e + ",stack:" + e.StackTrace);
+-						}
+-					}
+-				}
+-
+-				LuaAPI.lua_pushboolean(L, false);
+-				return 1;
+-			};
+-		}
+-
+-		static LuaCSFunction genItemSetter(Type type, PropertyInfo[] props)
+-		{
+-			props = props.Where(prop => !prop.GetIndexParameters()[0].ParameterType.IsAssignableFrom(typeof(string))).ToArray();
+-			if (props.Length == 0)
+-			{
+-				return null;
+-			}
+-			Type[] params_type = new Type[props.Length];
+-			for (int i = 0; i < props.Length; i++)
+-			{
+-				params_type[i] = props[i].GetIndexParameters()[0].ParameterType;
+-			}
+-			object[] arg = new object[1] { null };
+-			return (RealStatePtr L) =>
+-			{
+-				ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+-				object obj = translator.FastGetCSObj(L, 1);
+-				if (obj == null || !type.IsInstanceOfType(obj))
+-				{
+-					return LuaAPI.luaL_error(L, "Expected type " + type + ", but got " + (obj == null ? "null" : obj.GetType().ToString()) + ", while set prop " + props[0].Name);
+-				}
+-
+-				for (int i = 0; i < props.Length; i++)
+-				{
+-					if (!translator.Assignable(L, 2, params_type[i]))
+-					{
+-						continue;
+-					}
+-					else
+-					{
+-						PropertyInfo prop = props[i];
+-						try
+-						{
+-							arg[0] = translator.GetObject(L, 2, params_type[i]);
+-							object val = translator.GetObject(L, 3, prop.PropertyType);
+-							if (val == null)
+-							{
+-								return LuaAPI.luaL_error(L, type.Name + "." + prop.Name + " Expected type " + prop.PropertyType);
+-							}
+-							prop.SetValue(obj, val, arg);
+-							LuaAPI.lua_pushboolean(L, true);
+-
+-							return 1;
+-						}
+-						catch (Exception e)
+-						{
+-							return LuaAPI.luaL_error(L, "try to set " + type + "." + prop.Name + " throw a exception:" + e + ",stack:" + e.StackTrace);
+-						}
+-					}
+-				}
+-
+-				LuaAPI.lua_pushboolean(L, false);
+-				return 1;
+-			};
+-		}
+-
+ 		static LuaCSFunction genEnumCastFrom(Type type)
+ 		{
+ 			return (RealStatePtr L) =>
+@@ -361,8 +262,8 @@
+ #endif
+ 							) && (typeof(IEnumerable<Type>)).IsAssignableFrom(field.FieldType))
+ 						{
+-							type_def_extention_method.AddRange((field.GetValue(null) as IEnumerable<Type>)
+-								.Where(t => t.IsDefined(typeof(ExtensionAttribute), false)));
++							var seq = field.GetValue(null) as IEnumerable<Type>;
++							if (seq != null) foreach (var t in seq) if (t.IsDefined(typeof(ExtensionAttribute), false)) type_def_extention_method.Add(t);
+ 						}
+ 					}
+ 
+@@ -376,36 +277,58 @@
+ #endif
+ 							) && (typeof(IEnumerable<Type>)).IsAssignableFrom(prop.PropertyType))
+ 						{
+-							type_def_extention_method.AddRange((prop.GetValue(null, null) as IEnumerable<Type>)
+-								.Where(t => t.IsDefined(typeof(ExtensionAttribute), false)));
++							var seq = prop.GetValue(null, null) as IEnumerable<Type>;
++							if (seq != null) foreach (var t in seq) if (t.IsDefined(typeof(ExtensionAttribute), false)) type_def_extention_method.Add(t);
+ 						}
+ 					}
+ 				}
+ 				enumerator.Dispose();
+ 
+-				InternalGlobals.extensionMethodMap = (from type in type_def_extention_method
+-													  from method in type.GetMethods(BindingFlags.Static | BindingFlags.Public)
+-													  where method.IsDefined(typeof(ExtensionAttribute), false) && IsSupportedMethod(method)
+-													  group method by getExtendedType(method)).ToDictionary(g => g.Key, g => g as IEnumerable<MethodInfo>);
++				var extMap = new Dictionary<Type, IEnumerable<MethodInfo>>();
++				for (int i = 0; i < type_def_extention_method.Count; i++)
++				{
++					var extMethods = type_def_extention_method[i].GetMethods(BindingFlags.Static | BindingFlags.Public);
++					for (int j = 0; j < extMethods.Length; j++)
++					{
++						var method = extMethods[j];
++						if (!ZLua.ExtensionMethodUtil.IsExtensionMethod(method) || !IsSupportedMethod(method)) continue;
++						var key = getExtendedType(method);
++						if (!extMap.TryGetValue(key, out var list))
++							extMap[key] = list = new List<MethodInfo>();
++						((List<MethodInfo>)list).Add(method);
++					}
++				}
++				InternalGlobals.extensionMethodMap = extMap;
+ 			}
+ 			IEnumerable<MethodInfo> ret = null;
+ 			InternalGlobals.extensionMethodMap.TryGetValue(type_to_be_extend, out ret);
+ 			return ret;
+ 		}
  
 -		struct MethodKey
-+		struct MethodKey : IEquatable<MethodKey>
++		sealed class MethodKey : IEquatable<MethodKey>
  		{
-@@ -295,3 +295,7 @@
+ 			public string Name;
  			public bool IsStatic;
 -		}
 +
-+            public bool Equals(MethodKey other) => IsStatic == other.IsStatic && Name == other.Name;
++            public bool Equals(MethodKey other) => other != null && IsStatic == other.IsStatic && Name == other.Name;
 +            public override bool Equals(object other) => other is MethodKey key && Equals(key);
 +            public override int GetHashCode() => (Name == null ? 0 : Name.GetHashCode()) ^ (IsStatic ? -1 : 0);
 +        }
  
-@@ -312,3 +316,3 @@
+ 		static void makeReflectionWrap(RealStatePtr L, Type type, int cls_field, int cls_getter, int cls_setter,
+-			int obj_field, int obj_getter, int obj_setter, int obj_meta, out LuaCSFunction item_getter, out LuaCSFunction item_setter, BindingFlags access)
++			int obj_field, int obj_getter, int obj_setter, int obj_meta, out LuaCSFunction item_getter, out LuaCSFunction item_setter, out bool defaultConstructor, BindingFlags access)
+ 		{
+ 			ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+ 			BindingFlags flag = BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | access;
+-			FieldInfo[] fields = type.GetFields(flag);
+-			EventInfo[] all_events = type.GetEvents(flag | BindingFlags.Public | BindingFlags.NonPublic);
++            defaultConstructor = false;
++            var extensions = GetExtensionMethodsOf(type);
++            PropertyInfo[] props = type.GetProperties(flag);
++            var prepared = false;
++            var pending_methods = extensions == null && access == BindingFlags.Public && props.Length == 0
++                ? ReadNames(type,translator,L,obj_field,obj_meta,cls_field,obj_getter,obj_setter,
++                    out defaultConstructor,out prepared) : null;
++            FieldInfo[] fields = prepared ? Array.Empty<FieldInfo>() : type.GetFields(flag);
++			EventInfo[] all_events = prepared ? Array.Empty<EventInfo>() : type.GetEvents(flag | BindingFlags.Public | BindingFlags.NonPublic);
+ 
+             LuaAPI.lua_checkstack(L, 2);
+ 
+@@ -414,13 +337,17 @@
+ 				FieldInfo field = fields[i];
+ 				string fieldName = field.Name;
  				// skip hotfix inject field
 -				if (field.IsStatic && (field.Name.StartsWith("__Hotfix") || field.Name.StartsWith("_c__Hotfix")) && typeof(Delegate).IsAssignableFrom(field.FieldType))
 +				if (field.IsStatic && (field.Name.StartsWith("__Hotfix", StringComparison.Ordinal) || field.Name.StartsWith("_c__Hotfix", StringComparison.Ordinal)) && typeof(Delegate).IsAssignableFrom(field.FieldType))
  				{
-@@ -390,3 +394,3 @@
+ 					continue;
+ 				}
+-				if (all_events.Any(e => e.Name == fieldName))
+-				{
+-					fieldName = "&" + fieldName;
++				for (int e = 0; e < all_events.Length; e++)
++				{
++					if (all_events[e].Name == fieldName)
++					{
++						fieldName = "&" + fieldName;
++						break;
++					}
+ 				}
+ 
+ 				if (field.IsStatic && (field.IsInitOnly || field.IsLiteral))
+@@ -432,27 +359,26 @@
+ 				else
+ 				{
+ 					LuaAPI.xlua_pushasciistring(L, fieldName);
+-					translator.PushFixCSFunction(L, genFieldGetter(type, field));
++					translator.PushField(L,field,false);
+ 					LuaAPI.lua_rawset(L, field.IsStatic ? cls_getter : obj_getter);
+ 
+ 					LuaAPI.xlua_pushasciistring(L, fieldName);
+-					translator.PushFixCSFunction(L, genFieldSetter(type, field));
++					translator.PushField(L,field,true);
+ 					LuaAPI.lua_rawset(L, field.IsStatic ? cls_setter : obj_setter);
+ 				}
+ 			}
+ 
+-			EventInfo[] events = type.GetEvents(flag);
++			EventInfo[] events = prepared ? Array.Empty<EventInfo>() : type.GetEvents(flag);
+ 			for (int i = 0; i < events.Length; ++i)
+ 			{
+ 				EventInfo eventInfo = events[i];
+ 				LuaAPI.xlua_pushasciistring(L, eventInfo.Name);
+-				translator.PushFixCSFunction(L, translator.methodWrapsCache.GetEventWrap(type, eventInfo.Name));
+ 				bool is_static = (eventInfo.GetAddMethod(true) != null) ? eventInfo.GetAddMethod(true).IsStatic : eventInfo.GetRemoveMethod(true).IsStatic;
++				translator.PushEvent(L,eventInfo,is_static);
+ 				LuaAPI.lua_rawset(L, is_static ? cls_field : obj_field);
+ 			}
+ 
+ 			List<PropertyInfo> items = new List<PropertyInfo>();
+-			PropertyInfo[] props = type.GetProperties(flag);
+ 			for (int i = 0; i < props.Length; ++i)
+ 			{
+ 				PropertyInfo prop = props[i];
+@@ -462,29 +388,30 @@
+ 				}
+ 			}
+ 
+-			var item_array = items.ToArray();
+-			item_getter = item_array.Length > 0 ? genItemGetter(type, item_array) : null;
+-			item_setter = item_array.Length > 0 ? genItemSetter(type, item_array) : null;
+-			MethodInfo[] methods = type.GetMethods(flag);
++			item_getter = MethodWrap.Indexer(translator, type, items, false, access);
++			item_setter = MethodWrap.Indexer(translator, type, items, true, access);
++            MethodInfo[] methods = pending_methods == null ? type.GetMethods(flag) : Array.Empty<MethodInfo>();
+ 			if (access == BindingFlags.NonPublic)
+ 			{
+-				methods = type.GetMethods(flag | BindingFlags.Public).Join(methods, p => p.Name, q => q.Name, (p, q) => p).ToArray();
+-			}
+-			Dictionary<MethodKey, List<MemberInfo>> pending_methods = new Dictionary<MethodKey, List<MemberInfo>>();
+-			for (int i = 0; i < methods.Length; ++i)
+-			{
+-				MethodInfo method = methods[i];
+-				string method_name = method.Name;
+-
+-				MethodKey method_key = new MethodKey { Name = method_name, IsStatic = method.IsStatic };
+-				List<MemberInfo> overloads;
+-				if (pending_methods.TryGetValue(method_key, out overloads))
+-				{
+-					overloads.Add(method);
+-					continue;
+-				}
+-
+-				//indexer
++				var allPub = type.GetMethods(flag | BindingFlags.Public);
++				var joined = new List<MethodInfo>();
++				for (int i = 0; i < allPub.Length; i++)
++					for (int j = 0; j < methods.Length; j++)
++						if (allPub[i].Name == methods[j].Name) joined.Add(allPub[i]);
++				methods = joined.ToArray();
++			}
++			pending_methods = pending_methods ?? new Dictionary<MethodKey, ObjectTranslator.MethodSet>(methods.Length);
++            foreach (var method in methods)
++            {
++                string method_name = method.Name;
++                MethodKey method_key = new MethodKey { Name = method_name, IsStatic = method.IsStatic };
++                if (pending_methods.TryGetValue(method_key, out var found))
++                {
++                    pending_methods[method_key] = found.With(method);
++                    continue;
++                }
++
++                //indexer
+ 				if (method.IsSpecialName && ((method.Name == "get_Item" && method.GetParameters().Length == 1) || (method.Name == "set_Item" && method.GetParameters().Length == 2)))
+ 				{
+ 					if (!method.GetParameters()[0].ParameterType.IsAssignableFrom(typeof(string)))
+@@ -493,36 +420,29 @@
+ 					}
+ 				}
  
 -				if ((method_name.StartsWith("add_") || method_name.StartsWith("remove_")) && method.IsSpecialName)
-+				if ((method_name.StartsWith("add_", StringComparison.Ordinal) || method_name.StartsWith("remove_", StringComparison.Ordinal)) && method.IsSpecialName)
++				if (method.IsSpecialName && EventAccessor(method_name))
  				{
-@@ -395,3 +399,3 @@
+ 					continue;
+ 				}
  
 -				if (method_name.StartsWith("op_") && method.IsSpecialName) // 操作符
 +				if (method.IsSpecialName && method_name.StartsWith("op_", StringComparison.Ordinal)) // 操作符
  				{
-@@ -408,3 +412,3 @@
- 				}
+ 					if (InternalGlobals.supportOp.ContainsKey(method_name))
+-					{
+-						if (overloads == null)
+-						{
+-							overloads = new List<MemberInfo>();
+-							pending_methods.Add(method_key, overloads);
+-						}
+-						overloads.Add(method);
+-					}
+-					continue;
+-				}
 -				else if (method_name.StartsWith("get_") && method.IsSpecialName && method.GetParameters().Length != 1) // getter of property
++                        pending_methods.Add(method_key, new ObjectTranslator.MethodSet(method));
++                    continue;
++				}
 +				else if (method_name.StartsWith("get_", StringComparison.Ordinal) && method.IsSpecialName && method.GetParameters().Length != 1) // getter of property
  				{
-@@ -415,3 +419,3 @@
+ 					string prop_name = method.Name.Substring(4);
+ 					LuaAPI.xlua_pushasciistring(L, prop_name);
+-					translator.PushFixCSFunction(L, translator.methodWrapsCache._GenMethodWrap(method.DeclaringType, prop_name, new MethodBase[] { method }).Call);
++					translator.PushProperty(L,method);
+ 					LuaAPI.lua_rawset(L, method.IsStatic ? cls_getter : obj_getter);
  				}
 -				else if (method_name.StartsWith("set_") && method.IsSpecialName && method.GetParameters().Length != 2) // setter of property
 +				else if (method_name.StartsWith("set_", StringComparison.Ordinal) && method.IsSpecialName && method.GetParameters().Length != 2) // setter of property
  				{
-@@ -460,3 +464,3 @@
- 			{
+ 					string prop_name = method.Name.Substring(4);
+ 					LuaAPI.xlua_pushasciistring(L, prop_name);
+-					translator.PushFixCSFunction(L, translator.methodWrapsCache._GenMethodWrap(method.DeclaringType, prop_name, new MethodBase[] { method }).Call);
++					translator.PushProperty(L,method);
+ 					LuaAPI.lua_rawset(L, method.IsStatic ? cls_setter : obj_setter);
+ 				}
+ 				else if (method_name == ".ctor" && method.IsConstructor)
+@@ -531,50 +451,32 @@
+ 				}
+ 				else
+ 				{
+-					if (overloads == null)
+-					{
+-						overloads = new List<MemberInfo>();
+-						pending_methods.Add(method_key, overloads);
+-					}
+-					overloads.Add(method);
+-				}
+-			}
+-
+-
+-			IEnumerable<MethodInfo> extend_methods = GetExtensionMethodsOf(type);
+-			if (extend_methods != null)
+-			{
+-				foreach (var extend_method in extend_methods)
+-				{
+-					MethodKey method_key = new MethodKey { Name = extend_method.Name, IsStatic = false };
+-					List<MemberInfo> overloads;
+-					if (pending_methods.TryGetValue(method_key, out overloads))
+-					{
+-						overloads.Add(extend_method);
+-						continue;
+-					}
+-					else
+-					{
+-						overloads = new List<MemberInfo>() { extend_method };
+-						pending_methods.Add(method_key, overloads);
+-					}
+-				}
+-			}
+-
+-			foreach (var kv in pending_methods)
+-			{
 -				if (kv.Key.Name.StartsWith("op_")) // 操作符
++					pending_methods.Add(method_key, new ObjectTranslator.MethodSet(method));
++                }
++            }
++
++            if (extensions != null)
++            {
++                foreach (var method in extensions)
++                {
++                    var key = new MethodKey { Name = method.Name, IsStatic = false };
++                    pending_methods[key] = pending_methods.TryGetValue(key,out var group)
++                        ? group.With(method) : new ObjectTranslator.MethodSet(method);
++                }
++            }
++
++            foreach (var kv in pending_methods)
++			{
 +				if (kv.Key.Name.StartsWith("op_", StringComparison.Ordinal)) // 操作符
  				{
---- a/Assets/XLua/Src/ObjectTranslatorPool.cs
-+++ b/Assets/XLua/Src/ObjectTranslatorPool.cs
-@@ -64,6 +64,10 @@
-         }
+ 					LuaAPI.xlua_pushasciistring(L, InternalGlobals.supportOp[kv.Key.Name]);
+-					translator.PushFixCSFunction(L,
+-						new LuaCSFunction(translator.methodWrapsCache._GenMethodWrap(type, kv.Key.Name, kv.Value.ToArray()).Call));
++					translator.PushMethodGroup(L,type,kv.Key.Name,kv.Key.IsStatic,kv.Value);
+ 					LuaAPI.lua_rawset(L, obj_meta);
+ 				}
+ 				else
+ 				{
+ 					LuaAPI.xlua_pushasciistring(L, kv.Key.Name);
+-					translator.PushFixCSFunction(L,
+-						new LuaCSFunction(translator.methodWrapsCache._GenMethodWrap(type, kv.Key.Name, kv.Value.ToArray()).Call));
++					translator.PushMethodGroup(L,type,kv.Key.Name,kv.Key.IsStatic,kv.Value);
+ 					LuaAPI.lua_rawset(L, kv.Key.IsStatic ? cls_field : obj_field);
+ 				}
+ 			}
+@@ -621,7 +523,7 @@
  
--		public ObjectTranslator Find (RealStatePtr L)
--		{
-+        public ObjectTranslator Find(RealStatePtr state) => FindCore(state, false);
-+
-+        internal ObjectTranslator FindGlobal(RealStatePtr global) => FindCore(global, true);
-+
-+        ObjectTranslator FindCore(RealStatePtr ptr, bool global)
-+        {
- #if THREAD_SAFE || HOTFIX_ENABLE
-             lock (this)
-@@ -73,10 +77,17 @@
-                 return lastTranslator;
- #else
--                var ptr = LuaAPI.xlua_gl(L);
-+                if (!global)
-+                {
-+                    // Only the main state lives as long as the translator.
-+                    // Resolve coroutine pointers afresh, as Lua may reuse them.
-+                    var cached = lastTranslator;
-+                    if (cached != null && cached.luaEnv.rawL == ptr) return cached;
-+                    ptr = LuaAPI.xlua_gl(ptr);
-+                }
-                 if (lastPtr == ptr) return lastTranslator;
--                if (translators.ContainsKey(ptr))
-+                if (translators.TryGetValue(ptr, out var reference))
-                 {
-                     lastPtr = ptr;
--                    lastTranslator = translators[ptr].Target as ObjectTranslator;
-+                    lastTranslator = reference.Target as ObjectTranslator;
-                     return lastTranslator;
-                 }
+             int oldTop = LuaAPI.lua_gettop(L);
+ 
+-			LuaAPI.luaL_getmetatable(L, type.FullName);
++			LuaAPI.luaL_getmetatable(L, SignatureCalls.TypeKey(type));
+ 			if (LuaAPI.lua_isnil(L, -1))
+ 			{
+ 				LuaAPI.lua_settop(L, oldTop);
+@@ -654,7 +556,7 @@
+ 			LuaCSFunction item_getter;
+ 			LuaCSFunction item_setter;
+ 			makeReflectionWrap(L, type, cls_field, cls_getter, cls_setter, obj_field, obj_getter, obj_setter, obj_meta,
+-				out item_getter, out item_setter, BindingFlags.NonPublic);
++				out item_getter, out item_setter, out _, BindingFlags.NonPublic);
+ 			LuaAPI.lua_settop(L, oldTop);
+ 
+ 			foreach (var nested_type in type.GetNestedTypes(BindingFlags.NonPublic))
+@@ -691,16 +593,17 @@
+ 						{
+ 							return LuaAPI.luaL_error(L, "can not find " + memberName + " for " + type);
+ 						}
+-						IEnumerable<MemberInfo> methods = members;
++						List<MemberInfo> methodList = new List<MemberInfo>(members);
+ 						if (!isStatic)
+ 						{
+ 							var extensionMethods = GetExtensionMethodsOf(type);
+ 							if (extensionMethods != null)
+ 							{
+-								methods = methods.Concat(extensionMethods.Where(m => m.Name == memberName).Cast<MemberInfo>());
++								foreach (var m in extensionMethods)
++									if (m.Name == memberName) methodList.Add(m);
+ 							}
+ 						}
+-						wrap = new LuaCSFunction(translator.methodWrapsCache._GenMethodWrap(type, memberName, methods.ToArray()).Call);
++						wrap = new LuaCSFunction(translator.methodWrapsCache._GenMethodWrap(type, memberName, methodList).Call);
+ 						if (isStatic)
+ 						{
+ 							LoadCSTable(L, type);
+@@ -744,7 +647,7 @@
+ 							}
+ 						}
+ 
+-						wrap = (memberType == LazyMemberTypes.FieldGet) ? genFieldGetter(type, field) : genFieldSetter(type, field);
++						wrap = (memberType == LazyMemberTypes.FieldGet) ? genFieldGetter(type, field, translator) : genFieldSetter(type, field, translator);
+ 
+ 						break;
+ 					case LazyMemberTypes.PropertyGet:
+@@ -827,11 +730,11 @@
+             int top_enter = LuaAPI.lua_gettop(L);
+ 			ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+ 			//create obj meta table
+-			LuaAPI.luaL_getmetatable(L, type.FullName);
++			LuaAPI.luaL_getmetatable(L, SignatureCalls.TypeKey(type));
+ 			if (LuaAPI.lua_isnil(L, -1))
+ 			{
+ 				LuaAPI.lua_pop(L, 1);
+-				LuaAPI.luaL_newmetatable(L, type.FullName);
++				LuaAPI.luaL_newmetatable(L, SignatureCalls.TypeKey(type));
+ 			}
+ 			LuaAPI.lua_pushlightuserdata(L, LuaAPI.xlua_tag());
+ 			LuaAPI.lua_pushnumber(L, 1);
+@@ -860,7 +763,7 @@
+             LuaCSFunction item_getter;
+ 			LuaCSFunction item_setter;
+ 			makeReflectionWrap(L, type, cls_field, cls_getter, cls_setter, obj_field, obj_getter, obj_setter, obj_meta,
+-				out item_getter, out item_setter, privateAccessible ? (BindingFlags.Public | BindingFlags.NonPublic) : BindingFlags.Public);
++				out item_getter, out item_setter, out var defaultConstructor, privateAccessible ? (BindingFlags.Public | BindingFlags.NonPublic) : BindingFlags.Public);
+ 
+ 			// init obj metatable
+ 			LuaAPI.xlua_pushasciistring(L, "__gc");
+@@ -950,18 +853,9 @@
+ 			LuaAPI.lua_pop(L, 1);
+ 			LuaAPI.lua_rawset(L, cls_meta); // set __newindex
+ 
+-			LuaCSFunction constructor = typeof(Delegate).IsAssignableFrom(type) ? translator.metaFunctions.DelegateCtor : translator.methodWrapsCache.GetConstructorWrap(type);
+-			if (constructor == null)
+-			{
+-				constructor = (RealStatePtr LL) =>
+-				{
+-					return LuaAPI.luaL_error(LL, "No constructor for " + type);
+-				};
+-			}
+-
+ 			LuaAPI.xlua_pushasciistring(L, "__call");
+-			translator.PushFixCSFunction(L, constructor);
+-			LuaAPI.lua_rawset(L, cls_meta);
++            translator.PushConstructor(L,type,defaultConstructor);
++            LuaAPI.lua_rawset(L, cls_meta);
+ 
+ 			LuaAPI.lua_pushvalue(L, cls_meta);
+ 			LuaAPI.lua_setmetatable(L, cls_field);
+@@ -982,11 +876,11 @@
+ 			}
+ 			else
+ 			{
+-				LuaAPI.luaL_getmetatable(L, type.FullName);
++				LuaAPI.luaL_getmetatable(L, SignatureCalls.TypeKey(type));
+ 				if (LuaAPI.lua_isnil(L, -1))
+ 				{
+ 					LuaAPI.lua_pop(L, 1);
+-					LuaAPI.luaL_newmetatable(L, type.FullName);
++					LuaAPI.luaL_newmetatable(L, SignatureCalls.TypeKey(type));
+ 				}
+ 			}
+ 			LuaAPI.lua_pushlightuserdata(L, LuaAPI.xlua_tag());
+@@ -1314,7 +1208,8 @@
+ 				path.AddRange(type.Namespace.Split(new char[] { '.' }));
+ 			}
+ 
+-			string class_name = type.ToString().Substring(type.Namespace == null ? 0 : type.Namespace.Length + 1);
++			string class_name = SignatureCalls.SimpleName(type) ??
++                type.ToString().Substring(type.Namespace == null ? 0 : type.Namespace.Length + 1);
+ 
+ 			if (type.IsNested)
+ 			{
+@@ -1435,7 +1330,7 @@
+ 			}
+ 
+             var lastPos = delegateParams.Length - 1;
+-            return lastPos < 0 || delegateParams[lastPos].IsDefined(typeof(ParamArrayAttribute), false) == bridgeParams[lastPos].IsDefined(typeof(ParamArrayAttribute), false);
++            return lastPos < 0 || ZLua.Emit.ParamsArrayUtil.IsParamsParameter(delegateParams[lastPos]) == ZLua.Emit.ParamsArrayUtil.IsParamsParameter(bridgeParams[lastPos]);
+ 		}
+ 
+ 		public static bool IsSupportedMethod(MethodInfo method)

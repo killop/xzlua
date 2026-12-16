@@ -1,0 +1,19 @@
+{
+  "A": {
+    "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+    "assembly": "b162f8c7afaf333992eaf0eba6477018bed601cfad767ba27a66a650221558ce",
+    "probe": "7d79269912a776b9ea02cd61e458fcc6f0556dc0beebcd49e6d6423b05424a12",
+    "editor": "registration-ok|12|20",
+    "player": "registration-ok|12|20"
+  },
+  "D+": {
+    "plugin": "1a8f24f385a501784f2ef058d8eea7a84aaaa42d5acdfc9d367c12e4af451ad3",
+    "assembly": "dc141fe0b4bae9e045a9dfe32dae64c0a4962156ba2f06dec567df6e4ee97b48",
+    "install": "local",
+    "package": "53d19c7ee2b479cbf50c06e75a370429006e1e2b37db41c88efecf9cd3c7a7b5",
+    "content": "47186df4069745bbae4c848045abb740aa16e0c3f472456f5baf78fd2e248713",
+    "probe": "7d79269912a776b9ea02cd61e458fcc6f0556dc0beebcd49e6d6423b05424a12",
+    "editor": "registration-ok|12|20",
+    "player": "registration-ok|12|20"
+  }
+}

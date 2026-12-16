@@ -1,0 +1,71 @@
+{
+  "profiles": {
+    "D": {
+      "package": "8de91e62bad342d0c878dbb1cd849e5a133239eda3bd0cf164290805b6098cda",
+      "content": "8a8649399cd1a6008c442feec438c461c6f11c087e04999fe0fac01010dc8284",
+      "version": "0.2.11-standard.1",
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "changes": {
+        "XLua/Src/MethodWarpsCache.cs": "b9a58ef5e3209b907e49e7d18af043b332c10d2f832cb01d75117290e3662d74",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "e7fd002a6d7c1768045ea227c0648bd6f96a8c921c40d7423179dbdcd00da39e",
+        "XLua/Src/XZLua/MethodCatalog.cs": "85ee452944410e9f39972353792b05e2f980a228afc38dfe0d15446524c7af58"
+      },
+      "assets": "907732733a71cc926880bf39f99c0a56c6aeee5831efebed3e3d828fb3ec8d18"
+    },
+    "D+": {
+      "package": "a3f2a946583de8bdb7bd49305905e82a8a6708d64620407e8a7e3c396e879868",
+      "content": "ebb295117d60998dd4924f7e5501f608d8b1c630b5366d733d17e7f87fc213b4",
+      "version": "0.2.11-bridge.1",
+      "plugin": "fecff90709c23c927f1490027d9c0b04648e958fb9f6821895eb954aeb66b656",
+      "changes": {
+        "XLua/Src/MethodWarpsCache.cs": "d3f8ddd1e0efef9509525d63ce08cef3005fd7394406ad713b6047f6257019f2",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "e7fd002a6d7c1768045ea227c0648bd6f96a8c921c40d7423179dbdcd00da39e",
+        "XLua/Src/XZLua/Layout.cs": "b440a942946c279fed42d53478b2d508ed29c0ad1a1f9fb1ae4bcc3d6ccf5705",
+        "XLua/Src/XZLua/MethodCatalog.cs": "85ee452944410e9f39972353792b05e2f980a228afc38dfe0d15446524c7af58",
+        "XLua/Src/XZLua/ScalarHost.cs": "bc2bfc3430d7213f6c8474e3f18a8f3dafbcc6c07939bbca7719f45e3dcac9fe",
+        "XLua/Src/XZLua/VMCalls.cs": "53097245c8607fe51b38413c2c1fda37c6248438cce569a685ddd52d2d766024"
+      },
+      "assets": "972bb32404d0442a108fce353927e402cd7b6d13f96ed24162d794fdd859aa4a"
+    },
+    "E1": {
+      "package": "b666eb588bc25afc1b205f865bb459332c3a026da5f7836c68fe6fa3d7bc4630",
+      "content": "f51bb1387ad79792c5441ffa82e744ff833dc5f74ebe87cdcdc188318f511cf3",
+      "version": "0.2.11-aot.1",
+      "plugin": "76825a1f0f432a6db69aa279c9c432b2be0acf5768517702521dcfed6b16d463",
+      "changes": {
+        "XLua/Src/MethodWarpsCache.cs": "d3f8ddd1e0efef9509525d63ce08cef3005fd7394406ad713b6047f6257019f2",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "e7fd002a6d7c1768045ea227c0648bd6f96a8c921c40d7423179dbdcd00da39e",
+        "XLua/Src/XZLua/Layout.cs": "b440a942946c279fed42d53478b2d508ed29c0ad1a1f9fb1ae4bcc3d6ccf5705",
+        "XLua/Src/XZLua/MethodCatalog.cs": "85ee452944410e9f39972353792b05e2f980a228afc38dfe0d15446524c7af58",
+        "XLua/Src/XZLua/ScalarHost.cs": "bc2bfc3430d7213f6c8474e3f18a8f3dafbcc6c07939bbca7719f45e3dcac9fe",
+        "XLua/Src/XZLua/VMCalls.cs": "53097245c8607fe51b38413c2c1fda37c6248438cce569a685ddd52d2d766024"
+      },
+      "assets": "7f3d535e86fc60d7aafc21134c760cf84333c6be1ca793638527ce7ed07be19a"
+    },
+    "E2": {
+      "package": "5683434073af8179461ae5f9c6896b707ae194f3c81aff1d238a5a673ffb7230",
+      "content": "9f9efd4d4f807440ce0de12db56b3f851b790fbfb2487bf21447de28723757a4",
+      "version": "0.2.11-jit.1",
+      "plugin": "9b9632e5a6a7537b2b1aff2c098426c0a968ebe56595725442bab422cfa1f859",
+      "changes": {
+        "XLua/Src/MethodWarpsCache.cs": "d3f8ddd1e0efef9509525d63ce08cef3005fd7394406ad713b6047f6257019f2",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "e7fd002a6d7c1768045ea227c0648bd6f96a8c921c40d7423179dbdcd00da39e",
+        "XLua/Src/XZLua/Layout.cs": "b440a942946c279fed42d53478b2d508ed29c0ad1a1f9fb1ae4bcc3d6ccf5705",
+        "XLua/Src/XZLua/MethodCatalog.cs": "85ee452944410e9f39972353792b05e2f980a228afc38dfe0d15446524c7af58",
+        "XLua/Src/XZLua/ScalarHost.cs": "bc2bfc3430d7213f6c8474e3f18a8f3dafbcc6c07939bbca7719f45e3dcac9fe",
+        "XLua/Src/XZLua/VMCalls.cs": "53097245c8607fe51b38413c2c1fda37c6248438cce569a685ddd52d2d766024"
+      },
+      "assets": "719262004715b49465be32413d20fea80c71136455b1d1f94eb3cf17c54fdf5e"
+    }
+  },
+  "protocol": 2,
+  "native": {
+    "inputs": "9ab0235d11aa34c7feb56faea9e94284b7a87d802d9a3af88216c600c5360715",
+    "dlls": {
+      "bridge": "fecff90709c23c927f1490027d9c0b04648e958fb9f6821895eb954aeb66b656",
+      "aot": "76825a1f0f432a6db69aa279c9c432b2be0acf5768517702521dcfed6b16d463",
+      "jit": "9b9632e5a6a7537b2b1aff2c098426c0a968ebe56595725442bab422cfa1f859"
+    }
+  },
+  "previousBuilds": "347fe0c09c720eba75c63208f91fc73e25f95a34f12a6b6929b5a7c23fbd1cdc"
+}

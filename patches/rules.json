@@ -1,0 +1,164 @@
+{
+  "upstream": "e961a93675468fb402acbe34e42d4f559c89fc46",
+  "rules": [
+    {
+      "patch": "001-event-caster.patch",
+      "profiles": [
+        "B1"
+      ],
+      "files": [
+        "MethodWarpsCache.cs"
+      ],
+      "purpose": "Original B1 experiment only. Allow the normal delegate caster for event arguments.",
+      "tests": "test_xzlua, control B1",
+      "retire": "Keep the archived fixture until B1 evidence is retired."
+    },
+    {
+      "patch": "002-signature-plans.patch",
+      "profiles": [
+        "D",
+        "D+",
+        "E1",
+        "E2"
+      ],
+      "files": [
+        "MethodWarpsCache.cs"
+      ],
+      "purpose": "Defer candidate preparation, use the shared overload and callback policy, pass checked inputs with the selected call, and borrow cleared reflection frames.",
+      "tests": "parity, lifetime, official events",
+      "retire": "Upstream exposes callbacks for candidate analysis, selection and ownership."
+    },
+    {
+      "patch": "003-shared-codecs.patch",
+      "profiles": [
+        "D",
+        "D+",
+        "E1",
+        "E2"
+      ],
+      "files": [
+        "LuaTable.cs",
+        "ObjectPool.cs",
+        "ObjectTranslator.cs"
+      ],
+      "purpose": "Route xLua codecs and callbacks through shared plans. Delegate pool storage to the paged upstream ZLua slot registry. Keep loader state and Lua type references in the same per-environment registry.",
+      "tests": "parity, GC60, package smoke",
+      "retire": "Equivalent typed extension points exist in the translator."
+    },
+    {
+      "patch": "005-demand-binding.patch",
+      "profiles": [
+        "D",
+        "D+",
+        "E1",
+        "E2"
+      ],
+      "files": [
+        "ObjectTranslatorPool.cs",
+        "StaticLuaCallbacks.cs",
+        "Utils.cs",
+        "InternalGlobals.cs"
+      ],
+      "purpose": "Record member declarations in environment-owned callback slots. Build managed plans only when the member is first used. Use the shared CLR type key for table lookup.",
+      "tests": "parity, lifetime, scale",
+      "retire": "Upstream offers lazy field and indexer hooks and equivalent coroutine lookup."
+    },
+    {
+      "patch": "006-typed-input.patch",
+      "profiles": [
+        "D",
+        "D+",
+        "E1",
+        "E2"
+      ],
+      "files": [
+        "LuaDLL.cs",
+        "LuaEnv.cs",
+        "ObjectCasters.cs"
+      ],
+      "purpose": "Share the single-tag object checker and numeric checker, keep the xLua API, initialize the module, advance incremental collection and trim idle identity capacity at Tick, detach subscriptions and release binding caches after closing the state.",
+      "tests": "parity, lifetime, memory_runs, official interoperability",
+      "retire": "Identical input tags and environment initialization and shutdown hooks are upstream."
+    },
+    {
+      "patch": "007-editor-player.patch",
+      "profiles": [
+        "D",
+        "D+",
+        "E1",
+        "E2"
+      ],
+      "files": [
+        "CodeEmit.cs",
+        "Editor/Generator.cs"
+      ],
+      "purpose": "Unify editor and player generation, exclude per-type wraps, guard output ownership and retain the runtime fallback.",
+      "tests": "autobuild, upm_check, scale",
+      "retire": "Generator supports external output and signature factories directly."
+    },
+    {
+      "patch": "008-module.patch",
+      "profiles": [
+        "D",
+        "D+",
+        "E1",
+        "E2"
+      ],
+      "files": [
+        "DelegateBridge.cs",
+        "Editor/Template/LuaDelegateBridge.tpl.txt",
+        "Editor/Template/LuaInterfaceBridge.tpl.txt",
+        "Editor/Template/LuaRegister.tpl.txt",
+        "Editor/Template/LuaWrapPusher.tpl.txt",
+        "Editor/Template/PackUnpack.tpl.txt",
+        "Editor/Template/TemplateCommon.lua.txt",
+        "LuaBase.cs"
+      ],
+      "purpose": "Replace cross-assembly partials by a single versioned project module with typed bridge and struct factories.",
+      "tests": "upm_check, autobuild, parity, high stripping",
+      "retire": "Upstream ships an equivalent independent assembly protocol."
+    },
+    {
+      "patch": "009-lean-runtime.patch",
+      "profiles": [
+        "D",
+        "D+",
+        "E1",
+        "E2"
+      ],
+      "files": [
+        "TemplateEngine/TemplateEngine.cs",
+        "TypeExtensions.cs"
+      ],
+      "purpose": "Replace runtime Regex and LINQ calls with zero-dependency loops while preserving identical template and type-formatting semantics.",
+      "tests": "parity, scale, upm_check",
+      "retire": "Upstream removes Regex and System.Linq from runtime assemblies."
+    },
+    {
+      "patch": "004-native-layout.patch",
+      "profiles": [
+        "D+",
+        "E1",
+        "E2"
+      ],
+      "files": [
+        "DelegateBridge.cs",
+        "Editor/Generator.cs",
+        "Editor/Template/LuaDelegateBridge.tpl.txt",
+        "Editor/Template/LuaInterfaceBridge.tpl.txt",
+        "Editor/Template/LuaWrapPusher.tpl.txt",
+        "LuaEnv.cs",
+        "LuaFunction.cs",
+        "LuaTable.cs",
+        "MethodWarpsCache.cs",
+        "ObjectPool.cs",
+        "ObjectTranslator.cs",
+        "StaticLuaCallbacks.cs",
+        "Utils.cs"
+      ],
+      "purpose": "Register optional native layout and VM calls on top of the common binding. Unavailable or invalidated operations still use managed selection.",
+      "tests": "parity, GC60, validation/Verify, scale",
+      "retire": "Remove an adapter only once a matching common path covers its contract and measured performance."
+    }
+  ]
+}

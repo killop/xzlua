@@ -9,13 +9,14 @@ from matrix import CANDIDATES, VM_PROFILES, probe_flags
 from deliver import read_counters, read_demand, validate
 from freeze import ROOT, sha, check
 from report import marker
+from workdirs import TEST_ROOT, work_directory
 
 def qualify(args):
     archive=args.dist/('XZLua-Win64-'+(CANDIDATES[args.profile] or 'standard')+'.zip')
     manifest=json.loads((args.dist/'validation.json').read_text('utf8'))['profiles'][args.profile]
     check(sha(archive.read_bytes())==manifest['sha256'], 'unmatched package')
     check(not args.boxed or (args.profile in VM_PROFILES and not args.gc), 'boxed mode requires a VM Release build')
-    args.work=args.work/('boxed' if args.boxed else 'profiled' if args.gc else 'high')
+    args.work=work_directory(args.work)/('boxed' if args.boxed else 'profiled' if args.gc else 'high')
     args.step='all'
     fixture=args.work/(args.profile+'-fixture')
     shutil.copytree(p0.FIXTURE,fixture)
@@ -62,7 +63,7 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('profile',choices=list(CANDIDATES))
     p.add_argument('--unity',required=True,type=Path)
-    p.add_argument('--work',required=True,type=Path)
+    p.add_argument('--work',type=Path,default=TEST_ROOT/'verify')
     p.add_argument('--dist',type=Path,default=ROOT/'dist')
     p.add_argument('--gc',action='store_true')
     p.add_argument('--boxed',action='store_true')

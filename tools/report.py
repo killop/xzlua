@@ -7,6 +7,7 @@ from pathlib import Path
 import upstream
 from freeze import ROOT, PIN, EXPECTED, sha, check, verify_snapshot
 from p0 import EDITOR_PROFILES, ENGINES, FIXTURE
+from workdirs import TEST_ROOT
 
 UNITY = '2022.3.62f2'
 PATCH = ROOT/'patches/001-event-caster.patch'
@@ -192,7 +193,7 @@ def report(base):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--work',required=True,type=Path)
+    parser.add_argument('--work',type=Path,default=TEST_ROOT/'p0')
     parser.add_argument('--out',required=True,type=Path)
     args = parser.parse_args()
     output = report(args.work.resolve())

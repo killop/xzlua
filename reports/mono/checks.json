@@ -1,0 +1,50 @@
+{
+  "reference": "2abfc3f4370ae718e1113ee477af9f62a652147374a34c913eb1115fc865d13d",
+  "variants": {
+    "original": {
+      "jitEntries": 38,
+      "compiledCalls": 28090,
+      "cachedCalls": 137,
+      "typedCalls": 208747,
+      "reflectedCalls": 152,
+      "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b",
+      "cases": 809
+    },
+    "entry": {
+      "jitEntries": 38,
+      "compiledCalls": 28090,
+      "cachedCalls": 137,
+      "typedCalls": 208747,
+      "reflectedCalls": 152,
+      "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b",
+      "cases": 809
+    },
+    "emit": {
+      "jitEntries": 38,
+      "compiledCalls": 28090,
+      "cachedCalls": 137,
+      "typedCalls": 208747,
+      "reflectedCalls": 152,
+      "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b",
+      "cases": 809
+    },
+    "both": {
+      "jitEntries": 38,
+      "compiledCalls": 28090,
+      "cachedCalls": 137,
+      "typedCalls": 208747,
+      "reflectedCalls": 152,
+      "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b",
+      "cases": 809
+    },
+    "shared": {
+      "jitEntries": 38,
+      "compiledCalls": 28090,
+      "cachedCalls": 137,
+      "typedCalls": 208747,
+      "reflectedCalls": 152,
+      "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b",
+      "cases": 809
+    }
+  }
+}

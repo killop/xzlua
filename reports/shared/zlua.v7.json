@@ -1,0 +1,18 @@
+{
+  "url": "https://github.com/focus-creative-games/zlua.git",
+  "version": "1.2.0",
+  "commit": "53c47d025ab8005140623c429771083234f6bfbb",
+  "license": "LICENSE",
+  "files": {
+    "Editor/CppCodeGen/CodeWriter.cs": "46ea0e6d57f03a2297602a3a16d597337db20682aaff89ec1a9f2c5374503306",
+    "Editor/CppCodeGen/CodeWriter.cs.meta": "23bb1b178f4246f565e79452af1d0704b6b3179be0b46e94fe9a820f84ab0c61",
+    "LICENSE": "ac31cd4f685c10616451722c1964b09cad15155f56233f7500f6cde41c16c3e4",
+    "package.json": "c394cab9a87e1b42e2f9ef930c52efae82127650281adc6008454ddd6bc430a9",
+    "Runtime/Common/ExtensionMethodUtil.cs": "0b4fc5f41d0c323361b200eaef59905a8726ec5cebe186950a1d0988231a4739",
+    "Runtime/Common/ExtensionMethodUtil.cs.meta": "5f5b0a138d7bdd298b2712846ce3686e3335b097fb5cd86d8cb75e2fbc4ca6f9",
+    "Runtime/Mono/Emit/ParamsArrayUtil.cs": "26ee62eade923faae2c0b6c4a63edc5bbbfbdf3bc8fa96e2bdb8c4c764daeb1c",
+    "Runtime/Mono/Emit/ParamsArrayUtil.cs.meta": "bd425cb5974b6bc07356dd030a6b3a2f0ea0560fd688d064cf3a1839ad7986e0",
+    "ZLua~/zlua-runtime/marshal/ByValPayloadPool.cpp": "21b099e5e0f739ae73b8ac5919711dc46310db099ed4697762a5fc168c88f373",
+    "ZLua~/zlua-runtime/marshal/ByValPayloadPool.h": "1c22ce49488f6b0aedbfff851fa4a6ae1d9231341d26df09965b8a0705994744"
+  }
+}

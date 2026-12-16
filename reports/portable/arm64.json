@@ -1,0 +1,60 @@
+{
+  "target": "android-arm64",
+  "apiLevel": 21,
+  "ndkRevision": "23.1.7779620",
+  "iosJitGuardRejected": true,
+  "requiredExports": [
+    "lua_newstate",
+    "xlua_pushstruct",
+    "xlua_is_eq_str",
+    "luaopen_socket_core",
+    "luaopen_mime_core",
+    "xzlua_probe_abi",
+    "xzlua_probe_invoke",
+    "xzlua_pool_init",
+    "xzlua_install_import_type",
+    "xzlua_record",
+    "xzlua_jit_enabled"
+  ],
+  "engines": {
+    "bridge": {
+      "path": "bridge/libxlua.so",
+      "bytes": 605336,
+      "sha256": "94a17b426dc3675cb7cd7379d3392739fea6c7e04a625d65c6a2cb867b86bcce",
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "dynsyms": 526,
+      "aapcs64HfaVerified": true,
+      "aapcs64Pod12Verified": true
+    },
+    "aot": {
+      "path": "aot/libxlua.so",
+      "bytes": 655304,
+      "sha256": "6f8740f17e2577a5cc23fa136ba35ab04105981a61e2d1a94392b183fff55385",
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "dynsyms": 575,
+      "aapcs64HfaVerified": true,
+      "aapcs64Pod12Verified": true
+    },
+    "jit": {
+      "path": "jit/libxlua.so",
+      "bytes": 740600,
+      "sha256": "a60b7b05e95fe9066fc094f2e59a8b3434e96b598d268ff1514db9f5960f6b58",
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "dynsyms": 625,
+      "aapcs64HfaVerified": true,
+      "aapcs64Pod12Verified": true
+    }
+  }
+}

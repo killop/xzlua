@@ -4,6 +4,7 @@ import argparse, json, os, re, shutil, subprocess, sys, time
 sys.dont_write_bytecode = True
 import upstream
 from freeze import ROOT, EXPECTED, check, verify_snapshot
+from workdirs import TEST_ROOT, work_directory
 FIXTURE = ROOT / 'fixture'
 ENGINES = {'A':'xlua','B':'xlua','B1':'xlua','C0':'lua-5.3.5','C1':'zluavm','C2':'zluavm'}
 
@@ -33,6 +34,13 @@ def text(path, data):
     path.parent.mkdir(exist_ok=True, parents=True)
     path.write_text(data,encoding='utf8',newline='\n')
 
+def apply_control_patch(project):
+    # Inside test/ Git would otherwise discover XZLua and skip the Assets paths.
+    subprocess.run(['git', 'apply', ROOT/'patches/001-event-caster.patch'],
+                   cwd=project, check=True,
+                   env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(project.resolve().parent)))
+
+
 def stage(base, profile, out, source=None):
     project = out/'project'
     assets = project/'Assets'
@@ -52,7 +60,7 @@ def stage(base, profile, out, source=None):
             upstream.verify()
             shutil.copytree(upstream.VENDOR/'Assets', assets, dirs_exist_ok=True)
         if profile == 'B1':
-            subprocess.run(['git','apply',ROOT/'patches/001-event-caster.patch'], cwd=project, check=True)
+            apply_control_patch(project)
         flags = ['XZ_UPSTREAM'] + (['XZ_WRAP'] if profile == 'A' or source else [])
     text(assets/'csc.rsp', ''.join('-define:'+flag+'\n' for flag in flags))
     text(assets/'link.xml', '<linker><assembly fullname="Assembly-CSharp" preserve="all"/></linker>\n')
@@ -61,10 +69,9 @@ def stage(base, profile, out, source=None):
     (assets/'Editor').mkdir(exist_ok=True)
     shutil.copy2(FIXTURE/'Editor/ControlBuild.cs',assets/'Editor')
 
-def run(args, *, fixture=FIXTURE, setup=stage, engine=None, editor_probe=None, launch=True, generate="ControlBuild.Generate", probe_method="ControlProbe.Run"):
-    base, profile = args.work.resolve(), args.profile
+def run(args, *, fixture=FIXTURE, setup=stage, engine=None, editor_probe=None, launch=True, generate="ControlBuild.Generate", probe_method="ControlProbe.Run", editor_after_build=False):
+    base, profile = work_directory(args.work), args.profile
     out = base/profile
-    check(not base.is_relative_to(ROOT), 'use a separate work directory')
     project = out/'project'
     player = out/'bin/Control.exe'
     env = dict(os.environ, XZ_PROFILE=profile, XZ_OUTPUT=str(player), ZLUA_LUA_VERSION_ID=engine or ENGINES[profile])
@@ -109,11 +116,20 @@ def run(args, *, fixture=FIXTURE, setup=stage, engine=None, editor_probe=None, l
             check(data.count(on)+data.count(off)==1, 'unexpected Lua configuration')
             conf.write_bytes(data.replace(on,off))
         shutil.copytree(fixture,project/'Assets',dirs_exist_ok=True)
-        editor('generate',generate,'XZGENERATE|done')
-        if (profile in EDITOR_PROFILES if editor_probe is None else editor_probe):
+        if generate is not None:
+            editor('generate',generate,'XZGENERATE|done')
+        probe = profile in EDITOR_PROFILES if editor_probe is None else editor_probe
+        if probe and not editor_after_build:
+            generated = project/('Assets/XZLuaGenerated' if 'com.xzlua.runtime' in (project/'Packages/manifest.json').read_text() else 'Assets/XLua/Gen')
+            if generate is None:
+                check(not generated.exists(), 'expected a clean Editor project')
             editor('editor',probe_method,'XZRESULT|')
+            if generate is None:
+                check(not generated.exists(), 'Editor probe must not generate files')
         player.parent.mkdir(exist_ok=True)
         editor('build','ControlBuild.Build','XZBUILD|')
+        if probe and editor_after_build:
+            editor('editor',probe_method,'XZRESULT|')
     if launch and args.step in ('all','finish','player'):
         invoke('player',[player],'XZRESULT|')
 
@@ -121,6 +137,6 @@ if __name__ == '__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('profile',choices=ENGINES)
     parser.add_argument('--unity',required=True,type=Path)
-    parser.add_argument('--work',required=True,type=Path)
+    parser.add_argument('--work', type=Path, default=TEST_ROOT/'p0')
     parser.add_argument('--step',choices=['all','install','finish','player'],default='all')
     run(parser.parse_args())

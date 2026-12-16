@@ -1,0 +1,29 @@
+{
+  "A": {
+    "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+    "assembly": "b162f8c7afaf333992eaf0eba6477018bed601cfad767ba27a66a650221558ce",
+    "probe": "7d79269912a776b9ea02cd61e458fcc6f0556dc0beebcd49e6d6423b05424a12",
+    "editor": "registration-ok|12|20",
+    "player": "registration-ok|12|20"
+  },
+  "D+": {
+    "plugin": "6b6a1c4561028ad10a0e4004e2f217619ce0bb21e1497ef9a4076c7bcb09c7d1",
+    "assembly": "0fabe9327ed821e2ed1fb6c5d5d3eda2fb1dc540e3cfb6181f51601ef6c2768e",
+    "install": "local",
+    "package": "65730e361e1ac8df135600eb89004b95b993246c86899d7fc9f95083a0faa7ce",
+    "content": "754c1d2ef86143acfabe74be4818a7d4982dfe2ac479f72c14060e6da718aaec",
+    "probe": "7d79269912a776b9ea02cd61e458fcc6f0556dc0beebcd49e6d6423b05424a12",
+    "editor": "registration-ok|12|20",
+    "player": "registration-ok|12|20"
+  },
+  "E1": {
+    "plugin": "3a6b597f8f908e5f68fad6014b81a579b30cdd918f7649db065e5d0f0a5a6cb5",
+    "assembly": "7d7e0cd05b1315c79b4ed79bc0629b8a8a7667869e11bab012fa3f46c1c8ebe1",
+    "install": "local",
+    "package": "40df7c8bcb4538e6d26399a03b74cf27310890a84901095df3ab6202ec2c886d",
+    "content": "b06d3e835063385da23268460a1d1c5ede08c6682be52cc90179d29ef3193781",
+    "probe": "7d79269912a776b9ea02cd61e458fcc6f0556dc0beebcd49e6d6423b05424a12",
+    "editor": "registration-ok|12|20",
+    "player": "registration-ok|12|20"
+  }
+}

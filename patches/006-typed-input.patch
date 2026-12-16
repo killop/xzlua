@@ -1,6 +1,304 @@
+--- a/Assets/XLua/Src/LuaDLL.cs
++++ b/Assets/XLua/Src/LuaDLL.cs
+@@ -18,14 +18,14 @@
+     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+     public delegate int lua_CSFunction(IntPtr L);
+ 
+-#if GEN_CODE_MINIMIZE
++#if !USE_UNI_LUA || GEN_CODE_MINIMIZE
+     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+     public delegate int CSharpWrapperCaller(IntPtr L, int funcidx, int top);
+ #endif
+ #else
+     public delegate int lua_CSFunction(IntPtr L);
+ 
+-#if GEN_CODE_MINIMIZE
++#if !USE_UNI_LUA || GEN_CODE_MINIMIZE
+     public delegate int CSharpWrapperCaller(IntPtr L, int funcidx, int top);
+ #endif
+ #endif
+@@ -33,7 +33,7 @@
+ 
+     public partial class Lua
+ 	{
+-#if (UNITY_IPHONE || UNITY_TVOS || UNITY_WEBGL || UNITY_SWITCH) && !UNITY_EDITOR
++#if (UNITY_IPHONE || UNITY_IOS || UNITY_TVOS || UNITY_WEBGL || UNITY_SWITCH || (UNITY_PS5 && !XZLUA_PS5_PRX)) && !UNITY_EDITOR
+         const string LUADLL = "__Internal";
+ #else
+         const string LUADLL = "xlua";
+@@ -301,16 +301,26 @@
+             else
+             {
+ #if !THREAD_SAFE && !HOTFIX_ENABLE
+-                if (Encoding.UTF8.GetByteCount(str) > InternalGlobals.strBuff.Length)
++                byte[] buffer = InternalGlobals.strBuff;
++                int count = str.Length;
++                if (count <= buffer.Length)
+                 {
+-                    byte[] bytes = Encoding.UTF8.GetBytes(str);
+-                    xlua_pushlstring(L, bytes, bytes.Length);
++                    int i = 0;
++                    for (; i < count && str[i] <= 127; ++i) buffer[i] = (byte)str[i];
++                    if (i == count)
++                    {
++                        xlua_pushlstring(L,buffer,count);
++                        return;
++                    }
++                    if (count <= buffer.Length / 3 || Encoding.UTF8.GetByteCount(str) <= buffer.Length)
++                    {
++                        int size = Encoding.UTF8.GetBytes(str,0,count,buffer,0);
++                        xlua_pushlstring(L,buffer,size);
++                        return;
++                    }
+                 }
+-                else
+-                {
+-                    int bytes_len = Encoding.UTF8.GetBytes(str, 0, str.Length, InternalGlobals.strBuff, 0);
+-                    xlua_pushlstring(L, InternalGlobals.strBuff, bytes_len);
+-                }
++                byte[] bytes = Encoding.UTF8.GetBytes(str);
++                xlua_pushlstring(L,bytes,bytes.Length);
+ #else
+                 var bytes = Encoding.UTF8.GetBytes(str);
+                 xlua_pushlstring(L, bytes, bytes.Length);
+@@ -322,33 +332,7 @@
+         [DllImport(LUADLL, CallingConvention = CallingConvention.Cdecl)]
+         public static extern void xlua_pushlstring(IntPtr L, byte[] str, int size);
+ 
+-        public static void xlua_pushasciistring(IntPtr L, string str) // for inner use only
+-        {
+-            if (str == null)
+-            {
+-                lua_pushnil(L);
+-            }
+-            else
+-            {
+-#if NATIVE_LUA_PUSHSTRING
+-                lua_pushstring(L, str);
+-#else
+-#if !THREAD_SAFE && !HOTFIX_ENABLE
+-                int str_len = str.Length;
+-                if (InternalGlobals.strBuff.Length < str_len)
+-                {
+-                    InternalGlobals.strBuff = new byte[str_len];
+-                }
+-
+-                int bytes_len = Encoding.UTF8.GetBytes(str, 0, str_len, InternalGlobals.strBuff, 0);
+-                xlua_pushlstring(L, InternalGlobals.strBuff, bytes_len);
+-#else
+-                var bytes = Encoding.UTF8.GetBytes(str);
+-                xlua_pushlstring(L, bytes, bytes.Length);
+-#endif
+-#endif
+-            }
+-        }
++        public static void xlua_pushasciistring(IntPtr L, string str) => lua_pushstring(L,str);
+ 
+         public static void lua_pushstring(IntPtr L, byte[] str)
+         {
+@@ -456,7 +440,7 @@
+         [DllImport(LUADLL, CallingConvention = CallingConvention.Cdecl)]
+         public static extern int luaopen_i64lib(IntPtr L);//[,,m]
+ 
+-#if (!UNITY_SWITCH && !UNITY_WEBGL) || UNITY_EDITOR
++#if (!UNITY_SWITCH && !UNITY_WEBGL && !UNITY_PS5 && !XLUA_NO_LUASOCKET) || UNITY_EDITOR
+         [DllImport(LUADLL, CallingConvention = CallingConvention.Cdecl)]
+         public static extern int luaopen_socket_core(IntPtr L);//[,,m]
+ #endif
+@@ -580,7 +564,7 @@
+         [DllImport(LUADLL, CallingConvention = CallingConvention.Cdecl)]
+         public static extern IntPtr xlua_gl(IntPtr L);
+ 
+-#if GEN_CODE_MINIMIZE
++#if !USE_UNI_LUA || GEN_CODE_MINIMIZE
+         [DllImport(LUADLL, CallingConvention = CallingConvention.Cdecl)]
+         public static extern void xlua_set_csharp_wrapper_caller(IntPtr wrapper);
+ 
+@@ -590,7 +574,7 @@
+         public static void xlua_set_csharp_wrapper_caller(CSharpWrapperCaller wrapper_caller)
+         {
+ #if XLUA_GENERAL || (UNITY_WSA && !UNITY_EDITOR)
+-            GCHandle.Alloc(wrapper);
++            GCHandle.Alloc(wrapper_caller);
+ #endif
+             xlua_set_csharp_wrapper_caller(Marshal.GetFunctionPointerForDelegate(wrapper_caller));
+         }
+--- a/Assets/XLua/Src/LuaEnv.cs
++++ b/Assets/XLua/Src/LuaEnv.cs
+@@ -22,7 +22,7 @@
+     using System;
+     using System.Collections.Generic;
+ 
+-    public class LuaEnv : IDisposable
++    public partial class LuaEnv : IDisposable
+     {
+         public const string CSHARP_NAMESPACE = "xlua_csharp_namespace";
+         public const string MAIN_SHREAD = "xlua_main_thread";
+@@ -63,6 +63,8 @@
+ 
+         public LuaEnv()
+         {
++            // Check the generated module before allocating a native state.
++            _ = SignatureCalls.ActiveId;
+             if (LuaAPI.xlua_get_lib_version() != LIB_VERSION_EXPECT)
+             {
+                 throw new InvalidProgramException("wrong lib version expect:"
+@@ -74,7 +76,7 @@
+ #endif
+             {
+                 LuaIndexes.LUA_REGISTRYINDEX = LuaAPI.xlua_get_registry_index();
+-#if GEN_CODE_MINIMIZE
++#if !USE_UNI_LUA || GEN_CODE_MINIMIZE
+                 LuaAPI.xlua_set_csharp_wrapper_caller(InternalGlobals.CSharpWrapperCallerPtr);
+ #endif
+                 // Create State
+@@ -111,7 +113,7 @@
+                 DoString(init_xlua, "Init");
+                 init_xlua = null;
+ 
+-#if (!UNITY_SWITCH && !UNITY_WEBGL) || UNITY_EDITOR
++#if (!UNITY_SWITCH && !UNITY_WEBGL && !UNITY_PS5 && !XLUA_NO_LUASOCKET) || UNITY_EDITOR
+                 AddBuildin("socket.core", StaticLuaCallbacks.LoadSocketCore);
+                 AddBuildin("socket", StaticLuaCallbacks.LoadSocketCore);
+ #endif
+@@ -173,6 +175,8 @@
+ 
+                 errorFuncRef = LuaAPI.get_error_func_ref(rawL);
+ 
++                InitializePacing();
++                SignatureCalls.InitializeEnvironment(this, translator);
+                 if (initers != null)
+                 {
+                     for (int i = 0; i < initers.Count; i++)
+@@ -334,7 +338,9 @@
+         Func<object, bool> object_valid_checker = new Func<object, bool>(ObjectValidCheck);
+ #endif
+ 
+-        public void Tick()
++        public void Tick() => TickCore(true);
++
++        private void TickCore(bool advanceGc)
+         {
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             lock (luaEnvLock)
+@@ -343,15 +349,15 @@
+                 var _L = L;
+                 lock (refQueue)
+                 {
+-                    while (refQueue.Count > 0)
++                    while (refQueue.Dequeue(out int reference, out bool isDelegate))
+                     {
+-                        GCAction gca = refQueue.Dequeue();
+-                        translator.ReleaseLuaBase(_L, gca.Reference, gca.IsDelegate);
++                        translator.ReleaseLuaBase(_L, reference, isDelegate);
+                     }
+                 }
+ #if !XLUA_GENERAL
+                 last_check_point = translator.objects.Check(last_check_point, max_check_per_tick, object_valid_checker, translator.reverseMap);
+ #endif
++                if (advanceGc) AdvanceCollector();
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -384,8 +390,15 @@
+ 
+         private bool disposed = false;
+ 
++        public void DetachEvents()
++        {
++            if (!disposed) translator.Events.DetachAll();
++        }
++
+         public void Dispose()
+         {
++            if (disposed) return;
++            DetachEvents();
+             FullGc();
+             System.GC.Collect();
+             System.GC.WaitForPendingFinalizers();
+@@ -403,16 +416,18 @@
+             {
+ #endif
+                 if (disposed) return;
+-                Tick();
++                TickCore(false);
+ 
+                 if (!translator.AllDelegateBridgeReleased())
+                 {
+                     throw new InvalidOperationException("try to dispose a LuaEnv with C# callback!");
+                 }
+                 
++                translator.ReleaseText(L);
+                 ObjectTranslatorPool.Instance.Remove(L);
+ 
+                 LuaAPI.lua_close(L);
++                translator.ReleaseBindings();
+                 translator = null;
+ 
+                 rawL = IntPtr.Zero;
+@@ -450,13 +465,56 @@
+             public bool IsDelegate;
+         }
+ 
+-        Queue<GCAction> refQueue = new Queue<GCAction>();
++        sealed class RefQueue : System.Collections.ICollection
++        {
++            int[] refs = new int[16];
++            bool[] dels = new bool[16];
++            int head, tail, count;
++            public int Count => count;
++            public bool IsSynchronized => false;
++            public object SyncRoot => this;
++            public void CopyTo(Array array, int index) { }
++            public System.Collections.IEnumerator GetEnumerator() => Array.Empty<object>().GetEnumerator();
++            internal void Enqueue(int reference, bool isDelegate)
++            {
++                if (count == refs.Length)
++                {
++                    int n = refs.Length;
++                    var nr = new int[n * 2];
++                    var nd = new bool[n * 2];
++                    int first = n - head;
++                    Array.Copy(refs, head, nr, 0, first);
++                    Array.Copy(refs, 0, nr, first, head);
++                    Array.Copy(dels, head, nd, 0, first);
++                    Array.Copy(dels, 0, nd, first, head);
++                    refs = nr;
++                    dels = nd;
++                    head = 0;
++                    tail = n;
++                }
++                refs[tail] = reference;
++                dels[tail] = isDelegate;
++                if (++tail == refs.Length) tail = 0;
++                ++count;
++            }
++            internal bool Dequeue(out int reference, out bool isDelegate)
++            {
++                if (count == 0) { reference = 0; isDelegate = false; return false; }
++                reference = refs[head];
++                isDelegate = dels[head];
++                if (++head == refs.Length) head = 0;
++                --count;
++                return true;
++            }
++        }
++
++        readonly RefQueue refQueue = new RefQueue();
+ 
+         internal void equeueGCAction(GCAction action)
+         {
+             lock (refQueue)
+             {
+-                refQueue.Enqueue(action);
++                refQueue.Enqueue(action.Reference, action.IsDelegate);
+             }
+         }
+ 
 --- a/Assets/XLua/Src/ObjectCasters.cs
 +++ b/Assets/XLua/Src/ObjectCasters.cs
-@@ -36,15 +36,15 @@
+@@ -35,17 +35,17 @@
+         public ObjectCheckers(ObjectTranslator translator)
          {
              this.translator = translator;
 -            checkersMap[typeof(sbyte)] = numberCheck;
@@ -25,7 +323,9 @@
 +            checkersMap[typeof(float)] = Number;
              checkersMap[typeof(decimal)] = decimalCheck;
              checkersMap[typeof(bool)] = boolCheck;
-@@ -68,5 +68,7 @@
+             checkersMap[typeof(string)] = strCheck;
+@@ -67,7 +67,9 @@
+             return LuaAPI.lua_isnil(L, idx) || LuaAPI.lua_istable(L, idx) || (LuaAPI.lua_type(L, idx) == LuaTypes.LUA_TUSERDATA && translator.SafeGetCSObj(L, idx) is LuaTable);
          }
  
 -        private bool numberCheck(RealStatePtr L, int idx)
@@ -34,10 +334,79 @@
 +        internal static bool IsNumber(RealStatePtr L, int idx)
          {
              return LuaAPI.lua_type(L, idx) == LuaTypes.LUA_TNUMBER;
---- a/Assets/XLua/Src/LuaEnv.cs
-+++ b/Assets/XLua/Src/LuaEnv.cs
-@@ -418,3 +418,4 @@
-                 }
-                 
-+                translator.ReleaseText(L);
-                 ObjectTranslatorPool.Instance.Remove(L);
+         }
+@@ -114,73 +116,7 @@
+ 
+         private ObjectCheck genChecker(Type type)
+         {
+-            ObjectCheck fixTypeCheck = (RealStatePtr L, int idx) =>
+-            {
+-                if (LuaAPI.lua_type(L, idx) == LuaTypes.LUA_TUSERDATA)
+-                {
+-                    object obj = translator.SafeGetCSObj(L, idx);
+-                    if (obj != null)
+-                    {
+-                        return type.IsAssignableFrom(obj.GetType());
+-                    }
+-                    else
+-                    {
+-                        Type type_of_obj = translator.GetTypeOf(L, idx);
+-                        if (type_of_obj != null) return type.IsAssignableFrom(type_of_obj);
+-                    }
+-                }
+-                return false;
+-            };
+-
+-            if (!type.IsAbstract() && typeof(Delegate).IsAssignableFrom(type))
+-            {
+-                return (RealStatePtr L, int idx) =>
+-                {
+-                    return LuaAPI.lua_isnil(L, idx) || LuaAPI.lua_isfunction(L, idx) || fixTypeCheck(L, idx);
+-                };
+-            }
+-            else if (type.IsEnum())
+-            {
+-                return fixTypeCheck;
+-            }
+-            else if (type.IsInterface())
+-            {
+-                return (RealStatePtr L, int idx) =>
+-                {
+-                    return LuaAPI.lua_isnil(L, idx) || LuaAPI.lua_istable(L, idx) || fixTypeCheck(L, idx);
+-                };
+-            }
+-            else
+-            {
+-                if ((type.IsClass() && type.GetConstructor(System.Type.EmptyTypes) != null)) //class has default construtor
+-                {
+-                    return (RealStatePtr L, int idx) =>
+-                    {
+-                        return LuaAPI.lua_isnil(L, idx) || LuaAPI.lua_istable(L, idx) || fixTypeCheck(L, idx);
+-                    };
+-                }
+-                else if (type.IsValueType())
+-                {
+-                    return (RealStatePtr L, int idx) =>
+-                    {
+-                        return LuaAPI.lua_istable(L, idx) || fixTypeCheck(L, idx);
+-                    };
+-                }
+-                else if (type.IsArray)
+-                {
+-                    return (RealStatePtr L, int idx) =>
+-                    {
+-                        return LuaAPI.lua_isnil(L, idx) || LuaAPI.lua_istable(L, idx) || fixTypeCheck(L, idx);
+-                    };
+-                }
+-                else
+-                {
+-                    return (RealStatePtr L, int idx) =>
+-                    {
+-                        return LuaAPI.lua_isnil(L, idx) || fixTypeCheck(L, idx);
+-                    };
+-                }
+-            }
++            return new InputCheck(translator, type).Check;
+         }
+ 
+         public ObjectCheck genNullableChecker(ObjectCheck oc)

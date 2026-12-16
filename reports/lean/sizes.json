@@ -1,0 +1,288 @@
+{
+  "suite60": {
+    "A": {
+      "assembly": "a08a576be71ca8185cec757506ca7b5a6e0a037e1cab48c46bf13e626370f60f",
+      "gameAssembly": 9413120,
+      "gameText": 1489920,
+      "metadata": 2276464,
+      "player": 50588063,
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "pluginBytes": 525824,
+      "pluginText": 385024,
+      "csFiles": 14,
+      "csBytes": 359460,
+      "linkXml": 766,
+      "genHash": "9ee27456774b8179cac3bcdeb880cfbcdc4022ef4a806b22fe89f3fa73e07ab3",
+      "sections": {
+        "assembly": {
+          ".text": 1489920,
+          "il2cpp": 4937728
+        },
+        "plugin": {
+          ".text": 385024
+        }
+      },
+      "codeBytes": 6812672
+    },
+    "D": {
+      "assembly": "e36ea3e266347de73ead20d4e389725b18b8635d6829cf21d427f68a522d7ae2",
+      "gameAssembly": 9406976,
+      "gameText": 1510912,
+      "metadata": 2290260,
+      "player": 50595642,
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "pluginBytes": 525824,
+      "pluginText": 385024,
+      "csFiles": 7,
+      "csBytes": 81753,
+      "linkXml": 835,
+      "genHash": "68ce0abb94b66b8a88d4ee194daa898724e30b9f168375b830f04ed231d02df4",
+      "sections": {
+        "assembly": {
+          ".text": 1510912,
+          "il2cpp": 4871680
+        },
+        "plugin": {
+          ".text": 385024
+        }
+      },
+      "codeBytes": 6767616,
+      "tgzBytes": 419392
+    },
+    "D+": {
+      "assembly": "66aa190fd8e8f8538e1969f1f44ab230417d4ab3a3c973e8a1394e0399c65701",
+      "gameAssembly": 9566208,
+      "gameText": 1531392,
+      "metadata": 2307016,
+      "player": 50570810,
+      "plugin": "faf255cc9a36d8289813b0ae6f8e8ae49fadf888f1b9753c669838ab6555c7e2",
+      "pluginBytes": 324608,
+      "pluginText": 246272,
+      "csFiles": 7,
+      "csBytes": 85804,
+      "linkXml": 835,
+      "genHash": "c4407e9ff1653fb615339f3156761d7409aa6e959f7d09692e0887b463d0e3b8",
+      "sections": {
+        "assembly": {
+          ".text": 1531392,
+          "il2cpp": 4969984
+        },
+        "plugin": {
+          ".text": 246272
+        }
+      },
+      "codeBytes": 6747648,
+      "tgzBytes": 322310
+    },
+    "E1": {
+      "assembly": "a15ecd37c538bf78e69a12c5a09e557d5faf91be5fe30511dfe6106adb52638c",
+      "gameAssembly": 9566208,
+      "gameText": 1531392,
+      "metadata": 2307016,
+      "player": 50619962,
+      "plugin": "d938dda63e73811c58452afa6e93b1ba6797b751d9dcd2aeeecc77b22a6abcb0",
+      "pluginBytes": 373760,
+      "pluginText": 290304,
+      "csFiles": 7,
+      "csBytes": 85804,
+      "linkXml": 835,
+      "genHash": "c4407e9ff1653fb615339f3156761d7409aa6e959f7d09692e0887b463d0e3b8",
+      "sections": {
+        "assembly": {
+          ".text": 1531392,
+          "il2cpp": 4969984
+        },
+        "plugin": {
+          ".text": 290304
+        }
+      },
+      "codeBytes": 6791680,
+      "tgzBytes": 346296
+    },
+    "E2": {
+      "assembly": "fa7f74273bf5fed9cb7665cda8546d6bb807b2c22a2865b9115dc057997a4280",
+      "gameAssembly": 9566208,
+      "gameText": 1531392,
+      "metadata": 2307016,
+      "player": 50698294,
+      "plugin": "bf66bc365a911f9bc954164fc94472a07076ca201e62f6f7ad73615754f08cf5",
+      "pluginBytes": 452096,
+      "pluginText": 364544,
+      "csFiles": 7,
+      "csBytes": 85804,
+      "linkXml": 835,
+      "genHash": "c4407e9ff1653fb615339f3156761d7409aa6e959f7d09692e0887b463d0e3b8",
+      "sections": {
+        "assembly": {
+          ".text": 1531392,
+          "il2cpp": 4969984
+        },
+        "plugin": {
+          ".text": 364544
+        }
+      },
+      "codeBytes": 6865920,
+      "tgzBytes": 377279
+    }
+  },
+  "types1000": {
+    "A": {
+      "assembly": "7655add90c431dc2b510a740b281b5b4f866ba476cafbacb100bf68f0b868ddb",
+      "gameAssembly": 22515200,
+      "gameText": 2862080,
+      "metadata": 5280408,
+      "player": 66873962,
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "pluginBytes": 525824,
+      "pluginText": 385024,
+      "csFiles": 1005,
+      "csBytes": 21437493,
+      "linkXml": 56091,
+      "genHash": "eb91c8845ca1bbd92fc0bc20b0523a21525bf6b685cf203e62e18ab0fe8a42f4",
+      "sections": {
+        "assembly": {
+          ".text": 2862080,
+          "il2cpp": 14418944
+        },
+        "plugin": {
+          ".text": 385024
+        }
+      },
+      "codeBytes": 17666048
+    },
+    "Z": {
+      "assembly": "663d21acdd31454032f54b360e0ff5a12f1549d46feb8aee5e28fa32f11d1525",
+      "gameAssembly": 9048576,
+      "gameText": 2107392,
+      "metadata": 3123288,
+      "player": 50529081,
+      "sections": {
+        "assembly": {
+          ".text": 2107392,
+          "il2cpp": 3780608
+        }
+      },
+      "codeBytes": 5888000
+    },
+    "D+ 0.2.6": {
+      "assembly": "f4b4c4c105439a7ddd99f5bfb58bb2d4b4e1b0775727613b0e6d3e7a9dec5983",
+      "gameAssembly": 10653696,
+      "gameText": 1484800,
+      "metadata": 3642128,
+      "player": 52983593,
+      "plugin": "e1e6f5f620ec8117fcbf7bd161e59482717cd4b3c48b2cadbc80a00751eea4bb",
+      "pluginBytes": 321024,
+      "pluginText": 243712,
+      "csFiles": 6,
+      "csBytes": 517376,
+      "linkXml": 55176,
+      "genHash": "a05c8bf419dca5724ef110ae8f5a19b69183de74019daee71bcfa96adbd368b0",
+      "sections": {
+        "assembly": {
+          ".text": 1484800,
+          "il2cpp": 5386752
+        },
+        "plugin": {
+          ".text": 243712
+        }
+      },
+      "codeBytes": 7115264
+    },
+    "D": {
+      "assembly": "15672e929c5d57128de41f9f945aac11346c7e974527ca48746d4541a79ba26d",
+      "gameAssembly": 10372096,
+      "gameText": 1465344,
+      "metadata": 3628348,
+      "player": 52892621,
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "pluginBytes": 525824,
+      "pluginText": 385024,
+      "csFiles": 6,
+      "csBytes": 422639,
+      "linkXml": 55176,
+      "genHash": "9bcd0a4d8b26099345473aa12fb9c97101c1d9c98a1c9f4a90033ad6d31d6f33",
+      "sections": {
+        "assembly": {
+          ".text": 1465344,
+          "il2cpp": 5186560
+        },
+        "plugin": {
+          ".text": 385024
+        }
+      },
+      "codeBytes": 7036928
+    },
+    "D+": {
+      "assembly": "766c7db86309ccd3d73a838ab789188e743bb92dded958f0c579679428bd3793",
+      "gameAssembly": 9771008,
+      "gameText": 1483264,
+      "metadata": 3452656,
+      "player": 51915017,
+      "plugin": "faf255cc9a36d8289813b0ae6f8e8ae49fadf888f1b9753c669838ab6555c7e2",
+      "pluginBytes": 324608,
+      "pluginText": 246272,
+      "csFiles": 6,
+      "csBytes": 426489,
+      "linkXml": 55176,
+      "genHash": "1e14964c01813e45ea5ea57fcb17404d454420dfca9af7697c8d743ff3cc1c0a",
+      "sections": {
+        "assembly": {
+          ".text": 1483264,
+          "il2cpp": 4891136
+        },
+        "plugin": {
+          ".text": 246272
+        }
+      },
+      "codeBytes": 6620672
+    },
+    "E1": {
+      "assembly": "b3d671c59b1787d73aac284f5555595b098eef9c9a050b4baafbcb5141df95b8",
+      "gameAssembly": 9771008,
+      "gameText": 1483264,
+      "metadata": 3452656,
+      "player": 51964169,
+      "plugin": "d938dda63e73811c58452afa6e93b1ba6797b751d9dcd2aeeecc77b22a6abcb0",
+      "pluginBytes": 373760,
+      "pluginText": 290304,
+      "csFiles": 6,
+      "csBytes": 426489,
+      "linkXml": 55176,
+      "genHash": "1e14964c01813e45ea5ea57fcb17404d454420dfca9af7697c8d743ff3cc1c0a",
+      "sections": {
+        "assembly": {
+          ".text": 1483264,
+          "il2cpp": 4891136
+        },
+        "plugin": {
+          ".text": 290304
+        }
+      },
+      "codeBytes": 6664704
+    },
+    "E2": {
+      "assembly": "499e91d7190de280ed4c7c5d2cd808c88f54ee76c9cff2288b90cc5d0db23b93",
+      "gameAssembly": 9771008,
+      "gameText": 1483264,
+      "metadata": 3452656,
+      "player": 52042505,
+      "plugin": "bf66bc365a911f9bc954164fc94472a07076ca201e62f6f7ad73615754f08cf5",
+      "pluginBytes": 452096,
+      "pluginText": 364544,
+      "csFiles": 6,
+      "csBytes": 426489,
+      "linkXml": 55176,
+      "genHash": "1e14964c01813e45ea5ea57fcb17404d454420dfca9af7697c8d743ff3cc1c0a",
+      "sections": {
+        "assembly": {
+          ".text": 1483264,
+          "il2cpp": 4891136
+        },
+        "plugin": {
+          ".text": 364544
+        }
+      },
+      "codeBytes": 6738944
+    }
+  }
+}

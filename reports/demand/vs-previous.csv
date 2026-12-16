@@ -1,0 +1,23 @@
+﻿环境,操作,0.2.9 / 0.2.7,0.2.9 / 0.2.8
+player,field,1.0100×,1.0130×
+player,property,1.0036×,1.0136×
+player,setField,1.0633×,1.0803×
+player,setProperty,1.0215×,1.0253×
+player,method,1.0176×,1.0226×
+player,cached,1.0373×,1.0399×
+player,overload,1.0143×,0.9914×
+player,packed,1.0112×,0.9905×
+player,optional,1.0091×,1.0455×
+player,ranked,1.0042×,1.0192×
+player,params,1.0260×,1.0132×
+editor,field,1.0178×,1.0577×
+editor,property,1.0344×,1.0469×
+editor,setField,1.0405×,1.0737×
+editor,setProperty,1.0452×,1.0969×
+editor,method,1.0230×,1.0780×
+editor,cached,1.0168×,1.0738×
+editor,overload,1.0434×,1.0669×
+editor,packed,1.0226×,1.0494×
+editor,optional,1.0418×,1.0792×
+editor,ranked,1.0343×,1.0643×
+editor,params,1.0102×,0.9986×

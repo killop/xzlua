@@ -61,10 +61,11 @@ def compare(samples):
 
 def generated_signatures(source):
     rows = [line.strip() for line in source.splitlines()]
-    factories = sum(line.startswith(('factory = Function', 'factory = Procedure', 'factory = ResultPair'))
+    factories = sum(line.startswith(('factory = Function', 'factory = Procedure', 'factory = ResultPair',
+                                   'q.Factory = Function','q.Factory = Procedure','q.Factory = ResultPair'))
                     for line in rows)
     check(factories > 0, 'missing generated method factories')
-    return factories + sum(line.startswith(('Construct<', 'Event<')) for line in rows)
+    return factories + sum(line.startswith(('Construct<', 'Event<','q.Constructor = Create<','q.Event = BindEvent<')) for line in rows)
 
 def stamp(out,group,source):
     project=out/'project'
@@ -98,6 +99,8 @@ def stamp(out,group,source):
     return info
 
 def invoke(out,target,preflight=None):
+    # The player runs from bin/, but callers can pass test/ paths from the repo.
+    out, target = out.resolve(), target.resolve()
     data=target.with_suffix('.txt')
     log=target.with_suffix('.log')
     check(not data.exists() and not log.exists(),'results already exist')

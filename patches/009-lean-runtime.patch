@@ -1,0 +1,108 @@
+--- a/Assets/XLua/Src/TemplateEngine/TemplateEngine.cs
++++ b/Assets/XLua/Src/TemplateEngine/TemplateEngine.cs
+@@ -17,8 +17,6 @@
+ #endif
+ 
+ using System;
+-using System.Linq;
+-using System.Text.RegularExpressions;
+ using System.Collections.Generic;
+ using System.Collections;
+ using System.Text;
+@@ -115,30 +113,52 @@
+         /// </summary>
+         public static List<Chunk> Parse(string snippet)
+         {
+-            Regex templateRegex = new Regex(
+-                RegexString,
+-                RegexOptions.ExplicitCapture | RegexOptions.Singleline
+-            );
+-            Match matches = templateRegex.Match(snippet);
+-
+-            if (matches.Groups["error"].Length > 0)
++            if (string.IsNullOrEmpty(snippet))
+             {
+                 throw new TemplateFormatException("Messed up brackets");
+             }
+-
+-            List<Chunk> Chunks = matches.Groups["code"].Captures
+-                .Cast<Capture>()
+-                .Select(p => new { Type = TokenType.Code, p.Value, p.Index })
+-                .Concat(matches.Groups["text"].Captures
+-                .Cast<Capture>()
+-                .Select(p => new { Type = TokenType.Text, Value = EscapeString(p.Value), p.Index }))
+-                .Concat(matches.Groups["eval"].Captures
+-                .Cast<Capture>()
+-                .Select(p => new { Type = TokenType.Eval, p.Value, p.Index }))
+-                .OrderBy(p => p.Index)
+-                .Select(m => new Chunk(m.Type, m.Value))
+-                .ToList();
+-
++            List<Chunk> Chunks = new List<Chunk>();
++            int pos = 0;
++            int len = snippet.Length;
++            while (pos < len)
++            {
++                int open = snippet.IndexOf("<%", pos, StringComparison.Ordinal);
++                int close = snippet.IndexOf("%>", pos, StringComparison.Ordinal);
++                if (close >= 0 && (open < 0 || close < open))
++                {
++                    throw new TemplateFormatException("Messed up brackets");
++                }
++                if (open < 0)
++                {
++                    Chunks.Add(new Chunk(TokenType.Text, EscapeString(snippet.Substring(pos))));
++                    break;
++                }
++                if (open > pos)
++                {
++                    Chunks.Add(new Chunk(TokenType.Text, EscapeString(snippet.Substring(pos, open - pos))));
++                }
++                int bodyStart = open + 2;
++                int end = snippet.IndexOf("%>", bodyStart, StringComparison.Ordinal);
++                if (end < 0 || snippet.IndexOf("<%", bodyStart, end - bodyStart, StringComparison.Ordinal) >= 0)
++                {
++                    throw new TemplateFormatException("Messed up brackets");
++                }
++                if (end > bodyStart)
++                {
++                    if (snippet[bodyStart] == '=')
++                    {
++                        if (end > bodyStart + 1)
++                        {
++                            Chunks.Add(new Chunk(TokenType.Eval, snippet.Substring(bodyStart + 1, end - bodyStart - 1)));
++                        }
++                    }
++                    else
++                    {
++                        Chunks.Add(new Chunk(TokenType.Code, snippet.Substring(bodyStart, end - bodyStart)));
++                    }
++                }
++                pos = end + 2;
++            }
+             if (Chunks.Count == 0)
+             {
+                 throw new TemplateFormatException("Empty template");
+--- a/Assets/XLua/Src/TypeExtensions.cs
++++ b/Assets/XLua/Src/TypeExtensions.cs
+@@ -1,5 +1,4 @@
+ ﻿using System;
+-using System.Linq;
+ using System.Reflection;
+ 
+ namespace XLua
+@@ -153,8 +152,12 @@
+             else if (type == typeof(string))
+                 return "string";
+             else if (type.IsGenericType())
+-                return type.FullName.Split('`')[0] + "<" + string.Join(", ", type.GetGenericArguments()
+-                    .Select(x => GetFriendlyName(x)).ToArray()) + ">";
++            {
++                var args = type.GetGenericArguments();
++                var names = new string[args.Length];
++                for (int i = 0; i < args.Length; i++) names[i] = GetFriendlyName(args[i]);
++                return type.FullName.Split('`')[0] + "<" + string.Join(", ", names) + ">";
++            }
+             else
+                 return type.FullName;
+         }

@@ -1,0 +1,88 @@
+{
+  "Z": {
+    "assembly": "663d21acdd31454032f54b360e0ff5a12f1549d46feb8aee5e28fa32f11d1525",
+    "gameAssembly": 9048576,
+    "gameText": 2107392,
+    "metadata": 3123288,
+    "player": 50529081,
+    "sections": {
+      "assembly": {
+        ".text": 2107392,
+        "il2cpp": 3780608
+      }
+    },
+    "codeBytes": 5888000
+  },
+  "A": {
+    "assembly": "7655add90c431dc2b510a740b281b5b4f866ba476cafbacb100bf68f0b868ddb",
+    "gameAssembly": 22515200,
+    "gameText": 2862080,
+    "metadata": 5280408,
+    "player": 66873962,
+    "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+    "pluginBytes": 525824,
+    "pluginText": 385024,
+    "csFiles": 1005,
+    "csBytes": 21437493,
+    "linkXml": 56091,
+    "genHash": "eb91c8845ca1bbd92fc0bc20b0523a21525bf6b685cf203e62e18ab0fe8a42f4",
+    "sections": {
+      "assembly": {
+        ".text": 2862080,
+        "il2cpp": 14418944
+      },
+      "plugin": {
+        ".text": 385024
+      }
+    },
+    "codeBytes": 17666048
+  },
+  "D+": {
+    "assembly": "abadf33501546103ab58d554da7cfea5ab4b2e51186b4eb5a850c36c516cb23b",
+    "gameAssembly": 9775616,
+    "gameText": 1485312,
+    "metadata": 3460748,
+    "player": 51928989,
+    "plugin": "e8ffbb61a8e4390109b11d06f4bb308087e6726a41824f45c9781426ca59a272",
+    "pluginBytes": 325632,
+    "pluginText": 247296,
+    "csFiles": 6,
+    "csBytes": 441707,
+    "linkXml": 55176,
+    "genHash": "97511c5392111aec576e51050c9db8344bdf6197b76166bd0767ec1f3f8a6a88",
+    "sections": {
+      "assembly": {
+        ".text": 1485312,
+        "il2cpp": 4877824
+      },
+      "plugin": {
+        ".text": 247296
+      }
+    },
+    "codeBytes": 6610432
+  },
+  "0.2.8": {
+    "assembly": "adc97a49502901ec289800bcbf9d18bdf351cf5dcd10664f9fed5298dde0881d",
+    "gameAssembly": 9826816,
+    "gameText": 1485824,
+    "metadata": 3460056,
+    "player": 51979497,
+    "plugin": "481b3e8582e6a57133ab1f1f6043b3c45c681e2e046a65fd18f65cfd9087c404",
+    "pluginBytes": 325632,
+    "pluginText": 247296,
+    "csFiles": 6,
+    "csBytes": 426621,
+    "linkXml": 55176,
+    "genHash": "23398813e15df2120c0772c76a2643db96f3cc74b2960a213f71f40ccf560174",
+    "sections": {
+      "assembly": {
+        ".text": 1485824,
+        "il2cpp": 4928512
+      },
+      "plugin": {
+        ".text": 247296
+      }
+    },
+    "codeBytes": 6661632
+  }
+}

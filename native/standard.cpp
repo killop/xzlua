@@ -1,5 +1,6 @@
 // C API and stock 5.3 stack adapter. No ZLuaVM bytecode, IC or JIT.
 #include <cstring>
+#include "platform.h"
 #include "bridge.h"
 #include "offsets.inl"
 
@@ -11,6 +12,6 @@ TValue *zlua_index2value(lua_State *L, int index) {
 
 // The shared reverse calls use the stock protected-call implementation.
 #undef LUA_API
-#define LUA_API extern "C" __declspec(dllexport)
+#define LUA_API extern "C" XZ_EXPORT
 #include "userdata.inl"
 #include "reverse.inl"

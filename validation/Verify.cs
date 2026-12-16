@@ -118,6 +118,13 @@ namespace XZControl
         public int Optional(string value) => value == null ? 1 : 2;
         public int Table(LuaTable value) { using (value) return value.Get<int>("key"); }
         public int Rest(params int[] a) => a.Length;
+        public int First(params int[] a) => a[0];
+        public string Tail(params string[] a) => a[a.Length-1];
+        public string Tail(params int[] a) => "integer";
+        public static int operator -(Calls value) => -value.Value;
+        public static int Constant() => 41;
+        public int Arity(int n, out int doubled) { doubled = n*2; return n; }
+        public int Arity(int n, int b) => n+b;
         public int Reenter(Func<int,int> action, ref int x)
         {
             int save = x;
@@ -291,6 +298,7 @@ namespace XZControl
             instance.Fire();
             other.Fire();
             Require(instance.Removes==1 && other.Removes==3 && hosts==2, "event ownership");
+            VerifyCallShapes(env);
             var r = env.DoString(@"
                 assert(instance:Shape(3)==10 and instance:Shape(3,4)==20 and instance:Shape(3,4.5)==30)
                 assert(not pcall(function() instance:Shape({}) end))
@@ -318,7 +326,6 @@ namespace XZControl
                     assert(choose(instance)==3 and choose('x')==4)
                     assert(instance:Default()==7 and instance:Rest(1,2,3)==3)
                 end
-                assert(not pcall(function() instance:Rest(1,2,'bad') end))
                 local function inner(x)
                     local a,b=instance:Reenter(function(y) return y*2 end,4)
                     assert(a==4 and b==12)
@@ -711,6 +718,45 @@ namespace XZControl
             first.Global.Set<string,object>("owner", null);
         }
 #endif
+
+        static void VerifyCallShapes(LuaEnv env)
+        {
+            // Call through the same cached closures before and after changing
+            // policy. No invalid shape may be accepted just because it is hot.
+            env.DoString(@"
+                local t = CS.XZControl.Calls
+                local fake = { UnderlyingSystemType = t.UnderlyingSystemType }
+                for i=1,32 do
+                    assert(-instance == -instance.Value)
+                    assert(t.Constant()==41 and t:Constant()==41)
+                    assert(t.Sub(7,2)==5 and t:Sub(7,2)==5)
+                    assert(not pcall(t.Constant,fake) and not pcall(t.Sub,{},7,2))
+                    assert(not pcall(t.Sub,7,2,0))
+                    local a,b = instance:Output(6,nil)
+                    assert(a==7 and b==12)
+                    assert(not pcall(instance.Output,instance,6,nil,nil))
+                    assert(not pcall(instance.Update,instance,6,9,nil))
+                    assert(instance:Arity(3,7)==10)
+                    a,b = instance:Arity(3,nil)
+                    assert(a==3 and b==6)
+                end
+                assert(instance:Rest()==0 and instance:Rest('abc','haha')==2)
+                assert(instance:First('42')==42 and instance:First('bad')==0)
+                assert(instance:Tail('x',2)=='2' and instance:Tail(1,2)=='integer')
+                assert(not pcall(instance.Tail,instance,{}))
+                assert(not pcall(instance.Rest,instance,1,{}))");
+            env.StrictParams=true;
+            try
+            {
+                env.DoString(@"
+                    assert(not pcall(function() instance:Rest(1,2,'bad') end))
+                    assert(not pcall(instance.Rest,instance,'42'))
+                    assert(not pcall(instance.Tail,instance,'x',2))
+                    assert(instance:Rest(1,2,3)==3)");
+            }
+            finally { env.StrictParams=false; }
+            env.DoString("assert(instance:Rest(1,2,'bad')==3)");
+        }
 
         static void VerifyDemand(LuaEnv env)
         {

@@ -5,6 +5,7 @@ import shutil
 
 import package
 import p0
+from workdirs import TEST_ROOT, work_directory
 
 CANDIDATES = {'D':None,'D+':'bridge','E1':'aot','E2':'jit'}
 VM_PROFILES = tuple(p for p, engine in CANDIDATES.items() if engine in ('aot','jit'))
@@ -33,12 +34,13 @@ def setup(base,profile,out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('profile', choices=['A','C0','C1','C2',*CANDIDATES])
-    parser.add_argument('--work',type=Path,required=True)
+    parser.add_argument('--work',type=Path)
     parser.add_argument('--unity',type=Path,required=True)
     parser.add_argument('--step',choices=['all','finish'],default='all')
     parser.add_argument('--probe', action='store_true')
     args=parser.parse_args()
     candidate=args.profile in CANDIDATES
+    args.work=work_directory(args.work or TEST_ROOT/('candidate' if candidate else 'controls'))
     if args.probe:
         args.work=args.work/'probe'
     if candidate and args.probe and args.step=='finish':

@@ -1,0 +1,30 @@
+{
+  "source": "zlua",
+  "url": "https://github.com/focus-creative-games/zlua.git",
+  "locked": "53c47d025ab8005140623c429771083234f6bfbb",
+  "candidate": "53c47d025ab8005140623c429771083234f6bfbb",
+  "nativeInputs": "0722445a5ee8693ec2a7e2a2f8695c0d49e97d9ae8d7002431b3f936ea276e85",
+  "status": "reconstructed",
+  "upstreamChanges": {},
+  "missing": [],
+  "bindingInputs": {
+    "Editor/CppCodeGen/CodeWriter.cs": {
+      "old": "46ea0e6d57f03a2297602a3a16d597337db20682aaff89ec1a9f2c5374503306",
+      "candidate": "46ea0e6d57f03a2297602a3a16d597337db20682aaff89ec1a9f2c5374503306"
+    },
+    "Runtime/Common/ExtensionMethodUtil.cs": {
+      "old": "0b4fc5f41d0c323361b200eaef59905a8726ec5cebe186950a1d0988231a4739",
+      "candidate": "0b4fc5f41d0c323361b200eaef59905a8726ec5cebe186950a1d0988231a4739"
+    },
+    "Runtime/Mono/Emit/ParamsArrayUtil.cs": {
+      "old": "b1437ff4198727043eb2ca7ebdd8d5a653c6d242f3362fef256f8f8939542ee9",
+      "candidate": "b1437ff4198727043eb2ca7ebdd8d5a653c6d242f3362fef256f8f8939542ee9"
+    },
+    "Runtime/Mono/Marshaling/ObjectRegistry.cs": {
+      "old": "b59d9d08a0c19cb751fc953dc66b1ad867c3c6455713ba3b78306325b00b58fb",
+      "candidate": "b59d9d08a0c19cb751fc953dc66b1ad867c3c6455713ba3b78306325b00b58fb"
+    }
+  },
+  "seconds": 0.265,
+  "lockDigest": "f85624aff45fcb1a22dc1de59f1b2e5bbfe54182c1685fbe6a88d4eba3936e3e"
+}

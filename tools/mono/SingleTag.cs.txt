@@ -1,0 +1,24 @@
+        private ObjectCheck genChecker(Type type)
+        {
+            // Reuse xLua's special checkers. This factory handles the remaining types.
+            bool function = !type.IsAbstract() && typeof(Delegate).IsAssignableFrom(type);
+            bool nil = !type.IsValueType();
+            bool table = !function && !type.IsEnum() &&
+                (type.IsInterface() || type.IsValueType() || type.IsArray ||
+                 (type.IsClass() && type.GetConstructor(Type.EmptyTypes) != null));
+
+            return (RealStatePtr L, int idx) =>
+            {
+                switch (LuaAPI.lua_type(L, idx))
+                {
+                    case LuaTypes.LUA_TNIL: return nil;
+                    case LuaTypes.LUA_TTABLE: return table;
+                    case LuaTypes.LUA_TFUNCTION: return function;
+                    case LuaTypes.LUA_TUSERDATA:
+                        object obj = translator.SafeGetCSObj(L, idx);
+                        Type actual = obj != null ? obj.GetType() : translator.GetTypeOf(L, idx);
+                        return actual != null && type.IsAssignableFrom(actual);
+                    default: return false;
+                }
+            };
+        }

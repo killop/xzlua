@@ -1,0 +1,499 @@
+{
+  "assets": {
+    "D": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "cd1286d936d8391ae57623f7dc1a8dcc677b3de079ec276cb6c1ccf0b5116329",
+      "package": "0c369f821f9cc8e92012b2f91f5cd51a0e9758f7b89c198f792a36243aeb6dfb",
+      "control": false,
+      "marker": "XZLuaBindings_66DF5D3AB7C6749E1AE8EAAF464B76B4426EA3D367DEEDF370FFE161D16F1F51",
+      "editor": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 0,
+        "typedCalls": 208746,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      },
+      "player": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 0,
+        "typedCalls": 208746,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      }
+    },
+    "E2": {
+      "plugin": "19d385781bd9566cf855688c22b08f586cad1f7fbf57a9b4fa78707156d5ba6b",
+      "assembly": "4661cc528fb53d70733d9abe2effd20cde7fbe37201862348c4e809f9e22699b",
+      "package": "035723b894855b77687409146d0760fbe12814c8f8c7fccec8ceeb7548858f1d",
+      "control": false,
+      "marker": "XZLuaBindings_7C4B89565363A95DDAA07E7BA5D7678DF15914661A3B2F3B9D50E69EEE2D3BAB",
+      "editor": {
+        "jitEntries": 5,
+        "compiledCalls": 28076,
+        "cachedCalls": 148,
+        "typedCalls": 208746,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      },
+      "player": {
+        "jitEntries": 38,
+        "compiledCalls": 28026,
+        "cachedCalls": 90196,
+        "typedCalls": 30515,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      }
+    }
+  },
+  "candidate": {
+    "D": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "75033ed69678ea86c33b838b234ce9d1ee0effbc2438531f0762478f6342f9d2",
+      "install": "local",
+      "package": "9a6bd4e157930932b84e79d2ff9a211f5bdba1dd35181afba6bd547886e779ae",
+      "content": "fb78d8b99a31fdd727a7a19f8bf08f6884d75dbce34201d9db34827c31d0ab8f",
+      "control": false,
+      "marker": "XZLuaBindings_66DF5D3AB7C6749E1AE8EAAF464B76B4426EA3D367DEEDF370FFE161D16F1F51",
+      "editor": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 0,
+        "typedCalls": 208746,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      },
+      "player": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 0,
+        "typedCalls": 208746,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      }
+    },
+    "E2": {
+      "plugin": "19d385781bd9566cf855688c22b08f586cad1f7fbf57a9b4fa78707156d5ba6b",
+      "assembly": "75c0c554219b3974934f0bba55d8e8e6bbed8599945dc2d3c186f8a4e286edb8",
+      "install": "local",
+      "package": "f83ffd8c69a707fdd387215a25e30b71a4781feb30afb37ea8be7511b12d5d90",
+      "content": "6566b62f31aeedc81568916382902d9e9cbc95f2ad918edfa11166b8d71b9549",
+      "control": false,
+      "marker": "XZLuaBindings_7C4B89565363A95DDAA07E7BA5D7678DF15914661A3B2F3B9D50E69EEE2D3BAB",
+      "editor": {
+        "jitEntries": 38,
+        "compiledCalls": 28090,
+        "cachedCalls": 137,
+        "typedCalls": 208746,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      },
+      "player": {
+        "jitEntries": 38,
+        "compiledCalls": 28090,
+        "cachedCalls": 90133,
+        "typedCalls": 30514,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      }
+    }
+  },
+  "upstreamControls": {
+    "stock": {
+      "editor": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "player": {
+        "coroutine": 273,
+        "main": 273
+      }
+    },
+    "stock-updated": {
+      "editor": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "player": {
+        "coroutine": 273,
+        "main": 273
+      }
+    }
+  },
+  "games": {
+    "D": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "51e001f8c70bff1aa6e15bfff55c94a5082bce6bca7037a3b41250f0c7208e8e",
+      "install": "local-tarball",
+      "package": "53995e9f34bb50e61b08e296d87caa392b1dac43f3364eab7779133a7c08183a",
+      "content": "946dc987519734aaee9996e055eb80e4ea488eefd882e8d22951e85180513363",
+      "owner": "Game.Generated",
+      "mode": "asmdef",
+      "marker": "XZLuaBindings_1497AC376DF8C6DEF92BCE425571B366786AA9913AF414957826D4A00787D5F7",
+      "stripping": "High",
+      "fixture": {
+        "Actor.cs": "e2d37295fbfa5d34ad8f8b68be66d777868be9aa6a2d5beaabc11d43081a7dc4",
+        "PackageSmoke.cs": "081de8a44f6ab5beccdf87d2d3b0677b29f87c87d57287479774ec1be0f30198"
+      }
+    },
+    "D+": {
+      "plugin": "10e399b262b02687e7d79c9c68bd75fda55a068397a093653378571e0bc37129",
+      "assembly": "621395e5e6f2422a57724968531d226a131ec4bb4dcc06b02bbc73b255eae49e",
+      "install": "local-tarball",
+      "package": "f1cf804d6accff45926a046923bbe6a95d32db4b89af8fe475fa19ad8658f30a",
+      "content": "6c95b6f52e25f42e26a30208645bbd5f996c0366954b6baaf45eed139305ac79",
+      "owner": "Assembly-CSharp",
+      "mode": "default",
+      "marker": "XZLuaBindings_10CFDBD90B301ACDCC220C6902385B9C5A62FDA7122A060D2D5A59B1BB6BD3FC",
+      "stripping": "Minimal",
+      "fixture": {
+        "Actor.cs": "e2d37295fbfa5d34ad8f8b68be66d777868be9aa6a2d5beaabc11d43081a7dc4",
+        "PackageSmoke.cs": "081de8a44f6ab5beccdf87d2d3b0677b29f87c87d57287479774ec1be0f30198"
+      }
+    },
+    "E1": {
+      "plugin": "c5ed408413c4a5056ea4bafdc30bf8f1b45aa19e207d7ba6fdd2c8bff6e92c96",
+      "assembly": "e3eb315edcd9dfa4afeb591a8b39c2a985d03d1546cbf058c477abacaddc702e",
+      "install": "local",
+      "package": "02b329fd7ba81f36bf0fbd3219f8aafc3f88386366ee63ae4fb295ee217e452a",
+      "content": "030749950c8c5c42c3d3915df1a06d1760c300e9ec8bdb3e6d39075f13e82598",
+      "owner": "Assembly-CSharp",
+      "mode": "custom",
+      "marker": "XZLuaBindings_10CFDBD90B301ACDCC220C6902385B9C5A62FDA7122A060D2D5A59B1BB6BD3FC",
+      "stripping": "Minimal",
+      "fixture": {
+        "Actor.cs": "e2d37295fbfa5d34ad8f8b68be66d777868be9aa6a2d5beaabc11d43081a7dc4",
+        "PackageSmoke.cs": "081de8a44f6ab5beccdf87d2d3b0677b29f87c87d57287479774ec1be0f30198"
+      }
+    },
+    "E2": {
+      "plugin": "19d385781bd9566cf855688c22b08f586cad1f7fbf57a9b4fa78707156d5ba6b",
+      "assembly": "85a7c86a1b4903a84fcd4e279f290c5643be2869d1d976412675e13bf21ae36a",
+      "install": "local",
+      "package": "cb6d012c931fbe9d1a68aef3c92e70d8218b646fb0230d7f69f243c84e3b2f07",
+      "content": "1bb2c4442a7003eb00a660f43ffb70c1683cea28112e8826fe327c0731f8a65f",
+      "owner": "Assembly-CSharp",
+      "mode": "mixed",
+      "marker": "XZLuaBindings_6274A587A0DB57D305DF780902F9CF7039E9DFED959C14547D37D089B093A89D",
+      "stripping": "High",
+      "fixture": {
+        "Actor.cs": "e2d37295fbfa5d34ad8f8b68be66d777868be9aa6a2d5beaabc11d43081a7dc4",
+        "PackageSmoke.cs": "081de8a44f6ab5beccdf87d2d3b0677b29f87c87d57287479774ec1be0f30198"
+      }
+    }
+  },
+  "upgrade": {
+    "profile": "E2",
+    "scripts": "da9808d83f4fe8307d1a47075423f6ebe34579501233e13e5d7aee1cb80db0dd",
+    "results": {
+      "migrate": {
+        "plugin": "19d385781bd9566cf855688c22b08f586cad1f7fbf57a9b4fa78707156d5ba6b",
+        "assembly": "5e259a8dfc12e14c68514a412e6ec7503cc6beca2cd2d7d67711ca711b0461d9",
+        "install": "local",
+        "package": "cb6d012c931fbe9d1a68aef3c92e70d8218b646fb0230d7f69f243c84e3b2f07",
+        "content": "1bb2c4442a7003eb00a660f43ffb70c1683cea28112e8826fe327c0731f8a65f",
+        "editor": {
+          "coroutine": 273,
+          "main": 273
+        },
+        "player": {
+          "coroutine": 273,
+          "main": 273
+        },
+        "marker": "XZLuaBindings_6B4EC0769A49C75EFC0FB429319C4E56B0CE8CDCBA28974D473663C31B3EF22A",
+        "retired": 211,
+        "dependency": "file:../XZLua"
+      },
+      "upgrade": {
+        "plugin": "19d385781bd9566cf855688c22b08f586cad1f7fbf57a9b4fa78707156d5ba6b",
+        "assembly": "c92e981d0ebbce991d709b9e19dd440b23479e3dfc246b76a13ebc0bf72d1a97",
+        "install": "local-tarball",
+        "package": "f83ffd8c69a707fdd387215a25e30b71a4781feb30afb37ea8be7511b12d5d90",
+        "content": "6566b62f31aeedc81568916382902d9e9cbc95f2ad918edfa11166b8d71b9549",
+        "editor": {
+          "coroutine": 273,
+          "main": 273
+        },
+        "player": {
+          "coroutine": 273,
+          "main": 273
+        },
+        "marker": "XZLuaBindings_6B4EC0769A49C75EFC0FB429319C4E56B0CE8CDCBA28974D473663C31B3EF22A",
+        "retired": 165,
+        "dependency": "file:../com.xzlua.runtime-0.2.1-jit.1.tgz"
+      },
+      "rollback": {
+        "plugin": "19d385781bd9566cf855688c22b08f586cad1f7fbf57a9b4fa78707156d5ba6b",
+        "assembly": "f52f373e64d5b6d7b5fa877bdde214ef838097b364bf00b47801de5eecc97508",
+        "install": "local",
+        "package": "cb6d012c931fbe9d1a68aef3c92e70d8218b646fb0230d7f69f243c84e3b2f07",
+        "content": "1bb2c4442a7003eb00a660f43ffb70c1683cea28112e8826fe327c0731f8a65f",
+        "editor": {
+          "coroutine": 273,
+          "main": 273
+        },
+        "player": {
+          "coroutine": 273,
+          "main": 273
+        },
+        "marker": "XZLuaBindings_6B4EC0769A49C75EFC0FB429319C4E56B0CE8CDCBA28974D473663C31B3EF22A",
+        "retired": 28,
+        "dependency": "file:../XZLua"
+      }
+    }
+  },
+  "reviews": {
+    "locked": {
+      "source": "xlua",
+      "url": "https://github.com/Tencent/xLua.git",
+      "locked": "e961a93675468fb402acbe34e42d4f559c89fc46",
+      "candidate": "e961a93675468fb402acbe34e42d4f559c89fc46",
+      "nativeInputs": "4ec58472577a4ca50d2f67c750e6d0e26f2c783cbe6e9cc4548a2d4eb458c1b7",
+      "status": "reconstructed",
+      "upstreamChanges": {},
+      "missing": [],
+      "directReplay": true,
+      "layers": {
+        "common": {
+          "MethodWarpsCache.cs": "local",
+          "LuaTable.cs": "local",
+          "ObjectTranslator.cs": "local",
+          "ObjectTranslatorPool.cs": "local",
+          "StaticLuaCallbacks.cs": "local",
+          "Utils.cs": "local",
+          "InternalGlobals.cs": "local",
+          "LuaDLL.cs": "local",
+          "LuaEnv.cs": "local",
+          "ObjectCasters.cs": "local",
+          "CodeEmit.cs": "local",
+          "Editor/Generator.cs": "local",
+          "DelegateBridge.cs": "local",
+          "Editor/Template/LuaDelegateBridge.tpl.txt": "local",
+          "Editor/Template/LuaInterfaceBridge.tpl.txt": "local",
+          "Editor/Template/LuaRegister.tpl.txt": "local",
+          "Editor/Template/LuaWrapPusher.tpl.txt": "local",
+          "Editor/Template/PackUnpack.tpl.txt": "local",
+          "Editor/Template/TemplateCommon.lua.txt": "local",
+          "LuaBase.cs": "local"
+        },
+        "native": {
+          "DelegateBridge.cs": "local",
+          "Editor/Generator.cs": "local",
+          "Editor/Template/LuaDelegateBridge.tpl.txt": "local",
+          "Editor/Template/LuaInterfaceBridge.tpl.txt": "local",
+          "Editor/Template/LuaWrapPusher.tpl.txt": "local",
+          "LuaEnv.cs": "local",
+          "LuaFunction.cs": "local",
+          "LuaTable.cs": "local",
+          "MethodWarpsCache.cs": "local",
+          "ObjectPool.cs": "local",
+          "ObjectTranslator.cs": "local",
+          "StaticLuaCallbacks.cs": "local",
+          "Utils.cs": "local"
+        }
+      },
+      "conflicts": [],
+      "resolutions": [],
+      "removable": [],
+      "common": "145861f249a821fcc69d366319714155707e80cfce320fef1ad2dc55b9d145d6",
+      "native": "929f18b706b797e65c463a9344e224fe94154a53df0055046edc7a48b47cd7ec",
+      "patches": {
+        "002-signature-plans.patch": "f84fe167878a43813696d1eca748c4ee752abf00d381574669ab0a1fb9b938cb",
+        "003-shared-codecs.patch": "f741f85a6f3447ace34ae27c557b1afba98e5af0f3539d017ce943aad3da2140",
+        "004-native-layout.patch": "1108eee2ba19692eeaad1e85d791f55f57c8d1ce6cdcbe75fc1340f1b7a36b96",
+        "005-demand-binding.patch": "42490038d8309bfdd4f7698301b7a1bd4aacd61e00206bcdb8d6d336bee53c34",
+        "006-typed-input.patch": "5621978796671898a0170a7e37e812e4abaf1cb5becbf65e4d097cfc37366f21",
+        "007-editor-player.patch": "68c42e9c7fb188bfe10129cdd8edfc6de62f0b8190afa7db698a3ae5090f3fb4",
+        "008-module.patch": "6c41eac96ca437c8260245b153d7d48444f09fa5c968f35b26d8d68c39aeed50"
+      },
+      "seconds": 24.266
+    },
+    "generator": {
+      "source": "zlua",
+      "url": "https://github.com/focus-creative-games/zlua.git",
+      "locked": "53c47d025ab8005140623c429771083234f6bfbb",
+      "candidate": "53c47d025ab8005140623c429771083234f6bfbb",
+      "nativeInputs": "c04932924fde81ab599b5874dc56756945ffb78bf02605de62df56db0b7a6aef",
+      "status": "reconstructed",
+      "upstreamChanges": {},
+      "missing": [],
+      "seconds": 0.235
+    },
+    "trial": {
+      "source": "xlua",
+      "url": "https://github.com/Tencent/xLua.git",
+      "locked": "e961a93675468fb402acbe34e42d4f559c89fc46",
+      "candidate": "fe1c9f28b01147fbc2cc6a783d833fd2879b9451",
+      "nativeInputs": "4ec58472577a4ca50d2f67c750e6d0e26f2c783cbe6e9cc4548a2d4eb458c1b7",
+      "status": "conflict",
+      "upstreamChanges": {
+        "Assets/XLua/Src/CodeEmit.cs": {
+          "old": "010815b55533fddbc684dc314674c2ba4cb2fcde74b9e9d08157f7c141398b2a",
+          "candidate": "260d2a789fb7b29d25ab17a14ad93d93dda9120c05f5df4cda0d6f8b165d4813"
+        },
+        "Assets/XLua/Src/Editor/Generator.cs": {
+          "old": "c4851247969d7b910d3d596da3f02fc5bbc75431046a6889f6149adc4ee120f3",
+          "candidate": "cdb9b1a052820f11dc38498a5177997b5ea427780d83aa69f91cbbab1df4d5a0"
+        },
+        "Assets/XLua/Src/Editor/Hotfix.cs": {
+          "old": "33ba11dcdd211b976f2275c0ad24ec01f5229c3d09623f88a618afd8989781a4",
+          "candidate": "186b819824d3e9d203f696b189f69bcead49ac5410f4be418ca23207e965efc2"
+        },
+        "Assets/XLua/Src/ObjectCasters.cs": {
+          "old": "5b9e4f856f68e780166d8160ac7eeb6bbd274db49a3a8570c89139984ec76a7b",
+          "candidate": "ccb6c47bbf9962daf031d7f84446454b2f502bba02dcfc48ce1d532d6d6c4aac"
+        },
+        "Assets/XLua/Src/ObjectTranslator.cs": {
+          "old": "5da49bd4bdecc1650fa9b89456603a9cb2dafedb9f27edb22a754447a7e86654",
+          "candidate": "918d786a34067706eb5abea2308a9846b42b2aec957a16f8a7046a9a48f57063"
+        }
+      },
+      "missing": [],
+      "directReplay": false,
+      "firstError": "003-shared-codecs.patch failed\nerror: patch failed: Assets/XLua/Src/ObjectTranslator.cs:1520\nerror: Assets/XLua/Src/ObjectTranslator.cs: patch does not apply\n",
+      "layers": {
+        "common": {
+          "MethodWarpsCache.cs": "local",
+          "LuaTable.cs": "local",
+          "ObjectTranslator.cs": "conflict",
+          "ObjectTranslatorPool.cs": "local",
+          "StaticLuaCallbacks.cs": "local",
+          "Utils.cs": "local",
+          "InternalGlobals.cs": "local",
+          "LuaDLL.cs": "local",
+          "LuaEnv.cs": "local",
+          "ObjectCasters.cs": "merged",
+          "CodeEmit.cs": "conflict",
+          "Editor/Generator.cs": "merged",
+          "DelegateBridge.cs": "local",
+          "Editor/Template/LuaDelegateBridge.tpl.txt": "local",
+          "Editor/Template/LuaInterfaceBridge.tpl.txt": "local",
+          "Editor/Template/LuaRegister.tpl.txt": "local",
+          "Editor/Template/LuaWrapPusher.tpl.txt": "local",
+          "Editor/Template/PackUnpack.tpl.txt": "local",
+          "Editor/Template/TemplateCommon.lua.txt": "local",
+          "LuaBase.cs": "local"
+        }
+      },
+      "conflicts": [
+        "common/ObjectTranslator.cs",
+        "common/CodeEmit.cs"
+      ],
+      "resolutions": [],
+      "removable": [],
+      "seconds": 22.984
+    },
+    "candidate": {
+      "source": "xlua",
+      "url": "https://github.com/Tencent/xLua.git",
+      "locked": "e961a93675468fb402acbe34e42d4f559c89fc46",
+      "candidate": "fe1c9f28b01147fbc2cc6a783d833fd2879b9451",
+      "nativeInputs": "4ec58472577a4ca50d2f67c750e6d0e26f2c783cbe6e9cc4548a2d4eb458c1b7",
+      "status": "packaged",
+      "upstreamChanges": {
+        "Assets/XLua/Src/CodeEmit.cs": {
+          "old": "010815b55533fddbc684dc314674c2ba4cb2fcde74b9e9d08157f7c141398b2a",
+          "candidate": "260d2a789fb7b29d25ab17a14ad93d93dda9120c05f5df4cda0d6f8b165d4813"
+        },
+        "Assets/XLua/Src/Editor/Generator.cs": {
+          "old": "c4851247969d7b910d3d596da3f02fc5bbc75431046a6889f6149adc4ee120f3",
+          "candidate": "cdb9b1a052820f11dc38498a5177997b5ea427780d83aa69f91cbbab1df4d5a0"
+        },
+        "Assets/XLua/Src/Editor/Hotfix.cs": {
+          "old": "33ba11dcdd211b976f2275c0ad24ec01f5229c3d09623f88a618afd8989781a4",
+          "candidate": "186b819824d3e9d203f696b189f69bcead49ac5410f4be418ca23207e965efc2"
+        },
+        "Assets/XLua/Src/ObjectCasters.cs": {
+          "old": "5b9e4f856f68e780166d8160ac7eeb6bbd274db49a3a8570c89139984ec76a7b",
+          "candidate": "ccb6c47bbf9962daf031d7f84446454b2f502bba02dcfc48ce1d532d6d6c4aac"
+        },
+        "Assets/XLua/Src/ObjectTranslator.cs": {
+          "old": "5da49bd4bdecc1650fa9b89456603a9cb2dafedb9f27edb22a754447a7e86654",
+          "candidate": "918d786a34067706eb5abea2308a9846b42b2aec957a16f8a7046a9a48f57063"
+        }
+      },
+      "missing": [],
+      "directReplay": false,
+      "firstError": "003-shared-codecs.patch failed\nerror: patch failed: Assets/XLua/Src/ObjectTranslator.cs:1520\nerror: Assets/XLua/Src/ObjectTranslator.cs: patch does not apply\n",
+      "layers": {
+        "common": {
+          "MethodWarpsCache.cs": "local",
+          "LuaTable.cs": "local",
+          "ObjectTranslator.cs": "resolved",
+          "ObjectTranslatorPool.cs": "local",
+          "StaticLuaCallbacks.cs": "local",
+          "Utils.cs": "local",
+          "InternalGlobals.cs": "local",
+          "LuaDLL.cs": "local",
+          "LuaEnv.cs": "local",
+          "ObjectCasters.cs": "merged",
+          "CodeEmit.cs": "resolved",
+          "Editor/Generator.cs": "merged",
+          "DelegateBridge.cs": "local",
+          "Editor/Template/LuaDelegateBridge.tpl.txt": "local",
+          "Editor/Template/LuaInterfaceBridge.tpl.txt": "local",
+          "Editor/Template/LuaRegister.tpl.txt": "local",
+          "Editor/Template/LuaWrapPusher.tpl.txt": "local",
+          "Editor/Template/PackUnpack.tpl.txt": "local",
+          "Editor/Template/TemplateCommon.lua.txt": "local",
+          "LuaBase.cs": "local"
+        },
+        "native": {
+          "DelegateBridge.cs": "local",
+          "Editor/Generator.cs": "merged",
+          "Editor/Template/LuaDelegateBridge.tpl.txt": "local",
+          "Editor/Template/LuaInterfaceBridge.tpl.txt": "local",
+          "Editor/Template/LuaWrapPusher.tpl.txt": "local",
+          "LuaEnv.cs": "local",
+          "LuaFunction.cs": "local",
+          "LuaTable.cs": "local",
+          "MethodWarpsCache.cs": "local",
+          "ObjectPool.cs": "local",
+          "ObjectTranslator.cs": "merged",
+          "StaticLuaCallbacks.cs": "local",
+          "Utils.cs": "local"
+        }
+      },
+      "conflicts": [],
+      "resolutions": [
+        {
+          "file": "common/ObjectTranslator.cs",
+          "reason": "Keep the new checker API alongside typed codecs.",
+          "result": "e72e0103670a0048dc17b0afbaab8000ab2d29077e0c07d1317d1e20361f1044"
+        },
+        {
+          "file": "common/CodeEmit.cs",
+          "reason": "Use the static factory on either modern .NET or Unity NET_STANDARD_2_1.",
+          "result": "2f2e8337b565cf1616f12240dd38c70de9c109b8f4d6fd5c67757a60b49cc6c2"
+        }
+      ],
+      "removable": [],
+      "common": "36fd9f3adf0abd7a14d250e0da79a6cba28ef5fdbb8d1d1a100091316fe49d7a",
+      "native": "d5e24fbc424a33874e953a5e643a5c51c65e06717c7890170107be48833b9649",
+      "patches": {
+        "002-signature-plans.patch": "f84fe167878a43813696d1eca748c4ee752abf00d381574669ab0a1fb9b938cb",
+        "003-shared-codecs.patch": "738e20a346057bc7e1338714c76f9e5cf10dcad578f19f9fdd91c12ba0e5bb6e",
+        "004-native-layout.patch": "2e2ab233a28927a009b070942e3bc84d4510ca8ce7414afc72e8601986cdb288",
+        "005-demand-binding.patch": "42490038d8309bfdd4f7698301b7a1bd4aacd61e00206bcdb8d6d336bee53c34",
+        "006-typed-input.patch": "5621978796671898a0170a7e37e812e4abaf1cb5becbf65e4d097cfc37366f21",
+        "007-editor-player.patch": "5d1516ba2c59998413f2663e306fec965f0b7cfbfc27ecf15ace81a8ba943f9e",
+        "008-module.patch": "6c41eac96ca437c8260245b153d7d48444f09fa5c968f35b26d8d68c39aeed50"
+      },
+      "distribution": "30ca10f59d4eb7a6fb9a619a86cba44338d6db57b33c7b30d3fa3d063499b445",
+      "seconds": 34.36
+    }
+  },
+  "ownership": "ok",
+  "recovery": {
+    "rename": [
+      "XZRENAME|1|True",
+      "XZRENAME|3|True"
+    ],
+    "collision": [
+      "XZCOLLIDE|0|6",
+      "XZCOLLIDE|1|0",
+      "XZCOLLIDE|2|0"
+    ]
+  }
+}

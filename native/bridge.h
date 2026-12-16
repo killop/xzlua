@@ -53,7 +53,24 @@ static inline const CClosure *xzlua_source(const XZBound *slot) { return slot; }
 #include "packed.h"
 
 #ifdef XZ_STANDARD
-extern "C" XZBound *xzlua_bound(lua_State *, CClosure *, bool);
+extern "C" XZBound *xzlua_bind_plan(lua_State *, CClosure *);
+extern "C" int xzlua_defer(lua_State *, CClosure *, int);
+extern "C" XZBound *xzlua_registered(lua_State *, CClosure *, int);
 #else
-static inline XZBound *xzlua_bound(lua_State *, CClosure *c, bool) { return c; }
+static inline XZBound *xzlua_bind_plan(lua_State *, CClosure *c) { return c; }
+static inline XZBound *xzlua_registered(lua_State *, CClosure *c, int) { return c; }
 #endif
+
+// xLua's wrapper ABI supplies the slot and stack depth in one callback.
+// Minimized wrappers own non-negative ids. Legacy slots keep the 3rd upvalue.
+inline int xzlua_fixed_slot(const CClosure *c) {
+    const int n = c->nupvalues;
+    if (n != 2 && n != 3) return -1;
+    const auto *key = c->upvalue+(n == 2 ? 0 : 2);
+    if (!ttisinteger(key)) return -1;
+    const auto id = ivalue(key);
+    if (n == 2) return id < 0 && id >= INT32_MIN ? ~static_cast<int>(id) : -1;
+    return id >= 0 && id <= INT32_MAX ? static_cast<int>(id) : -1;
+}
+
+extern "C" int xzlua_execute_method(lua_State *, const XZBound *);

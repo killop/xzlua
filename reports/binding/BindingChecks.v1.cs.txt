@@ -1,0 +1,154 @@
+using System;
+using System.Runtime.CompilerServices;
+using UnityEngine;
+using XLua;
+
+namespace XZControl
+{
+    [LuaCallCSharp]
+    public class ScaleBase
+    {
+        public virtual int Kind() => 1;
+    }
+
+    [LuaCallCSharp]
+    public sealed class ScaleLeft : ScaleBase
+    {
+        public int Value;
+        public event Action Changed;
+        public override int Kind() => 2;
+        public void Move(float value) => Value += (int)value;
+        public int Attack(ScaleLeft other) => other.Value+100;
+        public int Attack(ScaleRight other) => other.Value+200;
+        public void Raise() => Changed?.Invoke();
+        public int Runs;
+        public int Choose(int x) { ++Runs; if (x==-1) throw new Exception("one attempt"); return 1; }
+        public int Choose(double x) => 2;
+        public int Choose(int x, int y) => 3;
+        public int Choose(int x, int y, int z) => 4;
+        public int Choose(int a,int b,int c,int d) => 5;
+        public int Choose(int a,int b,int c,int d,int e) => 6;
+        public int Choose(int a,int b,int c,int d,int e,int f) => 7;
+        public int Choose(int a,int b,int c,int d,int e,int f,int g) => 8;
+        public int Choose(out int result) { result=91; return 9; }
+
+        public static int Fold(ref int value) { value+=1; return 1; }
+        public static int Fold(int a,int b) => 2;
+        public static int Fold(int a,int b,int c) => 3;
+        public static int Fold(int a,int b,int c,int d) => 4;
+        public static int Fold(int a,int b,int c,int d,int e) => 5;
+        public static int Fold(int a,int b,int c,int d,int e,int f) => 6;
+        public static int Fold(int a,int b,int c,int d,int e,int f,int g) => 7;
+        public static int Fold(int a,int b,int c,int d,int e,int f,int g,int h) => 8;
+        public void Unused() => throw new NotSupportedException();
+    }
+
+    [LuaCallCSharp]
+    public sealed class ScaleRight
+    {
+        public int Value;
+        public void Move(float value) => Value -= (int)value;
+    }
+
+    public static class BindingChecks
+    {
+        // Read stack depth outside timed code without exposing the state in the public API.
+        internal static IntPtr State(LuaEnv env) =>
+            (IntPtr)typeof(LuaEnv).GetField("rawL", System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic).GetValue(env);
+
+        static void Check(bool value, string operation)
+        {
+            if (!value) throw new InvalidOperationException("binding check failed: " + operation);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void Exercise(LuaEnv env, ScaleLeft left)
+        {
+            var before = XZDiagnostics.Candidates;
+            var fields = XZDiagnostics.FieldBinds;
+            var events = XZDiagnostics.EventBinds;
+            env.Global.Set("baseInstance",new ScaleBase());
+            env.Global.Set("left",left);
+            env.Global.Set("right",new ScaleRight());
+            env.DoString("move=left.Move attack=left.Attack assert(type(left.Unused)=='function')");
+            Check(XZDiagnostics.Candidates==before && XZDiagnostics.FieldBinds==fields &&
+                  XZDiagnostics.EventBinds==events,"lookup bound unused members");
+#if XZLUA_STANDARD_HOST && !UNITY_EDITOR
+            ulong nativeReads = XZDiagnostics.xzlua_layout_count(State(env),0);
+#endif
+            env.DoString("assert(left.Value==0 and left.Value==0)");
+#if XZLUA_STANDARD_HOST && !UNITY_EDITOR
+            Check(XZDiagnostics.FieldBinds==fields && XZDiagnostics.xzlua_layout_count(State(env),0)==nativeReads+2,
+                  "native field reads");
+#else
+            Check(XZDiagnostics.FieldBinds==fields+1,"first read");
+#endif
+            env.DoString("move(left,4) move(left,1) right:Move(3)");
+            Check(XZDiagnostics.Candidates==before+2,"typed receiver plans");
+            env.DoString(@"
+                assert(not pcall(move,right,2))
+                assert(not pcall(move,nil,2))
+                assert(left.Value==5 and right.Value==-3)
+                for i=1,128 do
+                    assert(attack(left,left)==105 and attack(left,right)==197)
+                end
+                assert(not pcall(attack,left,42))
+                assert(attack(left,right)==197)
+            ");
+            Check(XZDiagnostics.Candidates==before+4,"overload snapshot");
+            env.DoString(@"
+                assert(left:Kind()==2)
+                local base=baseInstance.Kind
+                assert(base(left)==2)
+                calls=0
+                function handler() calls=calls+1 end
+                left:Changed('+',handler)
+                left:Raise()
+                assert(calls==1)
+            ");
+            Check(XZDiagnostics.EventBinds==events+1,"unexpected detach preparation");
+            env.DoString("left:Changed('-',handler) left:Raise() assert(calls==1)");
+            Check(XZDiagnostics.EventBinds==events+2,"detach was not bound");
+            long groups = XZDiagnostics.ArityGroups;
+            int stack = XLua.LuaDLL.Lua.lua_gettop(State(env));
+            env.DoString(@"
+                for i=1,128 do assert(left:Choose(i)==1) end
+                assert(left:Choose(2.75)==2 and left:Choose(2147483648)==2)
+                assert(left:Choose(1,2)==3 and left:Choose(1,2,3,4,5,6,7)==8)
+                local n,output=left:Choose()
+                assert(n==9 and output==91)
+                n,output=left:Choose(nil)
+                assert(n==9 and output==91)
+                assert(not pcall(left.Choose,right,1,2))
+                assert(not pcall(left.Choose,left,1,nil))
+                assert(not pcall(left.Choose,left,1,2,3,4,5,6,7,8))
+                assert(not pcall(left.Choose,left,-1) and left.Runs==129)
+                local T=CS.XZControl.ScaleLeft
+                local tag,value=T:Fold(5)
+                assert(tag==1 and value==6 and T.Fold(1,2)==2)
+                assert(not pcall(T.Fold,{},1))
+            ");
+            Check(stack==XLua.LuaDLL.Lua.lua_gettop(State(env)),"overload stack");
+#if XZLUA_LINEAR_BINDING
+            Check(XZDiagnostics.ArityGroups==groups,"linear control");
+#else
+            Check(XZDiagnostics.ArityGroups==groups+2,"arity index coverage");
+#endif
+
+        }
+
+        internal static void Run()
+        {
+            using (var first = new LuaEnv())
+            {
+                var subject = new ScaleLeft();
+                Exercise(first,subject);
+                using (var second = new LuaEnv()) Exercise(second,new ScaleLeft());
+                first.DoString("move(left,2) assert(left.Value==7 and calls==1)");
+                Check(subject.Value==7,"second environment affected first");
+            }
+            Debug.Log("XZBINDING|2|ok");
+        }
+    }
+}

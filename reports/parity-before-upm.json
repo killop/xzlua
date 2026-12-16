@@ -1,0 +1,106 @@
+{
+  "unity": "2022.3.62f2",
+  "bindingEnvironments": 2,
+  "schema": "8cc0c0f4083b9ba8d4008a8df484626523d4decaf5a8307d73b5e79e8d8ca8d5",
+  "cases": 809,
+  "hosts": 8,
+  "expectations": 131,
+  "warmPairs": 377,
+  "fixtures": {
+    "ParityProbe.cs": "8f9cda0fa936e0309cada0bfe05642ade2c8901134b63b9ebddc38fa0e0f8cf3",
+    "Resources/Parity.txt": "3f37893289ef22730fc1b85899813ac099b89f918d6a99adc45112308a07c272",
+    "BindingChecks.cs": "d27052a004bd6e4df9f5b0f35386d1157d949c8f043741fac2e6d98c22f6348a",
+    "Actor.cs": "6c0aa885144282013a2f66813e1e404f65067f07c459a0afd6df15fad84b58a8"
+  },
+  "profiles": {
+    "D": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "9e08c1e10c80a95023df22ac0f190b69f24498140dc430708375cd2abbd7e261",
+      "package": "a99d2877d0a54d178b407369345bb80c984a9c3747ba0eaab295503118f177c8",
+      "marker": "XZLuaBindings_70C81603710046EB7BDCCAA256A282FE49C3F601CF370990A62BEB8E8416EC5E",
+      "editor": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 0,
+        "typedCalls": 208746,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      },
+      "player": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 0,
+        "typedCalls": 208746,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      }
+    },
+    "D+": {
+      "plugin": "95037f82a62497d3c0d9345be50ae7d9da86cbf74ebd37e4474a9725a21300c5",
+      "assembly": "f55d56903755449016cc1f824e9938f51e99a0a643c4bdf9ce2831635a5796ec",
+      "package": "8df5853a6ffdfdedd63f302c6976c273287ff38b6feee66103cdf09968a59f4d",
+      "marker": "XZLuaBindings_0B5B988209AB87ADEEAAE3A346A8500E718B9672681004CF9763D92B1913CF22",
+      "editor": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 28231,
+        "typedCalls": 208746,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      },
+      "player": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 88252,
+        "typedCalls": 30354,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      }
+    },
+    "E1": {
+      "plugin": "8f789f62c9228c85a8bcca0e4a6fdf8a71013b90629b7c9c8506d16c0cc264b2",
+      "assembly": "fdcde3fa301d1199ffdfd8dc400b344d8dd9724eef9603b7681f5714dc750e3f",
+      "package": "7fb041a0561e4ea5d7bb93937c11f7f56b4d75d1ff4b3bdcf2259f635af76b7c",
+      "marker": "XZLuaBindings_0B5B988209AB87ADEEAAE3A346A8500E718B9672681004CF9763D92B1913CF22",
+      "editor": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 28227,
+        "typedCalls": 208746,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      },
+      "player": {
+        "jitEntries": 0,
+        "compiledCalls": 0,
+        "cachedCalls": 118223,
+        "typedCalls": 30514,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      }
+    },
+    "E2": {
+      "plugin": "3d7bcd2cedf8952c18b9e5ab20507ce6b3acafc1398533e3dc2ae05a04809f8a",
+      "assembly": "d4aa5da0a592ce1d6fccb853b7b4a80d64fbb5c358b460dcf85fce30c98ee683",
+      "package": "6cdbcb97af5f71001da5bde541bfe011a01a7f9dd86508e1139cda8b4f9fbe88",
+      "marker": "XZLuaBindings_0B5B988209AB87ADEEAAE3A346A8500E718B9672681004CF9763D92B1913CF22",
+      "editor": {
+        "jitEntries": 38,
+        "compiledCalls": 28090,
+        "cachedCalls": 137,
+        "typedCalls": 208746,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      },
+      "player": {
+        "jitEntries": 38,
+        "compiledCalls": 28090,
+        "cachedCalls": 90133,
+        "typedCalls": 30514,
+        "reflectedCalls": 153,
+        "observations": "702b164a4e08e330f79bdcc324dc768aff6c7240452558f17237879ac793fc7b"
+      }
+    }
+  },
+  "differences": []
+}

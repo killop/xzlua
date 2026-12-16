@@ -1,0 +1,16 @@
+{
+  "common/ObjectTranslator.cs": {
+    "conflict": "677456c4508f45c3667e68204f7f0638fe86b383998ca6aadbac99948b8cd330",
+    "result": "e72e0103670a0048dc17b0afbaab8000ab2d29077e0c07d1317d1e20361f1044",
+    "diff": "ObjectTranslator.cs.diff",
+    "sha256": "a670467573dcdb855d1686667df1a87338cb477a49237f6214a6ad51f89b2716",
+    "reason": "Keep the new checker API alongside typed codecs."
+  },
+  "common/CodeEmit.cs": {
+    "conflict": "866f63df55caffb46bfcc1415d4c229d6b648ada889292ca99980ede96158f8f",
+    "result": "2f2e8337b565cf1616f12240dd38c70de9c109b8f4d6fd5c67757a60b49cc6c2",
+    "diff": "CodeEmit.cs.diff",
+    "sha256": "c3d87d8ef7d641c4c6c46ec1e4cd930a49973a72d767927d9c639332cdd55090",
+    "reason": "Use the static factory on either modern .NET or Unity NET_STANDARD_2_1."
+  }
+}

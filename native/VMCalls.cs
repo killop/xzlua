@@ -22,13 +22,15 @@ namespace XLua
 
         int Call(IntPtr state) => fallback(state);
 
-#if ENABLE_IL2CPP && UNITY_STANDALONE_WIN && !UNITY_EDITOR && !HOTFIX_ENABLE
-        [DllImport("xlua")]
+#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+        [DllImport(XZNativeLib.Name)]
         static extern void xzlua_bind_event(IntPtr state, int slot, int offset, int method);
         static readonly System.Reflection.MethodInfo dispatch =
             typeof(EventPlan).GetMethod(nameof(Dispatch), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
 
-        internal void Register(IntPtr state, int slot)
+        internal void Register(IntPtr state, int slot) => Register(state,slot,offset);
+
+        internal static void Register(IntPtr state, int slot, int offset)
         {
             if (dispatch == null) return;
             var handle = GCHandle.Alloc(dispatch);
@@ -43,7 +45,7 @@ namespace XLua
         {
             var translator = ObjectTranslatorPool.Instance.FindGlobal(global);
             if (translator == null || !(translator.GetFixCSFunction(slot).Target is EventPlan plan) ||
-                (token > 0 ? plan.add : plan.remove) == null) return 0;
+                (token > 0 ? plan.attach : plan.detach) == null) return 0;
             var handler = translator.BoundHandler(Math.Abs(token),plan.handlerType,out var listener);
             if (handler == null) return 0;
             object owner = null;
@@ -63,6 +65,12 @@ namespace XLua
 
     public partial class ObjectTranslator
     {
+#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+        partial void RegisterEvent(IntPtr state, int index, int offset)
+        {
+            if (allowNativeCalls) EventPlan.Register(state,index,offset);
+        }
+#endif
         internal object PooledObject(int index)
         {
             object value = objects.Get(index);
@@ -88,7 +96,7 @@ namespace XLua
         internal int InlineVector3 => vector3Tag;
 
         byte[] keyBytes;
-        [DllImport("xlua")] static extern IntPtr zlua_fast_intern_shortstr(
+        [DllImport(XZNativeLib.Name)] static extern IntPtr zlua_fast_intern_shortstr(
             IntPtr state, byte[] key, UIntPtr length, int root, int index);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -152,18 +160,19 @@ namespace XLua
             ? (VectorCall<A,R>)(object)(VectorCall<Vector3,Vector3>)VmCalls.Vector : null;
     }
 
-    internal static class VmCalls
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public static class VmCalls
     {
-        [DllImport("xlua")] internal static extern int zlua_fast_tbl_get_i32_ts(IntPtr state, int id, IntPtr key, out int value);
-        [DllImport("xlua")] internal static extern int zlua_fast_tbl_set_i32_ts(IntPtr state, int id, IntPtr key, int value);
-        [DllImport("xlua")] internal static extern int zlua_fast_tbl_get_i64_ts(IntPtr state, int id, IntPtr key, out long value);
-        [DllImport("xlua")] internal static extern int zlua_fast_tbl_set_i64_ts(IntPtr state, int id, IntPtr key, long value);
-        [DllImport("xlua")] internal static extern int zlua_fast_tbl_get_f64_ts(IntPtr state, int id, IntPtr key, out double value);
-        [DllImport("xlua")] internal static extern int zlua_fast_tbl_set_f64_ts(IntPtr state, int id, IntPtr key, double value);
-        [DllImport("xlua")] static extern int xzlua_call_pair(IntPtr state, int err, int func, int a, int b, out int result);
-        [DllImport("xlua")] static extern int xzlua_call_vector(IntPtr state, int err, int func, int tag, ref Vector3 input, out Vector3 result);
+        [DllImport(XZNativeLib.Name)] internal static extern int zlua_fast_tbl_get_i32_ts(IntPtr state, int id, IntPtr key, out int value);
+        [DllImport(XZNativeLib.Name)] internal static extern int zlua_fast_tbl_set_i32_ts(IntPtr state, int id, IntPtr key, int value);
+        [DllImport(XZNativeLib.Name)] internal static extern int zlua_fast_tbl_get_i64_ts(IntPtr state, int id, IntPtr key, out long value);
+        [DllImport(XZNativeLib.Name)] internal static extern int zlua_fast_tbl_set_i64_ts(IntPtr state, int id, IntPtr key, long value);
+        [DllImport(XZNativeLib.Name)] internal static extern int zlua_fast_tbl_get_f64_ts(IntPtr state, int id, IntPtr key, out double value);
+        [DllImport(XZNativeLib.Name)] internal static extern int zlua_fast_tbl_set_f64_ts(IntPtr state, int id, IntPtr key, double value);
+        [DllImport(XZNativeLib.Name)] static extern int xzlua_call_pair(IntPtr state, int err, int func, int a, int b, out int result);
+        [DllImport(XZNativeLib.Name)] static extern int xzlua_call_vector(IntPtr state, int err, int func, int tag, ref Vector3 input, out Vector3 result);
 
-        [DllImport("xlua")] static extern int xzlua_call_record(IntPtr state, int err, int func, IntPtr record, ref Vector3 input, out Vector3 result);
+        [DllImport(XZNativeLib.Name)] static extern int xzlua_call_record(IntPtr state, int err, int func, IntPtr record, ref Vector3 input, out Vector3 result);
 
         // A mismatched return leaves the error handler and the result on the
         // stack. Convert that result once. Never repeat a completed Lua call.
@@ -176,11 +185,11 @@ namespace XLua
             finally { LuaAPI.lua_settop(state,top); }
         }
 
-        [DllImport("xlua")] static extern int xzlua_call_text(IntPtr state, int err, int fn, IntPtr key, out int result);
-        [DllImport("xlua")] static extern int xzlua_call_pair_member(IntPtr state, int err, int fn, IntPtr key, int a, int b, out int result);
+        [DllImport(XZNativeLib.Name)] static extern int xzlua_call_text(IntPtr state, int err, int fn, IntPtr key, out int result);
+        [DllImport(XZNativeLib.Name)] static extern int xzlua_call_pair_member(IntPtr state, int err, int fn, IntPtr key, int a, int b, out int result);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool Text(LuaEnv env, int err, int func, string text, out int result)
+        public static bool Text(LuaEnv env, int err, int func, string text, out int result)
         {
             var key=env.translator.TableKey(env.L,text);
             if (key==IntPtr.Zero) { result=0; return false; }
@@ -190,7 +199,7 @@ namespace XLua
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool Member(LuaEnv env, int table, string name, int a, int b, out int result)
+        public static bool Member(LuaEnv env, int table, string name, int a, int b, out int result)
         {
             var key=env.translator.TableKey(env.L,name);
             if (key==IntPtr.Zero) { result=0; return false; }
@@ -200,23 +209,23 @@ namespace XLua
             return true;
         }
 
-        [DllImport("xlua")] static extern int xzlua_notify(IntPtr state, int err, int fn, int arg);
+        [DllImport(XZNativeLib.Name)] static extern int xzlua_notify(IntPtr state, int err, int fn, int arg);
 
-        internal static void Notify(LuaEnv env, int err, int func, int arg)
+        public static void Notify(LuaEnv env, int err, int func, int arg)
         {
             if (xzlua_notify(env.L,err,func,arg)!=0)
                 env.ThrowExceptionFromError(LuaAPI.lua_gettop(env.L)-2);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int Pair(LuaEnv env, int err, int func, int a, int b)
+        public static int Pair(LuaEnv env, int err, int func, int a, int b)
         {
             int status=xzlua_call_pair(env.L,err,func,a,b,out int value);
             return status==0 ? value : Finish<int>(env,status);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool Vector(LuaEnv env, int err, int func, Vector3 input, out Vector3 result)
+        public static bool Vector(LuaEnv env, int err, int func, Vector3 input, out Vector3 result)
         {
             int tag=env.translator.InlineVector3;
             int status;

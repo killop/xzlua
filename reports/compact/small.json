@@ -1,0 +1,207 @@
+{
+  "flags": [
+    "-batchmode",
+    "-force-d3d11",
+    "-screen-width",
+    "1280",
+    "-screen-height",
+    "720",
+    "-screen-fullscreen",
+    "0"
+  ],
+  "touch": 50,
+  "builds": {
+    "A": {
+      "sources": "24b1d7eb642e21dbc432a9ee2915fc56d4d2027c432c2d442974d02709a2837c",
+      "probe": "0f283aacbf40fd3eef99c62046d5052b7bd1e1448f5aa1fdde8fcbc14b7b9785",
+      "assembly": "7655add90c431dc2b510a740b281b5b4f866ba476cafbacb100bf68f0b868ddb",
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae"
+    },
+    "old": {
+      "sources": "24b1d7eb642e21dbc432a9ee2915fc56d4d2027c432c2d442974d02709a2837c",
+      "probe": "0f283aacbf40fd3eef99c62046d5052b7bd1e1448f5aa1fdde8fcbc14b7b9785",
+      "assembly": "53ad49c5291daacf6544b6704e052cab3698ea99e3deeaea0090f66a90c1ac97",
+      "plugin": "10e399b262b02687e7d79c9c68bd75fda55a068397a093653378571e0bc37129",
+      "package": "b286c974ff40831819d22551e9ac077c6d68a3244621e24777c834521f8435ad",
+      "content": "5484fa6b46467fc25621706db9325b4fc17f7e688f01a9c421827205527ffbe0"
+    },
+    "D+": {
+      "sources": "24b1d7eb642e21dbc432a9ee2915fc56d4d2027c432c2d442974d02709a2837c",
+      "probe": "0f283aacbf40fd3eef99c62046d5052b7bd1e1448f5aa1fdde8fcbc14b7b9785",
+      "assembly": "0618fc13981761b46caff8f88190ce63e4fec27e007e6b4de56ff70c617448bc",
+      "plugin": "10e399b262b02687e7d79c9c68bd75fda55a068397a093653378571e0bc37129",
+      "package": "6eafb6f50b93f32aa7007884d4e6650714924807067bf2b07921a20bd09ab0c5",
+      "content": "6020d668fa0e672b9938d4dae072df7f8f1a2cb32b0ee71365d870c1362d0f10"
+    }
+  },
+  "samples": {
+    "A": [
+      {
+        "log": "8a3dc8e20cc0f7a770cd0af659dd39af5c10778703857afd8b7eb4ccd0605d86",
+        "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+        "peakWorking": 107581440,
+        "peakCommit": 229404672,
+        "private": {
+          "start": 227688448,
+          "empty": 228507648,
+          "type": 228507648,
+          "one": 228507648,
+          "method": 228368384,
+          "spread": 228966400,
+          "warm": 228966400,
+          "repeat": 228966400,
+          "closed": 228810752,
+          "reopen": 228892672
+        }
+      },
+      {
+        "log": "dd08363229660a1b537b14fba7e81f96f3aa0ff0803053cc2e958606166a4337",
+        "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+        "peakWorking": 107782144,
+        "peakCommit": 230699008,
+        "private": {
+          "start": 229060608,
+          "empty": 229883904,
+          "type": 229883904,
+          "one": 229883904,
+          "method": 229744640,
+          "spread": 230273024,
+          "warm": 230273024,
+          "repeat": 230273024,
+          "closed": 230117376,
+          "reopen": 230199296
+        }
+      },
+      {
+        "log": "857e34a2ead3a5af3ff9254b1ad097a9acac20bc5b49e782f29afb600f20da8d",
+        "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+        "peakWorking": 107700224,
+        "peakCommit": 231190528,
+        "private": {
+          "start": 229376000,
+          "empty": 230199296,
+          "type": 230199296,
+          "one": 230199296,
+          "method": 230060032,
+          "spread": 230621184,
+          "warm": 230621184,
+          "repeat": 230621184,
+          "closed": 230465536,
+          "reopen": 230547456
+        }
+      }
+    ],
+    "old": [
+      {
+        "log": "4c42465ef93705bb321c72317005bcc72fe222d0587e2b440f250884a0ff7358",
+        "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+        "peakWorking": 104054784,
+        "peakCommit": 231235584,
+        "private": {
+          "start": 227938304,
+          "empty": 228134912,
+          "type": 228446208,
+          "one": 228446208,
+          "method": 228446208,
+          "spread": 230838272,
+          "warm": 230838272,
+          "repeat": 230838272,
+          "closed": 230678528,
+          "reopen": 230686720
+        }
+      },
+      {
+        "log": "cc41bfd1fd3ccb285e9d4f3758f6bf325d900326577f8deb806a30e76f8e3ef2",
+        "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+        "peakWorking": 103755776,
+        "peakCommit": 230612992,
+        "private": {
+          "start": 227393536,
+          "empty": 227487744,
+          "type": 227799040,
+          "one": 227799040,
+          "method": 227799040,
+          "spread": 230191104,
+          "warm": 230191104,
+          "repeat": 230191104,
+          "closed": 230031360,
+          "reopen": 230039552
+        }
+      },
+      {
+        "log": "ee3ea3ee7746760a0b8ef89fb427173059e97bd4b3cbafbd3f33783ba2818fb8",
+        "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+        "peakWorking": 103677952,
+        "peakCommit": 231444480,
+        "private": {
+          "start": 228134912,
+          "empty": 228274176,
+          "type": 228585472,
+          "one": 228585472,
+          "method": 228585472,
+          "spread": 231034880,
+          "warm": 231034880,
+          "repeat": 231034880,
+          "closed": 230875136,
+          "reopen": 230883328
+        }
+      }
+    ],
+    "D+": [
+      {
+        "log": "5d374d7d6a4a0383974a6c09fadb1506b18f6ef7c26205a93b1d8d70814fb535",
+        "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+        "peakWorking": 103559168,
+        "peakCommit": 232013824,
+        "private": {
+          "start": 228802560,
+          "empty": 228958208,
+          "type": 229253120,
+          "one": 229253120,
+          "method": 229253120,
+          "spread": 231645184,
+          "warm": 231645184,
+          "repeat": 231645184,
+          "closed": 231432192,
+          "reopen": 231452672
+        }
+      },
+      {
+        "log": "19a05131bd7963034a77c9d0ad4bc5a94049e3ff8285a68bcf7951d976f3d322",
+        "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+        "peakWorking": 103591936,
+        "peakCommit": 229502976,
+        "private": {
+          "start": 226316288,
+          "empty": 226381824,
+          "type": 226676736,
+          "one": 226676736,
+          "method": 226676736,
+          "spread": 229130240,
+          "warm": 229130240,
+          "repeat": 229130240,
+          "closed": 228933632,
+          "reopen": 228950016
+        }
+      },
+      {
+        "log": "3dee8e355bbae1cb1a4df910449d4dfeaeca6c5e4065db8c462a9399f4750965",
+        "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+        "peakWorking": 103813120,
+        "peakCommit": 232935424,
+        "private": {
+          "start": 229679104,
+          "empty": 229871616,
+          "type": 230182912,
+          "one": 230182912,
+          "method": 230182912,
+          "spread": 232632320,
+          "warm": 232632320,
+          "repeat": 232632320,
+          "closed": 232366080,
+          "reopen": 232390656
+        }
+      }
+    ]
+  }
+}

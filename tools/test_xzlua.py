@@ -1,15 +1,16 @@
 """Replay the XZLua evidence and fail closed on misreported cases or probes."""
 import json
-import tempfile
 import unittest
 from pathlib import Path
 
+import acceptance
 import deliver
 import evidence
 import package
 import native
 import race
 import summary
+from workdirs import scratch
 from freeze import sha
 
 ROOT = package.ROOT
@@ -20,7 +21,7 @@ class CandidateChecks(unittest.TestCase):
         self.doc = json.loads((ROOT/'reports/validation.json').read_text('utf8'))
 
     def test_standard_host_uses_one_collector_with_shared_finalizer(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with scratch() as tmp:
             source, files = native.standard_sources(Path(tmp))
             self.assertEqual([p for p in files if p.name=='lgc.c'], [Path(tmp)/'lgc.c'])
             self.assertEqual([p for p in files if p.parent!=source], [Path(tmp)/'lgc.c',Path(tmp)/'lvm.c'])
@@ -48,26 +49,82 @@ class CandidateChecks(unittest.TestCase):
                     self.assertEqual(body.count('XZ_FINISH_'+name+'();'), 1)
         # Removing only the dispatch changes must recover upstream byte for byte.
         recovered = prepared.replace('#include "arithmetic.h"\n','').replace('  xz_dispatch:\n','')
+        cache_patch = (
+            '\n  else if (p->sizeupvalues == 0) {\n'
+            '    p->cache = ncl;\n'
+            '    luaC_objbarrier(L, p, ncl);\n'
+            '  }'
+        )
+        self.assertEqual(recovered.count(cache_patch), 1)
+        recovered = recovered.replace(cache_patch, '')
         for label in ('add','sub','call','return','loop'):
             recovered = recovered.replace('\n      xz_'+label+':','')
         recovered = recovered.replace('XZ_FINISH_TERM();','vmbreak;').replace('XZ_FINISH_SUM();','vmbreak;')
+        for write in (0,1):
+            hook = ('\n      if (ttisfulluserdata(t) && ttisshrstring(key) && ttisCclosure(tm) &&'
+                    '\n          !L->hookmask && xzlua_try_member(L, clCvalue(tm), t, key, val, %d)) return;' % write)
+            self.assertEqual(recovered.count(hook),1)
+            recovered = recovered.replace(hook,'')
+        recovered = recovered.replace('tm = luaT_gettmbyobj(L, t, TM_NEWINDEX);\n      if (ttisnil(tm))',
+                                      'if (ttisnil(tm = luaT_gettmbyobj(L, t, TM_NEWINDEX)))')
+        for anchor in ('TM_INDEX);','TM_NEWINDEX)))','if (!isblack(p))'):
+            with self.assertRaises(ValueError):
+                native.standard_dispatch(source.replace(anchor,'other'))
         self.assertEqual(recovered,source)
 
+    def test_automatic_builds(self):
+        import interop
+        import report
+        import upstream
+        doc = json.loads((ROOT/'reports/automatic.json').read_text('utf8'))
+        self.assertEqual(report.UNITY, doc['unity'])
+        self.assertEqual(upstream.SHA, doc['upstream'])
+        self.assertEqual(interop.CASES, doc['cases'])
+        import sources
+        from matrix import CANDIDATES
+        release = json.loads((ROOT/'reports/acceptance.json').read_text('utf8'))
+        current = acceptance.current_build()
+        self.assertEqual(current['native']['inputs'],sources.fingerprint())
+        for g,engine in CANDIDATES.items():
+            plugin = current['native']['dlls'][engine] if engine else release['profiles'][g]['plugin']
+            self.assertEqual(current['profiles'][g]['plugin'],plugin)
+        builds = doc['profiles']
+        self.assertEqual(set(builds), {'D','D+','E1','E2'})
+        self.assertEqual(len({builds[g]['marker'] for g in ('D+','E1','E2')}), 1)
+        for g,item in builds.items():
+            with self.subTest(group=g):
+                engine=CANDIDATES[g]
+                self.assertEqual(item['plugin'],release['native']['dlls'][engine] if engine
+                                 else sha((upstream.VENDOR/'Assets/Plugins/x86_64/xlua.dll').read_bytes()))
+                self.assertRegex(item['marker'], '^XZLuaBindings_[0-9A-F]{64}$')
+                self.assertRegex(item['package'], '^[0-9a-f]{64}$')
+                for host in ('editor','play','repeat','player'):
+                    self.assertEqual(item[host], {'coroutine':273,'main':273})
+                generated = set(item['generated'])
+                self.assertTrue({'link.xml','DelegatesGensBridge.cs','XZSignatures.g.cs'} <= generated)
+                self.assertEqual({f for f in generated if f.endswith('Wrap.cs')}, {'EnumWrap.cs'})
+                self.assertEqual(12, len([f for f in generated if f.endswith('.cs')]))
+                # test_clean_package reconstructs every managed input byte-for-byte.
+                expected = release['profiles'][g]
+                for name in ('package','plugin','content'):
+                    self.assertEqual(item[name],expected[name])
+                self.assertEqual(item['install'],'local')
+
     def test_clean_package(self):
-        with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+        with scratch() as temp:
             target = Path(temp)
             package.assemble(target)
             src = target/'Assets/XLua/Src'
-            stamps=json.loads((ROOT/'reports/bench.json').read_text('utf8'))['stamps']
+            stamps=acceptance.source_stamps()
             scripts={p.relative_to(target/'Assets').as_posix():sha(p.read_bytes()) for p in src.rglob('*.cs')}
-            self.assertEqual(stamps['D']['source'],scripts)
+            self.assertEqual(stamps['D'],scripts)
             # Reapply all native bridge patches before comparing the script stamps.
             vm=target/'vm'
             package.assemble(vm,target/'Assets/Plugins/x86_64/xlua.dll')
             scripts={p.relative_to(vm/'Assets').as_posix():sha(p.read_bytes())
                      for p in (vm/'Assets/XLua/Src').rglob('*.cs')}
             for engine in ('D+','E1','E2'):
-                self.assertEqual(stamps[engine]['source'],scripts)
+                self.assertEqual(stamps[engine],scripts)
             pool = Path('XLua/Src/ObjectTranslatorPool.cs')
             self.assertEqual((target/'Assets'/pool).read_bytes(), (vm/'Assets'/pool).read_bytes())
             self.assertFalse((src.parent/'Gen').exists())
@@ -158,7 +215,7 @@ class CandidateChecks(unittest.TestCase):
         for bad in (case['counters'][:7],case['counters'][:11]+[1]+case['counters'][12:]):
             with self.assertRaises(ValueError):
                 deliver.validate('E1','editor',case['raw'],bad)
-        with tempfile.TemporaryDirectory() as tmp:
+        with scratch() as tmp:
             log=Path(tmp)/'player.log'
             log.write_text('XZFAIL|failed\nXZPLAN|1|1|18192|0|1|0|0\nXZLAYOUT|1|1|1|1|1\n')
             with self.assertRaises(ValueError):

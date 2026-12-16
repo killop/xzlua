@@ -2,10 +2,10 @@
 from pathlib import Path
 import argparse, hashlib, importlib.util, json, zipfile
 from gitinputs import blobs, git as read_git
+from workdirs import ROOT, work_directory
 import sys
 sys.dont_write_bytecode = True
 
-ROOT = Path(__file__).resolve().parents[1]
 PIN = ROOT / 'baselines' / 'zxlua.json'
 HEAD = '36385f975020b0196109441da81f17b7ab2ac6e4'
 EXPECTED = 'c809ff8b3db7ba43aa42b673bff6089874e2c2581078c37892432f96719ae7cb'
@@ -18,7 +18,7 @@ def check(condition, message):
         raise ValueError(message)
 
 def freeze(src, dest):
-    check(not dest.is_relative_to(src) and not dest.is_relative_to(ROOT), 'use a separate output folder')
+    dest = work_directory(dest, src)
     def git(*args):
         return read_git(src,*args)
     check(git('rev-parse','HEAD').decode().strip() == HEAD, 'unexpected reference HEAD')
@@ -98,7 +98,7 @@ def verify_snapshot(snapshot):
 
 def restore(src, dest):
     doc = json.loads(PIN.read_text('utf8'))
-    check(not dest.is_relative_to(src) and not dest.is_relative_to(ROOT), 'use a separate output folder')
+    dest = work_directory(dest, src)
     snapshot = dest/'restored'
     snapshot.mkdir(parents=True,exist_ok=False)
     delta = set(doc['changed']+doc['untracked'])

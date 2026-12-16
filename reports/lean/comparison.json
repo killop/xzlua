@@ -1,0 +1,1474 @@
+{
+  "builds": {
+    "A": {
+      "assembly": "7655add90c431dc2b510a740b281b5b4f866ba476cafbacb100bf68f0b868ddb",
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "sources": "24b1d7eb642e21dbc432a9ee2915fc56d4d2027c432c2d442974d02709a2837c",
+      "probe": "0f283aacbf40fd3eef99c62046d5052b7bd1e1448f5aa1fdde8fcbc14b7b9785",
+      "assemblyBytes": 22515200,
+      "metadataBytes": 5280408,
+      "declarations": "5a7dfa2703f7cf3adbe0d4ed3e2a5661701672dc2efc2c0041a18144612c9493"
+    },
+    "Z": {
+      "commit": "53c47d025ab8005140623c429771083234f6bfbb",
+      "assembly": "663d21acdd31454032f54b360e0ff5a12f1549d46feb8aee5e28fa32f11d1525",
+      "sources": "f0b72d0341da28f8465e0a3a09162171ccc4c23ea79cc26d1d97479947ba5da3",
+      "probe": "abcd990b42b9ce73ff3bdd290b7ca9b2911a5ea5e806bdacaf45c242368c1024",
+      "assemblyBytes": 9048576,
+      "metadataBytes": 3123288,
+      "declarations": "5a7dfa2703f7cf3adbe0d4ed3e2a5661701672dc2efc2c0041a18144612c9493"
+    },
+    "D+": {
+      "assembly": "766c7db86309ccd3d73a838ab789188e743bb92dded958f0c579679428bd3793",
+      "content": "983b64a51608a5f67ac0bc14c627a423641b6634322ddf4ba4ed03e97672ded3",
+      "package": "c50a8ea8e7422ab7d580e2b972ee56ae57919a3c5ceb18c0a2a6f8ced64441db",
+      "plugin": "faf255cc9a36d8289813b0ae6f8e8ae49fadf888f1b9753c669838ab6555c7e2",
+      "sources": "24b1d7eb642e21dbc432a9ee2915fc56d4d2027c432c2d442974d02709a2837c",
+      "probe": "0f283aacbf40fd3eef99c62046d5052b7bd1e1448f5aa1fdde8fcbc14b7b9785",
+      "assemblyBytes": 9771008,
+      "metadataBytes": 3452656,
+      "declarations": "5a7dfa2703f7cf3adbe0d4ed3e2a5661701672dc2efc2c0041a18144612c9493"
+    }
+  },
+  "flags": [
+    "-batchmode",
+    "-force-d3d11",
+    "-screen-width",
+    "1280",
+    "-screen-height",
+    "720",
+    "-screen-fullscreen",
+    "0"
+  ],
+  "unity": "2022.3.62f2",
+  "runs": {
+    "0": {
+      "A": [
+        {
+          "log": "8b8571e2d2e8e1e0ad9816f92b0f7a0009d1ef713b6f1b374138fcb1c038be28",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 107020288,
+          "peakCommit": 230670336,
+          "stages": {
+            "start": {
+              "private": 228888576,
+              "managed": 327680,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 229711872,
+              "managed": 909312,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "closed": {
+              "private": 229711872,
+              "managed": 589824,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 229629952,
+              "managed": 909312,
+              "luaKiB": 51,
+              "types": 0
+            }
+          }
+        },
+        {
+          "log": "d4a5e5eaa52e6212bbec22bbd87324f77bd769055d1339a970b7be266350c937",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 107061248,
+          "peakCommit": 229945344,
+          "stages": {
+            "start": {
+              "private": 228311040,
+              "managed": 327680,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 229130240,
+              "managed": 909312,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "closed": {
+              "private": 229130240,
+              "managed": 589824,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 229048320,
+              "managed": 909312,
+              "luaKiB": 51,
+              "types": 0
+            }
+          }
+        },
+        {
+          "log": "f2dc8cea25467f80ca36266298af5373d71cdb89537607a9f2b328d05884aef9",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 107163648,
+          "peakCommit": 228864000,
+          "stages": {
+            "start": {
+              "private": 227311616,
+              "managed": 327680,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 228130816,
+              "managed": 909312,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "closed": {
+              "private": 228130816,
+              "managed": 589824,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 228048896,
+              "managed": 909312,
+              "luaKiB": 51,
+              "types": 0
+            }
+          }
+        }
+      ],
+      "Z": [
+        {
+          "log": "13c2effc0075919ef25b2bf51596711d51eff3160a7f8cb7be5036bf68b4dce4",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 97107968,
+          "peakCommit": 227647488,
+          "stages": {
+            "start": {
+              "private": 226762752,
+              "managed": 278528,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 226762752,
+              "managed": 294912,
+              "luaKiB": 39,
+              "types": 0
+            }
+          }
+        },
+        {
+          "log": "741696428dee519ef9780eaa809f6934f760c2f8c0016742991bef58664b6471",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 96976896,
+          "peakCommit": 228155392,
+          "stages": {
+            "start": {
+              "private": 227323904,
+              "managed": 278528,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 227323904,
+              "managed": 294912,
+              "luaKiB": 39,
+              "types": 0
+            }
+          }
+        },
+        {
+          "log": "c1038d47e4241b343aaa655ed5e1d4b1a5f53071010bfca6cade6dfac3a3f539",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 96911360,
+          "peakCommit": 228909056,
+          "stages": {
+            "start": {
+              "private": 228130816,
+              "managed": 278528,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 228130816,
+              "managed": 294912,
+              "luaKiB": 39,
+              "types": 0
+            }
+          }
+        }
+      ],
+      "D+": [
+        {
+          "log": "23180d38f11da1c54bf6a9f47cc652ae6f66ce0f3a750d8f85e9b0fbae149394",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 99807232,
+          "peakCommit": 227037184,
+          "stages": {
+            "start": {
+              "private": 225681408,
+              "managed": 311296,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 225742848,
+              "managed": 479232,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "closed": {
+              "private": 225742848,
+              "managed": 417792,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 225742848,
+              "managed": 479232,
+              "luaKiB": 51,
+              "types": 0
+            }
+          }
+        },
+        {
+          "log": "5eeb38a980892faa99c4613332f5cda94b64e4dbbb7957ed0fecfe088278134c",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 99581952,
+          "peakCommit": 229249024,
+          "stages": {
+            "start": {
+              "private": 227962880,
+              "managed": 311296,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 228028416,
+              "managed": 479232,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "closed": {
+              "private": 228028416,
+              "managed": 417792,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 228028416,
+              "managed": 479232,
+              "luaKiB": 51,
+              "types": 0
+            }
+          }
+        },
+        {
+          "log": "484eca5fe6c6bc738b950473388ee05dc69e36679024e26ace084f427ea0702e",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 99692544,
+          "peakCommit": 230293504,
+          "stages": {
+            "start": {
+              "private": 228995072,
+              "managed": 311296,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 229064704,
+              "managed": 479232,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "closed": {
+              "private": 229064704,
+              "managed": 417792,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 229064704,
+              "managed": 479232,
+              "luaKiB": 51,
+              "types": 0
+            }
+          }
+        }
+      ]
+    },
+    "50": {
+      "A": [
+        {
+          "log": "a6620fc82945619da68bd5134ecf2cd450b68d5a99d48f7bf5e60d4a5cb41f60",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 107806720,
+          "peakCommit": 231763968,
+          "stages": {
+            "start": {
+              "private": 230084608,
+              "managed": 327680,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 230907904,
+              "managed": 909312,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "type": {
+              "private": 230907904,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "one": {
+              "private": 230907904,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "method": {
+              "private": 230768640,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "spread": {
+              "private": 231329792,
+              "managed": 933888,
+              "luaKiB": 262,
+              "types": 50
+            },
+            "warm": {
+              "private": 231329792,
+              "managed": 933888,
+              "luaKiB": 262,
+              "types": 50
+            },
+            "repeat": {
+              "private": 231329792,
+              "managed": 929792,
+              "luaKiB": 262,
+              "types": 50
+            },
+            "closed": {
+              "private": 231206912,
+              "managed": 606208,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 231284736,
+              "managed": 925696,
+              "luaKiB": 56,
+              "types": 1
+            }
+          }
+        },
+        {
+          "log": "63d9c235357a58e058affec386e56df0ebf08b42703d5ef0e254183ba0cf8a80",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 107909120,
+          "peakCommit": 228962304,
+          "stages": {
+            "start": {
+              "private": 227217408,
+              "managed": 327680,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 228036608,
+              "managed": 909312,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "type": {
+              "private": 228036608,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "one": {
+              "private": 228036608,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "method": {
+              "private": 227897344,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "spread": {
+              "private": 228392960,
+              "managed": 942080,
+              "luaKiB": 262,
+              "types": 50
+            },
+            "warm": {
+              "private": 228536320,
+              "managed": 942080,
+              "luaKiB": 262,
+              "types": 50
+            },
+            "repeat": {
+              "private": 228536320,
+              "managed": 937984,
+              "luaKiB": 262,
+              "types": 50
+            },
+            "closed": {
+              "private": 228380672,
+              "managed": 606208,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 228462592,
+              "managed": 925696,
+              "luaKiB": 56,
+              "types": 1
+            }
+          }
+        },
+        {
+          "log": "3a64a7461b4a85ba8b84e2780cc3064558444828dff47b075851b2058d67fb20",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 107737088,
+          "peakCommit": 229810176,
+          "stages": {
+            "start": {
+              "private": 228159488,
+              "managed": 327680,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 228978688,
+              "managed": 909312,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "type": {
+              "private": 228978688,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "one": {
+              "private": 228978688,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "method": {
+              "private": 228839424,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "spread": {
+              "private": 229330944,
+              "managed": 937984,
+              "luaKiB": 262,
+              "types": 50
+            },
+            "warm": {
+              "private": 229367808,
+              "managed": 937984,
+              "luaKiB": 262,
+              "types": 50
+            },
+            "repeat": {
+              "private": 229367808,
+              "managed": 933888,
+              "luaKiB": 262,
+              "types": 50
+            },
+            "closed": {
+              "private": 229212160,
+              "managed": 606208,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 229294080,
+              "managed": 925696,
+              "luaKiB": 56,
+              "types": 1
+            }
+          }
+        }
+      ],
+      "Z": [
+        {
+          "log": "70d180cae4aba392c69b94cc70116058e4e3e78aa9426705f99e22b08fabbfb0",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 97755136,
+          "peakCommit": 229113856,
+          "stages": {
+            "start": {
+              "private": 227819520,
+              "managed": 278528,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 227819520,
+              "managed": 294912,
+              "luaKiB": 39,
+              "types": 0
+            },
+            "type": {
+              "private": 227819520,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "one": {
+              "private": 227819520,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "method": {
+              "private": 227590144,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "spread": {
+              "private": 228040704,
+              "managed": 294912,
+              "luaKiB": 326,
+              "types": 50
+            },
+            "warm": {
+              "private": 228040704,
+              "managed": 294912,
+              "luaKiB": 327,
+              "types": 50
+            },
+            "repeat": {
+              "private": 228040704,
+              "managed": 294912,
+              "luaKiB": 327,
+              "types": 50
+            }
+          }
+        },
+        {
+          "log": "9787e625f770d18e5ef40ffe55aef630e4cacaa506b3bc933a8e347a48ff752a",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 97726464,
+          "peakCommit": 229904384,
+          "stages": {
+            "start": {
+              "private": 228573184,
+              "managed": 278528,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 228573184,
+              "managed": 294912,
+              "luaKiB": 39,
+              "types": 0
+            },
+            "type": {
+              "private": 228573184,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "one": {
+              "private": 228573184,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "method": {
+              "private": 228343808,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "spread": {
+              "private": 228827136,
+              "managed": 294912,
+              "luaKiB": 326,
+              "types": 50
+            },
+            "warm": {
+              "private": 228827136,
+              "managed": 294912,
+              "luaKiB": 327,
+              "types": 50
+            },
+            "repeat": {
+              "private": 228827136,
+              "managed": 294912,
+              "luaKiB": 327,
+              "types": 50
+            }
+          }
+        },
+        {
+          "log": "23531af8b89e8e3a9ed68a0b8234bb68304c9302f874390a00402db43c7427f0",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 97685504,
+          "peakCommit": 230203392,
+          "stages": {
+            "start": {
+              "private": 228765696,
+              "managed": 278528,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 228765696,
+              "managed": 294912,
+              "luaKiB": 39,
+              "types": 0
+            },
+            "type": {
+              "private": 228765696,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "one": {
+              "private": 228765696,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "method": {
+              "private": 228536320,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "spread": {
+              "private": 229154816,
+              "managed": 294912,
+              "luaKiB": 326,
+              "types": 50
+            },
+            "warm": {
+              "private": 229154816,
+              "managed": 294912,
+              "luaKiB": 327,
+              "types": 50
+            },
+            "repeat": {
+              "private": 229154816,
+              "managed": 294912,
+              "luaKiB": 327,
+              "types": 50
+            }
+          }
+        }
+      ],
+      "D+": [
+        {
+          "log": "891f741b487d447cbcb7b7edea90fcef6e65d7677814ada8e995f0e57e0e1221",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 101101568,
+          "peakCommit": 228790272,
+          "stages": {
+            "start": {
+              "private": 227442688,
+              "managed": 311296,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 227504128,
+              "managed": 479232,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "type": {
+              "private": 227504128,
+              "managed": 487424,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "one": {
+              "private": 227504128,
+              "managed": 487424,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "method": {
+              "private": 227504128,
+              "managed": 507904,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "spread": {
+              "private": 228044800,
+              "managed": 724992,
+              "luaKiB": 268,
+              "types": 50
+            },
+            "warm": {
+              "private": 228044800,
+              "managed": 724992,
+              "luaKiB": 269,
+              "types": 50
+            },
+            "repeat": {
+              "private": 228044800,
+              "managed": 720896,
+              "luaKiB": 269,
+              "types": 50
+            },
+            "closed": {
+              "private": 228016128,
+              "managed": 593920,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 228044800,
+              "managed": 618496,
+              "luaKiB": 56,
+              "types": 1
+            }
+          }
+        },
+        {
+          "log": "9934e9b1b7b31838a814170b295d10ec5273dbf6365bf99cac17c6529dcf2f9d",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 100786176,
+          "peakCommit": 230617088,
+          "stages": {
+            "start": {
+              "private": 229212160,
+              "managed": 311296,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 229277696,
+              "managed": 479232,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "type": {
+              "private": 229277696,
+              "managed": 487424,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "one": {
+              "private": 229277696,
+              "managed": 487424,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "method": {
+              "private": 229277696,
+              "managed": 507904,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "spread": {
+              "private": 229928960,
+              "managed": 724992,
+              "luaKiB": 268,
+              "types": 50
+            },
+            "warm": {
+              "private": 229928960,
+              "managed": 724992,
+              "luaKiB": 269,
+              "types": 50
+            },
+            "repeat": {
+              "private": 229928960,
+              "managed": 720896,
+              "luaKiB": 269,
+              "types": 50
+            },
+            "closed": {
+              "private": 229904384,
+              "managed": 593920,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 229920768,
+              "managed": 618496,
+              "luaKiB": 56,
+              "types": 1
+            }
+          }
+        },
+        {
+          "log": "e37333806da54cd2af2964e37d15d4e0274c88b784a7fe3cd214c6c37eacbb95",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 100634624,
+          "peakCommit": 228347904,
+          "stages": {
+            "start": {
+              "private": 226844672,
+              "managed": 311296,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 226910208,
+              "managed": 479232,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "type": {
+              "private": 226910208,
+              "managed": 487424,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "one": {
+              "private": 226910208,
+              "managed": 487424,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "method": {
+              "private": 226910208,
+              "managed": 507904,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "spread": {
+              "private": 227528704,
+              "managed": 724992,
+              "luaKiB": 268,
+              "types": 50
+            },
+            "warm": {
+              "private": 227528704,
+              "managed": 724992,
+              "luaKiB": 269,
+              "types": 50
+            },
+            "repeat": {
+              "private": 227528704,
+              "managed": 720896,
+              "luaKiB": 269,
+              "types": 50
+            },
+            "closed": {
+              "private": 227504128,
+              "managed": 593920,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 227520512,
+              "managed": 618496,
+              "luaKiB": 56,
+              "types": 1
+            }
+          }
+        }
+      ]
+    },
+    "1000": {
+      "A": [
+        {
+          "log": "63eebda009faaf0cd8fd5df4a96fb8c8c803c8e4c344885f05e65b04301bb293",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 124469248,
+          "peakCommit": 233725952,
+          "stages": {
+            "start": {
+              "private": 226775040,
+              "managed": 327680,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 227598336,
+              "managed": 909312,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "type": {
+              "private": 227598336,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "one": {
+              "private": 227598336,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "method": {
+              "private": 227459072,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "spread": {
+              "private": 233725952,
+              "managed": 1216512,
+              "luaKiB": 4268,
+              "types": 1000
+            },
+            "warm": {
+              "private": 233725952,
+              "managed": 1216512,
+              "luaKiB": 4236,
+              "types": 1000
+            },
+            "repeat": {
+              "private": 233725952,
+              "managed": 1212416,
+              "luaKiB": 4236,
+              "types": 1000
+            },
+            "closed": {
+              "private": 230313984,
+              "managed": 864256,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 230535168,
+              "managed": 1175552,
+              "luaKiB": 56,
+              "types": 1
+            }
+          }
+        },
+        {
+          "log": "48349b16915f04e523cf9907587cf1768dd4238f3d840d13874f2c5066faf324",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 124407808,
+          "peakCommit": 235057152,
+          "stages": {
+            "start": {
+              "private": 228237312,
+              "managed": 327680,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 229056512,
+              "managed": 909312,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "type": {
+              "private": 229056512,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "one": {
+              "private": 229056512,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "method": {
+              "private": 228917248,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "spread": {
+              "private": 235057152,
+              "managed": 1212416,
+              "luaKiB": 4268,
+              "types": 1000
+            },
+            "warm": {
+              "private": 235057152,
+              "managed": 1212416,
+              "luaKiB": 4236,
+              "types": 1000
+            },
+            "repeat": {
+              "private": 235057152,
+              "managed": 1208320,
+              "luaKiB": 4236,
+              "types": 1000
+            },
+            "closed": {
+              "private": 231440384,
+              "managed": 860160,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 231661568,
+              "managed": 1167360,
+              "luaKiB": 56,
+              "types": 1
+            }
+          }
+        },
+        {
+          "log": "7c250d1dab9857348684ec43feab20d7f1d9d219aaff52f5c7e82ead89fd1996",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 124452864,
+          "peakCommit": 237019136,
+          "stages": {
+            "start": {
+              "private": 230043648,
+              "managed": 327680,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 230866944,
+              "managed": 909312,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "type": {
+              "private": 230866944,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "one": {
+              "private": 230866944,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "method": {
+              "private": 230727680,
+              "managed": 909312,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "spread": {
+              "private": 237019136,
+              "managed": 1216512,
+              "luaKiB": 4268,
+              "types": 1000
+            },
+            "warm": {
+              "private": 237019136,
+              "managed": 1216512,
+              "luaKiB": 4236,
+              "types": 1000
+            },
+            "repeat": {
+              "private": 237019136,
+              "managed": 1212416,
+              "luaKiB": 4236,
+              "types": 1000
+            },
+            "closed": {
+              "private": 233840640,
+              "managed": 864256,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 234029056,
+              "managed": 1175552,
+              "luaKiB": 56,
+              "types": 1
+            }
+          }
+        }
+      ],
+      "Z": [
+        {
+          "log": "a4fdca3e8c0e3bebfd0671783dd4373af6b68848d847eee29c553fb2d23f9070",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 114233344,
+          "peakCommit": 239235072,
+          "stages": {
+            "start": {
+              "private": 226172928,
+              "managed": 278528,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 226172928,
+              "managed": 294912,
+              "luaKiB": 39,
+              "types": 0
+            },
+            "type": {
+              "private": 226172928,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "one": {
+              "private": 226172928,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "method": {
+              "private": 225943552,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "spread": {
+              "private": 238206976,
+              "managed": 294912,
+              "luaKiB": 5625,
+              "types": 1000
+            },
+            "warm": {
+              "private": 238206976,
+              "managed": 294912,
+              "luaKiB": 5625,
+              "types": 1000
+            },
+            "repeat": {
+              "private": 238206976,
+              "managed": 294912,
+              "luaKiB": 5625,
+              "types": 1000
+            }
+          }
+        },
+        {
+          "log": "a4bb47bc02bfb60acf7689025b66314d6d33b3cb3eeb5a337b7e3b660267ce06",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 114257920,
+          "peakCommit": 241270784,
+          "stages": {
+            "start": {
+              "private": 228192256,
+              "managed": 278528,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 228192256,
+              "managed": 294912,
+              "luaKiB": 39,
+              "types": 0
+            },
+            "type": {
+              "private": 228192256,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "one": {
+              "private": 228192256,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "method": {
+              "private": 227962880,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "spread": {
+              "private": 240230400,
+              "managed": 294912,
+              "luaKiB": 5625,
+              "types": 1000
+            },
+            "warm": {
+              "private": 240230400,
+              "managed": 294912,
+              "luaKiB": 5625,
+              "types": 1000
+            },
+            "repeat": {
+              "private": 240230400,
+              "managed": 294912,
+              "luaKiB": 5625,
+              "types": 1000
+            }
+          }
+        },
+        {
+          "log": "885a6ad9b26022ff0fe347083e2176048dda756c3ff8bc6dd1ed3b292b7f1bff",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 114163712,
+          "peakCommit": 238194688,
+          "stages": {
+            "start": {
+              "private": 225120256,
+              "managed": 278528,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 225120256,
+              "managed": 294912,
+              "luaKiB": 39,
+              "types": 0
+            },
+            "type": {
+              "private": 225120256,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "one": {
+              "private": 225120256,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "method": {
+              "private": 224890880,
+              "managed": 294912,
+              "luaKiB": 47,
+              "types": 1
+            },
+            "spread": {
+              "private": 237162496,
+              "managed": 294912,
+              "luaKiB": 5609,
+              "types": 1000
+            },
+            "warm": {
+              "private": 237162496,
+              "managed": 294912,
+              "luaKiB": 5609,
+              "types": 1000
+            },
+            "repeat": {
+              "private": 237162496,
+              "managed": 294912,
+              "luaKiB": 5609,
+              "types": 1000
+            }
+          }
+        }
+      ],
+      "D+": [
+        {
+          "log": "605612b051ba5ae5841a3b0a38cf865035de24db32816ee7e0b4d98064cf936a",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 115085312,
+          "peakCommit": 240955392,
+          "stages": {
+            "start": {
+              "private": 228057088,
+              "managed": 311296,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 228122624,
+              "managed": 479232,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "type": {
+              "private": 228122624,
+              "managed": 487424,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "one": {
+              "private": 228122624,
+              "managed": 487424,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "method": {
+              "private": 228122624,
+              "managed": 507904,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "spread": {
+              "private": 240955392,
+              "managed": 4247552,
+              "luaKiB": 4412,
+              "types": 1000
+            },
+            "warm": {
+              "private": 240955392,
+              "managed": 4247552,
+              "luaKiB": 4365,
+              "types": 1000
+            },
+            "repeat": {
+              "private": 240955392,
+              "managed": 4243456,
+              "luaKiB": 4365,
+              "types": 1000
+            },
+            "closed": {
+              "private": 235143168,
+              "managed": 2076672,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 235163648,
+              "managed": 2002944,
+              "luaKiB": 56,
+              "types": 1
+            }
+          }
+        },
+        {
+          "log": "5bddba1b2bd5768b97d05fb12c2cc379ed38f15968057d7b40b545ee9590c35e",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 114827264,
+          "peakCommit": 239935488,
+          "stages": {
+            "start": {
+              "private": 227049472,
+              "managed": 311296,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 227115008,
+              "managed": 479232,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "type": {
+              "private": 227115008,
+              "managed": 487424,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "one": {
+              "private": 227115008,
+              "managed": 487424,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "method": {
+              "private": 227115008,
+              "managed": 507904,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "spread": {
+              "private": 239935488,
+              "managed": 4255744,
+              "luaKiB": 4412,
+              "types": 1000
+            },
+            "warm": {
+              "private": 239935488,
+              "managed": 4255744,
+              "luaKiB": 4365,
+              "types": 1000
+            },
+            "repeat": {
+              "private": 239935488,
+              "managed": 4251648,
+              "luaKiB": 4365,
+              "types": 1000
+            },
+            "closed": {
+              "private": 234029056,
+              "managed": 2080768,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 234102784,
+              "managed": 2007040,
+              "luaKiB": 56,
+              "types": 1
+            }
+          }
+        },
+        {
+          "log": "66e2d59eb871367204722c3830bede17b8c4abcb01703911c0d596dc678be568",
+          "device": "Renderer: NVIDIA GeForce RTX 4070 (ID=0x2786)",
+          "peakWorking": 114909184,
+          "peakCommit": 239013888,
+          "stages": {
+            "start": {
+              "private": 226033664,
+              "managed": 311296,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "empty": {
+              "private": 226103296,
+              "managed": 479232,
+              "luaKiB": 51,
+              "types": 0
+            },
+            "type": {
+              "private": 226103296,
+              "managed": 487424,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "one": {
+              "private": 226103296,
+              "managed": 487424,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "method": {
+              "private": 226103296,
+              "managed": 507904,
+              "luaKiB": 56,
+              "types": 1
+            },
+            "spread": {
+              "private": 239013888,
+              "managed": 4243456,
+              "luaKiB": 4412,
+              "types": 1000
+            },
+            "warm": {
+              "private": 239013888,
+              "managed": 4243456,
+              "luaKiB": 4365,
+              "types": 1000
+            },
+            "repeat": {
+              "private": 239013888,
+              "managed": 4239360,
+              "luaKiB": 4365,
+              "types": 1000
+            },
+            "closed": {
+              "private": 233656320,
+              "managed": 2072576,
+              "luaKiB": 0,
+              "types": 0
+            },
+            "reopen": {
+              "private": 233959424,
+              "managed": 1998848,
+              "luaKiB": 56,
+              "types": 1
+            }
+          }
+        }
+      ]
+    }
+  }
+}

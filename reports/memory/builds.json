@@ -1,0 +1,49 @@
+{
+  "profiles": {
+    "D": {
+      "package": "e43e12fea4799fe60c4c27b8b56177b9e1e4799322b77d0244e63103b9d257dd",
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "content": "3423b6820797a86cbceb89a686a560aadd6723b35a5683ee10e37cd3c222ba19",
+      "version": "0.2.3-standard.1",
+      "changes": {
+        "XLua/Src/LuaEnv.cs": "7600536ed95698cba1bdf86cca9b982b9be2841531aa9002121fe8ca82cc37d9",
+        "XLua/Src/XZLua/LuaGcPacing.cs": "546071f264570f2b936484480fa85072a229adb542c4847176c09385fc73944b"
+      },
+      "assets": "b6773b9de7fecdd6481ca564192f66f31f025431ed8f54cd948abc91380d7558"
+    },
+    "D+": {
+      "package": "a8aa468ed998e2bc04233ba1c1577e4e9c39f1e5c3c4fba9a5ef555df01ad0ba",
+      "plugin": "10e399b262b02687e7d79c9c68bd75fda55a068397a093653378571e0bc37129",
+      "content": "c32c44ca63a06687313614fe467df84c8224b107b8d53aba965226760a22b37e",
+      "version": "0.2.3-bridge.1",
+      "changes": {
+        "XLua/Src/LuaEnv.cs": "d9bb235e3f235126e30f3b8afa0a559b13dca9b01598bd102a02dbde172cdfd3",
+        "XLua/Src/XZLua/LuaGcPacing.cs": "546071f264570f2b936484480fa85072a229adb542c4847176c09385fc73944b"
+      },
+      "assets": "63ce24b97cb5bdfc6165ffcb5dd8245b8808e45f504b044d34209a2b103e9dd8"
+    },
+    "E1": {
+      "package": "8b5e5c1b2fb123fa5a249c93ada0603dcfefb39fe98662d8635b77bce31fd0b4",
+      "plugin": "c5ed408413c4a5056ea4bafdc30bf8f1b45aa19e207d7ba6fdd2c8bff6e92c96",
+      "content": "bea510fa6ea457636fd4a7a3ba3928cd57e4be177ece8b40cd606d0521651f97",
+      "version": "0.2.3-aot.1",
+      "changes": {
+        "XLua/Src/LuaEnv.cs": "d9bb235e3f235126e30f3b8afa0a559b13dca9b01598bd102a02dbde172cdfd3",
+        "XLua/Src/XZLua/LuaGcPacing.cs": "546071f264570f2b936484480fa85072a229adb542c4847176c09385fc73944b"
+      },
+      "assets": "67bd1b6b74e0fc409769a4e7e83423a14c0d52e2811cebd11b4031ef6d1ceaf9"
+    },
+    "E2": {
+      "package": "690eb6af0440738b6c02a2a2e478a31121e63e42df364dc49900a84029c8bed9",
+      "plugin": "19d385781bd9566cf855688c22b08f586cad1f7fbf57a9b4fa78707156d5ba6b",
+      "content": "1cc782c4343fb247544b1bde459265ce477e159809edbcec5b652fc8524fed46",
+      "version": "0.2.3-jit.1",
+      "changes": {
+        "XLua/Src/LuaEnv.cs": "d9bb235e3f235126e30f3b8afa0a559b13dca9b01598bd102a02dbde172cdfd3",
+        "XLua/Src/XZLua/LuaGcPacing.cs": "546071f264570f2b936484480fa85072a229adb542c4847176c09385fc73944b"
+      },
+      "assets": "deacf21244424349c5b22b27b2d2f4a0cc22239644d69fe3bde75a949926f213"
+    }
+  },
+  "protocol": 2
+}

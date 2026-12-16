@@ -2,13 +2,12 @@
 import argparse
 import json
 from pathlib import Path
-import tempfile
-import zipfile
+from workdirs import scratch
 
 from freeze import check, sha, ROOT
 from matrix import CANDIDATES, VM_PROFILES
 from report import files, marker, observations
-from package import assemble
+from package import assemble, archive_assets
 
 COUNTERS=['typed','reflected','sideEffects','jitEnabled','cachedCalls',
           'machineEntries','compiledCalls','fieldPlans','indexPlans',
@@ -94,7 +93,7 @@ def export(product, destination):
         data['benchmarkAssembly']=sha((folder/'bin/GameAssembly.dll').read_bytes())
         check(sha((product/'probe'/name/'bin/Control_Data/Plugins/x86_64/xlua.dll').read_bytes())
               ==data['plugin'],name+' mismatched binaries')
-        with tempfile.TemporaryDirectory() as temp:
+        with scratch() as temp:
             stage=Path(temp)
             assemble(stage,plugin if vm else None)
             manifest=files(stage/'Assets')
@@ -103,13 +102,7 @@ def export(product, destination):
                 for candidate in [folder,product/'probe'/name]:
                     check(sha((candidate/'project/Assets'/rel).read_bytes())==digest,rel)
             path=destination/f'XZLua-Win64-{vm or "standard"}.zip'
-            with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_DEFLATED) as archive:
-                for key in manifest:
-                    asset='Assets/'+key
-                    archive.writestr(zipfile.ZipInfo(asset), (stage/asset).read_bytes(),
-                                     compress_type=zipfile.ZIP_DEFLATED)
-            with zipfile.ZipFile(path) as archive:
-                check(archive.testzip() is None,'archive integrity')
+            archive_assets(stage,manifest,path)
             data.update(zip=path.name,sha256=sha(path.read_bytes()))
             print(name,path.name,data['sha256'])
         evidence['profiles'][name]=data

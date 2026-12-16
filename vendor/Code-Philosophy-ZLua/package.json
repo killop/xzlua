@@ -1,0 +1,24 @@
+{
+  "name": "com.code-philosophy.zlua",
+  "unity": "2022.3",
+  "version": "1.2.0",
+  "displayName": "ZLua",
+  "description": "ZLua is a high-performance, rock-solid, and elegantly designed modern Lua solution for Unity, aggressively optimized for IL2CPP and .NET.",
+  "category": "Scripting",
+  "documentationUrl": "https://www.zlua.com",
+  "changelogUrl": "https://github.com/focus-creative-games/zlua/commits/main/",
+  "licensesUrl": "https://github.com/focus-creative-games/zlua/blob/main/LICENSE",
+  "keywords": [
+    "zlua",
+    "lua",
+    "hot update",
+    "hot fix",
+    "hybridclr",
+    "code-philosophy"
+  ],
+  "author": {
+    "name": "Code Philosophy",
+    "email": "zlua@code-philosophy.com",
+    "url": "https://code-philosophy.com"
+  }
+}

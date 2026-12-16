@@ -1,0 +1,15 @@
+--- a/Assets/XLua/Src/ObjectTranslator.cs
++++ b/Assets/XLua/Src/ObjectTranslator.cs
+@@ -1607,12 +1607,7 @@
+             return true;
+         }
+ 
+-<<<<<<< XZLua
+-||||||| locked
+-
+-=======
+         public delegate bool CheckFunc<T>(RealStatePtr L, int idx);
+->>>>>>> candidate
+         public delegate void GetFunc<T>(RealStatePtr L, int idx,  out T val);
+ 
+         public void RegisterPushAndGetAndUpdate<T>(Action<RealStatePtr, T> push, GetFunc<T> get, Action<RealStatePtr, int, T> update)

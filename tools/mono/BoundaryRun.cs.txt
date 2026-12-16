@@ -1,0 +1,116 @@
+using System;
+using System.Collections.Generic;
+using Bench;
+using XLua;
+using Watch = System.Diagnostics.Stopwatch;
+using Debug = UnityEngine.Debug;
+
+public static class BoundaryRun
+{
+    const int Count = 40000;
+    const int Rounds = 7;
+
+    const string Script = @"
+local a, b = probeA, probeB
+local jobs = {}
+local function make(name, f, x, expected)
+    assert(f, name)
+    if x == 1 then
+        jobs[name] = function(n)
+            local r
+            for i=1,n do r=f(a,1,2) end
+            return r==expected
+        end
+    else
+        jobs[name] = function(n)
+            local r
+            for i=1,n do r=f(a,b) end
+            return r==expected
+        end
+    end
+end
+make('lua', function() end, 1)
+make('builtin', rawequal, 1, false)
+if slot then
+    for _,k in ipairs({'direct','directSink','find','slot','id','safe','fast','receiver','numCheck','numRead'}) do
+        make(k, _G[k], 1)
+    end
+    for _,k in ipairs({'numBody','numReadOnly'}) do make(k, _G[k], 1, 3) end
+    for _,k in ipairs({'receiver','objTag','objType','objCheck','objRead'}) do
+        make(k=='receiver' and 'objRecv' or k, _G[k], b)
+    end
+    for _,k in ipairs({'objBody','objReadOnly','objOnce'}) do make(k, _G[k], b, 19) end
+end
+make('cachedAdd', a.Add, 1, 3)
+make('cachedTake', a.TakeObj, b, 19)
+jobs.add = function(n) local r for i=1,n do r=a:Add(1,2) end return r==3 end
+jobs.take = function(n) local r for i=1,n do r=a:TakeObj(b) end return r==19 end
+jobs.field = function(n) local r for i=1,n do r=a.IntField end return r==7 end
+jobs.prop = function(n) local r for i=1,n do r=a.IntProp end return r==13 end
+function measure(name,n) return jobs[name](n) end
+";
+
+    static object Measure(LuaEnv env)
+    {
+        var names = new List<string>{"lua","builtin","add","take","cachedAdd","cachedTake","field","prop"};
+        object roots = null;
+#if XZ_BOUNDARY
+        roots = BoundaryProbe.Install<BenchTarget>(env,
+            (Func<BenchTarget,int,int,int>)Delegate.CreateDelegate(typeof(Func<BenchTarget,int,int,int>),
+                typeof(BenchTarget).GetMethod("Add")),
+            (Func<BenchTarget,BenchTarget,int>)Delegate.CreateDelegate(typeof(Func<BenchTarget,BenchTarget,int>),
+                typeof(BenchTarget).GetMethod("TakeObj")));
+        names.AddRange("direct directSink find slot id safe fast receiver numCheck numRead numBody numReadOnly objRecv objTag objType objCheck objRead objBody objReadOnly objOnce".Split(' '));
+#endif
+        env.DoString(Script);
+        var ticks = new long[Rounds,names.Count];
+        using (var run = env.Global.Get<LuaFunction>("measure"))
+        {
+            for (int r=-1; r<Rounds; ++r)
+            {
+                for (int j=0; j<names.Count; ++j)
+                {
+                    int i = (r+1)*5 + (r%2 == 0 ? j : names.Count-1-j);
+                    i %= names.Count;
+                    object[] args = { names[i], r<0 ? 4096 : Count };
+                    long start = Watch.GetTimestamp();
+                    var result = run.Call(args);
+                    long elapsed = Watch.GetTimestamp() - start;
+                    if (result.Length!=1 || !(result[0] is bool ok) || !ok || elapsed<=0)
+                        throw new Exception("checksum " + names[i]);
+                    if (r>=0) ticks[r,i] = elapsed;
+                }
+            }
+        }
+        for (int i=0; i<names.Count; ++i)
+        {
+            var row = new long[Rounds];
+            for (int r=0; r<Rounds; ++r) row[r] = ticks[r,i];
+            Debug.Log($"XZCOST|{names[i]}|{Count}|{Watch.Frequency}|{string.Join(",",row)}");
+        }
+        return roots;
+    }
+
+    public static void Run()
+    {
+        var a = new BenchTarget();
+        var b = new BenchTarget { IntField = 19 };
+        object roots = null;
+        try
+        {
+            using (var env = new LuaEnv())
+            {
+                env.Global.Set("probeA", a);
+                env.Global.Set("probeB", b);
+                roots = Measure(env);
+            }
+            Debug.Log("XZRESULT|boundary-ok");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(b.Trans.gameObject);
+            GC.KeepAlive(roots);
+            UnityEngine.Object.DestroyImmediate(a.Trans.gameObject);
+        }
+    }
+}

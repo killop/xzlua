@@ -1,5 +1,6 @@
-"""Build the Win64 xLua API against the selected VM. Requires MSVC x64."""
+"""Build the xLua API against the selected VM for Win64, macOS, Android, iOS, or PS5."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -9,6 +10,16 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT/'native'
+TARGETS = ('win64', 'macos-universal', 'android-arm64', 'android-x86_64', 'ios-arm64', 'ps5')
+RESTRICTED_LUA_FILES = {'liolib.c', 'liolib.cpp', 'loslib.c', 'loslib.cpp'}
+
+HOT_NAMES = {
+    'lvm.cpp', 'lvm.c', 'ldo.cpp', 'ldo.c', 'ltable.cpp', 'ltable.c',
+    'lgc.cpp', 'lgc.c', 'lapi.cpp', 'lapi.c', 'lstring.cpp', 'lstring.c',
+    'lobject.cpp', 'lobject.c', 'ltm.cpp', 'ltm.c', 'lfunc.cpp', 'lfunc.c',
+    'host.cpp', 'layout.cpp', 'zlua_fastmt.cpp', 'zlua_jit.cpp', 'zlua_jit_x64.cpp',
+    'zlua_jit_arm64.cpp', 'standard.cpp',
+}
 
 
 def setup_compiler():
@@ -22,11 +33,51 @@ def setup_compiler():
     setup = Path(location)/'VC/Auxiliary/Build/vcvars64.bat'
     if not setup.is_file():
         raise RuntimeError('MSVC x64 tools unavailable')
-    data = subprocess.check_output(f'cmd.exe /d /u /s /c ""{setup}" >nul && set"',encoding='utf-16-le')
-    os.environ.update(line.split('=',1) for line in data.splitlines() if '=' in line and not line.startswith('='))
+    data = subprocess.check_output(f'cmd.exe /d /u /s /c ""{setup}" >nul && set"', encoding='utf-16-le')
+    os.environ.update(line.split('=', 1) for line in data.splitlines() if '=' in line and not line.startswith('='))
 
 
-def standard_sources(out):
+def find_ndk(explicit=None):
+    candidates = []
+    if explicit:
+        candidates.append(Path(explicit))
+    for var in ('ANDROID_NDK_HOME', 'ANDROID_NDK_ROOT', 'NDK_HOME'):
+        val = os.environ.get(var)
+        if val:
+            candidates.append(Path(val))
+    hub = Path(r'C:\Program Files\Unity\Hub\Editor')
+    if hub.is_dir():
+        for editor in sorted(hub.iterdir(), reverse=True):
+            candidates.append(editor/'Editor/Data/PlaybackEngines/AndroidPlayer/NDK')
+    for root in candidates:
+        prebuilt = root/'toolchains/llvm/prebuilt'
+        if prebuilt.is_dir():
+            for host in prebuilt.iterdir():
+                cc = host/'bin/aarch64-linux-android21-clang.cmd'
+                if not cc.is_file():
+                    cc = host/'bin/aarch64-linux-android21-clang'
+                if cc.is_file():
+                    return root, host/'bin'
+    raise RuntimeError('Android NDK (aarch64-linux-android21-clang) not found; pass --ndk or set ANDROID_NDK_HOME')
+
+
+def find_prospero_sdk(explicit=None):
+    candidates = []
+    if explicit:
+        candidates.append(Path(explicit))
+    for var in ('SCE_PROSPERO_SDK_DIR', 'PROSPERO_ROOT'):
+        val = os.environ.get(var)
+        if val:
+            candidates.append(Path(val))
+    exe = '.exe' if os.name == 'nt' else ''
+    for root in candidates:
+        bin_dir = root/'host_tools/bin'
+        if (bin_dir/('prospero-clang'+exe)).is_file():
+            return root, bin_dir
+    raise RuntimeError('Sony Prospero SDK (prospero-clang) not found; set SCE_PROSPERO_SDK_DIR or pass --sdk')
+
+
+def standard_lua():
     source = ROOT/'vendor/lua-5.3.5'
     manifest = json.loads((ROOT/'baselines/lua53.json').read_text('utf8'))
     files = sorted(source.iterdir())
@@ -38,7 +89,12 @@ def standard_sources(out):
     config = template.replace('#cmakedefine LUA_IDSIZE\t@LUA_IDSIZE@', '#define LUA_IDSIZE 60')
     if config == template:
         raise ValueError('unexpected Lua configuration')
-    (out/'luaconf.h').write_text(config,encoding='utf8',newline='\n')
+    return source, config
+
+
+def standard_sources(out):
+    source, config = standard_lua()
+    (out/'luaconf.h').write_text(config, encoding='utf8', newline='\n')
     # Keep the pinned source tree immutable. Share the exact xLua finalizer
     # guard at dequeue, without changing Lua's queue or collection schedule.
     gc = (source/'lgc.c').read_text('utf8')
@@ -54,10 +110,10 @@ def standard_sources(out):
     if gc.count(hook) != 1:
         raise ValueError('unexpected Lua collector headers')
     gc = gc.replace(hook, hook+'\n#include "finalizer.h"')
-    (out/'lgc.c').write_text(gc,encoding='utf8',newline='\n')
+    (out/'lgc.c').write_text(gc, encoding='utf8', newline='\n')
     vm = standard_dispatch((source/'lvm.c').read_text('utf8'))
-    (out/'lvm.c').write_text(vm,encoding='utf8',newline='\n')
-    return source, [out/p.name if p.name in ('lgc.c','lvm.c') else p for p in sorted(source.glob('*.c'))]
+    (out/'lvm.c').write_text(vm, encoding='utf8', newline='\n')
+    return source, [out/p.name if p.name in ('lgc.c', 'lvm.c') else p for p in sorted(source.glob('*.c'))]
 
 
 def standard_dispatch(vm):
@@ -65,35 +121,143 @@ def standard_dispatch(vm):
     def replace_once(text, old, new):
         if text.count(old) != 1:
             raise ValueError('unexpected Lua dispatch: '+old)
-        return text.replace(old,new)
+        return text.replace(old, new)
 
-    vm = replace_once(vm,'#include "lvm.h"','#include "lvm.h"\n#include "arithmetic.h"')
-    vm = replace_once(vm,'    vmfetch();\n    vmdispatch','    vmfetch();\n  xz_dispatch:\n    vmdispatch')
-    for op in ('ADD','SUB','CALL','RETURN','FORLOOP'):
-        label = 'loop' if op=='FORLOOP' else op.lower()
+    vm = replace_once(vm, '#include "lvm.h"', '#include "lvm.h"\n#include "arithmetic.h"')
+    # Allow zero-upvalue stateless closures (e.g. event callbacks) to populate
+    # p->cache safely even when Proto *p is black during incremental GC.
+    vm = replace_once(
+        vm,
+        '  if (!isblack(p))  /* cache will not break GC invariant? */\n'
+        '    p->cache = ncl;  /* save it on cache for reuse */',
+        '  if (!isblack(p))  /* cache will not break GC invariant? */\n'
+        '    p->cache = ncl;  /* save it on cache for reuse */\n'
+        '  else if (p->sizeupvalues == 0) {\n'
+        '    p->cache = ncl;\n'
+        '    luaC_objbarrier(L, p, ncl);\n'
+        '  }',
+    )
+    # Avoid building an intermediate Lua C frame only for nonallocating
+    # xLua table/field hits. A miss continues in luaV_finishget/finishset.
+    get = '      tm = luaT_gettmbyobj(L, t, TM_INDEX);'
+    put = '      if (ttisnil(tm = luaT_gettmbyobj(L, t, TM_NEWINDEX)))'
+    for site, write in ((get, 0), (put, 1)):
+        lookup = '      tm = luaT_gettmbyobj(L, t, TM_NEWINDEX);' if write else get
+        hit = ('\n      if (ttisfulluserdata(t) && ttisshrstring(key) && ttisCclosure(tm) &&'
+               '\n          !L->hookmask && xzlua_try_member(L, clCvalue(tm), t, key, val, %d)) return;' % write)
+        vm = replace_once(vm, site, lookup + hit + ('\n      if (ttisnil(tm))' if write else ''))
+    vm = replace_once(vm, '    vmfetch();\n    vmdispatch', '    vmfetch();\n  xz_dispatch:\n    vmdispatch')
+    for op in ('ADD', 'SUB', 'CALL', 'RETURN', 'FORLOOP'):
+        label = 'loop' if op == 'FORLOOP' else op.lower()
         case = '      vmcase(OP_'+op+')'
-        vm = replace_once(vm,case+' {',case+'\n      xz_'+label+': {')
-    for chain, ops in [('TERM',('MUL','DIV','IDIV','MOD')),('SUM',('ADD','SUB'))]:
+        vm = replace_once(vm, case+' {', case+'\n      xz_'+label+': {')
+    for chain, ops in [('TERM', ('MUL', 'DIV', 'IDIV', 'MOD')), ('SUM', ('ADD', 'SUB'))]:
         for op in ops:
             start = vm.index('      vmcase(OP_'+op+')')
-            end = vm.index('      vmcase(',start+1)
-            body = replace_once(vm[start:end],'vmbreak;',f'XZ_FINISH_{chain}();')
+            end = vm.index('      vmcase(', start+1)
+            body = replace_once(vm[start:end], 'vmbreak;', f'XZ_FINISH_{chain}();')
             vm = vm[:start]+body+vm[end:]
     return vm
 
 
-def compile_vm(out, jit, *, standard=False):
-    if standard and jit:
-        raise ValueError('standard Lua has no JIT')
-    setup_compiler()
-    out = out.resolve()
-    out.mkdir(parents=True,exist_ok=True)
+def zluavm_dispatch(vm):
+    """Apply build-time ZLuaVM alignment patches without altering frozen native/zluavm/."""
+    def replace_once(text, old, new):
+        if text.count(old) != 1:
+            raise ValueError('unexpected ZLuaVM dispatch: ' + old)
+        return text.replace(old, new)
+
+    for hdr in ('arithmetic.h', 'packed.h', 'frame.h', 'elements.h'):
+        vm = replace_once(vm, f'#include "../{hdr}"', f'#include "{hdr}"')
+
+    # 1. Align 0-upvalue stateless closure cache write barrier with D+ (stock Lua).
+    vm = replace_once(
+        vm,
+        '  if (!isblack(p))  /* cache will not break GC invariant? */\n'
+        '    p->cache = ncl;  /* save it on cache for reuse */',
+        '  if (!isblack(p))  /* cache will not break GC invariant? */\n'
+        '    p->cache = ncl;  /* save it on cache for reuse */\n'
+        '  else if (p->sizeupvalues == 0) {\n'
+        '    p->cache = ncl;\n'
+        '    luaC_objbarrier(L, p, ncl);\n'
+        '  }',
+    )
+
+    # 2. Refresh stale/empty verified userdata field ICs before falling back into
+    # C# FieldInfo.GetValue/SetValue (eliminates 32B/field boxing after epoch bumps).
+    vm = replace_once(
+        vm,
+        '          else {\n'
+        '            Protect(luaV_finishget(L, upval, rc, ra, slot));',
+        '          else {\n'
+        '            if (!L->hookmask && ttisfulluserdata(upval) && ISK(GETARG_C(i)) &&\n'
+        '                uvalue(upval)->metatable != NULL && zlua_ic_dispatchable(uvalue(upval)->metatable) &&\n'
+        '                ic->kind != ZLUA_IC_EMPTY && ic->epoch != G(L)->zlua_ic_epoch) {\n'
+        '              zlua_ic_populate_access(L, ic, ZLUA_READ, upval, rc, 1);\n'
+        '              if (ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_get(L, ic, upval, rc, ra))\n'
+        '                goto xz_read;\n'
+        '            }\n'
+        '            Protect(luaV_finishget(L, upval, rc, ra, slot));',
+    )
+    vm = replace_once(
+        vm,
+        '          else {\n'
+        '            const int icCandidate =',
+        '          else {\n'
+        '            if (!L->hookmask && ttisfulluserdata(rb) && ISK(GETARG_C(i)) &&\n'
+        '                uvalue(rb)->metatable != NULL && zlua_ic_dispatchable(uvalue(rb)->metatable) &&\n'
+        '                ic->kind != ZLUA_IC_EMPTY && ic->epoch != curEpoch) {\n'
+        '              zlua_ic_populate_access(L, ic, ZLUA_READ, rb, rc, 1);\n'
+        '              if (ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_get(L, ic, rb, rc, ra))\n'
+        '                goto xz_read;\n'
+        '            }\n'
+        '            const int icCandidate =',
+    )
+    vm = replace_once(
+        vm,
+        '          settableProtected(L, upval, rb, rc);\n'
+        '          if (ic->kind == ZLUA_IC_EMPTY || ic->epoch != G(L)->zlua_ic_epoch) {\n'
+        '            zlua_ic_populate_access(L, ic, ZLUA_WRITE, cl->upvals[GETARG_A(i)]->v, RKB(i), ISK(GETARG_B(i)));',
+        '          if (!L->hookmask && ttisfulluserdata(upval) && ISK(GETARG_B(i)) &&\n'
+        '              uvalue(upval)->metatable != NULL && zlua_ic_dispatchable(uvalue(upval)->metatable) &&\n'
+        '              ic->kind != ZLUA_IC_EMPTY && ic->epoch != G(L)->zlua_ic_epoch) {\n'
+        '            zlua_ic_populate_access(L, ic, ZLUA_WRITE, upval, rb, 1);\n'
+        '            if (ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(L, ic, upval, rb, rc))\n'
+        '              vmbreak;\n'
+        '          }\n'
+        '          settableProtected(L, upval, rb, rc);\n'
+        '          if (ic->kind == ZLUA_IC_EMPTY || ic->epoch != G(L)->zlua_ic_epoch) {\n'
+        '            zlua_ic_populate_access(L, ic, ZLUA_WRITE, cl->upvals[GETARG_A(i)]->v, RKB(i), ISK(GETARG_B(i)));',
+    )
+    vm = replace_once(
+        vm,
+        '          settableProtected(L, ra, rb, rc);\n'
+        '          if (ic->kind == ZLUA_IC_EMPTY || ic->epoch != G(L)->zlua_ic_epoch) {\n'
+        '            zlua_ic_populate_access(L, ic, ZLUA_WRITE, RA(i), RKB(i), ISK(GETARG_B(i)));',
+        '          if (!L->hookmask && ttisfulluserdata(ra) && ISK(GETARG_B(i)) &&\n'
+        '              uvalue(ra)->metatable != NULL && zlua_ic_dispatchable(uvalue(ra)->metatable) &&\n'
+        '              ic->kind != ZLUA_IC_EMPTY && ic->epoch != G(L)->zlua_ic_epoch) {\n'
+        '            zlua_ic_populate_access(L, ic, ZLUA_WRITE, ra, rb, 1);\n'
+        '            if (ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(L, ic, ra, rb, rc))\n'
+        '              vmbreak;\n'
+        '          }\n'
+        '          settableProtected(L, ra, rb, rc);\n'
+        '          if (ic->kind == ZLUA_IC_EMPTY || ic->epoch != G(L)->zlua_ic_epoch) {\n'
+        '            zlua_ic_populate_access(L, ic, ZLUA_WRITE, RA(i), RKB(i), ISK(GETARG_B(i)));',
+    )
+    return vm
+
+
+def _collect_sources(out, *, standard, posix, luasocket=True):
     if standard:
         vm, sources = standard_sources(out)
         sources.append(NATIVE/'standard.cpp')
     else:
         vm = NATIVE/'zluavm'
-        sources = [*sorted(vm.glob('*.cpp')), *sorted((vm/'jit').glob('*.cpp'))]
+        staged_lvm = out/'lvm.cpp'
+        staged_lvm.write_text(zluavm_dispatch((vm/'lvm.cpp').read_text('utf8')), encoding='utf8', newline='\n')
+        sources = [staged_lvm if p.name == 'lvm.cpp' else p for p in sorted(vm.glob('*.cpp'))]
+        sources.extend(sorted((vm/'jit').glob('*.cpp')))
     xlua = NATIVE/'xlua'
     # The leak checker reads internal VM tables, whose implementation is
     # C++ in ZLuaVM. Only its four public xLua exports need C linkage.
@@ -103,25 +267,286 @@ def compile_vm(out, jit, *, standard=False):
         if leak.count('LUA_API void') != 4:
             raise RuntimeError('unexpected xLua diagnostic exports')
         memory = out/'memory.cpp'
-        memory.write_text(leak.replace('LUA_API void','extern "C" LUA_API void'),encoding='utf8',newline='\n')
-    src = [*sources,
-           *(p for p in sorted(xlua.rglob('*.c')) if p.name!='memory_leak_checker.c'),
-           memory, NATIVE/'host.cpp', NATIVE/'layout.cpp']
-    cmd = ['cl.exe','/nologo','/utf-8','/std:c++17','/EHsc','/O2','/MD','/MP5','/bigobj',
-           '/D_CRT_SECURE_NO_WARNINGS','/D_WINSOCK_DEPRECATED_NO_WARNINGS','/DLUA_COMPAT_APIINTCASTS',
-           '/DLUA_LIB','/DLUA_BUILD_AS_DLL','/DZLUA_FAST_METATABLE=1',
-           '/DZLUA_VM_NATIVE_JIT='+str(int(jit)), '/DZLUA_VM_INLINE_VEC='+str(int(not standard)),
-           *(['/DXZ_STANDARD','/FI'+str(NATIVE/'standard_hooks.h'),'/I'+str(out),'/I'+str(NATIVE)] if standard else []),
-           '/I'+str(vm),'/I'+str(xlua),'/LD','/Fe:xlua.dll']
+        memory.write_text(leak.replace('LUA_API void', 'extern "C" LUA_API void'), encoding='utf8', newline='\n')
+    xlua_c = []
+    for p in sorted(xlua.rglob('*.c')):
+        if p.name == 'memory_leak_checker.c':
+            continue
+        in_socket = 'luasocket' in p.relative_to(xlua).parts
+        if in_socket and not luasocket:
+            continue
+        if posix and p.name == 'wsocket.c':
+            continue
+        xlua_c.append(p)
+    if posix and luasocket:
+        xlua_c.append(NATIVE/'posix_usocket.c')
+    src = [*sources, *xlua_c, memory, NATIVE/'host.cpp', NATIVE/'layout.cpp']
+    return vm, xlua, src
+
+
+def _compile_win64(out, jit, *, standard=False, luasocket=True):
+    setup_compiler()
+    vm, xlua, src = _collect_sources(out, standard=standard, posix=False, luasocket=luasocket)
+    hot = [p for p in src if p.name in HOT_NAMES]
+    cold = [p for p in src if p.name not in HOT_NAMES]
+    common = ['/nologo', '/utf-8', '/std:c++17', '/EHsc', '/GR-', '/Gy', '/MD', '/MP5', '/bigobj',
+              '/D_CRT_SECURE_NO_WARNINGS', '/D_WINSOCK_DEPRECATED_NO_WARNINGS', '/DLUA_COMPAT_APIINTCASTS',
+              '/DLUA_LIB', '/DLUA_BUILD_AS_DLL', '/DZLUA_FAST_METATABLE=1',
+              '/DZLUA_VM_NATIVE_JIT='+str(int(jit)), '/DZLUA_VM_INLINE_VEC='+str(int(not standard)),
+              *(['/DXLUA_NO_LUASOCKET'] if not luasocket else []),
+              *(['/DXZ_STANDARD', '/FI'+str(NATIVE/'standard_hooks.h'), '/I'+str(out)] if standard else []),
+              '/I'+str(NATIVE), '/I'+str(vm), '/I'+str(xlua)]
+    objs = [out/(p.stem+'.obj') for p in src]
+    # Long Unity work paths and /MP can exceed the toolchain's command line.
+    # Keep replayable response files alongside the captured build log.
+    hot_args = [*common, '/O2', '/c', *hot]
+    cold_args = [*common, '/O1', '/c', *cold]
+    link_args = ['/nologo', '/DLL', '/Brepro', '/INCREMENTAL:NO', '/OPT:REF', '/OPT:ICF',
+                 '/OUT:xlua.dll', *objs, *(['ws2_32.lib'] if luasocket else [])]
+    for name, items in [('compile.rsp', hot_args), ('compile-cold.rsp', cold_args), ('link.rsp', link_args)]:
+        (out/name).write_text('\n'.join(subprocess.list2cmdline([str(arg)]) for arg in items)+'\n',
+                              encoding='utf-8-sig', newline='\n')
     with (out/'compile.log').open('wb') as log:
-        subprocess.run([*cmd,*src,'/link','ws2_32.lib'],cwd=out,stdout=log,stderr=subprocess.STDOUT,check=True)
+        subprocess.run(['cl.exe', '@compile.rsp'], cwd=out, stdout=log, stderr=subprocess.STDOUT, check=True)
+        subprocess.run(['cl.exe', '@compile-cold.rsp'], cwd=out, stdout=log, stderr=subprocess.STDOUT, check=True)
+        subprocess.run(['link.exe', '@link.rsp'], cwd=out, stdout=log, stderr=subprocess.STDOUT, check=True)
     return out/'xlua.dll'
 
 
+def _run_clang_jobs(out, cc, cxx, src, common, *, restricted=False, manifest_name='compile.json', extra_cpp=()):
+    jobs = []
+    objs = []
+    for p in src:
+        obj = out/(p.stem+'.o')
+        objs.append(obj)
+        opt = '-O2' if p.name in HOT_NAMES else '-Os'
+        per_file = []
+        if restricted and p.name in RESTRICTED_LUA_FILES:
+            per_file.extend(['-include', str(NATIVE/'platform_lua_restricted.h')])
+        if p.suffix == '.cpp':
+            cmd = [cxx, '-std=c++17', '-fexceptions', '-fno-rtti', *extra_cpp, opt, *common, *per_file, '-c', str(p), '-o', str(obj)]
+        else:
+            cmd = [cc, opt, *common, *per_file, '-c', str(p), '-o', str(obj)]
+        jobs.append((p.name, cmd))
+
+    (out/manifest_name).write_text(json.dumps([c for _, c in jobs], indent=2)+'\n', encoding='utf8')
+    logs = []
+
+    def run_one(item):
+        name, cmd = item
+        proc = subprocess.run(cmd, cwd=out, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return name, proc.returncode, proc.stdout
+
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+        for name, rc, text in pool.map(run_one, jobs):
+            if text:
+                logs.append(f'=== {name} ===\n{text}')
+            if rc != 0:
+                (out/'compile.log').write_text('\n'.join(logs), encoding='utf8')
+                raise RuntimeError(f'compile failed on {name}:\n{text}')
+    return objs, logs
+
+
+def _compile_android(out, jit, *, arch='arm64', standard=False, ndk=None, luasocket=True, restricted=False):
+    _, bin_dir = find_ndk(ndk)
+    exe = '.exe' if os.name == 'nt' else ''
+    cc = str(bin_dir/('clang'+exe))
+    cxx = str(bin_dir/('clang++'+exe))
+    triple = 'aarch64-linux-android21' if arch == 'arm64' else 'x86_64-linux-android21'
+    target_flag = '--target=' + triple
+    vm, xlua, src = _collect_sources(out, standard=standard, posix=True, luasocket=luasocket)
+    common = [
+        target_flag, '-fPIC', '-ffunction-sections', '-fdata-sections',
+        '-DLUA_COMPAT_APIINTCASTS', '-DLUA_LIB',
+        *(['-DLUA_USE_IOS'] if restricted else ['-DLUA_USE_POSIX']),
+        *(['-DXLUA_NO_LUASOCKET'] if not luasocket else []),
+        '-DZLUA_FAST_METATABLE=1',
+        '-DZLUA_VM_NATIVE_JIT='+str(int(jit)),
+        '-DZLUA_VM_INLINE_VEC='+str(int(not standard)),
+        '-I'+str(vm), '-I'+str(xlua), '-I'+str(xlua/'luasocket'), '-I'+str(NATIVE),
+    ]
+    if standard:
+        common.extend(['-DXZ_STANDARD', '-include', str(NATIVE/'standard_hooks.h'), '-I'+str(out)])
+
+    objs, logs = _run_clang_jobs(out, cc, cxx, src, common, restricted=restricted,
+                                 manifest_name=f'compile-android-{arch}.json')
+
+    target = out/'libxlua.so'
+    link_cmd = [
+        cxx, target_flag, '-shared', '-Wl,--gc-sections', '-Wl,--exclude-libs,ALL',
+        '-Wl,-z,noexecstack', '-Wl,--build-id=none',
+        '-static-libstdc++', '-o', str(target), *[str(o) for o in objs], '-lm', '-ldl',
+    ]
+    proc = subprocess.run(link_cmd, cwd=out, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if proc.stdout:
+        logs.append('=== link ===\n' + proc.stdout)
+    (out/'compile.log').write_text('\n'.join(logs), encoding='utf8')
+    if proc.returncode != 0:
+        raise RuntimeError(f'android-{arch} link failed:\n' + proc.stdout)
+    strip = bin_dir/('llvm-strip'+exe)
+    if strip.is_file():
+        subprocess.run([str(strip), '--strip-unneeded', str(target)], cwd=out, check=True)
+    return target
+
+
+def _compile_ios_arm64(out, jit, *, standard=False, luasocket=True):
+    if jit:
+        raise ValueError('iOS forbids runtime JIT (W^X); use standard=True or jit=False')
+    if not shutil.which('xcrun'):
+        raise RuntimeError('iOS arm64 static build requires macOS Xcode (xcrun)')
+    sdk = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
+    cc = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '-f', 'clang'], text=True).strip()
+    cxx = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '-f', 'clang++'], text=True).strip()
+    ar = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '-f', 'ar'], text=True).strip()
+    vm, xlua, src = _collect_sources(out, standard=standard, posix=True, luasocket=luasocket)
+    # Never define LUA_USE_POSIX or LUA_USE_DLOPEN on iOS (App Store rejects popen/system/dlopen).
+    common = [
+        '-arch', 'arm64', '-isysroot', sdk, '-miphoneos-version-min=12.0',
+        '-DXZLUA_STATIC_LIB', '-DLUA_USE_IOS',
+        '-DLUA_COMPAT_APIINTCASTS', '-DLUA_LIB',
+        *(['-DXLUA_NO_LUASOCKET'] if not luasocket else []),
+        '-DZLUA_FAST_METATABLE=1', '-DZLUA_VM_NATIVE_JIT=0',
+        '-DZLUA_VM_INLINE_VEC='+str(int(not standard)),
+        '-I'+str(vm), '-I'+str(xlua), '-I'+str(xlua/'luasocket'), '-I'+str(NATIVE),
+    ]
+    if standard:
+        common.extend(['-DXZ_STANDARD', '-include', str(NATIVE/'standard_hooks.h'), '-I'+str(out)])
+    objs, logs = _run_clang_jobs(out, cc, cxx, src, common, restricted=True, manifest_name='compile-ios.json')
+    (out/'compile.log').write_text('\n'.join(logs), encoding='utf8')
+    target = out/'libxlua.a'
+    subprocess.run([ar, 'rcs', str(target), *[str(o) for o in objs]], cwd=out, check=True)
+    return target
+
+
+def _compile_macos_universal(out, jit, *, standard=False, luasocket=True):
+    if not shutil.which('xcrun'):
+        raise RuntimeError('macOS Universal2 bundle build requires macOS Xcode (xcrun + lipo)')
+    sdk = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
+    cc = subprocess.check_output(['xcrun', '--sdk', 'macosx', '-f', 'clang'], text=True).strip()
+    cxx = subprocess.check_output(['xcrun', '--sdk', 'macosx', '-f', 'clang++'], text=True).strip()
+    lipo = subprocess.check_output(['xcrun', '--sdk', 'macosx', '-f', 'lipo'], text=True).strip()
+    slices = []
+    for arch, min_ver in (('arm64', '11.0'), ('x86_64', '10.15')):
+        sub = out/arch
+        sub.mkdir(parents=True, exist_ok=True)
+        vm, xlua, src = _collect_sources(sub, standard=standard, posix=True, luasocket=luasocket)
+        common = [
+            '-arch', arch, '-isysroot', sdk, f'-mmacosx-version-min={min_ver}',
+            '-fPIC', '-fvisibility=default',
+            '-DLUA_COMPAT_APIINTCASTS', '-DLUA_LIB', '-DLUA_USE_MACOSX',
+            *(['-DXLUA_NO_LUASOCKET'] if not luasocket else []),
+            '-DZLUA_FAST_METATABLE=1',
+            '-DZLUA_VM_NATIVE_JIT='+str(int(jit)),
+            '-DZLUA_VM_INLINE_VEC='+str(int(not standard)),
+            '-I'+str(vm), '-I'+str(xlua), '-I'+str(xlua/'luasocket'), '-I'+str(NATIVE),
+        ]
+        if standard:
+            common.extend(['-DXZ_STANDARD', '-include', str(NATIVE/'standard_hooks.h'), '-I'+str(sub)])
+        objs, logs = _run_clang_jobs(sub, cc, cxx, src, common, restricted=False,
+                                     manifest_name=f'compile-macos-{arch}.json')
+        slice_bin = sub/'xlua'
+        link_cmd = [
+            cxx, '-arch', arch, '-isysroot', sdk, f'-mmacosx-version-min={min_ver}',
+            '-bundle', '-Wl,-dead_strip', '-o', str(slice_bin), *[str(o) for o in objs],
+        ]
+        proc = subprocess.run(link_cmd, cwd=sub, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if proc.stdout:
+            logs.append('=== link ===\n' + proc.stdout)
+        (sub/'compile.log').write_text('\n'.join(logs), encoding='utf8')
+        if proc.returncode != 0:
+            raise RuntimeError(f'macos-{arch} link failed:\n' + proc.stdout)
+        slices.append(slice_bin)
+
+    bundle = out/'xlua.bundle'
+    macos_dir = bundle/'Contents/MacOS'
+    macos_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run([lipo, '-create', *[str(s) for s in slices], '-output', str(macos_dir/'xlua')], check=True)
+    plist = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        '<plist version="1.0"><dict>\n'
+        '  <key>CFBundleExecutable</key><string>xlua</string>\n'
+        '  <key>CFBundleIdentifier</key><string>com.xzlua.runtime.plugin</string>\n'
+        '  <key>CFBundlePackageType</key><string>BNDL</string>\n'
+        '  <key>CFBundleShortVersionString</key><string>0.2.12</string>\n'
+        '</dict></plist>\n'
+    )
+    (bundle/'Contents/Info.plist').write_text(plist, encoding='utf8', newline='\n')
+    return bundle
+
+
+def _compile_ps5(out, jit, *, standard=False, sdk=None, luasocket=False, static_il2cpp=True, prx=False):
+    if jit:
+        raise ValueError('PS5 forbids runtime JIT (W^X); use standard=True or jit=False')
+    _, bin_dir = find_prospero_sdk(sdk)
+    exe = '.exe' if os.name == 'nt' else ''
+    cc = str(bin_dir/('prospero-clang'+exe))
+    cxx = str(bin_dir/('prospero-clang++'+exe))
+    ar = str(bin_dir/('prospero-llvm-ar'+exe))
+    vm, xlua, src = _collect_sources(out, standard=standard, posix=True, luasocket=luasocket)
+    # PS5 TRC: never define LUA_USE_POSIX or LUA_USE_DLOPEN, never enable JIT,
+    # strip LuaSocket by default, and disable popen/system/tmpnam/tmpfile.
+    common = [
+        '-fPIC', '-ffunction-sections', '-fdata-sections',
+        '-DLUA_COMPAT_APIINTCASTS', '-DLUA_LIB',
+        *(['-DXLUA_NO_LUASOCKET'] if not luasocket else []),
+        *(['-DXZLUA_PS5_USE_PRX=1'] if prx else ['-DXZLUA_STATIC_LIB']),
+        *(['-DXZLUA_STATIC_IL2CPP=1'] if (static_il2cpp and not prx) else []),
+        '-DZLUA_FAST_METATABLE=1', '-DZLUA_VM_NATIVE_JIT=0',
+        '-DZLUA_VM_INLINE_VEC='+str(int(not standard)),
+        '-I'+str(vm), '-I'+str(xlua), '-I'+str(NATIVE),
+    ]
+    if standard:
+        common.extend(['-DXZ_STANDARD', '-include', str(NATIVE/'standard_hooks.h'), '-I'+str(out)])
+    objs, logs = _run_clang_jobs(out, cc, cxx, src, common, restricted=True, manifest_name='compile-ps5.json')
+    (out/'compile.log').write_text('\n'.join(logs), encoding='utf8')
+    if prx:
+        target = out/'libxlua.prx'
+        subprocess.run([cxx, '-shared', '-Wl,--gc-sections', '-o', str(target), *[str(o) for o in objs]],
+                       cwd=out, check=True)
+        return target
+    target = out/'libxlua.a'
+    subprocess.run([ar, 'rcs', str(target), *[str(o) for o in objs]], cwd=out, check=True)
+    return target
+
+
+def compile_vm(out, jit, *, standard=False, target='win64', ndk=None, sdk=None,
+               luasocket=None, restricted=False, prx=False):
+    if standard and jit:
+        raise ValueError('standard Lua has no JIT')
+    if target not in TARGETS:
+        raise ValueError(f'unsupported target {target!r}; choose from {TARGETS}')
+    if luasocket is None:
+        luasocket = target != 'ps5'
+    out = out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    if target == 'win64':
+        return _compile_win64(out, jit, standard=standard, luasocket=luasocket)
+    if target == 'android-arm64':
+        return _compile_android(out, jit, arch='arm64', standard=standard, ndk=ndk,
+                                luasocket=luasocket, restricted=restricted)
+    if target == 'android-x86_64':
+        return _compile_android(out, jit, arch='x86_64', standard=standard, ndk=ndk,
+                                luasocket=luasocket, restricted=restricted)
+    if target == 'ios-arm64':
+        return _compile_ios_arm64(out, jit, standard=standard, luasocket=luasocket)
+    if target == 'macos-universal':
+        return _compile_macos_universal(out, jit, standard=standard, luasocket=luasocket)
+    return _compile_ps5(out, jit, standard=standard, sdk=sdk, luasocket=luasocket, prx=prx)
+
+
 if __name__ == '__main__':
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('out',type=Path)
-    parser.add_argument('--jit',action='store_true')
-    parser.add_argument('--standard',action='store_true',help='use the stock Lua 5.3.5 interpreter')
-    args=parser.parse_args()
-    print(compile_vm(args.out,args.jit,standard=args.standard))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('out', type=Path)
+    parser.add_argument('--jit', action='store_true')
+    parser.add_argument('--standard', action='store_true', help='use the stock Lua 5.3.5 interpreter')
+    parser.add_argument('--target', choices=TARGETS, default='win64')
+    parser.add_argument('--ndk', type=Path, default=None, help='Android NDK root (for android-arm64/x86_64)')
+    parser.add_argument('--sdk', type=Path, default=None, help='Sony Prospero SDK root (for ps5)')
+    parser.add_argument('--no-luasocket', action='store_true', help='omit LuaSocket native sources (default on ps5)')
+    parser.add_argument('--restricted', action='store_true', help='enforce iOS/PS5 forbidden-API compliance header')
+    parser.add_argument('--prx', action='store_true', help='build PS5 PRX dynamic library instead of static libxlua.a')
+    args = parser.parse_args()
+    ls = False if args.no_luasocket else None
+    print(compile_vm(args.out, args.jit, standard=args.standard, target=args.target,
+                     ndk=args.ndk, sdk=args.sdk, luasocket=ls, restricted=args.restricted, prx=args.prx))

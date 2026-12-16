@@ -24,42 +24,36 @@ namespace XLua
             }
             if (candidates.Count == 0) return null;
             var plan = translator.methodWrapsCache._GenMethodWrap(owner, writing ? "set_Item" : "get_Item", candidates);
-            return plan.CallIndexer;
+            plan.IsIndexer = true;
+            return plan.Call;
         }
 
-        int CallIndexer(IntPtr state)
+        internal bool IsIndexer { get; private set; }
+
+        static int FinishIndex(IntPtr state, OverloadMethodWrap selected, in SignatureCalls.Inputs values)
         {
-            try
-            {
-                var selected = Select(state);
-                int count = selected != null ? selected.Call(state) : 0;
-                Lua.lua_pushboolean(state, selected != null);
-                if (count != 0) Lua.lua_insert(state, -1-count);
-                return count+1;
-            }
-            catch (Exception error)
-            {
-                var cause = error is TargetInvocationException ? error.InnerException : error;
-                return Lua.luaL_error(state, "c# exception:" + cause.Message + ",stack:" + cause.StackTrace);
-            }
+            int count = selected != null ? selected.Call(state, in values) : 0;
+            Lua.lua_pushboolean(state,selected != null);
+            if (count != 0) Lua.lua_insert(state,-1-count);
+            return count+1;
         }
     }
 
-    internal static partial class SignatureCalls
+    public abstract partial class SignatureCalls
     {
         delegate R WithOut<O,A,V,R>(O receiver, A input, out V value);
 
-        static Invoke ResultPair<O,A,V,R>(ObjectTranslator t, MethodInfo m)
+        protected static Invoke ResultPair<O,A,V,R>(ObjectTranslator t, MethodInfo m, OverloadMethodWrap inputs)
         {
             var f = Bind<WithOut<O,A,V,R>>(m);
             if (f == null) return null;
-            var read = t.Reader<O>(true);
-            var input = t.Reader<A>();
+            var read = inputs.Reader<O>(1);
+            var input = inputs.Reader<A>(2);
             var first = t.Writer<R>();
             var second = t.Writer<V>();
-            return state =>
+            return (IntPtr state, in Inputs values) =>
             {
-                R result = f(read(state,1), input(state,2), out V value);
+                R result = f(read(state,1), values.Read(input,state,2), out V value);
                 first(state,result);
                 second(state,value);
                 return 2;

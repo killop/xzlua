@@ -1,8 +1,12 @@
 # XZLua 开发计划
 
+**上游复用约定**　优先使用原版 ZLua、xLua 的源码，方便后续合并上游。原文件按提交保存到 vendor，保留许可证和 SHA-256 清单。可独立编译的文件直接使用。依赖不同宿主时，在打包阶段按可校验的边界提取，差异留在独立适配层。升级先核对上游差异，重放适配并验证 Editor 与 IL2CPP 行为。确需自研的路径应记录兼容性约束或同负载性能依据。
+
+**大规模绑定验收**　共享签名索引和环境内按需创建已接入两端。[规模、双端和速度结果](reports/Scale.md)包含原包对照、未导出组及两个上游工程。保留强类型适配与现有原生桥，暂缓新增 C++ 生成器。当前主要差距是大量不同类型进入同一 LuaEnv 后的托管留存，以及 Editor 的部分热调用。
+
 **决策目标**　验证以腾讯 xLua 为行为基准和代码基础，能否在保留 ZLuaVM、Native JIT 与 IL2CPP 调用能力的同时，取消逐类型 C# Wrap，把高频跨语言调用的托管分配降到零，并减少长期维护的规则数量。
 
-**当前状态**　2026-12-15，D、D+、E1、E2 均已产出独立可安装的 Win64 实验版。四个版本使用同一份绑定代码，已实测 Editor Mono 与 IL2CPP Release。完整记录见[性能对照](reports/Win64.md)、[执行路径数据](reports/validation.json)和[安装与复现](README.md)。[前三轮](reports/Iterations.md)与[第四、五轮迁移](reports/Migration.md)分别保留。[第十轮](reports/Records.md)对照了[第七轮](reports/Throughput.md)、[第八轮](reports/Comparison.md)和[第九轮](reports/Lookup.md)的结果。[第十一轮](reports/Signatures.md)验证了按需签名解析和共用输入检查。[第十二轮](reports/Text.md)消除了 AOT 的 #25 单项阻止。[第十三轮](reports/Bridge.md)让标准 Lua 接入共享原生执行。[第十四轮](reports/Access.md)消除了 D+ 相对 C0 的全部 5 项超限。[第十五轮](reports/Wide.md)将相同预算应用到[完整 60 项对照](reports/Bench60.md)。[第十六轮](reports/Dispatch.md)优化了解释器分发和 JIT 委托调用，以腾讯 xLua 为 1.00×，D+、E1、E2 的速度几何平均分别为 2.50×、5.68×、15.67×。三个版本各 60 项均在 8 轮中快于 xLua。对同模式 ZXLua 分别胜出 60、54、44 项，均未超限。E1 #05 仍告警。上游插件对照 D 仅 19 项快于 xLua，未通过同模式预算。严格全版本全胜未通过。已验证 Win64 High 裁剪及 Development Player 的分配事件，业务实际版本、非开发版累计分配和移动平台验收仍未完成。保留原工程。
+**当前状态**　2026-12-15，D、D+、E1、E2 均已产出独立可安装的 Win64 实验版。四个版本使用同一份绑定代码，已实测 Editor Mono 与 IL2CPP Release。最新[官方互调验收](reports/Interop.md)在两种后端、两种线程上下文下逐组通过 273 项。完整记录见[性能对照](reports/Win64.md)、[执行路径数据](reports/validation.json)和[安装与复现](README.md)。[前三轮](reports/Iterations.md)与[第四、五轮迁移](reports/Migration.md)分别保留。[第十轮](reports/Records.md)对照了[第七轮](reports/Throughput.md)、[第八轮](reports/Comparison.md)和[第九轮](reports/Lookup.md)的结果。[第十一轮](reports/Signatures.md)验证了按需签名解析和共用输入检查。[第十二轮](reports/Text.md)消除了 AOT 的 #25 单项阻止。[第十三轮](reports/Bridge.md)让标准 Lua 接入共享原生执行。[第十四轮](reports/Access.md)消除了 D+ 相对 C0 的全部 5 项超限。[第十五轮](reports/Wide.md)将相同预算应用到[完整 60 项对照](reports/Bench60.md)。[第十六轮](reports/Dispatch.md)优化了解释器分发和 JIT 委托调用，以腾讯 xLua 为 1.00×，D+、E1、E2 的速度几何平均分别为 2.50×、5.68×、15.67×。三个版本各 60 项均在 8 轮中快于 xLua。对同模式 ZXLua 分别胜出 60、54、44 项，均未超限。E1 #05 仍告警。上游插件对照 D 仅 19 项快于 xLua，未通过同模式预算。严格全版本全胜未通过。已验证 Win64 High 裁剪及 Development Player 的分配事件，业务实际版本、非开发版累计分配和移动平台验收仍未完成。保留原工程。
 
 | 优先级 | 要交付的结果 | 验收依据 |
 | --- | --- | --- |
@@ -126,6 +130,7 @@
 - [ ] 区分 Lua 调 C# 的逐类型 Wrap 与 C# 调 Lua 所需的委托、接口代理、泛型实例及裁剪保留信息。后者按实际 AOT 需求最小化，列出用途和字节数。
 - [ ] 在构建产物中检查逐类型 Wrap 数、唯一桥接签名数、代理数、裁剪后可调用成员数和构建耗时。加入两个不同类型但 ABI 相同的方法，确认只增加绑定记录。
 - [x] D、D+、E1、E2 在同一组业务脚本中均生成 0 个逐类型 C# Wrap，保留签名根、字段访问器、接口代理及编解码支持。
+- [x] 四个版本已通过[干净导入验收](reports/automatic.json)。Editor 无预生成文件直接运行，Win64 IL2CPP 构建前自动生成并核对 Player 程序集，保留手动生成入口。
 - [x] 对无法直接调用的签名在执行前选择普通路径。进入业务代码后发生异常必须直接传播，禁止降级重试导致扣费、写入或订阅发生两次。
 
 交付构建 D。删除测试工程内的生成缓存后重建，验证高裁剪 Player、闭合泛型、虚方法、显式接口、值类型接收者和回调。
@@ -134,6 +139,7 @@
 
 - [x] 将事件归属限定到当前 ObjectTranslator。验证组合退订、宿主持有、显式清理和关闭。复用旧工程的事件快照规则。反射嵌套已验证 ref 写回互不干扰。
 - [x] 在 Editor 和 High Development Player 对预热标量、向量和强类型回调验证 GC.Alloc 事件，另记动态调用和分配正例。
+- [x] 用 [GC60](reports/GC60.md) 对照原版 xLua 和四个发行包。已核验 Win64 Minimal 非开发版 Player 累计字节、Editor 和 Development 主线程事件、动态调用、至少五分钟的回收趋势及引用余额。保留间歇分配结果。
 
 - [ ] 为每次调用记录入栈位置、临时引用、写回目标和结果交付点。嵌套调用单独结算。失败时回滚未交付的引用，业务已经接收的对象不得提前释放。
 - [ ] 统一表、函数、代理和事件回调的身份及生命周期。验证重复订阅、宿主插入和移除、回调抛错、共享环境关闭、拒绝换域与真正换域。自定义事件无法报告移除结果时，明确支持的观察方式和保守清理边界。
@@ -158,6 +164,8 @@
 交付构建 E 及逐层开关对照。JIT 失败时允许独立关闭该优化，不能影响已经通过验收的标准 Lua 和无 JIT 构建。
 
 ### P5　业务兼容与发布
+
+- [x] 锁定腾讯 xLua v2.1.16 官方 UnitTest，逐轮核对协程和主线程的用例名、失败文件与 Lua 脚本。四个 Win64 包已从压缩包运行。详见[复测数据](reports/interop.json)和[执行命令](tools/interop.py)。
 
 - [x] 四个 Win64 包从压缩包独立解压，重新执行代码生成，构建 High 裁剪的常规及 Development Player。核对压缩包、插件、执行路径和错误退出后状态。E1、E2 另做独立的关闭内联向量构建，核对引用别名。该项只覆盖 Win64。
 

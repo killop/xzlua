@@ -1,0 +1,70 @@
+{
+  "upstream": "e961a93675468fb402acbe34e42d4f559c89fc46",
+  "cases": "64cba303abb5f24b9d8ccb0df41c40100d76585d97b17cd69a89e9abbd669be9",
+  "profiles": {
+    "A": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "b9937862daaef89ae993966a074348d2fa09a2b989880b081abf8c47ad27e2c8",
+      "editor": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "player": {
+        "coroutine": 273,
+        "main": 273
+      }
+    },
+    "D": {
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "assembly": "324fdf17cdc6a68e43be428d9540729735ea8547456f7dbb0650a72cce7926b2",
+      "package": "48110654b18936538e14a631ec914e2534c3dbd4f117958c273b2c19534e9f6f",
+      "editor": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "player": {
+        "coroutine": 273,
+        "main": 273
+      }
+    },
+    "D+": {
+      "plugin": "95037f82a62497d3c0d9345be50ae7d9da86cbf74ebd37e4474a9725a21300c5",
+      "assembly": "9d4e7e6fec1c1649fee37842e253f16161f5827c879cb08da18faa5ed669c16b",
+      "package": "9880a123cced4ebc531adbfbf00fd0b03b959c1344b04aa4c2ab047a7ab46684",
+      "editor": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "player": {
+        "coroutine": 273,
+        "main": 273
+      }
+    },
+    "E1": {
+      "plugin": "8f789f62c9228c85a8bcca0e4a6fdf8a71013b90629b7c9c8506d16c0cc264b2",
+      "assembly": "baf59da17041eacf25014c4fe7073974018943bb9af06aa7d95cf1aebb77348a",
+      "package": "1f84d7488e3305a9013807dce48583b86c049fed9d39157632c7faa95e9d4817",
+      "editor": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "player": {
+        "coroutine": 273,
+        "main": 273
+      }
+    },
+    "E2": {
+      "plugin": "3d7bcd2cedf8952c18b9e5ab20507ce6b3acafc1398533e3dc2ae05a04809f8a",
+      "assembly": "d1da62ae78285325aebb7fcfb561020859d180406ce16e4a997683f107478b43",
+      "package": "63167ffc238a5a75f8519175e5f34f29d9d67318b098c411d3f1ea8d979c368b",
+      "editor": {
+        "coroutine": 273,
+        "main": 273
+      },
+      "player": {
+        "coroutine": 273,
+        "main": 273
+      }
+    }
+  }
+}

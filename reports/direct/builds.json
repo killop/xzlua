@@ -1,0 +1,51 @@
+{
+  "profiles": {
+    "D": {
+      "package": "dc03a38a4c638dac01e07ff7cd97c141a24b130ae40eeb69c519cd1b93ee8b45",
+      "content": "a7526e7cc9406b118ce5c14f0cf2f4c246eccbdd315da9905d0ac3782a4d7a7b",
+      "version": "0.2.6-standard.1",
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "changes": {},
+      "assets": "df4e4a41c424ca99c3f646c73d4f7aba2f114fd5a86a0594232ebb008806f709"
+    },
+    "D+": {
+      "package": "3d1a6707dd6ec2ae658eacc74720fd46710f7ca626d8e19abd9c44ef155e7011",
+      "content": "b9b140d598ae444d0180160154279cfa9ef79ce06b86461a210f8e7d4e955296",
+      "version": "0.2.6-bridge.1",
+      "plugin": "e1e6f5f620ec8117fcbf7bd161e59482717cd4b3c48b2cadbc80a00751eea4bb",
+      "changes": {
+        "XLua/Src/XZLua/Layout.cs": "769a22a1311960eb818d352850259b684559be9db8ea486703878008a0d497b9"
+      },
+      "assets": "640352d4c92d5694f744da43277f460077875423c3f0abed4eff88ebae1c4506"
+    },
+    "E1": {
+      "package": "3da39c4ce8cffd04daee3c92de22b552544f83436c354978a67d5a48cdf7ba6e",
+      "content": "350e3613058f7cbb80d87613b5a30be45afb157ac2d3cb544a52b0c914c4e980",
+      "version": "0.2.6-aot.1",
+      "plugin": "5d2d429a4af5c5290ef6faa7bb5965d1a901b4644649a8f30de106f33d368266",
+      "changes": {
+        "XLua/Src/XZLua/Layout.cs": "769a22a1311960eb818d352850259b684559be9db8ea486703878008a0d497b9"
+      },
+      "assets": "e2c808f195f6cd5ded09239fa65a01e8d594e2fa88e217a3d39d7f9345b7689b"
+    },
+    "E2": {
+      "package": "52f5b07d6d8ba7da4053dcd7706a5b9a42fc64b4eb9d64ccb31afe7169569338",
+      "content": "645bb097e445d38e5ecfa87c808ad4d7971192f54645af3cf8d353063018d3f6",
+      "version": "0.2.6-jit.1",
+      "plugin": "2daca07be4e379649cb21aa63d40278b37ad7f8f56b582c3884f4c6e60316db9",
+      "changes": {
+        "XLua/Src/XZLua/Layout.cs": "769a22a1311960eb818d352850259b684559be9db8ea486703878008a0d497b9"
+      },
+      "assets": "f9d8f4603e2c68c7e6c3de5e78370d5c0faa33517ace83be974a163dae05b3f7"
+    }
+  },
+  "protocol": 2,
+  "native": {
+    "inputs": "8efad85408a25ba72dc7375190704b9603a4ab142d9948bd226db5068544297c",
+    "dlls": {
+      "bridge": "e1e6f5f620ec8117fcbf7bd161e59482717cd4b3c48b2cadbc80a00751eea4bb",
+      "aot": "5d2d429a4af5c5290ef6faa7bb5965d1a901b4644649a8f30de106f33d368266",
+      "jit": "2daca07be4e379649cb21aa63d40278b37ad7f8f56b582c3884f4c6e60316db9"
+    }
+  }
+}

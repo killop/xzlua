@@ -1,0 +1,79 @@
+// Experimental adapters are never part of a distribution.
+using System;
+using System.Linq.Expressions;
+using System.Reflection;
+using Lua = XLua.LuaDLL.Lua;
+
+namespace XLua
+{
+    public static class TrialStats { public static int Entries, Compiled; }
+
+    public abstract partial class SignatureCalls
+    {
+        // Reuse the exact readers and writer created by the normal factory.
+        // The only substitution is how those delegates and m are called.
+        static Expression InvokeCodec(Delegate codec, params Expression[] args)
+        {
+            var m=codec.Method;
+            if (m.GetParameters().Length==args.Length && (m.IsStatic || codec.Target!=null))
+                return Expression.Call(m.IsStatic ? null : Expression.Constant(codec.Target),m,args);
+            return Expression.Invoke(Expression.Constant(codec),args);
+        }
+
+        static Invoke Compile(MethodInfo method, Delegate writer, params Delegate[] readers)
+        {
+            var state=Expression.Parameter(typeof(IntPtr),"L");
+            int offset=method.IsStatic ? 0 : 1;
+            var args=new Expression[readers.Length-offset];
+            Expression read(int i) => InvokeCodec(readers[i], state, Expression.Constant(i+1));
+            for (int i=0; i<args.Length; ++i) args[i]=read(i+offset);
+            var call=Expression.Call(method.IsStatic ? null : read(0),method,args);
+            var body=Expression.Block(writer==null ? call : InvokeCodec(writer,state,call),
+                                      Expression.Constant(writer==null ? 0 : 1));
+            var compiled=Expression.Lambda<Invoke>(body,state).Compile();
+            ++TrialStats.Compiled;
+            return compiled;
+        }
+    }
+
+    public partial class ObjectTranslator
+    {
+        internal void ReplaceEntry(int slot, MethodWrap owner, OverloadMethodWrap only)
+        {
+            if (slot<0 || !ReferenceEquals(fix_cs_functions[slot].Target,owner)) return;
+            fix_cs_functions[slot] = new PreparedEntry(owner,only).Call;
+            ++TrialStats.Entries;
+        }
+    }
+
+    sealed class PreparedEntry
+    {
+        readonly MethodWrap owner;
+        readonly OverloadMethodWrap only;
+        internal PreparedEntry(MethodWrap owner, OverloadMethodWrap only)
+        {
+            this.owner=owner;
+            this.only=only;
+        }
+        internal int Call(IntPtr state) => Call(state,Lua.lua_gettop(state));
+        internal int Call(IntPtr state, int top) => owner.Call(state,top,only);
+    }
+
+    public partial class OverloadMethodWrap
+    {
+        internal void Promote(int slot,MethodWrap owner)
+        {
+            // Native scalar callbacks require the original MethodWrap.Target.
+            if (direct!=null && Scalar==null) translator.ReplaceEntry(slot,owner,this);
+        }
+    }
+
+    public partial class MethodWrap
+    {
+        OverloadMethodWrap CheckKnown(IntPtr state, int top, OverloadMethodWrap only)
+        {
+            var match = CheckSingle(state,top,only);
+            return match!=null || forceCheck ? match : SelectNormalized(state,top);
+        }
+    }
+}

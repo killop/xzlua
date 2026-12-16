@@ -17,52 +17,18 @@ namespace XLua
     // domain. Neither the publisher nor the delegate is rooted by this list.
     internal sealed class LuaEventSubscriptions
     {
-        // Both backends pass the closed removal method without allocating reflection objects.
-        private readonly struct Accessor
-        {
-            private readonly RuntimeMethodHandle _method;
-            private readonly RuntimeTypeHandle _type;
-
-            internal Accessor(RuntimeMethodHandle method, RuntimeTypeHandle type)
-            {
-                _method = method;
-                _type = type;
-            }
-
-            internal bool Matches(Accessor other) =>
-                _method.Value == other._method.Value && _type.Value == other._type.Value;
-
-            internal MethodBase Resolve() => MethodBase.GetMethodFromHandle(_method, _type);
-
-            internal bool TryReadSource(object owner, Type handlerType, out Delegate chain)
-            {
-                chain = null;
-                try
-                {
-                    if (owner is ILuaEventSource source)
-                    {
-                        string name = Resolve().Name;
-                        if (name.StartsWith("remove_", StringComparison.Ordinal) &&
-                            source.TryGetEventListeners(name.Substring(7), out chain) &&
-                            (chain == null || chain.GetType() == handlerType))
-                            return true;
-                    }
-                    return false;
-                }
-                catch (Exception)
-                {
-                    // Observing a completed accessor must never replay it.
-                    return false;
-                }
-            }
-        }
-
         // The CLR reports success even for a missing chain. Keep evidence local
         // to this invocation so a throw or nested event cannot publish it.
         internal sealed class Removal
         {
-            private readonly List<KeyValuePair<FieldInfo, Delegate>> _expected =
-                new List<KeyValuePair<FieldInfo, Delegate>>();
+            private sealed class FieldExpectation
+            {
+                internal readonly FieldInfo Field;
+                internal readonly Delegate Expected;
+                internal FieldExpectation(FieldInfo field, Delegate expected) { Field = field; Expected = expected; }
+            }
+
+            private readonly List<FieldExpectation> _expected = new List<FieldExpectation>();
 
             internal readonly Delegate[] Parts;
             internal bool HasRelatedListeners { get; private set; }
@@ -85,7 +51,7 @@ namespace XLua
                         if (!ReferenceEquals(expected, before))
                         {
                             HasRelatedListeners = true;
-                            _expected.Add(new KeyValuePair<FieldInfo, Delegate>(field, expected));
+                            _expected.Add(new FieldExpectation(field, expected));
                             if (expected != null && expected.GetInvocationList().Length == 0 &&
                                 SameListeners(before, handler))
                             {
@@ -135,12 +101,12 @@ namespace XLua
                 {
                     foreach (var candidate in _expected)
                     {
-                        var current = (Delegate)candidate.Key.GetValue(owner);
-                        if (!SameListeners(current, candidate.Value)) continue;
+                        var current = (Delegate)candidate.Field.GetValue(owner);
+                        if (!SameListeners(current, candidate.Expected)) continue;
                         // Never select a field just because its type or name matches.
                         if (field != null && !SameListeners(chain, current)) return false;
                         chain = current;
-                        field = candidate.Key;
+                        field = candidate.Field;
                     }
                     return field != null;
                 }
@@ -151,7 +117,7 @@ namespace XLua
 #if ENABLE_IL2CPP
         [UnityEngine.Scripting.Preserve]
 #endif
-        internal Removal PrepareRemoval(object owner, RuntimeMethodHandle method, RuntimeTypeHandle type,
+        internal Removal PrepareRemoval(object owner, EventPlan remove,
             ref Delegate argument, bool mayBeMulticast)
         {
             if (argument == null) return null;
@@ -159,7 +125,6 @@ namespace XLua
             if (parts == null || parts.Length < 2)
             {
                 if (!hasSingletons) return null;
-                var remove = new Accessor(method, type);
                 bool any = false;
                 for (int i = activeCount - 1; i >= 0; --i)
                 {
@@ -175,8 +140,8 @@ namespace XLua
             }
             try
             {
-                var removal = new Removal(owner, Type.GetTypeFromHandle(type), argument, parts);
-                bool supplied = new Accessor(method, type).TryReadSource(owner, argument.GetType(), out var reported);
+                var removal = new Removal(owner, remove.DeclaringType, argument, parts);
+                bool supplied = remove.TryReadSource(owner, argument.GetType(), out var reported);
                 argument = removal.Argument(argument, reported, supplied);
                 return removal;
             }
@@ -192,7 +157,7 @@ namespace XLua
             private WeakReference _owner;
             private WeakReference _handler;
             private bool shared;
-            private readonly Accessor _remove;
+            private readonly EventPlan _remove;
             internal int Count = 1;
             // A token, never a delegate or publisher. Only multicast adds need one.
             internal object Batch;
@@ -218,7 +183,7 @@ namespace XLua
                 return handler;
             }
 
-            internal Entry(object owner, Accessor remove, Delegate handler, object batch, WeakReference publisher, WeakReference listener)
+            internal Entry(object owner, EventPlan remove, Delegate handler, object batch, WeakReference publisher, WeakReference listener)
             {
                 Batch = batch;
                 SetTargets(owner,handler,publisher,listener);
@@ -228,7 +193,7 @@ namespace XLua
             // Pooled publisher and bridge tokens are immutable weak handles.
             // A miss (including a different slot for the same object) still
             // uses normal reference/delegate equality and ordering.
-            internal bool Identifies(Accessor remove, WeakReference publisher, WeakReference listener) =>
+            internal bool Identifies(EventPlan remove, WeakReference publisher, WeakReference listener) =>
                 shared && listener == _handler && publisher == _owner && _remove.Matches(remove);
 
             void SetTargets(object owner, Delegate handler, WeakReference publisher, WeakReference listener)
@@ -255,13 +220,13 @@ namespace XLua
             internal bool Dead => !_handler.IsAlive || (_owner != null && !_owner.IsAlive);
 
 
-            internal bool SameEvent(object owner, Accessor remove) =>
+            internal bool SameEvent(object owner, EventPlan remove) =>
                 _remove.Matches(remove) &&
                 (_owner == null ? owner == null : ReferenceEquals(owner, _owner.Target));
 
             // Only detached entries may be retargeted. Preserve the weak handles
             // even when different publishers or callbacks alternate at this event.
-            internal bool TryReuse(object owner, Accessor remove, Delegate handler, WeakReference publisher, WeakReference listener)
+            internal bool TryReuse(object owner, EventPlan remove, Delegate handler, WeakReference publisher, WeakReference listener)
             {
                 if (!_remove.Matches(remove) ||
                     (_owner == null) != (owner == null))
@@ -292,17 +257,13 @@ namespace XLua
                 if (!(handler.Target is DelegateBridgeBase))
                     return;
 
-                MethodBase method;
-                try { method = _remove.Resolve(); }
-                catch (Exception ex) { UnityEngine.Debug.LogException(ex); return; }
-                var args = new[] { RemovalArgument(owner, handler) };
+                var argument = RemovalArgument(owner,handler);
                 for (int i = 0; i < Count; ++i)
                 {
-                    try { method.Invoke(owner, args); }
+                    try { _remove.Remove(owner,argument); }
                     catch (Exception ex)
                     {
-                        // An accessor can run user code. Never retry the same
-                        // occurrence or let it interrupt the rest of shutdown.
+                        // Never replay a throwing accessor or skip unrelated events.
                         UnityEngine.Debug.LogException(ex.InnerException ?? ex);
                     }
                 }
@@ -321,14 +282,13 @@ namespace XLua
 #if ENABLE_IL2CPP
         [UnityEngine.Scripting.Preserve]
 #endif
-        internal void Record(object owner, RuntimeMethodHandle method, RuntimeTypeHandle type,
+        internal void Record(object owner, EventPlan remove,
             Delegate handler, bool add, bool mayBeMulticast, Removal removal,
             WeakReference publisher, WeakReference listener)
         {
-            if (handler == null || method.Value == IntPtr.Zero)
+            if (handler == null || remove.DeclaringType == null)
                 return;
 
-            var remove = new Accessor(method, type);
             Delegate[] parts = removal?.Parts ?? (mayBeMulticast ? handler.GetInvocationList() : null);
             if (parts != null && parts.Length > 1)
             {
@@ -380,7 +340,7 @@ namespace XLua
 
         // A void remove accessor also succeeds when the requested chain was
         // absent. Reconcile multiplicities with the real, post-remove chain.
-        private void RemoveSequence(object owner, Accessor remove, Delegate[] parts, Removal removal)
+        private void RemoveSequence(object owner, EventPlan remove, Delegate[] parts, Removal removal)
         {
             FieldInfo field = null;
             if (remove.TryReadSource(owner, parts[0].GetType(), out var chain) ||
@@ -439,7 +399,7 @@ namespace XLua
             }
         }
 
-        private void Append(object owner, Accessor remove, Delegate handler, object batch,
+        private void Append(object owner, EventPlan remove, Delegate handler, object batch,
             WeakReference publisher = null, WeakReference listener = null)
         {
             // Compress only identical objects. Equal delegates can die separately.
