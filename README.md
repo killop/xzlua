@@ -33,6 +33,20 @@ XZLua 保留腾讯 [xLua v2.1.16](vendor/Tencent-xLua)（`e961a93675468fb402acbe
 
 完整 40 位 Git Commit ID 与各端插件 SHA-256 均已写入 [`package.json`](dist/0.2.14/com.funplus.xzlua/package.json)、[`Plugins~/manifest.json`](dist/0.2.14/com.funplus.xzlua/Plugins~/manifest.json) 并在 Unity Settings UI 中可直接查看与一键复制。
 
+### 预编译多平台原生插件（开箱内置）
+
+[`dist/0.2.14/com.funplus.xzlua/Runtime/Plugins`](dist/0.2.14/com.funplus.xzlua/Runtime/Plugins)（默认 `E1`）与 `Plugins~/{bridge,aot,jit}/` 已直接内置全部公开平台的真机预编译二进制（由本地 MSVC/NDK 与 GitHub Actions `macos-15` Xcode / `ubuntu-latest` 实编产出，[.github/workflows/build-plugins.yml](.github/workflows/build-plugins.yml)）：
+
+| 平台 | 插件路径 | `D+` (`bridge`) | `E1` (`aot`，默认) | `E2` (`jit`) |
+|---|---|---:|---:|---:|
+| **Windows x64**（Editor + Player） | `x86_64/xlua.dll` | 328 KB | 382 KB | 460 KB |
+| **Android ARM64** (`arm64-v8a`) | `Android/libs/arm64-v8a/libxlua.so` | 607 KB | 657 KB | 743 KB |
+| **Android x86_64** | `Android/libs/x86_64/libxlua.so` | 632 KB | 681 KB | 790 KB |
+| **iOS ARM64**（App Store TRC 合规） | `iOS/libxlua.a` | 631 KB | 701 KB | —（W^X 禁用） |
+| **macOS Universal2**（`arm64` + `x86_64`） | `macOS/xlua.bundle` | 813 KB | 911 KB | 1,083 KB |
+| **Linux x86_64**（Editor + Standalone） | `Linux/x86_64/libxlua.so` | 536 KB | 585 KB | 701 KB |
+| **PS5**（`__PROSPERO__`） | `PS5/libxlua.a` | 私有 SDK `--overlay` 合入 | 私有 SDK `--overlay` 合入 | —（W^X 禁用） |
+
 ---
 
 ## 核心 Benchmark 概览（`0.2.13`）
@@ -120,7 +134,7 @@ python -B tools/funplus_upm.py
 # 按引擎合入 iOS / macOS / 私有 PS5 原生二进制（自动拒绝 E2 合入 iOS/PS5）
 python -B tools/funplus_upm.py --overlay dist/0.2.14/com.funplus.xzlua E1 ios-arm64 path\to\libxlua.a
 
-# 运行全部 185 项离线回归测试（无需 Unity，约 5 秒）
+# 运行全部 186 项离线回归测试（无需 Unity，约 5 秒）
 python -B -m unittest discover -s tools -t tools
 ```
 
@@ -179,7 +193,7 @@ upm/Editor/                     统一单包 Editor 源码（XZLuaSettings、XZL
 runtime/                        共享 C# 绑定运行时、按需签名执行器与自动代码生成器（Editor Mono & IL2CPP 共用）
 native/                         跨平台 C/C++ 原生桥接、对象池、ABI 自检与五端适配层（冻结上游置于 native/xlua、native/zluavm）
 patches/                        对锁定 xLua v2.1.16 源码的最小可重放补丁集
-tools/                          构建、UPM 打包、跨平台交叉编译验证、全套基准探针与 185 项自动化测试
+tools/                          构建、UPM 打包、跨平台交叉编译验证、全套基准探针与 186 项自动化测试
 reports/                        各版本（0.2.1 – 0.2.14）已核验实测报告与原始 JSON/CSV 证据
 docs/                           安装、绑定语义与五端跨平台指南
 baselines/                      锁定上游依赖校验清单（xLua / ZLua / Lua 5.3.5）

@@ -33,6 +33,35 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         self.assertEqual(val['native']['inputs'], sources.fingerprint())
         self.assertEqual(val['content'], upm.digest(upm.manifest(PKG_DIR)))
 
+    def test_prebuilt_five_platform_binary_headers_and_coverage(self):
+        # Verify real prebuilt binaries across Win64, Android ARM64/x86_64, iOS ARM64, macOS Universal2, and Linux x86_64.
+        for eng_id, tag in funplus_upm.ENGINES:
+            base = PKG_DIR / 'Plugins~' / tag
+            self.assertEqual((base / 'x86_64/xlua.dll').read_bytes()[:2], b'MZ')
+            self.assertEqual((base / 'Android/libs/arm64-v8a/libxlua.so').read_bytes()[:4], b'\x7fELF')
+            self.assertEqual((base / 'Android/libs/x86_64/libxlua.so').read_bytes()[:4], b'\x7fELF')
+            self.assertEqual((base / 'Linux/x86_64/libxlua.so').read_bytes()[:4], b'\x7fELF')
+            # macOS Universal2 fat Mach-O magic (0xCAFEBABE big-endian)
+            mac_bin = base / 'macOS/xlua.bundle/Contents/MacOS/xlua'
+            self.assertEqual(mac_bin.read_bytes()[:4], b'\xca\xfe\xba\xbe')
+            if eng_id in ('D+', 'E1'):
+                self.assertEqual((base / 'iOS/libxlua.a').read_bytes()[:8], b'!<arch>\n')
+            else:
+                self.assertFalse((base / 'iOS/libxlua.a').exists())
+
+        # Active Runtime/Plugins matches default E1 with all 5 platform folders & strict .meta files.
+        active = PKG_DIR / 'Runtime/Plugins'
+        for rel in (
+            'x86_64/xlua.dll',
+            'Android/libs/arm64-v8a/libxlua.so',
+            'Android/libs/x86_64/libxlua.so',
+            'iOS/libxlua.a',
+            'macOS/xlua.bundle',
+            'Linux/x86_64/libxlua.so',
+        ):
+            self.assertTrue((active / rel).exists(), 'missing active plugin ' + rel)
+            self.assertTrue(Path(str(active / rel) + '.meta').is_file(), 'missing .meta ' + rel)
+
     def test_upstream_versions_and_git_commit_ids_per_engine(self):
         prov = funplus_upm.load_upstream_provenance()
         cfg = json.loads((PKG_DIR / 'package.json').read_text('utf8'))

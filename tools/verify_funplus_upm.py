@@ -286,10 +286,17 @@ def verify_live(pkg_dir, work, unity):
             # Verify ProjectSettings/XZLuaSettings.json updated
             ps = json.loads((project / 'ProjectSettings/XZLuaSettings.json').read_text('utf8'))
             check(ps['engine'] == eng and not ps['pendingEditorRestart'], 'ProjectSettings mismatch: ' + str(ps))
-            # Verify active plugins match manifest SHA-256
+            # Verify active plugins match manifest SHA-256 (including iOS removal on E2!)
             expected_dll_sha = cfg['xzlua']['engines'][eng]['plugins']['x86_64/xlua.dll']
             actual_dll_sha = sha((project / 'XZLua/Runtime/Plugins/x86_64/xlua.dll').read_bytes())
             check(actual_dll_sha == expected_dll_sha, f'active DLL hash mismatch after switch to {eng}')
+            ios_active = project / 'XZLua/Runtime/Plugins/iOS/libxlua.a'
+            if eng == 'E2':
+                check(not ios_active.exists() and not Path(str(ios_active) + '.meta').exists(),
+                      'E2 must remove iOS/libxlua.a and its .meta')
+            else:
+                check(ios_active.is_file() and Path(str(ios_active) + '.meta').is_file(),
+                      f'{eng} must have active iOS/libxlua.a and .meta')
 
         print(f'[{idx}/5] Building & running IL2CPP Player for {eng}...', flush=True)
         out_bin = work / f'bin-{tag}'
@@ -340,6 +347,11 @@ def verify_live(pkg_dir, work, unity):
               sw_back, dict(base_env, XZ_ENGINE='E1'))
     restored_sha = sha((project / 'XZLua/Runtime/Plugins/x86_64/xlua.dll').read_bytes())
     check(restored_sha == cfg['xzlua']['engines']['E1']['plugins']['x86_64/xlua.dll'], 'restore to E1 hash mismatch')
+    ios_restored = project / 'XZLua/Runtime/Plugins/iOS/libxlua.a'
+    check(ios_restored.is_file() and sha(ios_restored.read_bytes()) == cfg['xzlua']['engines']['E1']['plugins']['iOS/libxlua.a'],
+          'restore to E1 iOS/libxlua.a mismatch')
+    check(Path(str(ios_restored) + '.meta').read_bytes() == (pkg_dir / 'Runtime/Plugins/iOS/libxlua.a.meta').read_bytes(),
+          'restore to E1 iOS/libxlua.a.meta GUID drift')
 
     proof = dict(
         unity=report.UNITY,

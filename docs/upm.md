@@ -32,7 +32,8 @@
 
 ### UI 与构建期切换机制
 
-- 三档原生插件二进制统一存于 Unity 资产库忽略的 `Plugins~/{bridge,aot,jit}/`（零同名 `xlua.dll` 冲突），`Runtime/Plugins/` 始终只保留当前激活档位的单套插件与稳定 `.meta` GUID。
+- 三档原生插件二进制统一存于 Unity 资产库忽略的 `Plugins~/{bridge,aot,jit}/`（零同名 `xlua.dll` 冲突），内置 **Windows x64、Android ARM64/x86_64、iOS ARM64（`D+`/`E1`）、macOS Universal2（`arm64+x86_64`）、Linux x86_64** 全部真机预编译二进制；`Runtime/Plugins/` 始终只保留当前激活档位的单套插件与稳定 `.meta` GUID（切至 `E2` 时自动移除 `iOS/libxlua.a`，切回 `E1`/`D+` 时按原 GUID 自动还原）。
+- PS5 插件受 Sony Prospero SDK NDA 协议限制，不内置于公开仓库，持有授权 SDK 的团队可按 [docs/cross-platform.md](cross-platform.md) 编译 `libxlua.a` 后通过下方 `--overlay` 命令一键合入 `D+` 或 `E1`。
 - 在 Unity 中打开 **`Project Settings → XZLua`**（或菜单 **`XLua → XZLua Settings...`**），选择 `D+` / `E1` / `E2` 并点击 **Apply Engine**：
   - 写入项目侧配置文件 `ProjectSettings/XZLuaSettings.json`（推荐纳入业务工程 Git，团队成员拉取后启动 Editor 时自动同步对应档位）。
   - 若当前 Windows Editor 进程已经运行过 Play Mode 锁定了 `xlua.dll`，会自动保存目标档位并在下次重启 Editor 时自动完成替换（Android 等非锁定平台插件即时生效）。

@@ -5,7 +5,7 @@
     "version": "0.2.14",
     "protocol": 2,
     "defaultEngine": "E1",
-    "content": "a75c7036b71e951e8909915fb826246244c9e39f117464a7e3c20a7e8f197a27"
+    "content": "a5da1708c3b5eaa866b8974d5de627f6a7a3aed9003d803499c5c09326a8f184"
   },
   "uiCheck": {
     "pkg": "com.funplus.xzlua",
@@ -17,7 +17,7 @@
   "engines": {
     "E1": {
       "tag": "aot",
-      "buildSeconds": 29.25,
+      "buildSeconds": 34.47,
       "pluginSha256": "3a6b597f8f908e5f68fad6014b81a579b30cdd918f7649db065e5d0f0a5a6cb5",
       "inlineVectors": true,
       "jitEnabled": 0,
@@ -30,7 +30,7 @@
     },
     "D+": {
       "tag": "bridge",
-      "buildSeconds": 10.09,
+      "buildSeconds": 10.14,
       "pluginSha256": "6b6a1c4561028ad10a0e4004e2f217619ce0bb21e1497ef9a4076c7bcb09c7d1",
       "inlineVectors": false,
       "jitEnabled": 0,
@@ -43,7 +43,7 @@
     },
     "E2": {
       "tag": "jit",
-      "buildSeconds": 7.08,
+      "buildSeconds": 7.03,
       "pluginSha256": "9f5f468e353a892919674d428b4066e16fac83ee3a9a3a22d1c178d486a215ab",
       "inlineVectors": true,
       "jitEnabled": 1,
