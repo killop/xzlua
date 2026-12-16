@@ -152,6 +152,9 @@ def metadata(folder):
     for p in sorted(folder.rglob('*')):
         if p.suffix == '.meta':
             continue
+        # Unity ignores folders ending in '~' (e.g. Plugins~); never emit .meta inside them.
+        if any(part.endswith('~') for part in p.relative_to(folder).parts):
+            continue
         # Files inside a macOS .bundle are part of the bundle asset, not separate Unity assets.
         if any(p != b and b in p.parents for b in bundle_roots):
             continue

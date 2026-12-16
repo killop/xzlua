@@ -1,8 +1,58 @@
-# 从源码组装和升级 XZLua
+# XZLua Unity Package 安装、UI 引擎切换与升级指南
 
-## 使用同一套绑定
+## 当前统一单包交付（`0.2.14` · `com.funplus.xzlua`）
 
-Unity 2022.3.62f2，Win64 x64。选择一项。四个目录各自包含完整的 Runtime、Editor、模板、Lua 资源和一个插件，包名相同。工程无需另装腾讯 xLua。
+从 `0.2.14` 起，发布路径统一为 **`dist/0.2.14/com.funplus.xzlua`**，将 **`D+`、`E1`、`E2`** 合并至同一个 UPM Package（不再拆分多包，不再打包纯托管对照组 `D`）。工程无需另装腾讯 xLua。
+
+| 引擎 | 目录标签 | 内核说明 | 适用平台 | 兼容 xLua (Commit) | 参考 ZLua / ZLuaVM (Commit) |
+|---|---|---|---|---|---|
+| **`E1`（默认）** | `aot` | ZLuaVM 解释器 + 字节码 IC + 内联 `Vector2`/`Vector3` | Win64 / macOS / Android / iOS / PS5 | `v2.1.16` (`e961a93675468fb402acbe34e42d4f559c89fc46`) | ZLua `1.2.0` (`53c47d025ab8005140623c429771083234f6bfbb`) + ZLuaVM (`36385f975020b0196109441da81f17b7ab2ac6e4`) |
+| **`E2`** | `jit` | `E1` + 原生 x64 / ARM64 JIT | Win64 / macOS / Android（iOS / PS5 构建期禁止） | `v2.1.16` (`e961a93675468fb402acbe34e42d4f559c89fc46`) | ZLua `1.2.0` (`53c47d025ab8005140623c429771083234f6bfbb`) + ZLuaVM (`36385f975020b0196109441da81f17b7ab2ac6e4`) |
+| **`D+`** | `bridge` | 标准 Lua 5.3.5 + 共享原生桥接 | Win64 / macOS / Android / iOS / PS5 | `v2.1.16` (`e961a93675468fb402acbe34e42d4f559c89fc46`) | ZLua `1.2.0` (`53c47d025ab8005140623c429771083234f6bfbb`)（VM 为标准 Lua `5.3.5`） |
+
+### 安装方式
+
+1. **本地同级目录（推荐，开箱支持 UI 切换）**：将 `dist/0.2.14/com.funplus.xzlua` 复制到与 `Assets` 同级的 `XZLua/` 目录，在 `Packages/manifest.json` 中加入：
+   ```json
+   {
+     "dependencies": {
+       "com.funplus.xzlua": "file:../XZLua"
+     }
+   }
+   ```
+2. **Git URL 安装**：在 `Packages/manifest.json` 中使用：
+   ```json
+   {
+     "dependencies": {
+       "com.funplus.xzlua": "https://github.com/killop/xzlua.git?path=dist/0.2.14/com.funplus.xzlua"
+     }
+   }
+   ```
+   只读 `PackageCache` 下默认运行 `E1`；如需在 Unity 内切换 `D+` / `E2`，可在 `Project Settings → XZLua` 点击 **Embed Package into Packages/com.funplus.xzlua** 一键转为本地可写包。
+
+### UI 与构建期切换机制
+
+- 三档原生插件二进制统一存于 Unity 资产库忽略的 `Plugins~/{bridge,aot,jit}/`（零同名 `xlua.dll` 冲突），`Runtime/Plugins/` 始终只保留当前激活档位的单套插件与稳定 `.meta` GUID。
+- 在 Unity 中打开 **`Project Settings → XZLua`**（或菜单 **`XLua → XZLua Settings...`**），选择 `D+` / `E1` / `E2` 并点击 **Apply Engine**：
+  - 写入项目侧配置文件 `ProjectSettings/XZLuaSettings.json`（推荐纳入业务工程 Git，团队成员拉取后启动 Editor 时自动同步对应档位）。
+  - 若当前 Windows Editor 进程已经运行过 Play Mode 锁定了 `xlua.dll`，会自动保存目标档位并在下次重启 Editor 时自动完成替换（Android 等非锁定平台插件即时生效）。
+  - 构建期由 `XZLuaEngineBuildGuard`（`IPreprocessBuildWithReport`）校验 SHA-256 并强制拦截在 iOS / PS5 / Switch / WebGL 等 W^X 平台构建 `E2`。
+- CI / 批处理切换命令：
+  ```powershell
+  $env:XZ_ENGINE = "E2"
+  & $unity -batchmode -nographics -quit -projectPath $proj -buildTarget Win64 -executeMethod CSObjectWrapEditor.XZLuaEngineSwitcher.SwitchEngineFromCommandLine
+  ```
+- 重建与附加平台合入命令（iOS / macOS / 私有 PS5）：
+  ```powershell
+  python -B tools/funplus_upm.py
+  python -B tools/funplus_upm.py --overlay dist/0.2.14/com.funplus.xzlua E1 ios-arm64 path/to/libxlua.a
+  ```
+
+---
+
+## 历史分档组装与绑定规则（`0.2.1` – `0.2.13`）
+
+Unity 2022.3.62f2，Win64 x64。历史版本中四个目录各自包含完整的 Runtime、Editor、模板、Lua 资源和一个插件，包名相同。工程无需另装腾讯 xLua。
 
 | 选择 | 目录 | 用途 |
 | --- | --- | --- |

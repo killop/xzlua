@@ -1,10 +1,10 @@
 # XZLua
 
-**面向 Unity 的高性能、低内存、零逐类型 Wrap 膨胀的 xLua 兼容运行时（当前版本 `0.2.13`）。**
+**面向 Unity 的高性能、低内存、零逐类型 Wrap 膨胀的 xLua 兼容运行时（当前统一包版本 `0.2.14` · `com.funplus.xzlua`）。**
 
-XZLua 保留腾讯 [xLua v2.1.16](vendor/Tencent-xLua) 的 `LuaEnv`、`ObjectTranslator`、`LuaCallCSharp` / `CSharpCallLua` / `GCOptimize` 编程接口与业务语义，融合 **Editor Mono 与 IL2CPP 共享绑定架构**、**原生对象池与按需懒发现**、[ZLua 1.2.0](vendor/Code-Philosophy-ZLua) 的 **ZLuaVM 内联缓存 / Native JIT** 以及 **五端跨平台原生层**（Windows / macOS / Android / iOS / PS5）。
+XZLua 保留腾讯 [xLua v2.1.16](vendor/Tencent-xLua)（`e961a93675468fb402acbe34e42d4f559c89fc46`）的 `LuaEnv`、`ObjectTranslator`、`LuaCallCSharp` / `CSharpCallLua` / `GCOptimize` 编程接口与业务语义，将 **`D+` / `E1` / `E2` 三档原生引擎统一封装为单个 Unity Package（[`dist/0.2.14/com.funplus.xzlua`](dist/0.2.14/com.funplus.xzlua)）**，支持在 Unity **`Project Settings → XZLua`** 中通过 UI 一键切换引擎并自动校验构建。
 
-> **完整逐项数据、测试方法、复现脚本与全版本历史见：[BENCHMARK.md](BENCHMARK.md) · [0.2.13 详细报告](reports/aligned/Results.md)**
+> **完整逐项数据、测试方法、复现脚本与全版本历史见：[BENCHMARK.md](BENCHMARK.md) · [0.2.13 性能实测报告](reports/aligned/Results.md) · [0.2.14 单包三引擎真机切换验证](reports/package/switch_verification.json)**
 
 ---
 
@@ -21,14 +21,17 @@ XZLua 保留腾讯 [xLua v2.1.16](vendor/Tencent-xLua) 的 `LuaEnv`、`ObjectTra
 
 ---
 
-## 引擎档位与选型推荐
+## 统一单包三引擎与上游版本映射（`com.funplus.xzlua` v`0.2.14`）
 
-| 档位 | VM 内核与加速层级 | 适用平台 | 推荐场景 |
-|---|---|---|---|
-| **`E1`（推荐主力）** | ZLuaVM 解释器 + 字节码指令点 IC + 内联 `Vector2`/`Vector3`（无 JIT） | **全五端**（Win64 / macOS / Android / iOS / PS5） | **绝大多数项目默认首选**：全平台一套无 W^X 限制、长跑 P99 `0.035 ms`、千类型内存与包体几乎追平 `D+`、11-op 全胜 ZLua `1.73×` |
-| **`E2`** | `E1` + 原生 x64 / ARM64 JIT | Win64 / macOS / Android（iOS / PS5 编译期禁用） | 允许 JIT 的平台且存在重度纯 Lua 数值计算时，作为 `E1` 的平台加速档按端切换 |
-| **`D+`** | 原版标准 Lua 5.3.5 + 共享原生桥接（无内联向量、无 JIT） | **全五端** | 极度保守、要求坚持标准 Lua 5.3.5 VM 且无高频 `Vector3` 热点循环的项目 |
-| **`D`** | 共享 C# 绑定 + 腾讯原版标准 Lua 5.3.5 DLL | Win64 | 纯托管绑定基线对照 |
+交付目录为 **[`dist/0.2.14/com.funplus.xzlua`](dist/0.2.14/com.funplus.xzlua)**，将 **`D+`、`E1`、`E2`** 合并为一个 UPM Package（不再拆分多包，不再包含仅作基准对照的 `D`），默认激活 **`E1`**，可在 Unity 内通过 **`Project Settings → XZLua`**（或菜单 **`XLua → XZLua Settings...`**）随时切换，切换配置保存在业务工程的 `ProjectSettings/XZLuaSettings.json` 中供团队与 CI 同步。
+
+| 档位 | VM 内核与特性 | 适用平台 | 兼容 xLua 版本 & Commit | 参考 ZLua / ZLuaVM 版本 & Commit | 推荐场景 |
+|---|---|---|---|---|---|
+| **`E1`（默认推荐）** | ZLuaVM 解释器 + 字节码 IC + 内联 `Vector2`/`Vector3`（无 JIT） | **全五端**（Win64 / macOS / Android / iOS / PS5） | `v2.1.16` (`e961a9367546`) | ZLua `1.2.0` (`53c47d025ab8`) + ZLuaVM (`36385f975020`) | **默认主力**：全平台一套无 W^X 限制、长跑 P99 `0.035 ms`、千类型内存与包体追平 `D+`、11-op 全胜 ZLua `1.73×` |
+| **`E2`** | `E1` + 原生 x64 / ARM64 JIT | Win64 / macOS / Android（iOS / PS5 构建期自动拦截） | `v2.1.16` (`e961a9367546`) | ZLua `1.2.0` (`53c47d025ab8`) + ZLuaVM (`36385f975020`) | 允许 JIT 的平台且存在重度纯 Lua 数值计算时，按端切换加速 |
+| **`D+`** | 标准 Lua 5.3.5 + 共享原生桥接（装箱向量、无 JIT） | **全五端**（Win64 / macOS / Android / iOS / PS5） | `v2.1.16` (`e961a9367546`) | ZLua `1.2.0` (`53c47d025ab8`)（对象池/工具设计参考，VM 为标准 Lua `5.3.5`） | 坚持标准 Lua 5.3.5 VM 且依赖原生向量别名语义的保守项目 |
+
+完整 40 位 Git Commit ID 与各端插件 SHA-256 均已写入 [`package.json`](dist/0.2.14/com.funplus.xzlua/package.json)、[`Plugins~/manifest.json`](dist/0.2.14/com.funplus.xzlua/Plugins~/manifest.json) 并在 Unity Settings UI 中可直接查看与一键复制。
 
 ---
 
@@ -80,27 +83,50 @@ XZLua 保留腾讯 [xLua v2.1.16](vendor/Tencent-xLua) 的 `LuaEnv`、`ObjectTra
 
 ## 快速上手
 
-### 1. 从源码构建 UPM 或 Assets 包
+### 1. 安装 Unity Package（`com.funplus.xzlua`）
 
-发布归档（`dist/`）与测试工程（`test/`）为可重建产物，未纳入 Git。检出仓库后（需 Python 3.12+ 与对应平台 C++ 工具链）：
+**方式 A · 本地同级目录安装（推荐，支持直接在 Unity UI 切换 `D+` / `E1` / `E2`）**
+
+将仓库中的 [`dist/0.2.14/com.funplus.xzlua`](dist/0.2.14/com.funplus.xzlua) 复制到业务工程与 `Assets` 同级的 `XZLua/` 目录，在 `Packages/manifest.json` 中添加：
+
+```json
+{
+  "dependencies": {
+    "com.funplus.xzlua": "file:../XZLua"
+  }
+}
+```
+
+**方式 B · Git URL 直接安装（默认开箱即用 `E1`，在 UI 点击 `Embed Package` 即可转为可切换）**
+
+```json
+{
+  "dependencies": {
+    "com.funplus.xzlua": "https://github.com/killop/xzlua.git?path=dist/0.2.14/com.funplus.xzlua"
+  }
+}
+```
+
+### 2. 在 Unity UI / CI 中切换引擎
+
+- **Editor UI**：打开 **`Project Settings → XZLua`**（或菜单 **`XLua → XZLua Settings...`**），在 `D+` / `E1` / `E2` 间单选并点击 **`Apply Engine`**；界面同时展示各档位兼容的 xLua / 参考 ZLua / ZLuaVM Commit ID、插件 SHA-256 与 iOS/PS5 W^X 守卫状态。
+- **CI / 批处理**：设置环境变量 `XZ_ENGINE=D+|E1|E2` 并执行 `-executeMethod CSObjectWrapEditor.XZLuaEngineSwitcher.SwitchEngineFromCommandLine`。
+- **源码重建统一包与离线回归**：
 
 ```powershell
-# 生成全部 4 档 UPM 包（含 Win64 插件及多平台 PluginImporter .meta）
-python -B tools/upm.py --work test\release
+# 从验证过的原生产物重建 dist/0.2.14/com.funplus.xzlua（与 .tgz、validation.json）
+python -B tools/funplus_upm.py
 
-# 或单独导出某一档 Assets 目录（standard / bridge / aot / jit）
-python -B tools/package.py test\export\aot --engine aot
+# 按引擎合入 iOS / macOS / 私有 PS5 原生二进制（自动拒绝 E2 合入 iOS/PS5）
+python -B tools/funplus_upm.py --overlay dist/0.2.14/com.funplus.xzlua E1 ios-arm64 path\to\libxlua.a
 
-# 合入 iOS / macOS / 私有 PS5 原生二进制到已解包的 UPM 目录
-python -B tools/upm.py --overlay test\release\dist\aot\com.xzlua.runtime ios-arm64 path\to\libxlua.a
-
-# 运行全部 180 项离线回归测试（无需 Unity，约 5 秒）
+# 运行全部 185 项离线回归测试（无需 Unity，约 5 秒）
 python -B -m unittest discover -s tools -t tools
 ```
 
-详细 UPM 安装与从旧版 xLua 迁移步骤见 [docs/upm.md](docs/upm.md)。
+详细安装、切换原理与从旧版 xLua 迁移步骤见 [docs/upm.md](docs/upm.md)。
 
-### 2. 基本用法与运行时开关
+### 3. 基本用法与运行时开关
 
 ```csharp
 using XLua;
@@ -148,14 +174,16 @@ using (var env = new LuaEnv())
 ## 仓库结构
 
 ```text
-runtime/       共享 C# 绑定运行时、按需签名执行器与自动代码生成器（Editor Mono & IL2CPP 共用）
-native/        跨平台 C/C++ 原生桥接、对象池、ABI 自检与五端适配层（冻结上游置于 native/xlua、native/zluavm）
-patches/       对锁定 xLua v2.1.16 源码的最小可重放补丁集
-tools/         构建、UPM 打包、跨平台交叉编译验证、全套基准探针与 180 项自动化测试
-reports/       各版本（0.2.1 – 0.2.13）已核验实测报告与原始 JSON/CSV 证据
-docs/          安装、绑定语义与五端跨平台指南
-baselines/     锁定上游依赖校验清单（xLua / ZLua / Lua 5.3.5）
-vendor/        锁定上游源码快照（按各自上游许可证分发）
+dist/0.2.14/com.funplus.xzlua/  统一单包 Unity Package（含 D+/E1/E2 三档插件、切换器与 Project Settings UI）
+upm/Editor/                     统一单包 Editor 源码（XZLuaSettings、XZLuaEngineSwitcher、XZLuaSettingsProvider）
+runtime/                        共享 C# 绑定运行时、按需签名执行器与自动代码生成器（Editor Mono & IL2CPP 共用）
+native/                         跨平台 C/C++ 原生桥接、对象池、ABI 自检与五端适配层（冻结上游置于 native/xlua、native/zluavm）
+patches/                        对锁定 xLua v2.1.16 源码的最小可重放补丁集
+tools/                          构建、UPM 打包、跨平台交叉编译验证、全套基准探针与 185 项自动化测试
+reports/                        各版本（0.2.1 – 0.2.14）已核验实测报告与原始 JSON/CSV 证据
+docs/                           安装、绑定语义与五端跨平台指南
+baselines/                      锁定上游依赖校验清单（xLua / ZLua / Lua 5.3.5）
+vendor/                         锁定上游源码快照（按各自上游许可证分发）
 ```
 
 ## 上游依赖与许可
