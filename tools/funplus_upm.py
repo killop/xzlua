@@ -38,6 +38,7 @@ PLATFORM_FILES = (
 EXTRA_TARGET_REL = {
     'ios-arm64': ('iOS ARM64', 'iOS/libxlua.a'),
     'macos-universal': ('macOS Universal2', 'macOS/xlua.bundle'),
+    'linux-x86_64': ('Linux x86_64', 'Linux/x86_64/libxlua.so'),
     'ps5': ('PS5 (Prospero)', 'PS5/libxlua.a'),
 }
 
@@ -347,6 +348,7 @@ def build(out_dir, *, version=VERSION, source_dist=ROOT / 'dist/0.2.13'):
     upm.put(pkg / 'package.json', package_json)
 
     _write_package_meta(pkg)
+    _cache_plugin_metas(pkg)
 
     # Create tarball and validation manifest
     tarball = out_dir / f'{NAME}-{version}.tgz'
@@ -380,8 +382,58 @@ def build(out_dir, *, version=VERSION, source_dist=ROOT / 'dist/0.2.13'):
     return validation
 
 
-def overlay(pkg_dir, engine_id, target, binary_path):
-    """Overlay an extra platform binary (ios-arm64 / macos-universal / ps5) into one engine of com.funplus.xzlua."""
+def _cache_plugin_metas(pkg):
+    """Mirror deterministic Runtime/Plugins/**/*.meta into Plugins~/meta/ for clean restore across E2 <-> E1 switches."""
+    active_root = pkg / 'Runtime/Plugins'
+    meta_cache = pkg / 'Plugins~/meta'
+    if meta_cache.exists():
+        shutil.rmtree(meta_cache)
+    for m in sorted(active_root.rglob('*.meta')):
+        rel = m.relative_to(active_root).as_posix() + '.tpl'
+        upm.put(meta_cache / rel, m.read_bytes())
+
+
+def refresh_validation(pkg_dir, *, write_tarball=True):
+    """Recompute validation.json (and optional .tgz) next to com.funplus.xzlua after overlays."""
+    pkg = Path(pkg_dir)
+    out_dir = pkg.parent
+    cfg = verify(pkg)
+    val_path = out_dir / 'validation.json'
+    prev = json.loads(val_path.read_text('utf8')) if val_path.is_file() else {}
+    tarball = out_dir / f"{cfg['name']}-{cfg['version']}.tgz"
+    if write_tarball:
+        if tarball.exists():
+            tarball.unlink()
+        upm.archive(pkg, tarball)
+        verify(pkg, tarball=tarball)
+    val = dict(
+        format='upm-unified',
+        name=cfg['name'],
+        version=cfg['version'],
+        protocol=cfg['xzlua']['protocol'],
+        defaultEngine=cfg['xzlua']['defaultEngine'],
+        folder=cfg['name'],
+        archive=tarball.name,
+        sha256=sha(tarball.read_bytes()) if tarball.is_file() else prev.get('sha256', ''),
+        content=upm.digest(upm.manifest(pkg)),
+        native=prev.get('native', {}),
+        upstream=cfg['xzlua']['upstream'],
+        engines={
+            eng_id: dict(
+                tag=cfg['xzlua']['engines'][eng_id]['tag'],
+                compatibleXLua=cfg['xzlua']['engines'][eng_id]['compatibleXLua'],
+                referenceZLua=cfg['xzlua']['engines'][eng_id]['referenceZLua'],
+                plugins=cfg['xzlua']['engines'][eng_id]['plugins'],
+            )
+            for eng_id, _ in ENGINES
+        },
+    )
+    upm.put(val_path, val)
+    return val
+
+
+def overlay(pkg_dir, engine_id, target, binary_path, *, update_validation=False):
+    """Overlay an extra platform binary (ios-arm64 / macos-universal / linux-x86_64 / ps5) into one engine."""
     pkg = Path(pkg_dir)
     check(target in EXTRA_TARGET_REL, 'unsupported overlay target: ' + target)
     check(not (engine_id == 'E2' and target in ('ios-arm64', 'ps5')),
@@ -412,6 +464,12 @@ def overlay(pkg_dir, engine_id, target, binary_path):
     entry['files'].append(dict(path=rel_path, platform=plat_label, bytes=size, sha256=digest))
     upm.put(manifest_path, manifest)
 
+    # Keep package.json plugin fingerprints synchronized with Plugins~/manifest.json
+    pkg_json_path = pkg / 'package.json'
+    pkg_cfg = json.loads(pkg_json_path.read_text('utf8'))
+    pkg_cfg['xzlua']['engines'][engine_id]['plugins'][rel_path] = digest
+    upm.put(pkg_json_path, pkg_cfg)
+
     # Also update active Runtime/Plugins if overlaying the default engine
     if engine_id == manifest['defaultEngine']:
         active_dst = pkg / 'Runtime/Plugins' / rel_path
@@ -423,6 +481,9 @@ def overlay(pkg_dir, engine_id, target, binary_path):
             active_dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, active_dst)
         _write_package_meta(pkg)
+        _cache_plugin_metas(pkg)
+    if update_validation:
+        refresh_validation(pkg, write_tarball=False)
     return dict(engine=engine_id, target=target, path=rel_path, sha256=digest, bytes=size)
 
 
@@ -498,6 +559,8 @@ def main():
     parser.add_argument('--verify', type=Path, default=None, help='verify an existing com.funplus.xzlua directory')
     parser.add_argument('--overlay', nargs=4, metavar=('PKG_DIR', 'ENGINE', 'TARGET', 'BINARY'),
                         help='overlay extra platform plugin into an engine inside com.funplus.xzlua')
+    parser.add_argument('--refresh-validation', type=Path, default=None,
+                        help='verify and refresh validation.json + tarball for an existing com.funplus.xzlua')
     args = parser.parse_args()
     if args.verify:
         cfg = verify(args.verify)
@@ -505,6 +568,9 @@ def main():
     elif args.overlay:
         res = overlay(*args.overlay)
         print(json.dumps(res, indent=2))
+    elif args.refresh_validation:
+        val = refresh_validation(args.refresh_validation, write_tarball=True)
+        print(json.dumps(val, indent=2, ensure_ascii=False))
     else:
         val = build(args.out, version=args.version, source_dist=args.source_dist)
         print(json.dumps(val, indent=2, ensure_ascii=False))

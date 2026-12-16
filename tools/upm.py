@@ -31,6 +31,7 @@ EXTRA_PLUGINS = {
     'android-x86_64': 'Runtime/Plugins/Android/libs/x86_64/libxlua.so',
     'ios-arm64': 'Runtime/Plugins/iOS/libxlua.a',
     'macos-universal': 'Runtime/Plugins/macOS/xlua.bundle',
+    'linux-x86_64': 'Runtime/Plugins/Linux/x86_64/libxlua.so',
     'ps5': 'Runtime/Plugins/PS5/libxlua.a',
 }
 
@@ -130,6 +131,23 @@ def plugin_meta(rel, guid):
             '      enabled: 1\n'
             '      settings:\n'
             '        CPU: AnyCPU\n'
+        )
+    elif rel == EXTRA_PLUGINS['linux-x86_64']:
+        body = (
+            '  - first:\n'
+            '      Editor: Editor\n'
+            '    second:\n'
+            '      enabled: 1\n'
+            '      settings:\n'
+            '        CPU: x86_64\n'
+            '        DefaultValueInitialized: true\n'
+            '        OS: Linux\n'
+            '  - first:\n'
+            '      Standalone: Linux64\n'
+            '    second:\n'
+            '      enabled: 1\n'
+            '      settings:\n'
+            '        CPU: x86_64\n'
         )
     elif rel == EXTRA_PLUGINS['ps5']:
         body = (

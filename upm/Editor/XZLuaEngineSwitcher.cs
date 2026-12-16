@@ -195,14 +195,17 @@ namespace CSObjectWrapEditor
                 return "Unknown";
 
             string runtimePlugins = Path.Combine(root, RuntimePluginsRel);
+            var allKnownPaths = CollectAllKnownPluginPaths(manifest);
             for (int i = 0; i < manifest.engines.Length; ++i)
             {
                 var entry = manifest.engines[i];
                 if (entry.files == null || entry.files.Length == 0) continue;
+                var ownPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 bool allMatch = true;
                 for (int j = 0; j < entry.files.Length; ++j)
                 {
                     var pf = entry.files[j];
+                    ownPaths.Add(pf.path);
                     string dst = Path.Combine(runtimePlugins, pf.path.Replace('/', Path.DirectorySeparatorChar));
                     if (!EntryExists(dst) || !string.Equals(Sha256Entry(dst), pf.sha256, StringComparison.OrdinalIgnoreCase))
                     {
@@ -210,9 +213,47 @@ namespace CSObjectWrapEditor
                         break;
                     }
                 }
+                if (allMatch)
+                {
+                    foreach (var known in allKnownPaths)
+                    {
+                        if (ownPaths.Contains(known)) continue;
+                        string extra = Path.Combine(runtimePlugins, known.Replace('/', Path.DirectorySeparatorChar));
+                        if (EntryExists(extra)) { allMatch = false; break; }
+                    }
+                }
                 if (allMatch) return entry.id;
             }
             return "Modified/Mismatch";
+        }
+
+        static HashSet<string> CollectAllKnownPluginPaths(XZLuaEngineManifest manifest)
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (manifest == null || manifest.engines == null) return set;
+            foreach (var e in manifest.engines)
+            {
+                if (e.files == null) continue;
+                foreach (var pf in e.files) set.Add(pf.path);
+            }
+            return set;
+        }
+
+        static void RestoreCachedMetaIfMissing(string packageRoot, string relPath, string activeDst)
+        {
+            string metaDst = activeDst + ".meta";
+            if (File.Exists(metaDst)) return;
+            string metaSrc = Path.Combine(packageRoot, PluginsCacheDir, "meta", relPath.Replace('/', Path.DirectorySeparatorChar) + ".meta.tpl");
+            if (File.Exists(metaSrc))
+                File.Copy(metaSrc, metaDst, overwrite: false);
+        }
+
+        static void RemoveEntryAndMeta(string path)
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, true);
+            else if (File.Exists(path)) File.Delete(path);
+            string meta = path + ".meta";
+            if (File.Exists(meta)) File.Delete(meta);
         }
 
         public static bool IsWxRestrictedTarget(BuildTarget target)
@@ -336,17 +377,21 @@ namespace CSObjectWrapEditor
 
             var lockedFiles = new List<string>();
             int copied = 0;
+            var ownPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < entry.files.Length; ++i)
             {
                 var pf = entry.files[i];
+                ownPaths.Add(pf.path);
                 string relOs = pf.path.Replace('/', Path.DirectorySeparatorChar);
                 string src = Path.Combine(cacheRoot, relOs);
                 string dst = Path.Combine(activeRoot, relOs);
+                RestoreCachedMetaIfMissing(root, pf.path, dst);
                 if (EntryExists(dst) && string.Equals(Sha256Entry(dst), pf.sha256, StringComparison.OrdinalIgnoreCase))
                     continue;
                 try
                 {
                     CopyEntry(src, dst);
+                    RestoreCachedMetaIfMissing(root, pf.path, dst);
                     ++copied;
                 }
                 catch (IOException)
@@ -357,6 +402,21 @@ namespace CSObjectWrapEditor
                 {
                     lockedFiles.Add(pf.path);
                 }
+            }
+
+            // Remove plugins that belong only to other engines (e.g. iOS/libxlua.a when switching to E2).
+            foreach (var known in CollectAllKnownPluginPaths(manifest))
+            {
+                if (ownPaths.Contains(known)) continue;
+                string extra = Path.Combine(activeRoot, known.Replace('/', Path.DirectorySeparatorChar));
+                if (!EntryExists(extra)) continue;
+                try
+                {
+                    RemoveEntryAndMeta(extra);
+                    ++copied;
+                }
+                catch (IOException) { lockedFiles.Add(known); }
+                catch (UnauthorizedAccessException) { lockedFiles.Add(known); }
             }
 
             if (saveSettings)

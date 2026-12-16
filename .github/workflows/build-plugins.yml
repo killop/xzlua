@@ -1,0 +1,149 @@
+name: Build Multi-Platform Native Plugins
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-plugins.yml'
+      - 'native/**'
+      - 'tools/native.py'
+      - 'tools/build_linux.py'
+
+jobs:
+  apple-ios-macos:
+    name: Apple iOS ARM64 + macOS Universal2
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Xcode toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk macosx --show-sdk-path
+
+      - name: Build iOS ARM64 static libraries (D+ bridge & E1 aot)
+        run: |
+          python3 -B tools/native.py build/ios/bridge --standard --target ios-arm64
+          python3 -B tools/native.py build/ios/aot --target ios-arm64
+
+      - name: Verify iOS ARM64 architectures & App Store TRC compliance
+        run: |
+          python3 - <<'PY'
+          import subprocess, sys
+          forbidden = {'_popen', '_pclose', '_system', '_tmpnam', '_mkstemp', '_tmpfile', '_dlopen',
+                       'popen', 'pclose', 'system', 'tmpnam', 'mkstemp', 'tmpfile', 'dlopen'}
+          for tag in ('bridge', 'aot'):
+              lib = f'build/ios/{tag}/libxlua.a'
+              arch = subprocess.check_output(['lipo', '-info', lib], text=True)
+              print(f'iOS {tag} lipo:', arch.strip())
+              assert 'arm64' in arch, arch
+              undef = subprocess.check_output(['nm', '-u', lib], text=True)
+              found = {tok for line in undef.splitlines() for tok in line.split() if tok in forbidden}
+              assert not found, f'Forbidden TRC symbols in iOS {tag}: {found}'
+              defined = subprocess.check_output(['nm', '-g', '--defined-only', lib], text=True)
+              for sym in ('_lua_newstate', '_xzlua_probe_abi', '_xzlua_probe_invoke', '_xzlua_set_symbol_resolver'):
+                  assert sym in defined, f'Missing {sym} in iOS {tag}'
+              print(f'iOS {tag} TRC & exports OK')
+          PY
+
+      - name: Build macOS Universal2 bundles (D+ bridge, E1 aot, E2 jit)
+        run: |
+          python3 -B tools/native.py build/macos/bridge --standard --target macos-universal
+          python3 -B tools/native.py build/macos/aot --target macos-universal
+          python3 -B tools/native.py build/macos/jit --jit --target macos-universal
+
+      - name: Verify macOS Universal2 slices & exports
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          for tag in ('bridge', 'aot', 'jit'):
+              macho = f'build/macos/{tag}/xlua.bundle/Contents/MacOS/xlua'
+              info = subprocess.check_output(['lipo', '-info', macho], text=True)
+              print(f'macOS {tag} lipo:', info.strip())
+              assert 'arm64' in info and 'x86_64' in info, info
+              syms = subprocess.check_output(['nm', '-gU', macho], text=True)
+              for sym in ('_lua_newstate', '_xzlua_probe_abi', '_xzlua_probe_invoke', '_xzlua_set_symbol_resolver'):
+                  assert sym in syms, f'Missing {sym} in macOS {tag}'
+              print(f'macOS {tag} Universal2 & exports OK')
+          PY
+
+      - name: Stage Apple artifacts
+        run: |
+          mkdir -p out/apple/ios/bridge out/apple/ios/aot out/apple/macos/bridge out/apple/macos/aot out/apple/macos/jit
+          cp build/ios/bridge/libxlua.a out/apple/ios/bridge/libxlua.a
+          cp build/ios/aot/libxlua.a out/apple/ios/aot/libxlua.a
+          cp -R build/macos/bridge/xlua.bundle out/apple/macos/bridge/xlua.bundle
+          cp -R build/macos/aot/xlua.bundle out/apple/macos/aot/xlua.bundle
+          cp -R build/macos/jit/xlua.bundle out/apple/macos/jit/xlua.bundle
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apple-plugins
+          path: out/apple
+
+  linux-x86_64:
+    name: Linux x86_64 (D+ / E1 / E2)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Linux x86_64 shared libraries
+        run: |
+          python3 -B tools/build_linux.py out/linux
+          ls -lh out/linux/*/libxlua.so
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-plugins
+          path: out/linux
+
+  assemble-prebuilt:
+    name: Assemble Multi-Platform com.funplus.xzlua
+    needs: [apple-ios-macos, linux-x86_64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: apple-plugins
+          path: prebuilt/apple
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-plugins
+          path: prebuilt/linux
+
+      - name: Overlay iOS, macOS, and Linux binaries into dist/0.2.14/com.funplus.xzlua
+        run: |
+          PKG=dist/0.2.14/com.funplus.xzlua
+          python3 -B tools/funplus_upm.py --overlay "$PKG" D+ ios-arm64       prebuilt/apple/ios/bridge/libxlua.a
+          python3 -B tools/funplus_upm.py --overlay "$PKG" E1 ios-arm64       prebuilt/apple/ios/aot/libxlua.a
+          python3 -B tools/funplus_upm.py --overlay "$PKG" D+ macos-universal prebuilt/apple/macos/bridge/xlua.bundle
+          python3 -B tools/funplus_upm.py --overlay "$PKG" E1 macos-universal prebuilt/apple/macos/aot/xlua.bundle
+          python3 -B tools/funplus_upm.py --overlay "$PKG" E2 macos-universal prebuilt/apple/macos/jit/xlua.bundle
+          python3 -B tools/funplus_upm.py --overlay "$PKG" D+ linux-x86_64    prebuilt/linux/bridge/libxlua.so
+          python3 -B tools/funplus_upm.py --overlay "$PKG" E1 linux-x86_64    prebuilt/linux/aot/libxlua.so
+          python3 -B tools/funplus_upm.py --overlay "$PKG" E2 linux-x86_64    prebuilt/linux/jit/libxlua.so
+          python3 -B tools/funplus_upm.py --refresh-validation "$PKG"
+          ls -la "$PKG/Runtime/Plugins"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: com.funplus.xzlua-0.2.14-all-platforms
+          path: |
+            dist/0.2.14/com.funplus.xzlua-0.2.14.tgz
+            dist/0.2.14/validation.json
+
+      - name: Push prebuilt multi-platform package to branch ci/prebuilt-0.2.14
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B ci/prebuilt-0.2.14
+          git add dist/0.2.14/com.funplus.xzlua dist/0.2.14/validation.json
+          git commit -m "ci: bundle real prebuilt iOS ARM64, macOS Universal2, and Linux x86_64 plugins into com.funplus.xzlua 0.2.14"
+          git push --force origin ci/prebuilt-0.2.14
