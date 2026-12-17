@@ -1,0 +1,10 @@
+{
+  "name": "XZLua.Editor",
+  "includePlatforms": [
+    "Editor"
+  ],
+  "references": [
+    "XZLua.Runtime"
+  ],
+  "autoReferenced": true
+}
