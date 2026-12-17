@@ -51,6 +51,15 @@ TIER2_ONLY_TEST_METHODS = {
     'test_live_unity_high_stripping_lua_link_scanner_ab',
 }
 
+# Pure C++ native-only gates that can be safely skipped in --managed-only (Channel A)
+# when sources.fingerprint() proves native/ C/C++ sources are bit-for-bit unchanged.
+NATIVE_CPP_ONLY_TEST_METHODS = {
+    'test_native_asan_hell_fault_injection_and_fuzz',
+    'test_ndk_clang_strict_ub_audit',
+    'test_clang_tidy_path_sensitive_static_analysis',
+    'test_property_based_object_store_model_and_shrinker',
+}
+
 
 def _iter_tests(suite):
     for item in suite:
@@ -60,32 +69,39 @@ def _iter_tests(suite):
             yield item
 
 
-def discover_tier1_suite():
+def discover_tier1_suite(*, managed_only=False):
     loader = unittest.TestLoader()
     raw = loader.discover(str(TOOLS_DIR), pattern='test_*.py', top_level_dir=str(TOOLS_DIR))
     filtered = unittest.TestSuite()
     excluded = []
+    skip_methods = set(TIER2_ONLY_TEST_METHODS)
+    if managed_only:
+        skip_methods |= NATIVE_CPP_ONLY_TEST_METHODS
     for test in _iter_tests(raw):
         method = getattr(test, '_testMethodName', '')
-        if method in TIER2_ONLY_TEST_METHODS:
+        if method in skip_methods:
             excluded.append(test.id())
         else:
             filtered.addTest(test)
     return filtered, excluded
 
 
-def run_tier1(*, verbosity=2):
+def run_tier1(*, verbosity=2, managed_only=False):
     print('=' * 78)
-    print('[TIER 1] Fast Comprehensive Gate (All Offline Suites + 5 Hell-Mode + 6 Industrial Gates)')
+    if managed_only:
+        print('[TIER 1 · MANAGED-ONLY] Fast Managed Gate (Offline Suites + Roslyn + Cecil Hotfix + .NET 6 + Concurrency)')
+    else:
+        print('[TIER 1] Fast Comprehensive Gate (All Offline Suites + 5 Hell-Mode + 6 Industrial Gates)')
     print('=' * 78, flush=True)
     t0 = time.monotonic()
-    suite, excluded = discover_tier1_suite()
+    suite, excluded = discover_tier1_suite(managed_only=managed_only)
     runner = unittest.TextTestRunner(verbosity=verbosity, stream=sys.stdout)
     res = runner.run(suite)
     elapsed = round(time.monotonic() - t0, 2)
 
     summary = {
         'tier': 1,
+        'managedOnly': managed_only,
         'ok': res.wasSuccessful(),
         'testsRun': res.testsRun,
         'failures': len(res.failures),
@@ -205,14 +221,18 @@ def run_tier3(*, verbosity=2, soak_minutes=15.0, fuzz_iterations=5000):
 
 def print_manifest():
     suite, excluded = discover_tier1_suite()
+    managed_suite, _ = discover_tier1_suite(managed_only=True)
     manifest = {
-        'tier1_default_fast_comprehensive': {
+        'workflow_1_lightweight_test_tier1': {
+            'label': '轻量级测试 (Tier 1)',
+            'command': 'python -B tools/run_tests.py --tier 1  (纯改 C# 可加 --managed-only)',
             'description': 'All offline unit suites + 5 Hell-Mode local execution gates + 6 lightweight industrial gates',
-            'estimatedDuration': '~1-2 min local Windows (+ ~2-4 min Linux CI sanitizers & QEMU ARM64)',
+            'estimatedDuration': '~1 min local Windows (--managed-only ~30s; Linux CI sanitizers & QEMU ARM64 ~2-4m)',
             'approvalRequired': False,
             'testCount': suite.countTestCases(),
+            'managedOnlyTestCount': managed_suite.countTestCases(),
             'includes': [
-                'tools/test_*.py (186+ offline unit, patchset, UPM, ABI, platform & 22-bug regression tests)',
+                'tools/test_*.py (offline unit, patchset, UPM, ABI, platform & 22-bug regression tests)',
                 'tools/csc_matrix.py (Unity Roslyn 24-case cross-assembly & macro matrix)',
                 'tools/hotfix_cecil_gate.py (Mono.Cecil multi-asmdef Hotfix + P1-4 + P2-4)',
                 'tools/managed_runtime_torture.py (.NET 6 5-config D+/E1/E2 + HOTFIX 8-thread + M10)',
@@ -224,19 +244,33 @@ def print_manifest():
                 'tools/linux_sanitizer_gate.py + .github/workflows/tier1-sanitizers.yml (ASan+UBSan, TSan, QEMU ARM64, llvm-cov)',
             ],
         },
-        'tier2_release_merge_cumulative': {
-            'description': 'CUMULATIVE: Full Tier 1 + 5-platform Cloud CI binary compliance + real Unity 2022.3 IL2CPP/Mono verification',
+        'workflow_2_patch_release': {
+            'label': '小版本 (Patch Release, <10 min)',
+            'command': 'python -B tools/release_patch.py --version <X.Y.Z> [--execute] [--push]',
+            'description': 'Auto-routed <10 min patch release with automatic annotated Git tag v<X.Y.Z>',
+            'estimatedDuration': 'Channel A (managed-only): 2-3 min | Channel B (native + parallel CI/Unity): 5-8 min',
+            'approvalRequired': True,
+            'approvalFlag': '--execute / --push',
+            'tagsRelease': 'v<X.Y.Z> (annotated tag)',
+        },
+        'workflow_3_major_release_tier2': {
+            'label': '大版本 (Major Release · Tier 2)',
+            'command': 'python -B tools/run_tests.py --tier 2 --approve-tier2',
+            'description': 'CUMULATIVE: Full Tier 1 + 5-platform Cloud CI binary compliance + clean-workspace real Unity 2022.3 IL2CPP/Mono verification + docs sync + annotated Git tag v<X.Y.Z>',
             'estimatedDuration': '~10-15 min',
             'approvalRequired': True,
             'approvalFlag': '--approve-tier2',
+            'tagsRelease': 'v<X.Y.Z> (annotated tag)',
             'adds': [
                 *excluded,
                 'tools/verify_funplus_upm.py (Live Unity IL2CPP 3-engine switch, kill-switch, LinkScanner High-Strip A/B)',
             ],
         },
-        'tier3_heavy_endurance_cumulative': {
+        'workflow_4_ultimate_test_tier3': {
+            'label': '终极测试 (Ultimate · Tier 3)',
+            'command': 'python -B tools/run_tests.py --tier 3 --approve-tier3',
             'description': 'CUMULATIVE: Full Tier 1 + Full Tier 2 + 809-case parity + benchmarks + soak + diff-fuzz + mutation',
-            'estimatedDuration': '~35-60 min',
+            'estimatedDuration': '1-3 hours+',
             'approvalRequired': True,
             'approvalFlag': '--approve-tier3',
             'adds': [
@@ -262,6 +296,8 @@ def main():
                         help='Explicit user approval required to run Tier 3 (Soak, Deep Fuzz, Mutation, Benchmarks)')
     parser.add_argument('--skip-unity-verify', action='store_true',
                         help='Tier 2 only: assume verify_funplus_upm.py already ran and validate artifacts only')
+    parser.add_argument('--managed-only', action='store_true',
+                        help='Tier 1 only: skip pure C++ native gates when native/ sources are unchanged (~25-30s)')
     parser.add_argument('--soak-minutes', type=float, default=15.0, help='Tier 3 soak duration in minutes')
     parser.add_argument('--fuzz-iterations', type=int, default=5000, help='Tier 3 diff-fuzz iteration count')
     parser.add_argument('-q', '--quiet', action='store_true', help='Lower unittest verbosity')
@@ -291,7 +327,7 @@ def main():
         return 2
 
     if args.tier == 1:
-        rep = run_tier1(verbosity=verbosity)
+        rep = run_tier1(verbosity=verbosity, managed_only=args.managed_only)
     elif args.tier == 2:
         rep = run_tier2(verbosity=verbosity, run_unity_verify=not args.skip_unity_verify)
     else:

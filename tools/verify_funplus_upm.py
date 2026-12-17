@@ -678,22 +678,41 @@ def run_unity(unity, project, method, log_path, env_extra=None, timeout=900):
         raise subprocess.CalledProcessError(res.returncode, cmd)
 
 
-def verify_live(pkg_dir, work, unity):
+def verify_live(pkg_dir, work, unity, *, reuse_work=False, fast_e1_only=False):
     pkg_dir = Path(pkg_dir).resolve()
     cfg = funplus_upm.verify(pkg_dir)
     work = work_directory(work)
     check(work.is_relative_to(TEST_ROOT.resolve()), 'work must be inside test/')
-    check(not work.exists(), 'use a fresh work directory')
-    work.mkdir(parents=True)
+    if reuse_work and work.exists():
+        # Preserve project/Library (Bee/IL2CPP incremental cache) while cleanly refreshing package,
+        # generated bindings, settings, logs, and previous Player binaries.
+        for item in work.iterdir():
+            if item.name == 'project':
+                continue
+            if item.is_dir():
+                shutil.rmtree(item)
+            else:
+                item.unlink()
+        proj_old = work / 'project'
+        for stale in (proj_old / 'XZLua', proj_old / 'Assets/XZLuaGenerated',
+                      proj_old / 'ProjectSettings/XZLuaSettings.json',
+                      proj_old / 'Library/XZLua'):
+            if stale.is_dir():
+                shutil.rmtree(stale)
+            elif stale.is_file():
+                stale.unlink()
+    else:
+        check(not work.exists(), 'use a fresh work directory')
+        work.mkdir(parents=True)
 
     temp = work / 'tmp'
-    temp.mkdir()
+    temp.mkdir(exist_ok=True)
     base_env = dict(TMP=str(temp), TEMP=str(temp), TMPDIR=str(temp))
 
     project = work / 'project'
-    (project / 'Assets/Editor').mkdir(parents=True)
-    (project / 'ProjectSettings').mkdir(parents=True)
-    (project / 'Packages').mkdir(parents=True)
+    (project / 'Assets/Editor').mkdir(parents=True, exist_ok=True)
+    (project / 'ProjectSettings').mkdir(parents=True, exist_ok=True)
+    (project / 'Packages').mkdir(parents=True, exist_ok=True)
 
     # Copy unified package to sibling XZLua/ (matching local workflow)
     shutil.copytree(pkg_dir, project / 'XZLua')
@@ -725,11 +744,14 @@ def verify_live(pkg_dir, work, unity):
     build_guard_autosync = False
     sequence = [
         ('E1', 'none', dict(inline='True', jit='0', need_jit_entries=False)),
-        ('D+', 'cli',  dict(inline='False', jit='0', need_jit_entries=False)),
-        # For E2, deliberately write engine='E2' into XZLuaSettings.json while D+ stays on disk,
-        # proving XZLuaEngineBuildGuard (BuildPlayerProcessor -200) auto-syncs BEFORE PlayerBindings locks xlua.dll!
-        ('E2', 'build_guard', dict(inline='True', jit='1', need_jit_entries=True)),
     ]
+    if not fast_e1_only:
+        sequence.extend([
+            ('D+', 'cli',  dict(inline='False', jit='0', need_jit_entries=False)),
+            # For E2, deliberately write engine='E2' into XZLuaSettings.json while D+ stays on disk,
+            # proving XZLuaEngineBuildGuard (BuildPlayerProcessor -200) auto-syncs BEFORE PlayerBindings locks xlua.dll!
+            ('E2', 'build_guard', dict(inline='True', jit='1', need_jit_entries=True)),
+        ])
 
     for idx, (eng, switch_mode, expect) in enumerate(sequence, start=2):
         tag = dict(funplus_upm.ENGINES)[eng]
@@ -844,33 +866,34 @@ def verify_live(pkg_dir, work, unity):
         print(f'  Player {eng} PASSED ({build_s}s): {kv}', flush=True)
 
     # Step 5: Switch back to default E1 and confirm clean restore (including empty iOS folder recreation!)
-    print('[5/6] Restoring engine back to default E1 (including missing iOS folder + parent .meta)...', flush=True)
-    ios_dir = project / 'XZLua/Runtime/Plugins/iOS'
-    if ios_dir.exists():
-        shutil.rmtree(ios_dir)
-    if Path(str(ios_dir) + '.meta').exists():
-        Path(str(ios_dir) + '.meta').unlink()
     ps_path = project / 'ProjectSettings/XZLuaSettings.json'
-    ps = json.loads(ps_path.read_text('utf8'))
-    ps['autoSyncOnLoad'] = True
-    upm.put(ps_path, ps)
-    sw_back = work / 'switch-back-aot.log'
-    run_unity(unity, project, 'CSObjectWrapEditor.XZLuaEngineSwitcher.SwitchEngineFromCommandLine',
-              sw_back, dict(base_env, XZ_ENGINE='E1'))
-    restored_sha = sha((project / 'XZLua/Runtime/Plugins/x86_64/xlua.dll').read_bytes())
-    check(restored_sha == cfg['xzlua']['engines']['E1']['plugins']['x86_64/xlua.dll'], 'restore to E1 hash mismatch')
-    if has_ios:
-        ios_restored = project / 'XZLua/Runtime/Plugins/iOS/libxlua.a'
-        check(ios_restored.is_file() and sha(ios_restored.read_bytes()) == cfg['xzlua']['engines']['E1']['plugins']['iOS/libxlua.a'],
-              'restore to E1 iOS/libxlua.a mismatch')
-        check(Path(str(ios_restored) + '.meta').read_bytes() == (pkg_dir / 'Runtime/Plugins/iOS/libxlua.a.meta').read_bytes(),
-              'restore to E1 iOS/libxlua.a.meta GUID drift')
-        check(Path(str(ios_dir) + '.meta').read_bytes() == (pkg_dir / 'Runtime/Plugins/iOS.meta').read_bytes(),
-              'restore to E1 parent iOS.meta GUID drift')
+    if not fast_e1_only:
+        print('[5/6] Restoring engine back to default E1 (including missing iOS folder + parent .meta)...', flush=True)
+        ios_dir = project / 'XZLua/Runtime/Plugins/iOS'
+        if ios_dir.exists():
+            shutil.rmtree(ios_dir)
+        if Path(str(ios_dir) + '.meta').exists():
+            Path(str(ios_dir) + '.meta').unlink()
+        ps = json.loads(ps_path.read_text('utf8'))
+        ps['autoSyncOnLoad'] = True
+        upm.put(ps_path, ps)
+        sw_back = work / 'switch-back-aot.log'
+        run_unity(unity, project, 'CSObjectWrapEditor.XZLuaEngineSwitcher.SwitchEngineFromCommandLine',
+                  sw_back, dict(base_env, XZ_ENGINE='E1'))
+        restored_sha = sha((project / 'XZLua/Runtime/Plugins/x86_64/xlua.dll').read_bytes())
+        check(restored_sha == cfg['xzlua']['engines']['E1']['plugins']['x86_64/xlua.dll'], 'restore to E1 hash mismatch')
+        if has_ios:
+            ios_restored = project / 'XZLua/Runtime/Plugins/iOS/libxlua.a'
+            check(ios_restored.is_file() and sha(ios_restored.read_bytes()) == cfg['xzlua']['engines']['E1']['plugins']['iOS/libxlua.a'],
+                  'restore to E1 iOS/libxlua.a mismatch')
+            check(Path(str(ios_restored) + '.meta').read_bytes() == (pkg_dir / 'Runtime/Plugins/iOS/libxlua.a.meta').read_bytes(),
+                  'restore to E1 iOS/libxlua.a.meta GUID drift')
+            check(Path(str(ios_dir) + '.meta').read_bytes() == (pkg_dir / 'Runtime/Plugins/iOS.meta').read_bytes(),
+                  'restore to E1 parent iOS.meta GUID drift')
 
     # Step 6: High-stripping A/B verification of Lua CS.* Auto-Link Scanner!
     print('[6/6] Running High-stripping A/B test for Lua CS.* Link Scanner (Off vs AutoPreserve)...', flush=True)
-    ps = json.loads(ps_path.read_text('utf8'))
+    ps = json.loads(ps_path.read_text('utf8')) if ps_path.is_file() else {'engine': 'E1', 'autoSyncOnLoad': True}
     ps['linkScanMode'] = 'Off'
     ps['luaSourceRoots'] = ['Assets/Resources']
     ps['luaFileExtensions'] = ['.lua', '.lua.txt']
@@ -962,4 +985,9 @@ if __name__ == '__main__':
     parser.add_argument('--pkg', type=Path, default=ROOT / 'dist' / funplus_upm.VERSION / funplus_upm.NAME)
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--unity', type=Path, required=True)
-    verify_live(parser.parse_args().pkg, parser.parse_args().work, parser.parse_args().unity)
+    parser.add_argument('--reuse-work', action='store_true',
+                        help='Preserve project/Library Bee/IL2CPP incremental cache while refreshing XZLua package')
+    parser.add_argument('--fast-e1-only', action='store_true',
+                        help='Fast managed-only smoke: run default E1 IL2CPP + Kill-Switch + High-Strip A/B (skip D+/E2 rebuilds)')
+    args = parser.parse_args()
+    verify_live(args.pkg, args.work, args.unity, reuse_work=args.reuse_work, fast_e1_only=args.fast_e1_only)

@@ -137,11 +137,14 @@ python -B tools/funplus_upm.py --plugins-dir test/build-0.2.20 --out test/rebuil
 python -B tools/funplus_upm.py --overlay dist/0.2.20/com.funplus.xzlua E1 ps5 path\to\libxlua.a
 python -B tools/funplus_upm.py --refresh-validation dist/0.2.20/com.funplus.xzlua
 
-# 累计制三档自动化测试（Tier 1 含 195 项单测 + 5 大地狱级本地真执行 + 工业级静态/模型/并发门禁，约 1 分钟）
+# 四套标准测试与发版流程（详见 docs/workflows.md）
+# 1. 轻量级测试（195 项全绿 ~1 分钟；纯改 C# 可加 --managed-only 约 30 秒）
 python -B tools/run_tests.py --tier 1
-# Tier 2（含 Tier 1 + 5 端云端二进制门禁 + 真实 Unity IL2CPP 实机验收，需显式授权）
+# 2. 小版本快发（<10 分钟自动分流通道 A/B + 自动打版本 Tag vX.Y.Z；默认 --dry-run）
+python -B tools/release_patch.py --version 0.2.21 --execute --push
+# 3. 大版本（完整 Tier 1 + 5 端 CI + 干净工作区 Unity IL2CPP/Mono + 打 Tag，需显式授权）
 python -B tools/run_tests.py --tier 2 --approve-tier2
-# Tier 3（含 Tier 1 + Tier 2 + 809 项 Parity + Soak 内存斜率 + 差分 Fuzz + 变异测试，需显式授权）
+# 4. 终极测试（Tier 1 + Tier 2 + 809 项 Parity + Soak + 差分 Fuzz + 变异测试，需显式授权）
 python -B tools/run_tests.py --tier 3 --approve-tier3
 ```
 
@@ -185,6 +188,7 @@ using (var env = new LuaEnv())
 |---|---|
 | [BENCHMARK.md](BENCHMARK.md) | 完整基准测试报告（60 项逐项明细、11-op 对标、1,200 帧 P99、千类型内存与跨平台反汇编、复现命令与全版本索引） |
 | [reports/aligned/Results.md](reports/aligned/Results.md) | `0.2.13` 正式发布实测报告与原始证据目录 |
+| [docs/workflows.md](docs/workflows.md) | 四套固化流程规范（轻量级测试 / 小版本 / 大版本 / 终极测试）与版本 Tag 规范 |
 | [docs/cross-platform.md](docs/cross-platform.md) | 六端跨平台构建指南（Windows / macOS / Linux / Android / iOS / PS5、ABI、TRC 与 NDA 隔离） |
 | [docs/upm.md](docs/upm.md) | UPM 安装、升级与旧版 xLua 迁移指南 |
 | [docs/binding.md](docs/binding.md) | 共享绑定机制、回退规则、对象池与生命周期说明 |
