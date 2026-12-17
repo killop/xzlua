@@ -89,8 +89,8 @@ struct LuaApi {
     void (*unref)(lua_State *L, int t, int ref);
     int (*gc)(lua_State *L, int what, int data);
     int (*loadstring)(lua_State *L, const char *s);
-    int (*pcallk)(lua_State *L, int nargs, int nresults, int errfunc, ptrdiff_t ctx, void *k);
-    int (*open_xlua)(lua_State *L);
+    int (*pcallk)(lua_State *L, int nargs, int nresults, int errfunc, ptrdiff_t ctx, int (*k)(lua_State *, int, ptrdiff_t));
+    void (*open_xlua)(lua_State *L);
 
     // XZLua native bridge exports
     void (*set_symbol_resolver)(XZSymbolResolver r);
@@ -557,18 +557,18 @@ static void *m_array_new(void *, uintptr_t len) {
     a->maxLength = len;
     return a;
 }
-static void *m_method_from_refl(const void *m) { return const_cast<void *>(m); }
-static void *m_method_declaring(const void *m) { return static_cast<const MockMethod *>(m)->declaring; }
-static void *m_class_from_sys_type(const void *obj) {
+static void *m_method_from_refl(void *m) { return m; }
+static void *m_method_declaring(void *m) { return static_cast<const MockMethod *>(m)->declaring; }
+static void *m_class_from_sys_type(void *obj) {
     auto *o = static_cast<const MockObject *>(obj);
     return o ? o->representedClass : nullptr;
 }
-static void *m_obj_get_class(const void *obj) {
+static void *m_obj_get_class(void *obj) {
     auto *o = static_cast<const MockObject *>(obj);
     return o ? o->klass : nullptr;
 }
-static void *m_field_parent(const void *f) { return static_cast<const MockField *>(f)->parent; }
-static void *m_class_statics(const void *) { return nullptr; }
+static void *m_field_parent(void *f) { return static_cast<const MockField *>(f)->parent; }
+static void *m_class_statics(void *) { return nullptr; }
 static void *m_class_field_from_name(void *k, const char *n) {
     auto *c = static_cast<MockClass *>(k);
     for (auto &f : c->fields) if (f.name == n) return &f;

@@ -110,7 +110,9 @@ def run_linux_mode(mode: str, work=None):
     env = os.environ.copy()
 
     if mode == 'asan-ubsan':
-        extra = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-fno-sanitize-recover=all']
+        # Keep every UBSan runtime check strict (-fno-sanitize-recover=all) while excluding
+        # Clang's C++ -fsanitize=function type-name check on IL2CPP opaque MethodInfo::methodPointer FFI casts.
+        extra = ['-fsanitize=address,undefined', '-fno-sanitize=function', '-fno-omit-frame-pointer', '-fno-sanitize-recover=all']
         env['ASAN_OPTIONS'] = 'detect_leaks=0:abort_on_error=1:halt_on_error=1'
         env['UBSAN_OPTIONS'] = 'print_stacktrace=1:halt_on_error=1'
     elif mode == 'tsan':
