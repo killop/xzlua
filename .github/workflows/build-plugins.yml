@@ -11,7 +11,6 @@ on:
       - 'tools/build_linux.py'
       - 'tools/binary_gates.py'
       - 'tools/funplus_upm.py'
-      - 'dist/0.2.15/validation.json'
 
 concurrency:
   group: build-plugins-${{ github.ref }}
@@ -115,6 +114,9 @@ jobs:
       - name: Build Linux x86_64 shared libraries (GLIBC <= 2.28)
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          gcc --version || true
+          g++ --version || true
+          g++ -print-file-name=libstdc++.a || true
           PY=$(command -v /opt/python/cp311-cp311/bin/python3 || command -v python3)
           "$PY" -B tools/build_linux.py build/linux --stage out/linux
           ls -la out/linux/*/libxlua.so

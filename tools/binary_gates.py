@@ -63,6 +63,7 @@ def parse_elf64(path):
             sections.append((sh_type, sh_offset, sh_size, sh_link, sh_info))
 
     glibc_versions = set()
+    glibcxx_versions = set()
     for sh_type, sh_offset, sh_size, sh_link, sh_info in sections:
         if sh_type != SHT_GNU_VERNEED or sh_link >= len(sections):
             continue
@@ -83,6 +84,10 @@ def parse_elf64(path):
                 m = re.fullmatch(r'GLIBC_(\d+)\.(\d+)(?:\.(\d+))?', ver_name)
                 if m:
                     glibc_versions.add(tuple(int(x or 0) for x in m.groups()))
+                else:
+                    mcxx = re.fullmatch(r'GLIBCXX_(\d+)\.(\d+)(?:\.(\d+))?', ver_name)
+                    if mcxx:
+                        glibcxx_versions.add(tuple(int(x or 0) for x in mcxx.groups()))
                 if not vna_next:
                     break
                 aux_pos += vna_next
@@ -94,6 +99,7 @@ def parse_elf64(path):
         machine=e_machine,
         load_aligns=load_aligns,
         glibc_versions=sorted(glibc_versions),
+        glibcxx_versions=sorted(glibcxx_versions),
     )
 
 
@@ -118,13 +124,18 @@ def verify_android_so(path, arch):
     return info
 
 
-def verify_linux_so(path, max_glibc=(2, 28, 999)):
+def verify_linux_so(path, max_glibc=(2, 28, 999), max_glibcxx=(3, 4, 25)):
     info = parse_elf64(path)
     check(info['machine'] == EM_X86_64, f'Linux .so expected x86_64 ELF: {path}')
     limit = max_glibc if len(max_glibc) == 3 else (max_glibc[0], max_glibc[1], 999)
     bad = [v for v in info['glibc_versions'] if v > limit]
     check(not bad,
           f'Linux GLIBC compatibility gate FAILED (required {bad} > max {limit[:2]}): {path}')
+    if max_glibcxx is not None:
+        cxx_limit = max_glibcxx if len(max_glibcxx) == 3 else (max_glibcxx[0], max_glibcxx[1], 999)
+        bad_cxx = [v for v in info.get('glibcxx_versions', ()) if v > cxx_limit]
+        check(not bad_cxx,
+              f'Linux GLIBCXX compatibility gate FAILED (required {bad_cxx} > max {cxx_limit}): {path}')
     return info
 
 
