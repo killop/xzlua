@@ -23,6 +23,7 @@ REQUIRED_EXPORTS = (
     'xzlua_pool_init',
     'xzlua_install_import_type',
     'xzlua_push_native_cls',
+    'xzlua_invalidate_codecs',
     'xzlua_record',
     'xzlua_jit_enabled',
 )

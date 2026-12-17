@@ -16,13 +16,23 @@ namespace XLua
         }
 
         Dictionary<MethodBase,int> aliasSlots;
+        int aliasCodecVersion;
 
         // tofunction and closed generics supply an exact member, not a group.
         // Each lookup still returns a fresh Lua closure. Only its environment's
         // fixed function slot is reused, never another closure's native cache.
         internal void PushMethodAlias(IntPtr state, MethodBase member)
         {
-            if (aliasSlots == null) aliasSlots = new Dictionary<MethodBase,int>(MemberIdentity.Instance);
+            if (aliasSlots == null)
+            {
+                aliasSlots = new Dictionary<MethodBase,int>(MemberIdentity.Instance);
+                aliasCodecVersion = codecVersion;
+            }
+            else if (aliasCodecVersion != codecVersion)
+            {
+                aliasSlots.Clear();
+                aliasCodecVersion = codecVersion;
+            }
             if (aliasSlots.TryGetValue(member,out int slot))
             {
                 PushSlot(state,slot);

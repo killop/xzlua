@@ -175,7 +175,7 @@ using (var env = new LuaEnv())
 ```
 
 常用编译期宏（可按项目需求配置于 `Scripting Define Symbols` / `csc.rsp`）：
-- `XZLUA_INLINE_VECTORS`：在 `E1`/`E2` 中显式启用 ZLuaVM 内联 `Vector2`/`Vector3` 值语义（极致长跑 P99，默认关闭以 100% 严守原版 xLua 装箱语义；如同时定义 `XZLUA_BOXED_VECTORS` 则强制装箱优先）。
+- `XZLUA_INLINE_VECTORS`：在 `E1`/`E2` 中显式启用 ZLuaVM 内联 `Vector2`/`Vector3` 值语义（极致长跑 P99，默认关闭以 100% 严守原版 xLua 装箱语义；如同时定义 `XZLUA_BOXED_VECTORS` 则强制装箱优先）。开启该可选宏时，直接字段/下标写入（`v.x = 5`、`v[0] = 5`）原地生效，但原地修改型成员方法（如 `v:Set(...)`、`v:Normalize()`、`v:Scale(...)`）作用于按值传入的副本，不会回写 Lua 局部变量 `v`。
 - `XZLUA_FRESH_STRINGS`：关闭短字符串（≤ 256 B）复用缓存，每次转换均分配新 `string`。
 - `XLUA_NO_LUASOCKET`：裁剪 LuaSocket 注册（`UNITY_PS5` 默认自动裁剪，原生编译配 `--no-luasocket`）。
 - `XZLUA_PS5_PRX`：PS5 使用 PRX 动态库而非静态链接 `"__Internal"` 时开启。

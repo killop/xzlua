@@ -116,6 +116,29 @@ static int xzlua_native_field_call(lua_State *L);
 // leak an orphaned GC root in NativeObjectStore.
 static void pushNativeObject(lua_State *L, XZLayouts *p, void *obj, Layout *plan) {
     if (!lua_checkstack(L, 4)) luaL_error(L, "lua stack overflow pushing native object");
+    // If the constructor published `this` into Lua before returning (e.g. env.Global.Set("seen", this)),
+    // reuse its already-cached live userdata so object identity (rawequal) and reverse mapping stay exact.
+    if (obj && p->objectStore.cacheRef != LUA_NOREF) {
+        int existing = -1;
+        if (p->objectStore.reverse.find(obj, existing) && existing >= 0) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, p->objectStore.cacheRef);
+            if (lua_istable(L, -1)) {
+                lua_rawgeti(L, -1, existing);
+                if (!lua_isnil(L, -1)) {
+                    lua_remove(L, -2);
+                    if (auto *existingUd = object(L, -1); existingUd && existingUd->index == existing && !existingUd->receiver) {
+                        if (p->objectStore.attachUdata(existing, existingUd)) {
+                            existingUd->receiver = obj;
+                            existingUd->layout = plan;
+                        }
+                    }
+                    return;
+                }
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 1);
+        }
+    }
     auto *ud = static_cast<XZObject *>(lua_newuserdata(L, sizeof(XZObject)));
     ud->magic = XZ_OBJECT_MAGIC;
     ud->index = -1;
@@ -301,7 +324,7 @@ static int xzlua_native_action_fast(lua_State *L) {
         const void *method = pvalue(&cl->upvalue[0]);
         plan = static_cast<Layout *>(pvalue(&cl->upvalue[1]));
         const int kind = static_cast<int>(ivalue(&cl->upvalue[2]));
-        if (!L->hookmask && method && plan) {
+        if (!L->hookmask && method && plan && !xzlua_codecs_invalidated(L)) {
             void *error = nullptr;
             int status = xzlua_invoke_action(L, kind, method, plan->klass, &error);
             if (status == ZLUA_TRAMP_OK) {
@@ -322,7 +345,7 @@ static int xzlua_native_action_call(lua_State *L) {
     const void *method = lua_touserdata(L, lua_upvalueindex(1));
     auto *plan = static_cast<Layout *>(lua_touserdata(L, lua_upvalueindex(2)));
     const int kind = static_cast<int>(lua_tointeger(L, lua_upvalueindex(3)));
-    if (!L->hookmask && method && plan) {
+    if (!L->hookmask && method && plan && !xzlua_codecs_invalidated(L)) {
         void *error = nullptr;
         int status = xzlua_invoke_action(L, kind, method, plan->klass, &error);
         if (status == ZLUA_TRAMP_OK) {
@@ -357,7 +380,7 @@ static int xzlua_native_field_call(lua_State *L) {
     const size_t idx = static_cast<size_t>(lua_tointeger(L, lua_upvalueindex(2)));
     const bool write = lua_tointeger(L, lua_upvalueindex(3)) != 0;
     const int nargs = lua_gettop(L);
-    if (!L->hookmask && plan && idx < plan->fields.size() && nargs == (write ? 2 : 1)) {
+    if (!L->hookmask && !xzlua_codecs_invalidated(L) && plan && idx < plan->fields.size() && nargs == (write ? 2 : 1)) {
         const Member &m = plan->fields[idx];
         if (!write || m.writable) {
             const auto *args = L->ci->func + 1;

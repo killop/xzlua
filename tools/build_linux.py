@@ -33,6 +33,7 @@ REQUIRED_EXPORTS = (
     'xzlua_learn_route',
     'xzlua_retire_slot',
     'xzlua_pool_clear',
+    'xzlua_invalidate_codecs',
 )
 
 

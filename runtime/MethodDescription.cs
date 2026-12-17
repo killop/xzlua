@@ -79,7 +79,7 @@ namespace XLua
             bool optional = false;
             foreach (var p in args)
             {
-                bool pureOut = !p.IsIn && p.IsOut;
+                bool pureOut = p.ParameterType.IsByRef && !p.IsIn && p.IsOut;
                 bool readOnlyIn = p.ParameterType.IsByRef && p.IsIn && !p.IsOut;
                 if (!pureOut)
                 {
@@ -109,7 +109,7 @@ namespace XLua
             {
                 var p = args[i];
                 var type = Parameters[i] = p.ParameterType;
-                bool pureOut = !p.IsIn && p.IsOut;
+                bool pureOut = p.ParameterType.IsByRef && !p.IsIn && p.IsOut;
                 bool readOnlyIn = type.IsByRef && p.IsIn && !p.IsOut;
                 if (pureOut || (type.IsByRef && !readOnlyIn))
                 {

@@ -284,8 +284,11 @@ namespace XLua
             {
                 var translator = ObjectTranslatorPool.Instance.Find(state);
                 var plan = (MethodWrap)translator.GetFixCSFunction(slot).Target;
+                var scalar = plan.Scalar;
+                if (scalar == null || !translator.UsesDefaultCodec(typeof(int)))
+                    throw new InvalidOperationException("Scalar fast path invalidated by custom codec");
                 XZDiagnostics.Selected(true);
-                result = plan.Scalar(left, right);
+                result = scalar(left, right);
                 return 0;
             }
             catch (Exception error)

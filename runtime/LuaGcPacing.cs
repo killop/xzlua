@@ -15,11 +15,12 @@ namespace XLua
         const int GrowthKiB = 128;
         const int MaxStepKiB = 4096;
         const int WorkPerKiB = 4;
-        int gcAnchor, gcStepRef;
+        int gcAnchor, gcStepRef, gcManualRef;
         bool stepping;
 
-        // Keep one private function per state. Resolve the builtin before user
-        // initialization. 'step' would otherwise also advance a stopped GC.
+        // Keep private functions per state resolved before user initialization.
+        // Protected Lua calls keep Lua stack depth and paused gcrunning state intact
+        // even when a __gc finalizer raises an error.
         static readonly byte[] StepChunk = System.Text.Encoding.ASCII.GetBytes(@"
 local gc = collectgarbage
 return function(kb)
@@ -28,14 +29,93 @@ return function(kb)
     return true
 end");
 
+        static readonly byte[] ManualGcChunk = System.Text.Encoding.ASCII.GetBytes(@"
+local gc = collectgarbage
+return function(mode, arg)
+    if not gc then return false end
+    local running = gc('isrunning')
+    local ok, res
+    if mode == 0 then
+        ok, res = pcall(gc, 'collect')
+    else
+        ok, res = pcall(gc, 'step', arg)
+    end
+    if not running and gc('isrunning') then gc('stop') end
+    if not ok then error(res, 0) end
+    return res
+end");
+
         void InitializePacing()
         {
             int top = LuaAPI.lua_gettop(rawL);
-            if (LuaAPI.xluaL_loadbuffer(rawL, StepChunk, StepChunk.Length, "@XZLua/GcStep") != 0 ||
-                LuaAPI.lua_pcall(rawL, 0, 1, 0) != 0)
-                ThrowExceptionFromError(top);
-            gcStepRef = LuaAPI.luaL_ref(rawL);
-            gcAnchor = Memroy;
+            try
+            {
+                if (LuaAPI.xluaL_loadbuffer(rawL, StepChunk, StepChunk.Length, "@XZLua/GcStep") != 0 ||
+                    LuaAPI.lua_pcall(rawL, 0, 1, 0) != 0)
+                    ThrowExceptionFromError(top);
+                gcStepRef = LuaAPI.luaL_ref(rawL);
+
+                if (LuaAPI.xluaL_loadbuffer(rawL, ManualGcChunk, ManualGcChunk.Length, "@XZLua/GcManual") != 0 ||
+                    LuaAPI.lua_pcall(rawL, 0, 1, 0) != 0)
+                    ThrowExceptionFromError(top);
+                gcManualRef = LuaAPI.luaL_ref(rawL);
+                gcAnchor = Memroy;
+            }
+            finally
+            {
+                if (rawL != IntPtr.Zero)
+                    LuaAPI.lua_settop(rawL, top);
+            }
+        }
+
+        internal void RunFullGcProtected()
+        {
+            var _L = L;
+            int top = LuaAPI.lua_gettop(_L);
+            try
+            {
+                if (gcManualRef != 0)
+                {
+                    LuaAPI.lua_getref(_L, gcManualRef);
+                    LuaAPI.xlua_pushinteger(_L, 0);
+                    LuaAPI.xlua_pushinteger(_L, 0);
+                    if (LuaAPI.lua_pcall(_L, 2, 0, 0) != 0)
+                        ThrowExceptionFromError(top);
+                }
+                else
+                {
+                    LuaAPI.lua_gc(_L, LuaGCOptions.LUA_GCCOLLECT, 0);
+                }
+            }
+            finally
+            {
+                if (rawL != IntPtr.Zero)
+                    LuaAPI.lua_settop(_L, top);
+            }
+        }
+
+        internal bool RunGcStepProtected(int data)
+        {
+            var _L = L;
+            int top = LuaAPI.lua_gettop(_L);
+            try
+            {
+                if (gcManualRef != 0)
+                {
+                    LuaAPI.lua_getref(_L, gcManualRef);
+                    LuaAPI.xlua_pushinteger(_L, 1);
+                    LuaAPI.xlua_pushinteger(_L, data);
+                    if (LuaAPI.lua_pcall(_L, 2, 1, 0) != 0)
+                        ThrowExceptionFromError(top);
+                    return LuaAPI.lua_toboolean(_L, -1);
+                }
+                return LuaAPI.lua_gc(_L, LuaGCOptions.LUA_GCSTEP, data) != 0;
+            }
+            finally
+            {
+                if (rawL != IntPtr.Zero)
+                    LuaAPI.lua_settop(_L, top);
+            }
         }
 
         void AdvanceCollector()

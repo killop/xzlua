@@ -37,6 +37,7 @@
         "E2"
       ],
       "files": [
+        "LuaFunction.cs",
         "LuaTable.cs",
         "ObjectPool.cs",
         "ObjectTranslator.cs"
@@ -115,6 +116,7 @@
         "Editor/Template/LuaWrapPusher.tpl.txt",
         "Editor/Template/PackUnpack.tpl.txt",
         "Editor/Template/TemplateCommon.lua.txt",
+        "GenericDelegateBridge.cs",
         "LuaBase.cs"
       ],
       "purpose": "Replace cross-assembly partials by a single versioned project module with typed bridge and struct factories.",

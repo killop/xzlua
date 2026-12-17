@@ -99,10 +99,16 @@ struct LuaApi {
     int (*pool_init)(lua_State *L, uint32_t boxHandle, int cacheRef, uint32_t unityTypeHandle);
     void (*pool_shutdown)(lua_State *L);
     int (*pool_add)(lua_State *L, int trackReverse, int managedCleanup);
+    int (*pool_find)(lua_State *L);
     int (*pool_get)(lua_State *L, int index);
     int (*pool_replace)(lua_State *L, int index, int clearReverse);
     int (*pool_remove)(lua_State *L, int index, int collectReverse);
     void (*pool_clear)(lua_State *L);
+    void (*invalidate_codecs)(lua_State *L);
+    void *(*layout)(lua_State *L, uint32_t typeHandle, int mt, int cls);
+    void (*field)(void *plan, const char *name, const char *field, int element, int shared, int writable);
+    void (*xlua_pushcsobj)(lua_State *L, int key, int meta_ref, int need_cache, int cache_ref);
+    int (*open_i64lib)(lua_State *L);
     void (*retire_slot)(lua_State *L, int cacheRef, int slot);
     void (*attach)(lua_State *L, void *plan, uint32_t handle, int key);
     void (*detach)(lua_State *L, int index, int finalizing);
@@ -185,10 +191,16 @@ static void loadLuaApi(DynLibHandle mod) {
     loadSym(mod, "xzlua_pool_init", G_API.pool_init);
     loadSym(mod, "xzlua_pool_shutdown", G_API.pool_shutdown);
     loadSym(mod, "xzlua_pool_add", G_API.pool_add);
+    loadSym(mod, "xzlua_pool_find", G_API.pool_find);
     loadSym(mod, "xzlua_pool_get", G_API.pool_get);
     loadSym(mod, "xzlua_pool_replace", G_API.pool_replace);
     loadSym(mod, "xzlua_pool_remove", G_API.pool_remove);
     loadSym(mod, "xzlua_pool_clear", G_API.pool_clear);
+    loadSym(mod, "xzlua_invalidate_codecs", G_API.invalidate_codecs);
+    loadSym(mod, "xzlua_layout", G_API.layout);
+    loadSym(mod, "xzlua_field", G_API.field);
+    loadSym(mod, "xlua_pushcsobj", G_API.xlua_pushcsobj);
+    loadSym(mod, "luaopen_i64lib", G_API.open_i64lib);
     loadSym(mod, "xzlua_retire_slot", G_API.retire_slot);
     loadSym(mod, "xzlua_attach", G_API.attach);
     loadSym(mod, "xzlua_detach", G_API.detach);
@@ -333,6 +345,7 @@ struct MockClass {
     int instSize = sizeof(MockObject);
     MockType selfType;
     MockObject runtimeTypeObj;
+    int32_t staticData[4] = { 42, 0, 0, 0 };
     std::vector<MockField> fields;
     std::vector<MockMethod> methods;
 };
@@ -568,7 +581,7 @@ static void *m_obj_get_class(void *obj) {
     return o ? o->klass : nullptr;
 }
 static void *m_field_parent(void *f) { return static_cast<const MockField *>(f)->parent; }
-static void *m_class_statics(void *) { return nullptr; }
+static void *m_class_statics(void *k) { return k ? static_cast<MockClass *>(k)->staticData : nullptr; }
 static void *m_class_field_from_name(void *k, const char *n) {
     auto *c = static_cast<MockClass *>(k);
     for (auto &f : c->fields) if (f.name == n) return &f;
@@ -2253,6 +2266,175 @@ static void suite12_review_0219_regressions() {
     REQUIRE(G_MOCK.activeFixed.empty(), "Suite 12 leaked il2cpp_gc_alloc_fixed!");
 }
 
+static lua_State *G_SELF_PUB_L = nullptr;
+static int G_SELF_PUB_TID = 0;
+static int G_SELF_PUB_CACHE = 0;
+static int G_SELF_PUB_SLOT = -1;
+static void *G_SELF_PUB_OBJ = nullptr;
+
+static void mockSelfPubCtorFn(void *self, const void *) {
+    if (auto *o = static_cast<MockObject *>(self)) o->hp = 321;
+    // Simulate C# ctor calling env.Global.Set("seen", this) BEFORE returning to xzlua_native_ctor!
+    G_SELF_PUB_OBJ = self;
+    G_MOCK.bridgeBox.items[0] = self;
+    int slot = G_API.pool_add(G_SELF_PUB_L, 1, 0);
+    G_MOCK.bridgeBox.items[0] = nullptr;
+    G_SELF_PUB_SLOT = slot;
+    G_API.xlua_pushcsobj(G_SELF_PUB_L, slot, G_SELF_PUB_TID, 1, G_SELF_PUB_CACHE);
+    G_API.setglobal(G_SELF_PUB_L, "seen");
+}
+
+static void suite13_review_0223_regressions() {
+    std::printf("[Suite 13] 0.2.23 native regressions (Hyp1 ctor self-pub, Hyp2 static IC vs rawset, T18 uint64.parse, T06 pool_replace, codec invalidation)...\n");
+
+    // 13a (IL2CPP Hyp 1): Ctor publishing `this` into Lua before returning must preserve identity & reverse map!
+    {
+        TestEnv env;
+        env.create();
+        MockClass *cls = G_MOCK.addNativeClass("SelfPubNs", "SelfPub");
+        cls->methods[0].methodPointer = reinterpret_cast<void *>(&mockSelfPubCtorFn);
+        void *plan = nullptr;
+        int tid = G_API.find_native_type(env.L, &cls->selfType, 1, &plan);
+        REQUIRE(tid > 0 && plan != nullptr, "13a find_native_type failed");
+        G_SELF_PUB_L = env.L;
+        G_SELF_PUB_TID = tid;
+        G_SELF_PUB_CACHE = env.cacheRef;
+        G_SELF_PUB_SLOT = -1;
+        G_SELF_PUB_OBJ = nullptr;
+        const char *script =
+            "local x = CS.SelfPubNs.SelfPub()\n"
+            "assert(seen ~= nil, '13a seen global was nil')\n"
+            "assert(rawequal(x, seen), 'Hyp1 REGRESSION: rawequal(x, seen) was false!')\n"
+            "local map = {}\n"
+            "map[seen] = 777\n"
+            "assert(map[x] == 777, 'Hyp1 REGRESSION: map[x] != 777!')\n"
+            "assert(x.Hp == 321, '13a Hp field mismatch')\n";
+        REQUIRE(runLua(env.L, script) == 0, "13a Hyp1 ctor self-publication script failed!");
+        REQUIRE(G_SELF_PUB_OBJ != nullptr && G_SELF_PUB_SLOT >= 0, "13a ctor did not publish");
+        G_MOCK.bridgeBox.items[0] = G_SELF_PUB_OBJ;
+        int foundSlot = G_API.pool_find(env.L);
+        G_MOCK.bridgeBox.items[0] = nullptr;
+        REQUIRE(foundSlot == G_SELF_PUB_SLOT, "Hyp1 REGRESSION: reverse map was overwritten by duplicate slot!");
+        G_SELF_PUB_L = nullptr;
+        env.destroy();
+    }
+
+    // 13b (IL2CPP Hyp 2): Upvalue-swapping __index metamethod must NOT populate static field IC shadowing rawset!
+    {
+        TestEnv env;
+        env.create();
+        MockClass *cls = G_MOCK.addNativeClass("StaticIcNs", "BoxA");
+        MockField fStatic;
+        fStatic.name = "StaticInt"; fStatic.parent = cls; fStatic.offset = 0;
+        fStatic.flags = 0x16; // Public | Static
+        fStatic.type.typeEnum = 0x08; // I4
+        cls->fields.push_back(fStatic);
+        cls->staticData[0] = 42;
+
+        // Create mt + cls table A with watched cls metatable, register layout + static int field
+        G_API.createtable(env.L, 0, 4); // mt at -1
+        int mtIdx = G_API.gettop(env.L);
+        G_API.createtable(env.L, 0, 4); // cls A at -1
+        int clsIdx = G_API.gettop(env.L);
+        // Attach a class metatable with an __index returning 42 (simulating xLua static getter)
+        G_API.createtable(env.L, 0, 2); // clsMt
+        G_API.pushcclosure(env.L, [](lua_State *s) -> int {
+            G_API.pushinteger(s, 42);
+            return 1;
+        }, 0);
+        G_API.setfield(env.L, -2, "__index");
+        G_API.setmetatable(env.L, clsIdx);
+
+        uint32_t th = G_MOCK.allocHandle(&cls->runtimeTypeObj);
+        void *plan = G_API.layout(env.L, th, mtIdx, clsIdx);
+        G_MOCK.freeHandle(th);
+        REQUIRE(plan != nullptr, "13b xzlua_layout returned null");
+        // Element::Int32 = 1, shared = 1, writable = 1
+        G_API.field(plan, "StaticInt", "StaticInt", 1, 1, 1);
+
+        G_API.pushvalue(env.L, clsIdx);
+        G_API.setglobal(env.L, "A");
+        G_API.settop(env.L, 0);
+
+        const char *script =
+            "rawset(A, 'StaticInt', 99)\n"
+            "for round = 1, 20 do\n"
+            "  local t\n"
+            "  t = setmetatable({}, {\n"
+            "    __index = function()\n"
+            "      t = A\n"
+            "      return 1\n"
+            "    end\n"
+            "  })\n"
+            "  local function read() return t.StaticInt end\n"
+            "  assert(read() == 1, '13b first read != 1')\n"
+            "  assert(read() == 99, 'Hyp2 REGRESSION: static field IC shadowed rawset(A, StaticInt, 99)!')\n"
+            "  assert(read() == 99, 'Hyp2 REGRESSION: repeated read != 99!')\n"
+            "end\n";
+        REQUIRE(runLua(env.L, script) == 0, "13b Hyp2 static field IC vs rawset script failed!");
+        env.destroy();
+    }
+
+    // 13c (T18): Strict uint64.parse validation across valid bases and invalid/overflow inputs
+    {
+        TestEnv env;
+        env.create();
+        G_API.open_i64lib(env.L);
+        G_API.settop(env.L, 0);
+        const char *script =
+            "assert(uint64.compare(uint64.parse('0'), uint64.parse('0x0')) == 0)\n"
+            "assert(uint64.compare(uint64.parse('18446744073709551615'), uint64.parse('0xffffffffffffffff')) == 0)\n"
+            "assert(uint64.compare(uint64.parse('077'), uint64.parse('63')) == 0)\n"
+            "assert(uint64.compare(uint64.parse('  42  '), uint64.parse('+42')) == 0)\n"
+            "local bad = {'18446744073709551616', '32xyz', 'oops', '-1', '', '   ', '0x', '+ 1', '1' .. string.char(0) .. '2'}\n"
+            "for i = 1, #bad do\n"
+            "  local ok = pcall(uint64.parse, bad[i])\n"
+            "  assert(not ok, 'T18 REGRESSION: uint64.parse accepted invalid input #' .. i)\n"
+            "end\n";
+        REQUIRE(runLua(env.L, script) == 0, "13c T18 uint64.parse validation failed!");
+        env.destroy();
+    }
+
+    // 13d (T06): pool_replace(L, slot, 1) must clear old reverse mapping!
+    {
+        TestEnv env;
+        env.create();
+        void *a = m_object_new(&G_MOCK.sentinelClass);
+        void *b = m_object_new(&G_MOCK.sentinelClass);
+        G_MOCK.bridgeBox.items[0] = a;
+        int slotA = G_API.pool_add(env.L, 1, 0);
+        REQUIRE(slotA >= 0, "13d add a failed");
+        REQUIRE(G_API.pool_find(env.L) == slotA, "13d find a failed");
+        G_MOCK.bridgeBox.items[0] = b;
+        REQUIRE(G_API.pool_replace(env.L, slotA, 1) == 1, "13d replace failed");
+        REQUIRE(G_MOCK.bridgeBox.items[0] == a, "13d replace did not return old a");
+        REQUIRE(G_API.pool_find(env.L) == -1, "T06 REGRESSION: pool_replace left stale reverse entry for a!");
+        REQUIRE(G_API.pool_get(env.L, slotA) == 1 && G_MOCK.bridgeBox.items[0] == b, "13d slot does not hold b");
+        G_MOCK.bridgeBox.items[0] = nullptr;
+        env.destroy();
+    }
+
+    // 13e (T01/T07): xzlua_invalidate_codecs cleanly disables native field/action fast paths
+    {
+        TestEnv env;
+        env.create();
+        MockClass *cls = G_MOCK.addNativeClass("InvNs", "InvProbe");
+        void *plan = nullptr;
+        int tid = G_API.find_native_type(env.L, &cls->selfType, 1, &plan);
+        REQUIRE(tid > 0 && plan != nullptr, "13e find_native_type failed");
+        REQUIRE(runLua(env.L, "o = CS.InvNs.InvProbe(); o:AddHp(5); assert(o.Hp == 105)") == 0, "13e warmup failed");
+        G_API.invalidate_codecs(env.L);
+        G_LAST_MAT_OP = -1;
+        // After invalidating codecs, calling AddHp must fall back to materialize instead of native fast path!
+        REQUIRE(runLua(env.L, "o:AddHp(1)") == 0, "13e post-invalidate call failed");
+        REQUIRE(G_LAST_MAT_OP >= 0, "T01/T07 REGRESSION: xzlua_invalidate_codecs did not divert native fast path!");
+        env.destroy();
+    }
+
+    REQUIRE(G_MOCK.activeRoots.empty(), "Suite 13 leaked mono_gc_register_root!");
+    REQUIRE(G_MOCK.activeFixed.empty(), "Suite 13 leaked il2cpp_gc_alloc_fixed!");
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
         std::fprintf(stderr, "Usage: fault_harness <path-to-xlua-lib> <expect-inline:0|1> [mock_gameassembly_lib]\n");
@@ -2300,10 +2482,11 @@ int main(int argc, char **argv) {
     suite10_chaos_fuzz();
     suite11_exceptions_reentrancy_and_poison(expectInline);
     suite12_review_0219_regressions();
+    suite13_review_0223_regressions();
 
     REQUIRE(G_MOCK.activeRoots.empty(), "Leaked mono_gc_register_root at process exit!");
     REQUIRE(G_MOCK.activeFixed.empty(), "Leaked il2cpp_gc_alloc_fixed at process exit!");
     G_MOCK.cleanup();
-    std::printf("=== ALL 12 HELL-MODE ASAN SUITES PASSED (%s) ===\n", dllPath);
+    std::printf("=== ALL 13 HELL-MODE ASAN SUITES PASSED (%s) ===\n", dllPath);
     return 0;
 }

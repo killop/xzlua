@@ -182,6 +182,40 @@ namespace XLua
             internal bool RecordChecked;
         }
         Dictionary<Type,Registration> registrations = new Dictionary<Type,Registration>();
+        int registrationDepth;
+        List<KeyValuePair<Type,int>> registrationJournal;
+
+        int BeginLoadTransaction()
+        {
+            ++registrationDepth;
+            return registrationJournal == null ? 0 : registrationJournal.Count;
+        }
+
+        void CommitLoadTransaction()
+        {
+            if (registrationDepth > 0 && --registrationDepth == 0)
+                registrationJournal?.Clear();
+        }
+
+        void RollbackLoadTransaction(IntPtr L, int mark)
+        {
+            if (registrationJournal != null)
+            {
+                for (int i = registrationJournal.Count - 1; i >= mark; --i)
+                {
+                    var entry = registrationJournal[i];
+                    if (registrations.TryGetValue(entry.Key, out var r) && r.Id == entry.Value)
+                    {
+                        r.Id = 0;
+                        typeMap.Remove(entry.Value);
+                        if (L != IntPtr.Zero && entry.Value > 0)
+                            LuaDLL.Lua.luaL_unref(L, LuaIndexes.LUA_REGISTRYINDEX, entry.Value);
+                    }
+                    registrationJournal.RemoveAt(i);
+                }
+            }
+            if (registrationDepth > 0) --registrationDepth;
+        }
 
         Registration GetOrAddRegistration(Type type)
         {
@@ -239,6 +273,11 @@ namespace XLua
             var row = GetOrAddRegistration(type);
             if (row.Id != 0 || id <= 0) throw new InvalidOperationException("Invalid Lua type registration");
             row.Id = id;
+            if (registrationDepth > 0)
+            {
+                if (registrationJournal == null) registrationJournal = new List<KeyValuePair<Type,int>>();
+                registrationJournal.Add(new KeyValuePair<Type,int>(type, id));
+            }
         }
 
         int identityPeak;

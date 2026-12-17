@@ -271,6 +271,7 @@ struct XZLayouts {
     int importTypeRef = 0, materializeRef = 0;
     bool typesReady = false;
     bool freshStrings = false;
+    uint32_t codecsInvalidated = 0;
     uint64_t nativeTyped = 0;
 #ifdef XZ_STANDARD
     const void *fieldText[64]{};
@@ -305,6 +306,21 @@ static XZLayouts *layouts(lua_State *L) {
     auto *&p = xzlua_store(G(L));
     if (!p) p = new(std::nothrow) XZLayouts;
     return p;
+}
+
+extern "C" int xzlua_codecs_invalidated(lua_State *L) {
+    auto *p = L ? xzlua_store(G(L)) : nullptr;
+    return (p && p->codecsInvalidated) ? 1 : 0;
+}
+
+extern "C" XZ_EXPORT void xzlua_invalidate_codecs(lua_State *L) {
+    if (!L) return;
+    auto *p = layouts(L);
+    if (!p) return;
+    p->codecsInvalidated = 1;
+#ifndef XZ_STANDARD
+    zlua_ic_invalidate_all(L);
+#endif
 }
 
 void xzlua_close_layouts(global_State *g) {
@@ -822,11 +838,12 @@ int xzlua_write_packed(lua_State *L) { return packedAccessor(L,true); }
 static int accessPlan(lua_State *L, const void *tablePtr, const void *ud, const void *key,
                       bool shared, bool integer, bool writing, ZLuaICSlot *slot) {
     XZLayouts *all = xzlua_store(G(L));
-    if (!all) return 0;
+    if (!all || all->codecsInvalidated) return 0;
     const Layout *plan = nullptr;
+    const Table *cls = nullptr;
     if (shared) {
         if (writing || integer) return 0;
-        const Table *cls = static_cast<const Table *>(tablePtr);
+        cls = static_cast<const Table *>(tablePtr);
         if (!cls->metatable || !(cls->metatable->zlua_ic_cached & ZLUA_WATCH_XLUA)) return 0;
         for (auto *p : all->types)
             if (p->type == cls) { plan = p; break; }
@@ -846,6 +863,13 @@ static int accessPlan(lua_State *L, const void *tablePtr, const void *ud, const 
     }
     if (!key) return 0;
     const auto *str = static_cast<const TString *>(key);
+    if (shared) {
+        if (plan->hasCctor) return 0;
+        // Never populate a static-field IC when the class table itself has a raw key
+        // (e.g. rawset(A, "StaticInt", 99) or an __index metamethod swapped receivers).
+        const TValue *raw = luaH_getshortstr(const_cast<Table *>(cls), const_cast<TString *>(str));
+        if (!ttisnil(raw)) return 0;
+    }
     if (!shared && !writing && ttistable(&plan->mt->zlua_index)) {
         auto *methods = hvalue(&plan->mt->zlua_index);
         const auto *value = luaH_getshortstr(methods,const_cast<TString *>(str));
@@ -1228,6 +1252,7 @@ int xzlua_execute_method(lua_State *L, const XZBound *c) {
     const auto *args = L->ci->func+1;
     const auto n = L->top-args;
     auto *p = xzlua_store(G(L));
+    if (!p || p->codecsInvalidated) return c->f(L);
 #ifdef XZ_STANDARD
     const void *owner = c->owner;
 #else
@@ -1350,6 +1375,7 @@ LUA_API int xzlua_learn(lua_State *L, int id, uint32_t handle, int signature, in
 
 #ifndef XZ_STANDARD
 int xzlua_method_ic(lua_State *L, const CClosure *fn, int n, const TValue *args, ZLuaICSlot *slot) {
+    if (auto *p = xzlua_store(G(L)); p && p->codecsInvalidated) return 0;
     if (fn->xzKind == EventAccess && n == 3) {
         auto *plan = static_cast<const XZFrame *>(fn->xzMethod);
         int sign = xzlua_event_sign(args+1);

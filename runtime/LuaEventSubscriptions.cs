@@ -115,6 +115,65 @@ namespace XLua
             }
         }
 
+        internal struct PendingAdd
+        {
+            internal Entry Entry;
+            internal long Generation;
+            internal object Batch;
+        }
+
+        internal PendingAdd BeginAdd(object owner, EventPlan remove, Delegate handler, bool mayBeMulticast,
+            WeakReference publisher = null, WeakReference listener = null)
+        {
+            if (handler == null || remove.DeclaringType == null)
+                return default;
+            Delegate[] parts = mayBeMulticast ? handler.GetInvocationList() : null;
+            if (parts != null && parts.Length > 1)
+            {
+                var batch = new object();
+                foreach (Delegate part in parts)
+                    Append(owner, remove, part, batch, allowMerge: false);
+                return new PendingAdd { Batch = batch };
+            }
+            var entry = Append(owner, remove, handler, null, publisher, listener, allowMerge: false);
+            return new PendingAdd { Entry = entry, Generation = entry.Generation };
+        }
+
+        internal void CommitAdd(in PendingAdd pending)
+        {
+            if (pending.Entry == null || pending.Entry.Generation != pending.Generation) return;
+            if (activeCount < 2) return;
+            var last = Entries[activeCount - 1];
+            if (!ReferenceEquals(last, pending.Entry) || last.Count != 1 || last.Batch != null) return;
+            var prev = Entries[activeCount - 2];
+            if (prev.Batch == null && prev.CanMergeWith(last))
+            {
+                ++prev.Count;
+                RemoveEntries(activeCount - 1);
+            }
+        }
+
+        internal void AbortAdd(in PendingAdd pending)
+        {
+            if (pending.Batch != null)
+            {
+                for (int i = activeCount - 1; i >= 0; --i)
+                {
+                    if (ReferenceEquals(Entries[i].Batch, pending.Batch))
+                        RemoveEntries(i, Entries[i].Count);
+                }
+                return;
+            }
+            if (pending.Entry == null || pending.Entry.Generation != pending.Generation) return;
+            for (int i = activeCount - 1; i >= 0; --i)
+            {
+                if (ReferenceEquals(Entries[i], pending.Entry))
+                {
+                    RemoveEntries(i, 1);
+                    break;
+                }
+            }
+        }
         internal struct RemovalScope
         {
             internal Removal Multicast;
@@ -161,7 +220,7 @@ namespace XLua
             }
         }
 
-        private sealed class Entry
+        internal sealed class Entry
         {
             private WeakReference _owner;
             private WeakReference _handler;
@@ -258,6 +317,20 @@ namespace XLua
                 return ReferenceEquals(handler, target) || handler.Equals(target);
             }
 
+            internal bool CanMergeWith(Entry other)
+            {
+                if (other == null) return false;
+                if (shared && other.shared && ReferenceEquals(_owner, other._owner) &&
+                    ReferenceEquals(_handler, other._handler) && _remove.Matches(other._remove))
+                    return true;
+                object owner = _owner?.Target;
+                object otherOwner = other._owner?.Target;
+                if ((_owner == null) != (other._owner == null) || !ReferenceEquals(owner, otherOwner)) return false;
+                var h = (Delegate)_handler.Target;
+                var oh = (Delegate)other._handler.Target;
+                return h != null && ReferenceEquals(h, oh) && _remove.Matches(other._remove);
+            }
+
             internal enum DetachOutcome : byte
             {
                 Detached = 0,
@@ -265,39 +338,35 @@ namespace XLua
                 Indeterminate = 2,
             }
 
-            enum AttachmentProbe : byte
+            static int InvocationCount(Delegate chain, Delegate needle)
             {
-                ConfirmedAttached = 0,
-                ConfirmedDetached = 1,
-                Indeterminate = 2,
-            }
-
-            static bool InvocationContains(Delegate chain, Delegate needle)
-            {
-                if (chain == null) return false;
-                if (ReferenceEquals(chain, needle) || chain.Equals(needle)) return true;
+                if (chain == null) return 0;
                 var list = chain.GetInvocationList();
+                int total = 0;
                 for (int i = 0; i < list.Length; ++i)
                 {
                     if (ReferenceEquals(list[i], needle) || list[i].Equals(needle))
-                        return true;
+                        ++total;
                 }
-                return false;
+                return total;
             }
 
-            static AttachmentProbe ProbeAttachment(object owner, EventPlan remove, Delegate handler)
+            static bool TryProbeCount(object owner, EventPlan remove, Delegate handler, out int count)
             {
+                count = 0;
                 Type decl = remove.DeclaringType;
-                if (decl == null || handler == null) return AttachmentProbe.Indeterminate;
+                if (decl == null || handler == null) return false;
                 Type handlerType = handler.GetType();
                 if (remove.TryReadSource(owner, handlerType, out var sourceChain))
-                    return InvocationContains(sourceChain, handler)
-                        ? AttachmentProbe.ConfirmedAttached
-                        : AttachmentProbe.ConfirmedDetached;
+                {
+                    count = InvocationCount(sourceChain, handler);
+                    return true;
+                }
                 bool isStatic = owner == null;
                 var flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
                             (isStatic ? BindingFlags.Static : BindingFlags.Instance);
                 bool sawCompatibleField = false;
+                int sum = 0;
                 for (Type cur = isStatic ? decl : owner.GetType(); cur != null && cur != typeof(object); cur = cur.BaseType)
                 {
                     var fields = cur.GetFields(flags);
@@ -309,12 +378,14 @@ namespace XLua
                             continue;
                         sawCompatibleField = true;
                         object val = f.GetValue(isStatic ? null : owner);
-                        if (val is Delegate del && InvocationContains(del, handler))
-                            return AttachmentProbe.ConfirmedAttached;
+                        if (val is Delegate del)
+                            sum += InvocationCount(del, handler);
                     }
                     if (isStatic) break;
                 }
-                return sawCompatibleField ? AttachmentProbe.ConfirmedDetached : AttachmentProbe.Indeterminate;
+                if (!sawCompatibleField) return false;
+                count = sum;
+                return true;
             }
 
             internal DetachOutcome Detach(out Exception error)
@@ -332,6 +403,7 @@ namespace XLua
                 var argument = RemovalArgument(owner,handler);
                 while (Count > 0)
                 {
+                    bool hadBefore = TryProbeCount(owner, _remove, handler, out int beforeCount);
                     try
                     {
                         _remove.Remove(owner, argument);
@@ -340,17 +412,22 @@ namespace XLua
                     catch (Exception ex)
                     {
                         error = ex;
-                        var probe = ProbeAttachment(owner, _remove, handler);
+                        bool hasAfter = TryProbeCount(owner, _remove, handler, out int afterCount);
                         UnityEngine.Debug.LogException(ex.InnerException ?? ex);
-                        if (probe == AttachmentProbe.ConfirmedAttached)
-                            return DetachOutcome.RetainForRetry;
-                        if (probe == AttachmentProbe.ConfirmedDetached)
+                        if (hasAfter)
                         {
-                            // Removal already succeeded before the accessor threw; do not replay it.
-                            --Count;
-                            if (Count > 0)
-                                return DetachOutcome.RetainForRetry;
-                            return DetachOutcome.Detached;
+                            if (afterCount == 0)
+                            {
+                                Count = 0;
+                                return DetachOutcome.Detached;
+                            }
+                            if (hadBefore && beforeCount > afterCount)
+                            {
+                                Count = Math.Max(0, Count - (beforeCount - afterCount));
+                                if (Count == 0)
+                                    return DetachOutcome.Detached;
+                            }
+                            return DetachOutcome.RetainForRetry;
                         }
                         return DetachOutcome.Indeterminate;
                     }
@@ -416,6 +493,7 @@ namespace XLua
             Entry entry = Entries[index];
             entry.Count -= count;
             if (entry.Count != 0) return;
+            entry.Generation = 0;
             if (index != --activeCount)
             {
                 Entries.RemoveAt(index);
@@ -493,16 +571,16 @@ namespace XLua
             }
         }
 
-        private void Append(object owner, EventPlan remove, Delegate handler, object batch,
-            WeakReference publisher = null, WeakReference listener = null)
+        private Entry Append(object owner, EventPlan remove, Delegate handler, object batch,
+            WeakReference publisher = null, WeakReference listener = null, bool allowMerge = true)
         {
             // Compress only identical objects. Equal delegates can die separately.
             Entry last = activeCount > 0 ? Entries[activeCount - 1] : null;
-            if (last != null && last.Batch == batch &&
+            if (allowMerge && last != null && last.Batch == batch &&
                 (last.Identifies(remove,publisher,listener) || last.SameEvent(owner, remove) && last.IsSame(handler)))
             {
                 ++last.Count;
-                return;
+                return last;
             }
             if (activeCount != 0 && --untilSweep == 0)
             {
@@ -524,10 +602,12 @@ namespace XLua
                     Entries[activeCount] = spare;
                 }
                 ++activeCount;
-                return;
+                return spare;
             }
-            Entries.Insert(activeCount, new Entry(owner, remove, handler, batch, publisher, listener, gen));
+            var created = new Entry(owner, remove, handler, batch, publisher, listener, gen);
+            Entries.Insert(activeCount, created);
             ++activeCount;
+            return created;
         }
 
         internal bool TracksBridge(object bridge)
@@ -606,20 +686,48 @@ namespace XLua
 
     public partial class LuaEnv
     {
+        private bool DrainRefQueueLocked()
+        {
+            bool drained = false;
+            var _L = L;
+            lock (refQueue)
+            {
+                while (refQueue.Dequeue(out int reference, out bool isDelegate))
+                {
+                    drained = true;
+                    translator.ReleaseLuaBase(_L, reference, isDelegate);
+                }
+            }
+            return drained;
+        }
+
         private void ThrowIfUntrackedDelegatesAlive()
         {
-#if THREAD_SAFE || HOTFIX_ENABLE
-            lock (luaEnvLock)
+            // A finalized LuaTable/LuaFunction waiting in refQueue can keep a C# delegate alive
+            // in Lua, and collecting that Lua object can in turn make DelegateBridge instances
+            // eligible for CLR finalization. Converge by draining refQueue BEFORE Lua FullGc.
+            for (int round = 0; round < 3; ++round)
             {
-                if (disposed || translator == null) return;
-                LuaAPI.lua_gc(L, LuaGCOptions.LUA_GCCOLLECT, 0);
-            }
+                bool drained = false;
+                bool hasUntracked = false;
+#if THREAD_SAFE || HOTFIX_ENABLE
+                lock (luaEnvLock)
+                {
+                    if (disposed || translator == null) return;
+                    drained = DrainRefQueueLocked();
+                    RunFullGcProtected();
+                    hasUntracked = translator.HasUntrackedLiveDelegateBridge();
+                }
 #else
-            if (disposed || translator == null) return;
-            FullGc();
+                if (disposed || translator == null) return;
+                drained = DrainRefQueueLocked();
+                RunFullGcProtected();
+                hasUntracked = translator.HasUntrackedLiveDelegateBridge();
 #endif
-            System.GC.Collect();
-            System.GC.WaitForPendingFinalizers();
+                if (!hasUntracked && !drained) return;
+                System.GC.Collect();
+                System.GC.WaitForPendingFinalizers();
+            }
 #if THREAD_SAFE || HOTFIX_ENABLE
             lock (luaEnvLock)
             {

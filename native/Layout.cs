@@ -44,6 +44,7 @@ namespace XLua
                 outPosArray.Length != 0 || !translator.PlainReceiver(targetType))
                 return NativeSignature.None;
             if (inputTypes.Length > 1) return NativeSignature.None;
+            if (inputTypes.Length == 1 && !translator.UsesDefaultCodec(inputTypes[0])) return NativeSignature.None;
             return inputTypes.Length == 0 ? NumericAction(null,null) : NumericAction(inputTypes[0],checkArray[0]);
         }
 
@@ -114,6 +115,10 @@ namespace XLua
         {
             if (direct == null || targetType != method.DeclaringType || targetType.IsGenericTypeDefinition)
                 return NativeSignature.None;
+            for (int i = 0; i < inputTypes.Length; ++i)
+                if (!translator.UsesDefaultCodec(inputTypes[i])) return NativeSignature.None;
+            if (method is MethodInfo retInfo && !translator.UsesDefaultCodec(retInfo.ReturnType))
+                return NativeSignature.None;
             if (method.IsConstructor && inputTypes.Length == 3 && inputTypes[0] == typeof(float) &&
                 inputTypes[1] == typeof(float) && inputTypes[2] == typeof(float) && translator.IsRecord(targetType))
                 return NativeSignature.ConstructRecord;
@@ -181,8 +186,10 @@ namespace XLua
                 targetType.IsValueType || targetType.IsGenericType || !targetNeeded ||
                 typeof(UnityEngine.Object).IsAssignableFrom(targetType) ||
                 typeof(Delegate).IsAssignableFrom(targetType) || outPosArray.Length != 0) return false;
+            if (!translator.UsesDefaultCodec(m.ReturnType)) return false;
             for (int i = 0; i < inputTypes.Length; ++i)
             {
+                if (!translator.UsesDefaultCodec(inputTypes[i])) return false;
                 if (i == 0 && inputTypes[i] == typeof(string)) continue;
                 if (inputTypes[i] != typeof(int) || !ReferenceEquals(checkArray[i], ObjectCheckers.Number))
                     return false;
@@ -281,8 +288,17 @@ namespace XLua
                 ObjectTranslator.EnableScalar(state,registeredSlot);
         }
 
+        partial void OnCodecsRebound()
+        {
+            observeSlot = -1;
+            observeRoutes = false;
+            splitByTag = false;
+            published = null;
+        }
+
         bool UseScalar(IntPtr state)
         {
+            if (CandidateCount == 1 && !Candidate(0).OwnerTranslator.UsesDefaultCodec(typeof(int))) return false;
             if (nativeAllowed && ObserveFirstCall(state,registeredSlot)) return false;
             return Scalar != null;
         }
@@ -562,6 +578,14 @@ namespace XLua
 #else
             return false;
 #endif
+        }
+
+        [DllImport(XZNativeLib.Name)] static extern void xzlua_invalidate_codecs(IntPtr state);
+
+        partial void OnCodecChanged()
+        {
+            if (AllowFastVm && luaEnv != null && luaEnv.rawL != IntPtr.Zero)
+                xzlua_invalidate_codecs(luaEnv.rawL);
         }
 
         internal static void RetireLayout(IntPtr state, int index, bool finalizing)
@@ -1217,7 +1241,7 @@ namespace XLua
             nativeBox[0] = obj;
             try
             {
-                if (xzlua_pool_replace(nativeState, index, 0) != 0)
+                if (xzlua_pool_replace(nativeState, index, 1) != 0)
                     old = nativeBox[0];
             }
             finally { nativeBox[0] = null; }

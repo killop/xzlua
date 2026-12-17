@@ -338,7 +338,17 @@ def zluavm_dispatch(vm):
     vm = replace_once(
         vm,
         '          else {\n'
-        '            Protect(luaV_finishget(L, upval, rc, ra, slot));',
+        '            Protect(luaV_finishget(L, upval, rc, ra, slot));\n'
+        '            if (ic->kind == ZLUA_IC_EMPTY || ic->epoch != G(L)->zlua_ic_epoch) {\n'
+        '              const TValue *origUp = cl->upvals[GETARG_B(i)]->v;\n'
+        '              if (ttisfulluserdata(origUp) ||\n'
+        '#if ZLUA_VM_INLINE_VEC\n'
+        '                  ttis_zvec(origUp) ||\n'
+        '#endif\n'
+        '                  (ttistable(origUp) && hvalue(origUp)->metatable != NULL && zlua_ic_dispatchable(hvalue(origUp)->metatable))) {\n'
+        '                zlua_ic_populate_access(L, ic, ZLUA_READ, origUp, RKC(i), ISK(GETARG_C(i)));\n'
+        '              }\n'
+        '            }',
         '          else {\n'
         '            if (!L->hookmask && ttisfulluserdata(upval) && ISK(GETARG_C(i)) &&\n'
         '                uvalue(upval)->metatable != NULL && zlua_ic_dispatchable(uvalue(upval)->metatable) &&\n'
@@ -347,7 +357,21 @@ def zluavm_dispatch(vm):
         '              if (ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_get(L, ic, upval, rc, ra))\n'
         '                goto xz_read;\n'
         '            }\n'
-        '            Protect(luaV_finishget(L, upval, rc, ra, slot));',
+        '            const int origUpTag = rttype(upval);\n'
+        '            const void *origUpObj = iscollectable(upval) ? (const void *)gcvalue(upval) : NULL;\n'
+        '            Protect(luaV_finishget(L, upval, rc, ra, slot));\n'
+        '            if (ic->kind == ZLUA_IC_EMPTY || ic->epoch != G(L)->zlua_ic_epoch) {\n'
+        '              const TValue *origUp = cl->upvals[GETARG_B(i)]->v;\n'
+        '              const int sameUp = (rttype(origUp) == origUpTag) &&\n'
+        '                  (!iscollectable(origUp) || (const void *)gcvalue(origUp) == origUpObj);\n'
+        '              if (sameUp && (ttisfulluserdata(origUp) ||\n'
+        '#if ZLUA_VM_INLINE_VEC\n'
+        '                  ttis_zvec(origUp) ||\n'
+        '#endif\n'
+        '                  (ttistable(origUp) && hvalue(origUp)->metatable != NULL && zlua_ic_dispatchable(hvalue(origUp)->metatable)))) {\n'
+        '                zlua_ic_populate_access(L, ic, ZLUA_READ, origUp, RKC(i), ISK(GETARG_C(i)));\n'
+        '              }\n'
+        '            }',
     )
     vm = replace_once(
         vm,
@@ -382,9 +406,15 @@ def zluavm_dispatch(vm):
         '            if (ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(L, ic, upval, rb, rc))\n'
         '              vmbreak;\n'
         '          }\n'
+        '          const int origUpTag = rttype(upval);\n'
+        '          const void *origUpObj = iscollectable(upval) ? (const void *)gcvalue(upval) : NULL;\n'
         '          settableProtected(L, upval, rb, rc);\n'
         '          if (ic->kind == ZLUA_IC_EMPTY || ic->epoch != G(L)->zlua_ic_epoch) {\n'
-        '            zlua_ic_populate_access(L, ic, ZLUA_WRITE, cl->upvals[GETARG_A(i)]->v, RKB(i), ISK(GETARG_B(i)));',
+        '            const TValue *origUp = cl->upvals[GETARG_A(i)]->v;\n'
+        '            const int sameUp = (rttype(origUp) == origUpTag) &&\n'
+        '                (!iscollectable(origUp) || (const void *)gcvalue(origUp) == origUpObj);\n'
+        '            if (sameUp)\n'
+        '              zlua_ic_populate_access(L, ic, ZLUA_WRITE, origUp, RKB(i), ISK(GETARG_B(i)));',
     )
     vm = replace_once(
         vm,
@@ -550,6 +580,58 @@ def xlua_inline_vec_clone(src):
     return src.replace(old_float, new_float)
 
 
+def xlua_strict_uint64_parse(src):
+    """Stage i64lib.c with strict uint64.parse validation (ERANGE / endptr / sign / NUL) without editing frozen native/xlua/."""
+    hdr = '#include <stdlib.h>'
+    if src.count(hdr) != 1:
+        raise ValueError('unexpected i64lib.c includes')
+    src = src.replace(hdr, hdr + '\n#include <errno.h>\n#include <ctype.h>')
+    old = (
+        'LUALIB_API int uint64_parse(lua_State* L)\n'
+        '{\n'
+        '    const char* str = lua_tostring(L, 1);\n'
+        '    lua_pushuint64(L, strtoull(str, NULL, 0));\n'
+        '    return 1;\n'
+        '}'
+    )
+    new = (
+        'LUALIB_API int uint64_parse(lua_State* L)\n'
+        '{\n'
+        '    size_t len = 0;\n'
+        '    const char* str = luaL_checklstring(L, 1, &len);\n'
+        '    if (strlen(str) != len) {\n'
+        '        return luaL_error(L, "invalid uint64 string");\n'
+        '    }\n'
+        '    const char* p = str;\n'
+        '    while (*p && isspace((unsigned char)*p)) ++p;\n'
+        '    if (*p == \'-\' || *p == \'\\0\') {\n'
+        '        return luaL_error(L, "invalid uint64 string: %s", str);\n'
+        '    }\n'
+        '    if (*p == \'+\') {\n'
+        '        ++p;\n'
+        '        if (!isdigit((unsigned char)*p)) {\n'
+        '            return luaL_error(L, "invalid uint64 string: %s", str);\n'
+        '        }\n'
+        '    }\n'
+        '    errno = 0;\n'
+        '    char* end = NULL;\n'
+        '    unsigned long long val = strtoull(p, &end, 0);\n'
+        '    if (end == p || errno == ERANGE) {\n'
+        '        return luaL_error(L, "invalid uint64 string: %s", str);\n'
+        '    }\n'
+        '    while (*end && isspace((unsigned char)*end)) ++end;\n'
+        '    if (*end != \'\\0\') {\n'
+        '        return luaL_error(L, "invalid uint64 string: %s", str);\n'
+        '    }\n'
+        '    lua_pushuint64(L, (uint64_t)val);\n'
+        '    return 1;\n'
+        '}'
+    )
+    if src.count(old) != 1:
+        raise ValueError('unexpected i64lib.c uint64_parse')
+    return src.replace(old, new)
+
+
 def _collect_sources(out, *, standard, posix, luasocket=True):
     if standard:
         vm, sources = standard_sources(out)
@@ -593,6 +675,11 @@ def _collect_sources(out, *, standard, posix, luasocket=True):
             staged_xlua = out/'xlua.c'
             staged_xlua.write_text(xlua_inline_vec_clone(p.read_text('utf-8-sig')), encoding='utf8', newline='\n')
             xlua_c.append(staged_xlua)
+            continue
+        if p.name == 'i64lib.c':
+            staged_i64 = out/'i64lib.c'
+            staged_i64.write_text(xlua_strict_uint64_parse(p.read_text('utf-8-sig')), encoding='utf8', newline='\n')
+            xlua_c.append(staged_i64)
             continue
         xlua_c.append(p)
     if posix and luasocket:

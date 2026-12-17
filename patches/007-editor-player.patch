@@ -17,7 +17,87 @@
          }
  
          private void emitPush(ILGenerator il, Type type, short dataPos, bool isParam, LocalBuilder L, LocalBuilder translator, bool isArg)
-@@ -207,7 +206,11 @@
+@@ -137,43 +136,54 @@
+             var paramElemType = type.IsByRef ? type.GetElementType() : type;
+             var ldd = isArg ? OpCodes.Ldarg : OpCodes.Ldloc;
+             MethodInfo pusher;
+-            if (fixPush.TryGetValue(paramElemType, out pusher))
+-            {
+-                il.Emit(OpCodes.Ldloc, L);
+-                il.Emit(ldd, dataPos);
+-
+-                if (type.IsByRef)
+-                {
+-                    if (paramElemType.IsValueType)
+-                    {
+-                        il.Emit(OpCodes.Ldobj, paramElemType);
+-                    }
+-                    else
+-                    {
+-                        il.Emit(OpCodes.Ldind_Ref);
+-                    }
+-                }
+-
+-                il.Emit(OpCodes.Call, pusher);
+-            }
+-            else if (paramElemType == typeof(decimal))
++            if (isParam)
+             {
+                 il.Emit(OpCodes.Ldloc, translator);
+                 il.Emit(OpCodes.Ldloc, L);
+                 il.Emit(ldd, dataPos);
+                 if (type.IsByRef)
+                 {
+-                    il.Emit(OpCodes.Ldobj, paramElemType);
+-                }
+-                il.Emit(OpCodes.Callvirt, ObjectTranslator_PushDecimal);
+-            }
+-            else
++                    il.Emit(OpCodes.Ldind_Ref);
++                }
++                il.Emit(OpCodes.Callvirt, ObjectTranslator_PushParams);
++            }
++            else if (fixPush.TryGetValue(paramElemType, out pusher))
++            {
++                il.Emit(OpCodes.Ldloc, L);
++                il.Emit(ldd, dataPos);
++
++                if (type.IsByRef)
++                {
++                    if (paramElemType.IsValueType)
++                    {
++                        il.Emit(OpCodes.Ldobj, paramElemType);
++                    }
++                    else
++                    {
++                        il.Emit(OpCodes.Ldind_Ref);
++                    }
++                }
++
++                il.Emit(OpCodes.Call, pusher);
++            }
++            else if (paramElemType == typeof(decimal))
+             {
+                 il.Emit(OpCodes.Ldloc, translator);
+                 il.Emit(OpCodes.Ldloc, L);
+                 il.Emit(ldd, dataPos);
+                 if (type.IsByRef)
+                 {
++                    il.Emit(OpCodes.Ldobj, paramElemType);
++                }
++                il.Emit(OpCodes.Callvirt, ObjectTranslator_PushDecimal);
++            }
++            else
++            {
++                il.Emit(OpCodes.Ldloc, translator);
++                il.Emit(OpCodes.Ldloc, L);
++                il.Emit(ldd, dataPos);
++                if (type.IsByRef)
++                {
+                     if (paramElemType.IsValueType)
+                     {
+                         il.Emit(OpCodes.Ldobj, paramElemType);
+@@ -207,7 +217,11 @@
                  {
                      var assemblyName = new AssemblyName();
                      assemblyName.Name = "XLuaCodeEmit";
@@ -29,7 +109,31 @@
                          .DefineDynamicModule("XLuaCodeEmit");
                  }
                  return codeEmitModule;
-@@ -1130,9 +1133,11 @@
+@@ -416,8 +430,12 @@
+                 else if (member.MemberType == MemberTypes.Property)
+                 {
+                     PropertyInfo property = member as PropertyInfo;
+-                    PropertyBuilder prop_builder = impl_type_builder.DefineProperty(property.Name, property.Attributes, property.PropertyType, Type.EmptyTypes);
+-                    if (property.Name == "Item")
++                    var indexParams = property.GetIndexParameters();
++                    Type[] indexParamTypes = indexParams.Length > 0
++                        ? Array.ConvertAll(indexParams, p => p.ParameterType)
++                        : Type.EmptyTypes;
++                    PropertyBuilder prop_builder = impl_type_builder.DefineProperty(property.Name, property.Attributes, property.PropertyType, indexParamTypes);
++                    if (indexParams.Length > 0)
+                     {
+                         if (property.CanRead)
+                         {
+@@ -806,7 +824,7 @@
+             for (int i = 0; i < parameters.Length; ++i)
+             {
+                 var pinfo = parameters[i];
+-                if (!pinfo.IsOut)
++                if (!(pinfo.ParameterType.IsByRef && !pinfo.IsIn && pinfo.IsOut))
+                 {
+                     var ptype = pinfo.ParameterType;
+                     bool isParam = pinfo.IsDefined(typeof(ParamArrayAttribute), false);
+@@ -1130,9 +1148,11 @@
              return methodBuilder;
          }
  
@@ -44,7 +148,7 @@
          {
              try
              {
-@@ -1161,19 +1166,20 @@
+@@ -1161,19 +1181,20 @@
                          }
                          if (paramsMatch)
                          {
@@ -69,7 +173,7 @@
              foreach (var t in Utils.GetAllTypes(true))
              {
                  if (!t.IsAbstract || !t.IsSealed) continue;
-@@ -1187,7 +1193,7 @@
+@@ -1187,7 +1208,7 @@
                      {
                          foreach (var info in (field.GetValue(null) as List<List<string>>))
                          {
@@ -78,7 +182,7 @@
                          }
                      }
                  }
-@@ -1201,11 +1207,12 @@
+@@ -1201,11 +1222,12 @@
                      {
                          foreach (var info in (prop.GetValue(null, null) as List<List<string>>))
                          {
@@ -92,7 +196,7 @@
          }
  
          static bool isMemberInBlackList(MemberInfo mb)
-@@ -1215,7 +1222,7 @@
+@@ -1215,7 +1237,7 @@
  
              if (mb.IsDefined(typeof(BlackListAttribute), false) || mb.IsDefined(typeof(ObsoleteAttribute), false)) return true;
  
@@ -101,7 +205,7 @@
          }
  
          static bool isMethodInBlackList(MethodBase mb)
-@@ -1225,7 +1232,7 @@
+@@ -1225,7 +1247,7 @@
  
              if (mb.IsDefined(typeof(BlackListAttribute), false) || mb.IsDefined(typeof(ObsoleteAttribute), false)) return true;
  

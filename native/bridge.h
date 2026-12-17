@@ -75,3 +75,4 @@ inline int xzlua_fixed_slot(const CClosure *c) {
 }
 
 extern "C" int xzlua_execute_method(lua_State *, const XZBound *);
+extern "C" int xzlua_codecs_invalidated(lua_State *);

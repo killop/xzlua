@@ -154,6 +154,7 @@ namespace XLua
         }
 
         Type[] inputTypes;
+        Type paramsArrayType;
         bool[] packed;
         bool numbersOnly;
         // Bound only for ordinary object readers. A prefix of pooled inputs
@@ -163,8 +164,49 @@ namespace XLua
         bool singleInteger;
         bool unaryOperator;
         int omittedOutputs;
+        int boundCodecVersion;
         SignatureCalls.Invoke direct;
         internal Func<int, int, int> Scalar { get; private set; }
+        internal ObjectTranslator OwnerTranslator => translator;
+        internal bool NeedsCodecRebind => translator != null && boundCodecVersion != translator.codecVersion;
+
+        internal bool TryGetDirectParamsArray(IntPtr L, int pos, int top, out Array array)
+        {
+            array = null;
+            if (pos != top || paramsArrayType == null || Lua.lua_type(L, pos) != LuaTypes.LUA_TUSERDATA)
+                return false;
+            if (translator.SafeGetCSObj(L, pos) is Array candidate && paramsArrayType.IsInstanceOfType(candidate))
+            {
+                array = candidate;
+                return true;
+            }
+            return false;
+        }
+
+        internal void RebindCodecs()
+        {
+            if (translator == null) return;
+            boundCodecVersion = translator.codecVersion;
+            var checkers = translator.objectCheckers;
+            var casters = translator.objectCasters;
+            var newChecks = inputTypes.Length == 0 ? Array.Empty<ObjectCheck>() : new ObjectCheck[inputTypes.Length];
+            var newCasts = inputTypes.Length == 0 ? Array.Empty<ObjectCast>() : new ObjectCast[inputTypes.Length];
+            for (int i = 0; i < inputTypes.Length; ++i)
+            {
+                newChecks[i] = checkers.GetChecker(inputTypes[i]);
+                newCasts[i] = casters.GetCaster(inputTypes[i]);
+            }
+            checkArray = newChecks;
+            castArray = newCasts;
+            reusable = 0;
+            numbersOnly = false;
+            singleInteger = false;
+            direct = null;
+            Scalar = null;
+            Prepare(MethodDescription.Describe(method));
+            if (direct == null && args == null)
+                args = argumentCount == 0 ? Array.Empty<object>() : new object[argumentCount];
+        }
 
         void BindInputs(ObjectCheckers checkers, ObjectCasters casters)
         {
@@ -177,9 +219,11 @@ namespace XLua
             defaultValueArray = description.Defaults;
             isVoid = description.Void;
             paramsType = description.Rest;
+            paramsArrayType = description.Rest != null ? description.Parameters[description.Parameters.Length - 1] : null;
             inputTypes = description.Inputs;
             packed = description.Packed;
             argumentCount = description.Parameters.Length;
+            boundCodecVersion = translator.codecVersion;
             if (inputTypes.Length == 1)
             {
                 var type = inputTypes[0];
@@ -227,7 +271,9 @@ namespace XLua
                 return receiver;
             }
             if (paramsType != null && input == inputTypes.Length-1)
-                return (state,slot) => (T)(object)translator.GetParams(state,slot,paramsType);
+                return (state,slot) => TryGetDirectParamsArray(state, slot, Lua.lua_gettop(state), out var directArr)
+                    ? (T)(object)directArr
+                    : (T)(object)translator.GetParams(state,slot,paramsType);
             if (HasDefalutValue && isOptionalArray[input])
             {
                 object value = defaultValueArray[input];
@@ -274,7 +320,8 @@ namespace XLua
             singleInteger = numbersOnly && inputTypes.Length == 1 && inputTypes[0] == typeof(int);
             if (method.IsStatic && method is MethodInfo m &&
                 m.ReturnType == typeof(int) && inputTypes.Length == 2 &&
-                inputTypes[0] == typeof(int) && inputTypes[1] == typeof(int))
+                inputTypes[0] == typeof(int) && inputTypes[1] == typeof(int) &&
+                translator.UsesDefaultCodec(typeof(int)))
                 Scalar = (Func<int, int, int>)Delegate.CreateDelegate(typeof(Func<int, int, int>), m);
         }
 
@@ -291,8 +338,13 @@ namespace XLua
 
         static bool FitsDoubleRange(double d, double min, double max) => !double.IsNaN(d) && d >= min && d <= max;
 
-        static int Cost(IntPtr L, int index, Type type, out bool lossy)
+        // Exact 2^96 boundary: any IEEE-754 double with |d| >= 2^96 throws OverflowException on (decimal)d,
+        // while every double with |d| < 2^96 fits within decimal.MinValue..decimal.MaxValue.
+        const double DecimalOverflowBound = 79228162514264337593543950336.0;
+
+        static int Cost(IntPtr L, int index, Type type, out bool impossible, out bool lossy)
         {
+            impossible = false;
             lossy = false;
             type = Nullable.GetUnderlyingType(type) ?? type;
             if (type == typeof(object)) return 8;
@@ -305,7 +357,8 @@ namespace XLua
                 if (!isInt)
                 {
                     double d = Lua.lua_tonumber(L, index);
-                    if (!double.IsNaN(d) && !double.IsInfinity(d) && (d < -float.MaxValue || d > float.MaxValue))
+                    if (!double.IsNaN(d) && !double.IsInfinity(d) &&
+                        (d < -float.MaxValue || d > float.MaxValue || (d != 0.0 && (float)d == 0.0f)))
                     {
                         lossy = true;
                         return 6;
@@ -318,8 +371,9 @@ namespace XLua
                 if (!isInt && Lua.lua_isnumber(L, index))
                 {
                     double d = Lua.lua_tonumber(L, index);
-                    if (double.IsNaN(d) || double.IsInfinity(d))
+                    if (double.IsNaN(d) || double.IsInfinity(d) || d <= -DecimalOverflowBound || d >= DecimalOverflowBound)
                     {
+                        impossible = true;
                         lossy = true;
                         return 6;
                     }
@@ -463,10 +517,11 @@ namespace XLua
         }
 
         internal int Match(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values, bool single = false)
-            => Match(L, top, rank, ref values, out _, single);
+            => Match(L, top, rank, ref values, out _, out _, single);
 
-        internal int Match(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values, out int lossyCount, bool single = false)
+        internal int Match(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values, out int impossibleCount, out int lossyCount, bool single = false)
         {
+            impossibleCount = 0;
             lossyCount = 0;
             int pos = luaStackPosStart, cost = paramsType == null ? 0 : 2;
             if (top < pos - 1) return -1;
@@ -494,6 +549,11 @@ namespace XLua
                     ++cost;
                     continue;
                 }
+                if (rest && TryGetDirectParamsArray(L, pos, top, out _))
+                {
+                    ++pos;
+                    continue;
+                }
                 int first = pos;
                 do
                 {
@@ -517,13 +577,58 @@ namespace XLua
                     }
                     if (rank)
                     {
-                        cost += Cost(L, pos, inputTypes[i], out bool argLossy);
+                        cost += Cost(L, pos, inputTypes[i], out bool argImpossible, out bool argLossy);
+                        if (argImpossible) ++impossibleCount;
                         if (argLossy) ++lossyCount;
                     }
                     ++pos;
                 } while (rest && pos <= top);
             }
             return pos == top + 1 ? cost : -1;
+        }
+
+        internal bool MatchIndexerSetter(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values,
+            out int keyImpossible, out int keyLossy, out int keyScore,
+            out bool valueValid, out int valImpossible, out int valLossy, out int valScore)
+        {
+            keyImpossible = keyLossy = keyScore = 0;
+            valImpossible = valLossy = valScore = 0;
+            valueValid = false;
+            if (checkArray.Length != 2 || top != luaStackPosStart + 1) return false;
+            if (direct == null && targetNeeded && !(targetType.IsValueType() || typeof(Delegate).IsAssignableFrom(targetType))
+                && !targetType.IsInstanceOfType(translator.SafeGetCSObj(L, 1))) return false;
+            int available = reusable;
+            int keyPos = luaStackPosStart;
+            if (0 < available)
+            {
+                if (!((InputCheck)checkArray[0].Target).Match(L, keyPos, out var kVal)) return false;
+                if (kVal == null) available = 0;
+                else values.Save(keyPos, kVal);
+            }
+            else if (!(packed[0] && translator.GetTypeOf(L, keyPos) == inputTypes[0]) && !checkArray[0](L, keyPos))
+                return false;
+            if (rank)
+            {
+                keyScore = Cost(L, keyPos, inputTypes[0], out bool kImp, out bool kLossy);
+                if (kImp) keyImpossible = 1;
+                if (kLossy) keyLossy = 1;
+            }
+            int valPos = luaStackPosStart + 1;
+            if (1 < available)
+            {
+                if (!((InputCheck)checkArray[1].Target).Match(L, valPos, out var vVal)) return true;
+                if (vVal != null) values.Save(valPos, vVal);
+            }
+            else if (!(packed[1] && translator.GetTypeOf(L, valPos) == inputTypes[1]) && !checkArray[1](L, valPos))
+                return true;
+            valueValid = true;
+            if (rank)
+            {
+                valScore = Cost(L, valPos, inputTypes[1], out bool vImp, out bool vLossy);
+                if (vImp) valImpossible = 1;
+                if (vLossy) valLossy = 1;
+            }
+            return true;
         }
 
         public bool Check(IntPtr L)
@@ -643,6 +748,7 @@ namespace XLua
         }
 
         partial void OnPrepared(IntPtr state);
+        partial void OnCodecsRebound();
 
         void PrepareGroup(IntPtr state)
         {
@@ -676,6 +782,11 @@ namespace XLua
         {
             values = default;
             if (pending != null) PrepareGroup(L);
+            if (CandidateCount > 0 && Candidate(0).NeedsCodecRebind)
+            {
+                for (int i = 0; i < CandidateCount; ++i) Candidate(i).RebindCodecs();
+                OnCodecsRebound();
+            }
             var selected = SelectInputs(L, top, ref values);
             if (selected != null || forceCheck || CandidateCount == 0) return selected;
             values = default;
@@ -729,6 +840,9 @@ namespace XLua
 
         OverloadMethodWrap BestMatch(IntPtr L, int top, bool rank, bool trailing, ref SignatureCalls.Inputs values)
         {
+            if (IsIndexerSetter && !trailing)
+                return BestIndexerSetterMatch(L, top, rank, ref values);
+            int bestImpossible = int.MaxValue;
             int bestLossy = int.MaxValue;
             int best = int.MaxValue;
             OverloadMethodWrap selected = null;
@@ -743,17 +857,79 @@ namespace XLua
                     inputs = candidate.FixedTop;
                 }
                 else if (candidate.FixedTop >= 0 && candidate.FixedTop != top) continue;
-                int score = candidate.Match(L, inputs, rank, ref matched, out int lossy);
-                if (score >= 0 && (lossy < bestLossy || (lossy == bestLossy && score < best)))
+                int score = candidate.Match(L, inputs, rank, ref matched, out int impossible, out int lossy);
+                if (score >= 0 && (impossible < bestImpossible ||
+                    (impossible == bestImpossible && (lossy < bestLossy || (lossy == bestLossy && score < best)))))
                 {
                     // A better candidate can also replace a saved object with
                     // a conversion. Do not carry a value across candidates.
                     if (candidate.ReusesInputs || (selected != null && selected.ReusesInputs))
                         values = matched;
                     selected = candidate;
+                    bestImpossible = impossible;
                     bestLossy = lossy;
                     best = score;
-                    if (lossy == 0 && score == 0) break;
+                    if (impossible == 0 && lossy == 0 && score == 0) break;
+                }
+                if (candidate.ReusesInputs) matched = default;
+            }
+            return selected;
+        }
+
+        OverloadMethodWrap BestIndexerSetterMatch(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values)
+        {
+            int bestKeyImp = int.MaxValue, bestKeyLossy = int.MaxValue, bestKeyScore = int.MaxValue;
+            int bestValImp = int.MaxValue, bestValLossy = int.MaxValue, bestValScore = int.MaxValue;
+            OverloadMethodWrap selected = null;
+            SignatureCalls.Inputs matched = default;
+            for (int i = 0; i < CandidateCount; ++i)
+            {
+                var candidate = Candidate(i);
+                if (candidate.FixedTop >= 0 && candidate.FixedTop != top) continue;
+                if (!candidate.MatchIndexerSetter(L, top, rank, ref matched,
+                        out int kImp, out int kLossy, out int kScore,
+                        out bool valValid, out int vImp, out int vLossy, out int vScore))
+                {
+                    if (candidate.ReusesInputs) matched = default;
+                    continue;
+                }
+                int keyCmp = kImp != bestKeyImp ? kImp.CompareTo(bestKeyImp)
+                    : (kLossy != bestKeyLossy ? kLossy.CompareTo(bestKeyLossy) : kScore.CompareTo(bestKeyScore));
+                if (keyCmp < 0)
+                {
+                    bestKeyImp = kImp;
+                    bestKeyLossy = kLossy;
+                    bestKeyScore = kScore;
+                    if (valValid)
+                    {
+                        if (candidate.ReusesInputs || (selected != null && selected.ReusesInputs))
+                            values = matched;
+                        selected = candidate;
+                        bestValImp = vImp;
+                        bestValLossy = vLossy;
+                        bestValScore = vScore;
+                    }
+                    else
+                    {
+                        if (selected != null && selected.ReusesInputs) values = default;
+                        selected = null;
+                        bestValImp = bestValLossy = bestValScore = int.MaxValue;
+                    }
+                }
+                else if (keyCmp == 0 && valValid)
+                {
+                    int valCmp = selected == null ? -1
+                        : (vImp != bestValImp ? vImp.CompareTo(bestValImp)
+                        : (vLossy != bestValLossy ? vLossy.CompareTo(bestValLossy) : vScore.CompareTo(bestValScore)));
+                    if (valCmp < 0)
+                    {
+                        if (candidate.ReusesInputs || (selected != null && selected.ReusesInputs))
+                            values = matched;
+                        selected = candidate;
+                        bestValImp = vImp;
+                        bestValLossy = vLossy;
+                        bestValScore = vScore;
+                    }
                 }
                 if (candidate.ReusesInputs) matched = default;
             }

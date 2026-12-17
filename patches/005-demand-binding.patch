@@ -210,7 +210,38 @@
                  }
  
                  Type type = array.GetType();
-@@ -507,11 +556,9 @@
+@@ -389,6 +438,14 @@
+ 
+         public static bool TryPrimitiveArraySet(Type type, RealStatePtr L, object obj, int array_idx, int obj_idx)
+         {
++            if (ObjectTranslator.globalCustomCodecCount != 0)
++            {
++                var tr = ObjectTranslatorPool.Instance.Find(L);
++                if (tr != null && tr.HasCustomCaster(type.GetElementType()))
++                {
++                    return false;
++                }
++            }
+             bool ok = true;
+ 
+             LuaTypes lua_type = LuaAPI.lua_type(L, obj_idx);
+@@ -458,10 +515,11 @@
+                 decimal[] array = obj as decimal[];
+                 if (lua_type == LuaTypes.LUA_TNUMBER)
+                 {
+-                    array[array_idx] = (decimal)LuaAPI.lua_tonumber(L, obj_idx);
+-                }
+-
+-                if (lua_type == LuaTypes.LUA_TUSERDATA)
++                    array[array_idx] = LuaAPI.lua_isint64(L, obj_idx)
++                        ? (decimal)LuaAPI.lua_toint64(L, obj_idx)
++                        : (decimal)LuaAPI.lua_tonumber(L, obj_idx);
++                }
++                else if (lua_type == LuaTypes.LUA_TUSERDATA)
+                 {
+                     ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+                     if (translator.IsDecimal(L, obj_idx))
+@@ -507,11 +565,9 @@
                      return LuaAPI.luaL_error(L, "#1 parameter is not a array!");
                  }
  
@@ -225,7 +256,16 @@
                  }
  
                  Type type = array.GetType();
-@@ -636,7 +683,7 @@
+@@ -520,7 +576,7 @@
+                     return 0;
+                 }
+ 
+-                if (InternalGlobals.genTryArraySetPtr != null)
++                if (InternalGlobals.genTryArraySetPtr != null && !translator.HasCustomCaster(type.GetElementType()))
+                 {
+                     try
+                     {
+@@ -636,7 +692,7 @@
          }
  #endif
  
@@ -234,7 +274,20 @@
          [MonoPInvokeCallback(typeof(LuaCSFunction))]
          internal static int LoadSocketCore(RealStatePtr L)
          {
-@@ -851,8 +898,9 @@
+@@ -780,8 +836,10 @@
+ 
+                 LuaEnv self = ObjectTranslatorPool.Instance.Find(L).luaEnv;
+ 
+-                foreach (var loader in self.customLoaders)
+-                {
++                var loaders = self.GetCustomLoadersSnapshot();
++                for (int i = 0; i < loaders.Length; i++)
++                {
++                    var loader = loaders[i];
+                     string real_file_path = filename;
+                     byte[] bytes = loader(ref real_file_path);
+                     if (bytes != null)
+@@ -851,8 +909,9 @@
              try
              {
                  ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
@@ -246,7 +299,7 @@
                  if (type != null)
                  {
                      if (translator.GetTypeId(L, type) >= 0)
-@@ -1087,6 +1135,7 @@
+@@ -1087,6 +1146,7 @@
                      LuaAPI.lua_pushnumber(L, type_id);
                      LuaAPI.xlua_rawseti(L, 2, 1);
                      LuaAPI.xlua_rawseti(L, LuaIndexes.LUA_REGISTRYINDEX, type_id);
@@ -254,7 +307,7 @@
                      return 0;
                  }
                  else
-@@ -1132,8 +1181,7 @@
+@@ -1132,8 +1192,7 @@
                  {
                      return LuaAPI.luaL_error(L, "ToFunction: #1 argument must be a MethodBase");
                  }
@@ -264,7 +317,7 @@
                  return 1;
              }
              catch (Exception e)
-@@ -1162,8 +1210,7 @@
+@@ -1162,8 +1221,7 @@
                      typeArguments[i] = type;
                  }
                  var method = genericMethod.MakeGenericMethod(typeArguments);
@@ -586,7 +639,7 @@
  			for (int i = 0; i < props.Length; ++i)
  			{
  				PropertyInfo prop = props[i];
-@@ -462,29 +389,31 @@
+@@ -462,29 +389,33 @@
  				}
  			}
  
@@ -616,11 +669,13 @@
 -				}
 -
 -				//indexer
++				var nonPublicNames = new HashSet<string>();
++				for (int j = 0; j < methods.Length; j++)
++					nonPublicNames.Add(methods[j].Name);
 +				var allPub = type.GetMethods(flag | BindingFlags.Public);
 +				var joined = new List<MethodInfo>();
 +				for (int i = 0; i < allPub.Length; i++)
-+					for (int j = 0; j < methods.Length; j++)
-+						if (allPub[i].Name == methods[j].Name) joined.Add(allPub[i]);
++					if (nonPublicNames.Contains(allPub[i].Name)) joined.Add(allPub[i]);
 +				methods = joined.ToArray();
 +			}
 +			pending_methods = pending_methods ?? new Dictionary<MethodKey, ObjectTranslator.MethodSet>(methods.Length);
@@ -639,7 +694,7 @@
  				if (method.IsSpecialName && ((method.Name == "get_Item" && method.GetParameters().Length == 1) || (method.Name == "set_Item" && method.GetParameters().Length == 2)))
  				{
  					if (!method.GetParameters()[0].ParameterType.IsAssignableFrom(typeof(string)))
-@@ -493,36 +422,29 @@
+@@ -493,36 +424,29 @@
  					}
  				}
  
@@ -685,7 +740,7 @@
  					LuaAPI.lua_rawset(L, method.IsStatic ? cls_setter : obj_setter);
  				}
  				else if (method_name == ".ctor" && method.IsConstructor)
-@@ -531,50 +453,32 @@
+@@ -531,50 +455,38 @@
  				}
  				else
  				{
@@ -731,8 +786,14 @@
 +                foreach (var method in extensions)
 +                {
 +                    var key = new MethodKey { Name = method.Name, IsStatic = false };
-+                    pending_methods[key] = pending_methods.TryGetValue(key,out var group)
-+                        ? group.With(method) : new ObjectTranslator.MethodSet(method);
++                    if (pending_methods.TryGetValue(key, out var group))
++                    {
++                        pending_methods[key] = group.With(method);
++                    }
++                    else if (access != BindingFlags.NonPublic)
++                    {
++                        pending_methods[key] = new ObjectTranslator.MethodSet(method);
++                    }
 +                }
 +            }
 +
@@ -755,7 +816,7 @@
  					LuaAPI.lua_rawset(L, kv.Key.IsStatic ? cls_field : obj_field);
  				}
  			}
-@@ -621,7 +525,7 @@
+@@ -621,7 +533,7 @@
  
              int oldTop = LuaAPI.lua_gettop(L);
  
@@ -764,7 +825,7 @@
  			if (LuaAPI.lua_isnil(L, -1))
  			{
  				LuaAPI.lua_settop(L, oldTop);
-@@ -654,7 +558,8 @@
+@@ -654,7 +566,8 @@
  			LuaCSFunction item_getter;
  			LuaCSFunction item_setter;
  			makeReflectionWrap(L, type, cls_field, cls_getter, cls_setter, obj_field, obj_getter, obj_setter, obj_meta,
@@ -774,7 +835,7 @@
  			LuaAPI.lua_settop(L, oldTop);
  
  			foreach (var nested_type in type.GetNestedTypes(BindingFlags.NonPublic))
-@@ -691,16 +596,17 @@
+@@ -691,16 +604,17 @@
  						{
  							return LuaAPI.luaL_error(L, "can not find " + memberName + " for " + type);
  						}
@@ -795,7 +856,7 @@
  						if (isStatic)
  						{
  							LoadCSTable(L, type);
-@@ -744,7 +650,7 @@
+@@ -744,7 +658,7 @@
  							}
  						}
  
@@ -804,7 +865,7 @@
  
  						break;
  					case LazyMemberTypes.PropertyGet:
-@@ -827,11 +733,11 @@
+@@ -827,11 +741,11 @@
              int top_enter = LuaAPI.lua_gettop(L);
  			ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
  			//create obj meta table
@@ -818,7 +879,7 @@
  			}
  			LuaAPI.lua_pushlightuserdata(L, LuaAPI.xlua_tag());
  			LuaAPI.lua_pushnumber(L, 1);
-@@ -860,7 +766,7 @@
+@@ -860,7 +774,7 @@
              LuaCSFunction item_getter;
  			LuaCSFunction item_setter;
  			makeReflectionWrap(L, type, cls_field, cls_getter, cls_setter, obj_field, obj_getter, obj_setter, obj_meta,
@@ -827,7 +888,7 @@
  
  			// init obj metatable
  			LuaAPI.xlua_pushasciistring(L, "__gc");
-@@ -950,18 +856,9 @@
+@@ -950,18 +864,9 @@
  			LuaAPI.lua_pop(L, 1);
  			LuaAPI.lua_rawset(L, cls_meta); // set __newindex
  
@@ -848,7 +909,7 @@
  
  			LuaAPI.lua_pushvalue(L, cls_meta);
  			LuaAPI.lua_setmetatable(L, cls_field);
-@@ -982,11 +879,11 @@
+@@ -982,11 +887,11 @@
  			}
  			else
  			{
@@ -862,7 +923,7 @@
  				}
  			}
  			LuaAPI.lua_pushlightuserdata(L, LuaAPI.xlua_tag());
-@@ -1314,7 +1211,8 @@
+@@ -1314,7 +1219,8 @@
  				path.AddRange(type.Namespace.Split(new char[] { '.' }));
  			}
  
@@ -872,7 +933,7 @@
  
  			if (type.IsNested)
  			{
-@@ -1435,7 +1333,7 @@
+@@ -1435,7 +1341,7 @@
  			}
  
              var lastPos = delegateParams.Length - 1;

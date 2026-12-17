@@ -54,13 +54,33 @@ namespace XLua
                 }
                 if (Writing)
                 {
+                    int ver = t.codecVersion;
                     var read = t.Reader<V>();
-                    Accessor = state => { field.SetValue(Read(state),read(state,2)); return 0; };
+                    Accessor = state =>
+                    {
+                        if (ver != t.codecVersion)
+                        {
+                            ver = t.codecVersion;
+                            read = t.Reader<V>();
+                        }
+                        field.SetValue(Read(state), read(state, 2));
+                        return 0;
+                    };
                 }
                 else
                 {
+                    int ver = t.codecVersion;
                     var write = t.Writer<V>();
-                    Accessor = state => { t.WriteField(state,write,(V)field.GetValue(Read(state))); return 1; };
+                    Accessor = state =>
+                    {
+                        if (ver != t.codecVersion)
+                        {
+                            ver = t.codecVersion;
+                            write = t.Writer<V>();
+                        }
+                        t.WriteField(state, write, (V)field.GetValue(Read(state)));
+                        return 1;
+                    };
                 }
             }
 

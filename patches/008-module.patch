@@ -157,10 +157,11 @@
              }
          }
  
-@@ -210,35 +260,35 @@
+@@ -210,35 +260,36 @@
          {
              try
              {
++                if (ps == null) return;
 +                var L = luaEnv.L;
                  for (int i = 0; i < ps.Length; i++)
                  {
@@ -827,7 +828,7 @@
      }
 --- a/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
-@@ -15,8 +15,19 @@
+@@ -15,14 +15,25 @@
  
  namespace XLua
  {
@@ -848,7 +849,14 @@
  		<%
  		ForEachCsList(delegates_groups, function(delegates_group, group_idx)
  		local delegate = delegates_group.Key
-@@ -42,12 +53,12 @@
+ 		local parameters = delegate:GetParameters()
+ 		local in_num = CalcCsList(parameters, function(p) return not (p.IsOut and p.ParameterType.IsByRef) end)
+-		local out_num = CalcCsList(parameters, function(p) return p.IsOut or p.ParameterType.IsByRef end)
++		local out_num = CalcCsList(parameters, function(p) return p.ParameterType.IsByRef end)
+ 		local in_pos = 0
+ 		local has_return = (delegate.ReturnType.FullName ~= "System.Void")
+ 		local return_type_name = has_return and CsFullTypeName(delegate.ReturnType) or "void"
+@@ -42,44 +53,46 @@
  		end) %>)
  		{
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -860,11 +868,59 @@
 +                RealStatePtr L = _L;
                  int errFunc = LuaAPI.pcall_prepare(L, errorFuncRef, luaReference);
 -                <%if CallNeedTranslator(delegate, "") then %>ObjectTranslator translator = luaEnv.translator;<%end%>
-+                <%if CallNeedTranslator(delegate, "") then %>ObjectTranslator translator = _translator;<%end%>
-                 <%
-                 local param_count = parameters.Length
-                 local has_v_params = param_count > 0 and parameters[param_count - 1].IsParamArray
-@@ -75,11 +86,6 @@
+-                <%
+-                local param_count = parameters.Length
+-                local has_v_params = param_count > 0 and parameters[param_count - 1].IsParamArray
+-                ForEachCsList(parameters, function(parameter, pi) 
+-                    if not (parameter.IsOut and parameter.ParameterType.IsByRef) then 
+-                        %><%=GetPushStatement(parameter.ParameterType, 'p' .. pi, has_v_params and pi == param_count - 1)%>;
+-                <% 
+-                    end
+-                end) %>
+-                PCall(L, <%=has_v_params and ((in_num - 1) .. " + (p".. (param_count - 1) .. " == null ? 0 : p" .. (param_count - 1) .. ".Length)" ) or in_num%>, <%=out_num%>, errFunc);
+-                
+-                <%ForEachCsList(parameters, function(parameter, pi) 
+-                    if parameter.IsOut or parameter.ParameterType.IsByRef then 
+-                        %><%=GetCasterStatement(parameter.ParameterType, "errFunc" .. (" + "..out_idx), 'p' .. pi)%>;
+-                <%
+-                    out_idx = out_idx + 1
+-                    end
+-                end) %>
+-                <%if has_return then %><%=GetCasterStatement(delegate.ReturnType, "errFunc + 1", "__gen_ret", true)%>;<% end%>
+-                LuaAPI.lua_settop(L, errFunc - 1);
+-                <%if has_return then %>return  __gen_ret;<% end%>
++                try
++                {
++                    <%if CallNeedTranslator(delegate, "") then %>ObjectTranslator translator = _translator;<%end%>
++                    <%
++                    local param_count = parameters.Length
++                    local has_v_params = param_count > 0 and parameters[param_count - 1].IsParamArray
++                    ForEachCsList(parameters, function(parameter, pi) 
++                        if not (parameter.IsOut and parameter.ParameterType.IsByRef) then 
++                            %><%=GetPushStatement(parameter.ParameterType, 'p' .. pi, has_v_params and pi == param_count - 1)%>;
++                    <% 
++                        end
++                    end) %>
++                    PCall(L, <%=has_v_params and ((in_num - 1) .. " + (p".. (param_count - 1) .. " == null ? 0 : p" .. (param_count - 1) .. ".Length)" ) or in_num%>, <%=out_num%>, errFunc);
++                    
++                    <%ForEachCsList(parameters, function(parameter, pi) 
++                        if parameter.ParameterType.IsByRef then 
++                            %><%=GetCasterStatement(parameter.ParameterType, "errFunc" .. (" + "..out_idx), 'p' .. pi)%>;
++                    <%
++                        out_idx = out_idx + 1
++                        end
++                    end) %>
++                    <%if has_return then %><%=GetCasterStatement(delegate.ReturnType, "errFunc + 1", "__gen_ret", true)%>;<% end%>
++                    <%if has_return then %>return  __gen_ret;<% end%>
++                }
++                finally
++                {
++                    if (luaEnv.rawL != RealStatePtr.Zero)
++                        LuaAPI.lua_settop(L, errFunc - 1);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
  		}
          <%end)%>
          
@@ -953,7 +1009,16 @@
  				{
 --- a/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
-@@ -52,12 +52,12 @@
+@@ -32,7 +32,7 @@
+         ForEachCsList(methods, function(method)
+             local parameters = method:GetParameters()
+             local in_num = CalcCsList(parameters, function(p) return not (p.IsOut and p.ParameterType.IsByRef) end)
+-            local out_num = CalcCsList(parameters, function(p) return p.IsOut or p.ParameterType.IsByRef end)
++            local out_num = CalcCsList(parameters, function(p) return p.ParameterType.IsByRef end)
+             local in_pos = 0
+             local has_return = (method.ReturnType.FullName ~= "System.Void")
+             local return_type_name = has_return and CsFullTypeName(method.ReturnType) or "void"
+@@ -52,50 +52,57 @@
  		end) %>)
  		{
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -964,13 +1029,96 @@
 -				RealStatePtr L = luaEnv.L;
 -				int err_func = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
 -				<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = luaEnv.translator;<%end%>
+-				
+-				LuaAPI.lua_getref(L, luaReference);
+-				LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
+-				if (0 != LuaAPI.xlua_pgettable(L, -2))
+-				{
+-					luaEnv.ThrowExceptionFromError(err_func - 1);
+-				}
+-				if(!LuaAPI.lua_isfunction(L, -1))
+-				{
+-					LuaAPI.xlua_pushasciistring(L, "no such function <%=method.Name%>");
+-					luaEnv.ThrowExceptionFromError(err_func - 1);
+-				}
+-				LuaAPI.lua_pushvalue(L, -2);
+-				LuaAPI.lua_remove(L, -3);
+-				<%
+-				local param_count = parameters.Length
+-                local has_v_params = param_count > 0 and IsParams(parameters[param_count - 1])
+-
+-				ForEachCsList(parameters, function(parameter, pi) 
+-					if not (parameter.IsOut and parameter.ParameterType.IsByRef) then 
+-						%><%=GetPushStatement(parameter.ParameterType, parameter.Name, has_v_params and pi == param_count - 1)%>;
+-				<% 
+-					end
+-				end) %>
+-				int __gen_error = LuaAPI.lua_pcall(L, <%=has_v_params and ((in_num) .. " + (".. parameters[param_count - 1].Name .. " == null ? 0 : " .. parameters[param_count - 1].Name .. ".Length)" ) or (in_num + 1)%>, <%=out_num%>, err_func);
+-				if (__gen_error != 0)
+-					luaEnv.ThrowExceptionFromError(err_func - 1);
+-				
+-				<%ForEachCsList(parameters, function(parameter) 
+-					if parameter.IsOut or parameter.ParameterType.IsByRef then 
+-						%><%=GetCasterStatement(parameter.ParameterType, "err_func" .. (" + "..out_idx), parameter.Name)%>;
+-				<%
+-					out_idx = out_idx + 1
+-					end
+-				end) %>
+-				<%if has_return then %><%=GetCasterStatement(method.ReturnType, "err_func + 1", "__gen_ret", true)%>;<% end%>
+-				LuaAPI.lua_settop(L, err_func - 1);
+-				<%if has_return then %>return  __gen_ret;<% end%>
 +				RealStatePtr L = _L;
 +				int err_func = LuaAPI.load_error_func(L, _errorFuncRef);
-+				<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = _translator;<%end%>
- 				
- 				LuaAPI.lua_getref(L, luaReference);
- 				LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
-@@ -111,12 +111,12 @@
++				try
++				{
++				    <%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = _translator;<%end%>
++				
++					LuaAPI.lua_getref(L, luaReference);
++					LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
++					if (0 != LuaAPI.xlua_pgettable(L, -2))
++					{
++						luaEnv.ThrowExceptionFromError(err_func - 1);
++					}
++					if(!LuaAPI.lua_isfunction(L, -1))
++					{
++						LuaAPI.xlua_pushasciistring(L, "no such function <%=method.Name%>");
++						luaEnv.ThrowExceptionFromError(err_func - 1);
++					}
++					LuaAPI.lua_pushvalue(L, -2);
++					LuaAPI.lua_remove(L, -3);
++					<%
++					local param_count = parameters.Length
++                    local has_v_params = param_count > 0 and IsParams(parameters[param_count - 1])
++
++					ForEachCsList(parameters, function(parameter, pi) 
++						if not (parameter.IsOut and parameter.ParameterType.IsByRef) then 
++							%><%=GetPushStatement(parameter.ParameterType, parameter.Name, has_v_params and pi == param_count - 1)%>;
++					<% 
++						end
++					end) %>
++					int __gen_error = LuaAPI.lua_pcall(L, <%=has_v_params and ((in_num) .. " + (".. parameters[param_count - 1].Name .. " == null ? 0 : " .. parameters[param_count - 1].Name .. ".Length)" ) or (in_num + 1)%>, <%=out_num%>, err_func);
++					if (__gen_error != 0)
++						luaEnv.ThrowExceptionFromError(err_func - 1);
++				
++					<%ForEachCsList(parameters, function(parameter) 
++						if parameter.ParameterType.IsByRef then 
++							%><%=GetCasterStatement(parameter.ParameterType, "err_func" .. (" + "..out_idx), parameter.Name)%>;
++					<%
++						out_idx = out_idx + 1
++						end
++					end) %>
++					<%if has_return then %><%=GetCasterStatement(method.ReturnType, "err_func + 1", "__gen_ret", true)%>;<% end%>
++					<%if has_return then %>return  __gen_ret;<% end%>
++				}
++				finally
++				{
++				    if (luaEnv.rawL != RealStatePtr.Zero)
++				        LuaAPI.lua_settop(L, err_func - 1);
++				}
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -111,21 +118,28 @@
              get 
              {
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -982,11 +1130,36 @@
 +					RealStatePtr L = _L;
  					int oldTop = LuaAPI.lua_gettop(L);
 -					<%if not JustLuaType(property.PropertyType) then %>ObjectTranslator translator = luaEnv.translator;<%end%>
-+					<%if not JustLuaType(property.PropertyType) then %>ObjectTranslator translator = _translator;<%end%>
- 					LuaAPI.lua_getref(L, luaReference);
- 					LuaAPI.xlua_pushasciistring(L, "<%=property.Name%>");
- 					if (0 != LuaAPI.xlua_pgettable(L, -2))
-@@ -135,12 +135,12 @@
+-					LuaAPI.lua_getref(L, luaReference);
+-					LuaAPI.xlua_pushasciistring(L, "<%=property.Name%>");
+-					if (0 != LuaAPI.xlua_pgettable(L, -2))
+-					{
+-						luaEnv.ThrowExceptionFromError(oldTop);
+-					}
+-					<%=GetCasterStatement(property.PropertyType, "-1", "__gen_ret", true)%>;
+-					LuaAPI.lua_pop(L, 2);
+-					return __gen_ret;
++					try
++					{
++						<%if not JustLuaType(property.PropertyType) then %>ObjectTranslator translator = _translator;<%end%>
++						LuaAPI.lua_getref(L, luaReference);
++						LuaAPI.xlua_pushasciistring(L, "<%=property.Name%>");
++						if (0 != LuaAPI.xlua_pgettable(L, -2))
++						{
++							luaEnv.ThrowExceptionFromError(oldTop);
++						}
++						<%=GetCasterStatement(property.PropertyType, "-1", "__gen_ret", true)%>;
++						return __gen_ret;
++					}
++					finally
++					{
++						if (luaEnv.rawL != RealStatePtr.Zero)
++							LuaAPI.lua_settop(L, oldTop);
++					}
+ #if THREAD_SAFE || HOTFIX_ENABLE
+                 }
+ #endif
+@@ -135,20 +149,27 @@
              set
              {
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -998,11 +1171,34 @@
 +					RealStatePtr L = _L;
  					int oldTop = LuaAPI.lua_gettop(L);
 -					<%if not JustLuaType(property.PropertyType) then %>ObjectTranslator translator = luaEnv.translator;<%end%>
-+					<%if not JustLuaType(property.PropertyType) then %>ObjectTranslator translator = _translator;<%end%>
- 					LuaAPI.lua_getref(L, luaReference);
- 					LuaAPI.xlua_pushasciistring(L, "<%=property.Name%>");
- 					<%=GetPushStatement(property.PropertyType, "value")%>;
-@@ -163,12 +163,12 @@
+-					LuaAPI.lua_getref(L, luaReference);
+-					LuaAPI.xlua_pushasciistring(L, "<%=property.Name%>");
+-					<%=GetPushStatement(property.PropertyType, "value")%>;
+-					if (0 != LuaAPI.xlua_psettable(L, -3))
+-					{
+-						luaEnv.ThrowExceptionFromError(oldTop);
+-					}
+-					LuaAPI.lua_pop(L, 1);
++					try
++					{
++						<%if not JustLuaType(property.PropertyType) then %>ObjectTranslator translator = _translator;<%end%>
++						LuaAPI.lua_getref(L, luaReference);
++						LuaAPI.xlua_pushasciistring(L, "<%=property.Name%>");
++						<%=GetPushStatement(property.PropertyType, "value")%>;
++						if (0 != LuaAPI.xlua_psettable(L, -3))
++						{
++							luaEnv.ThrowExceptionFromError(oldTop);
++						}
++					}
++					finally
++					{
++						if (luaEnv.rawL != RealStatePtr.Zero)
++							LuaAPI.lua_settop(L, oldTop);
++					}
+ #if THREAD_SAFE || HOTFIX_ENABLE
+                 }
+ #endif
+@@ -163,12 +184,12 @@
  			add
  			{
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -1021,7 +1217,7 @@
  				
  					LuaAPI.lua_getref(L, luaReference);
  					LuaAPI.xlua_pushasciistring(L, "add_<%=event.Name%>");
-@@ -206,12 +206,12 @@
+@@ -206,12 +227,12 @@
  			remove
  			{
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -1040,7 +1236,16 @@
  				
  					LuaAPI.lua_getref(L, luaReference);
  					LuaAPI.xlua_pushasciistring(L, "remove_<%=event.Name%>");
-@@ -267,12 +267,12 @@
+@@ -257,7 +278,7 @@
+ 			local method = indexer:GetGetMethod()		
+             local parameters = method:GetParameters()
+             local in_num = CalcCsList(parameters, function(p) return not (p.IsOut and p.ParameterType.IsByRef) end)
+-            local out_num = CalcCsList(parameters, function(p) return p.IsOut or p.ParameterType.IsByRef end)
++            local out_num = CalcCsList(parameters, function(p) return p.ParameterType.IsByRef end)
+             local in_pos = 0
+             local has_return = (method.ReturnType.FullName ~= "System.Void")
+             local return_type_name = has_return and CsFullTypeName(method.ReturnType) or "void"
+@@ -267,50 +288,57 @@
  		    get
  			{
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -1050,16 +1255,108 @@
 -					RealStatePtr L = luaEnv.L;
 -					int err_func = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
 -					<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = luaEnv.translator;<%end%>
+-				
+-					LuaAPI.lua_getref(L, luaReference);
+-					LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
+-					if (0 != LuaAPI.xlua_pgettable(L, -2))
+-					{
+-						luaEnv.ThrowExceptionFromError(err_func - 1);
+-					}
+-					if(!LuaAPI.lua_isfunction(L, -1))
+-					{
+-						LuaAPI.xlua_pushasciistring(L, "no such function <%=method.Name%>");
+-						luaEnv.ThrowExceptionFromError(err_func - 1);
+-					}
+-					LuaAPI.lua_pushvalue(L, -2);
+-					LuaAPI.lua_remove(L, -3);
+-					<%
+-					local param_count = parameters.Length
+-					local has_v_params = param_count > 0 and IsParams(parameters[param_count - 1])
+-
+-					ForEachCsList(parameters, function(parameter, pi) 
+-						if not (parameter.IsOut and parameter.ParameterType.IsByRef) then 
+-							%><%=GetPushStatement(parameter.ParameterType, parameter.Name, has_v_params and pi == param_count - 1)%>;
+-					<% 
+-						end
+-					end) %>
+-					int __gen_error = LuaAPI.lua_pcall(L, <%=has_v_params and ((in_num) .. " + " .. parameters[param_count - 1].Name .. ".Length" ) or (in_num + 1)%>, <%=out_num%>, err_func);
+-					if (__gen_error != 0)
+-						luaEnv.ThrowExceptionFromError(err_func - 1);
+-				
+-					<%ForEachCsList(parameters, function(parameter) 
+-						if parameter.IsOut or parameter.ParameterType.IsByRef then 
+-							%><%=GetCasterStatement(parameter.ParameterType, "err_func" .. (" + "..out_idx), parameter.Name)%>;
+-					<%
+-						out_idx = out_idx + 1
+-						end
+-					end) %>
+-					<%if has_return then %><%=GetCasterStatement(method.ReturnType, "err_func + 1", "__gen_ret", true)%>;<% end%>
+-					LuaAPI.lua_settop(L, err_func - 1);
+-					<%if has_return then %>return  __gen_ret;<% end%>
 +				lock (_envLock)
 +				{
 +#endif
 +					RealStatePtr L = _L;
 +					int err_func = LuaAPI.load_error_func(L, _errorFuncRef);
-+					<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = _translator;<%end%>
- 				
- 					LuaAPI.lua_getref(L, luaReference);
- 					LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
-@@ -330,12 +330,12 @@
++					try
++					{
++						<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = _translator;<%end%>
++				
++						LuaAPI.lua_getref(L, luaReference);
++						LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
++						if (0 != LuaAPI.xlua_pgettable(L, -2))
++						{
++							luaEnv.ThrowExceptionFromError(err_func - 1);
++						}
++						if(!LuaAPI.lua_isfunction(L, -1))
++						{
++							LuaAPI.xlua_pushasciistring(L, "no such function <%=method.Name%>");
++							luaEnv.ThrowExceptionFromError(err_func - 1);
++						}
++						LuaAPI.lua_pushvalue(L, -2);
++						LuaAPI.lua_remove(L, -3);
++						<%
++						local param_count = parameters.Length
++						local has_v_params = param_count > 0 and IsParams(parameters[param_count - 1])
++
++						ForEachCsList(parameters, function(parameter, pi) 
++							if not (parameter.IsOut and parameter.ParameterType.IsByRef) then 
++								%><%=GetPushStatement(parameter.ParameterType, parameter.Name, has_v_params and pi == param_count - 1)%>;
++						<% 
++							end
++						end) %>
++						int __gen_error = LuaAPI.lua_pcall(L, <%=has_v_params and ((in_num) .. " + " .. parameters[param_count - 1].Name .. ".Length" ) or (in_num + 1)%>, <%=out_num%>, err_func);
++						if (__gen_error != 0)
++							luaEnv.ThrowExceptionFromError(err_func - 1);
++				
++						<%ForEachCsList(parameters, function(parameter) 
++							if parameter.ParameterType.IsByRef then 
++								%><%=GetCasterStatement(parameter.ParameterType, "err_func" .. (" + "..out_idx), parameter.Name)%>;
++						<%
++							out_idx = out_idx + 1
++							end
++						end) %>
++						<%if has_return then %><%=GetCasterStatement(method.ReturnType, "err_func + 1", "__gen_ret", true)%>;<% end%>
++						<%if has_return then %>return  __gen_ret;<% end%>
++					}
++					finally
++					{
++						if (luaEnv.rawL != RealStatePtr.Zero)
++							LuaAPI.lua_settop(L, err_func - 1);
++					}
+ #if THREAD_SAFE || HOTFIX_ENABLE
+ 				}
+ #endif
+@@ -320,7 +348,7 @@
+ 			local method = indexer:GetSetMethod()		
+             local parameters = method:GetParameters()
+             local in_num = CalcCsList(parameters, function(p) return not (p.IsOut and p.ParameterType.IsByRef) end)
+-            local out_num = CalcCsList(parameters, function(p) return p.IsOut or p.ParameterType.IsByRef end)
++            local out_num = CalcCsList(parameters, function(p) return p.ParameterType.IsByRef end)
+             local in_pos = 0
+             local has_return = (method.ReturnType.FullName ~= "System.Void")
+             local return_type_name = has_return and CsFullTypeName(method.ReturnType) or "void"
+@@ -330,50 +358,57 @@
  			set
  			{
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -1069,15 +1366,98 @@
 -					RealStatePtr L = luaEnv.L;
 -					int err_func = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
 -					<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = luaEnv.translator;<%end%>
+-				
+-					LuaAPI.lua_getref(L, luaReference);
+-					LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
+-					if (0 != LuaAPI.xlua_pgettable(L, -2))
+-					{
+-						luaEnv.ThrowExceptionFromError(err_func - 1);
+-					}
+-					if(!LuaAPI.lua_isfunction(L, -1))
+-					{
+-						LuaAPI.xlua_pushasciistring(L, "no such function <%=method.Name%>");
+-						luaEnv.ThrowExceptionFromError(err_func - 1);
+-					}
+-					LuaAPI.lua_pushvalue(L, -2);
+-					LuaAPI.lua_remove(L, -3);
+-					<%
+-					local param_count = parameters.Length
+-					local has_v_params = param_count > 0 and IsParams(parameters[param_count - 1])
+-
+-					ForEachCsList(parameters, function(parameter, pi) 
+-						if not (parameter.IsOut and parameter.ParameterType.IsByRef) then 
+-							%><%=GetPushStatement(parameter.ParameterType, parameter.Name, has_v_params and pi == param_count - 1)%>;
+-					<% 
+-						end
+-					end) %>
+-					int __gen_error = LuaAPI.lua_pcall(L, <%=has_v_params and ((in_num) .. " + " .. parameters[param_count - 1].Name .. ".Length" ) or (in_num + 1)%>, <%=out_num%>, err_func);
+-					if (__gen_error != 0)
+-						luaEnv.ThrowExceptionFromError(err_func - 1);
+-				
+-					<%ForEachCsList(parameters, function(parameter) 
+-						if parameter.IsOut or parameter.ParameterType.IsByRef then 
+-							%><%=GetCasterStatement(parameter.ParameterType, "err_func" .. (" + "..out_idx), parameter.Name)%>;
+-					<%
+-						out_idx = out_idx + 1
+-						end
+-					end) %>
+-					<%if has_return then %><%=GetCasterStatement(method.ReturnType, "err_func + 1", "__gen_ret", true)%>;<% end%>
+-					LuaAPI.lua_settop(L, err_func - 1);
+-					<%if has_return then %>return  __gen_ret;<% end%>
 +				lock (_envLock)
 +				{
 +#endif
 +					RealStatePtr L = _L;
 +					int err_func = LuaAPI.load_error_func(L, _errorFuncRef);
-+					<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = _translator;<%end%>
- 				
- 					LuaAPI.lua_getref(L, luaReference);
- 					LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
++					try
++					{
++						<%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = _translator;<%end%>
++				
++						LuaAPI.lua_getref(L, luaReference);
++						LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
++						if (0 != LuaAPI.xlua_pgettable(L, -2))
++						{
++							luaEnv.ThrowExceptionFromError(err_func - 1);
++						}
++						if(!LuaAPI.lua_isfunction(L, -1))
++						{
++							LuaAPI.xlua_pushasciistring(L, "no such function <%=method.Name%>");
++							luaEnv.ThrowExceptionFromError(err_func - 1);
++						}
++						LuaAPI.lua_pushvalue(L, -2);
++						LuaAPI.lua_remove(L, -3);
++						<%
++						local param_count = parameters.Length
++						local has_v_params = param_count > 0 and IsParams(parameters[param_count - 1])
++
++						ForEachCsList(parameters, function(parameter, pi) 
++							if not (parameter.IsOut and parameter.ParameterType.IsByRef) then 
++								%><%=GetPushStatement(parameter.ParameterType, parameter.Name, has_v_params and pi == param_count - 1)%>;
++						<% 
++							end
++						end) %>
++						int __gen_error = LuaAPI.lua_pcall(L, <%=has_v_params and ((in_num) .. " + " .. parameters[param_count - 1].Name .. ".Length" ) or (in_num + 1)%>, <%=out_num%>, err_func);
++						if (__gen_error != 0)
++							luaEnv.ThrowExceptionFromError(err_func - 1);
++				
++						<%ForEachCsList(parameters, function(parameter) 
++							if parameter.ParameterType.IsByRef then 
++								%><%=GetCasterStatement(parameter.ParameterType, "err_func" .. (" + "..out_idx), parameter.Name)%>;
++						<%
++							out_idx = out_idx + 1
++							end
++						end) %>
++						<%if has_return then %><%=GetCasterStatement(method.ReturnType, "err_func + 1", "__gen_ret", true)%>;<% end%>
++						<%if has_return then %>return  __gen_ret;<% end%>
++					}
++					finally
++					{
++						if (luaEnv.rawL != RealStatePtr.Zero)
++							LuaAPI.lua_settop(L, err_func - 1);
++					}
+ #if THREAD_SAFE || HOTFIX_ENABLE
+ 				}
+ #endif
 --- a/Assets/XLua/Src/Editor/Template/LuaRegister.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaRegister.tpl.txt
 @@ -15,9 +15,9 @@
@@ -1500,6 +1880,337 @@
      else
          return "translator.Update(L, ".. idx ..", "..variable..")"
      end
+--- a/Assets/XLua/Src/GenericDelegateBridge.cs
++++ b/Assets/XLua/Src/GenericDelegateBridge.cs
+@@ -17,12 +17,16 @@
+ #endif
+ 				var L = luaEnv.L;
+                 int oldTop = LuaAPI.lua_gettop(L);
+-                int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-                LuaAPI.lua_getref(L, luaReference);
+-                int error = LuaAPI.lua_pcall(L, 0, 0, errFunc);
+-                if (error != 0)
+-                    luaEnv.ThrowExceptionFromError(oldTop);
+-                LuaAPI.lua_settop(L, oldTop);
++                try {
++                    int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++                    LuaAPI.lua_getref(L, luaReference);
++                    int error = LuaAPI.lua_pcall(L, 0, 0, errFunc);
++                    if (error != 0)
++                        luaEnv.ThrowExceptionFromError(oldTop);
++                } finally {
++                    if (luaEnv.rawL != IntPtr.Zero)
++                        LuaAPI.lua_settop(L, oldTop);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+ 			}
+ #endif
+@@ -35,13 +39,17 @@
+ 				var L = luaEnv.L;
+                 var translator = luaEnv.translator;
+                 int oldTop = LuaAPI.lua_gettop(L);
+-                int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-                LuaAPI.lua_getref(L, luaReference);
+-				translator.PushByType(L, p1);
+-                int error = LuaAPI.lua_pcall(L, 1, 0, errFunc);
+-                if (error != 0)
+-                    luaEnv.ThrowExceptionFromError(oldTop);
+-                LuaAPI.lua_settop(L, oldTop);
++                try {
++                    int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++                    LuaAPI.lua_getref(L, luaReference);
++                    translator.PushByType(L, p1);
++                    int error = LuaAPI.lua_pcall(L, 1, 0, errFunc);
++                    if (error != 0)
++                        luaEnv.ThrowExceptionFromError(oldTop);
++                } finally {
++                    if (luaEnv.rawL != IntPtr.Zero)
++                        LuaAPI.lua_settop(L, oldTop);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+ 			}
+ #endif
+@@ -54,14 +62,18 @@
+ 				var L = luaEnv.L;
+                 var translator = luaEnv.translator;
+                 int oldTop = LuaAPI.lua_gettop(L);
+-                int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-                LuaAPI.lua_getref(L, luaReference);
+-				translator.PushByType(L, p1);
+-				translator.PushByType(L, p2);
+-                int error = LuaAPI.lua_pcall(L, 2, 0, errFunc);
+-                if (error != 0)
+-                    luaEnv.ThrowExceptionFromError(oldTop);
+-                LuaAPI.lua_settop(L, oldTop);
++                try {
++                    int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++                    LuaAPI.lua_getref(L, luaReference);
++                    translator.PushByType(L, p1);
++                    translator.PushByType(L, p2);
++                    int error = LuaAPI.lua_pcall(L, 2, 0, errFunc);
++                    if (error != 0)
++                        luaEnv.ThrowExceptionFromError(oldTop);
++                } finally {
++                    if (luaEnv.rawL != IntPtr.Zero)
++                        LuaAPI.lua_settop(L, oldTop);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+ 			}
+ #endif
+@@ -74,15 +86,19 @@
+ 				var L = luaEnv.L;
+                 var translator = luaEnv.translator;
+                 int oldTop = LuaAPI.lua_gettop(L);
+-                int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-                LuaAPI.lua_getref(L, luaReference);
+-				translator.PushByType(L, p1);
+-				translator.PushByType(L, p2);
+-				translator.PushByType(L, p3);
+-                int error = LuaAPI.lua_pcall(L, 3, 0, errFunc);
+-                if (error != 0)
+-                    luaEnv.ThrowExceptionFromError(oldTop);
+-                LuaAPI.lua_settop(L, oldTop);
++                try {
++                    int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++                    LuaAPI.lua_getref(L, luaReference);
++                    translator.PushByType(L, p1);
++                    translator.PushByType(L, p2);
++                    translator.PushByType(L, p3);
++                    int error = LuaAPI.lua_pcall(L, 3, 0, errFunc);
++                    if (error != 0)
++                        luaEnv.ThrowExceptionFromError(oldTop);
++                } finally {
++                    if (luaEnv.rawL != IntPtr.Zero)
++                        LuaAPI.lua_settop(L, oldTop);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+ 			}
+ #endif
+@@ -95,16 +111,20 @@
+ 				var L = luaEnv.L;
+                 var translator = luaEnv.translator;
+                 int oldTop = LuaAPI.lua_gettop(L);
+-                int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-                LuaAPI.lua_getref(L, luaReference);
+-				translator.PushByType(L, p1);
+-				translator.PushByType(L, p2);
+-				translator.PushByType(L, p3);
+-				translator.PushByType(L, p4);
+-                int error = LuaAPI.lua_pcall(L, 4, 0, errFunc);
+-                if (error != 0)
+-                    luaEnv.ThrowExceptionFromError(oldTop);
+-                LuaAPI.lua_settop(L, oldTop);
++                try {
++                    int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++                    LuaAPI.lua_getref(L, luaReference);
++                    translator.PushByType(L, p1);
++                    translator.PushByType(L, p2);
++                    translator.PushByType(L, p3);
++                    translator.PushByType(L, p4);
++                    int error = LuaAPI.lua_pcall(L, 4, 0, errFunc);
++                    if (error != 0)
++                        luaEnv.ThrowExceptionFromError(oldTop);
++                } finally {
++                    if (luaEnv.rawL != IntPtr.Zero)
++                        LuaAPI.lua_settop(L, oldTop);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+ 			}
+ #endif
+@@ -118,20 +138,19 @@
+ 				var L = luaEnv.L;
+ 				var translator = luaEnv.translator;
+ 				int oldTop = LuaAPI.lua_gettop(L);
+-				int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-				LuaAPI.lua_getref(L, luaReference);
+-				int error = LuaAPI.lua_pcall(L, 0, 1, errFunc);
+-				if (error != 0)
+-					luaEnv.ThrowExceptionFromError(oldTop);
+-				TResult ret;
+-				try {
+-					translator.Get(L, -1, out ret);
+-				} catch (Exception e) {
+-					throw e;
+-				} finally {
+-					LuaAPI.lua_settop(L, oldTop);
+-				}
+-				return ret;
++				try {
++					int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++					LuaAPI.lua_getref(L, luaReference);
++					int error = LuaAPI.lua_pcall(L, 0, 1, errFunc);
++					if (error != 0)
++						luaEnv.ThrowExceptionFromError(oldTop);
++					TResult ret;
++					translator.Get(L, -1, out ret);
++					return ret;
++				} finally {
++					if (luaEnv.rawL != IntPtr.Zero)
++						LuaAPI.lua_settop(L, oldTop);
++				}
+ #if THREAD_SAFE || HOTFIX_ENABLE
+ 			}
+ #endif
+@@ -144,21 +163,20 @@
+ 				var L = luaEnv.L;
+ 				var translator = luaEnv.translator;
+ 				int oldTop = LuaAPI.lua_gettop(L);
+-				int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-				LuaAPI.lua_getref(L, luaReference);
+-				translator.PushByType(L, p1);
+-				int error = LuaAPI.lua_pcall(L, 1, 1, errFunc);
+-				if (error != 0)
+-					luaEnv.ThrowExceptionFromError(oldTop);
+-				TResult ret;
+-				try {
+-					translator.Get(L, -1, out ret);
+-				} catch (Exception e) {
+-					throw e;
+-				} finally {
+-					LuaAPI.lua_settop(L, oldTop);
+-				}
+-				return ret;
++				try {
++					int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++					LuaAPI.lua_getref(L, luaReference);
++					translator.PushByType(L, p1);
++					int error = LuaAPI.lua_pcall(L, 1, 1, errFunc);
++					if (error != 0)
++						luaEnv.ThrowExceptionFromError(oldTop);
++					TResult ret;
++					translator.Get(L, -1, out ret);
++					return ret;
++				} finally {
++					if (luaEnv.rawL != IntPtr.Zero)
++						LuaAPI.lua_settop(L, oldTop);
++				}
+ #if THREAD_SAFE || HOTFIX_ENABLE
+ 			}
+ #endif
+@@ -171,22 +189,21 @@
+ 				var L = luaEnv.L;
+ 				var translator = luaEnv.translator;
+ 				int oldTop = LuaAPI.lua_gettop(L);
+-				int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-				LuaAPI.lua_getref(L, luaReference);
+-				translator.PushByType(L, p1);
+-				translator.PushByType(L, p2);
+-				int error = LuaAPI.lua_pcall(L, 2, 1, errFunc);
+-				if (error != 0)
+-					luaEnv.ThrowExceptionFromError(oldTop);
+-				TResult ret;
+-				try {
+-					translator.Get(L, -1, out ret);
+-				} catch (Exception e) {
+-					throw e;
+-				} finally {
+-					LuaAPI.lua_settop(L, oldTop);
+-				}
+-				return ret;
++				try {
++					int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++					LuaAPI.lua_getref(L, luaReference);
++					translator.PushByType(L, p1);
++					translator.PushByType(L, p2);
++					int error = LuaAPI.lua_pcall(L, 2, 1, errFunc);
++					if (error != 0)
++						luaEnv.ThrowExceptionFromError(oldTop);
++					TResult ret;
++					translator.Get(L, -1, out ret);
++					return ret;
++				} finally {
++					if (luaEnv.rawL != IntPtr.Zero)
++						LuaAPI.lua_settop(L, oldTop);
++				}
+ #if THREAD_SAFE || HOTFIX_ENABLE
+ 			}
+ #endif
+@@ -199,23 +216,22 @@
+ 				var L = luaEnv.L;
+ 				var translator = luaEnv.translator;
+ 				int oldTop = LuaAPI.lua_gettop(L);
+-				int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-				LuaAPI.lua_getref(L, luaReference);
+-				translator.PushByType(L, p1);
+-				translator.PushByType(L, p2);
+-				translator.PushByType(L, p3);
+-				int error = LuaAPI.lua_pcall(L, 3, 1, errFunc);
+-				if (error != 0)
+-					luaEnv.ThrowExceptionFromError(oldTop);
+-				TResult ret;
+-				try {
+-					translator.Get(L, -1, out ret);
+-				} catch (Exception e) {
+-					throw e;
+-				} finally {
+-					LuaAPI.lua_settop(L, oldTop);
+-				}
+-				return ret;
++				try {
++					int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++					LuaAPI.lua_getref(L, luaReference);
++					translator.PushByType(L, p1);
++					translator.PushByType(L, p2);
++					translator.PushByType(L, p3);
++					int error = LuaAPI.lua_pcall(L, 3, 1, errFunc);
++					if (error != 0)
++						luaEnv.ThrowExceptionFromError(oldTop);
++					TResult ret;
++					translator.Get(L, -1, out ret);
++					return ret;
++				} finally {
++					if (luaEnv.rawL != IntPtr.Zero)
++						LuaAPI.lua_settop(L, oldTop);
++				}
+ #if THREAD_SAFE || HOTFIX_ENABLE
+ 			}
+ #endif
+@@ -228,28 +244,26 @@
+ 				var L = luaEnv.L;
+ 				var translator = luaEnv.translator;
+ 				int oldTop = LuaAPI.lua_gettop(L);
+-				int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-				LuaAPI.lua_getref(L, luaReference);
+-				translator.PushByType(L, p1);
+-				translator.PushByType(L, p2);
+-				translator.PushByType(L, p3);
+-				translator.PushByType(L, p4);
+-				int error = LuaAPI.lua_pcall(L, 4, 1, errFunc);
+-				if (error != 0)
+-					luaEnv.ThrowExceptionFromError(oldTop);
+-				TResult ret;
+-				try {
+-					translator.Get(L, -1, out ret);
+-				} catch (Exception e) {
+-					throw e;
+-				} finally {
+-					LuaAPI.lua_settop(L, oldTop);
+-				}
+-				return ret;
++				try {
++					int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++					LuaAPI.lua_getref(L, luaReference);
++					translator.PushByType(L, p1);
++					translator.PushByType(L, p2);
++					translator.PushByType(L, p3);
++					translator.PushByType(L, p4);
++					int error = LuaAPI.lua_pcall(L, 4, 1, errFunc);
++					if (error != 0)
++						luaEnv.ThrowExceptionFromError(oldTop);
++					TResult ret;
++					translator.Get(L, -1, out ret);
++					return ret;
++				} finally {
++					if (luaEnv.rawL != IntPtr.Zero)
++						LuaAPI.lua_settop(L, oldTop);
++				}
+ #if THREAD_SAFE || HOTFIX_ENABLE
+ 			}
+ #endif
+ 		}
+ 	}
+ }
+-
 --- a/Assets/XLua/Src/LuaBase.cs
 +++ b/Assets/XLua/Src/LuaBase.cs
 @@ -26,10 +26,11 @@

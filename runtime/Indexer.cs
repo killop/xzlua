@@ -35,6 +35,7 @@ namespace XLua
             if (candidates.Count == 0 || (nonPublicOnly && !hasNonPublic)) return null;
             var plan = translator.methodWrapsCache._GenMethodWrap(owner, writing ? "set_Item" : "get_Item", candidates);
             plan.IsIndexer = true;
+            plan.IsIndexerSetter = writing;
             return plan.Call;
         }
 
@@ -68,6 +69,7 @@ namespace XLua
         }
 
         internal bool IsIndexer { get; private set; }
+        internal bool IsIndexerSetter { get; private set; }
     }
 
     internal static class StaticCallbackCache

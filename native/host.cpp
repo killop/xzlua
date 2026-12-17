@@ -322,6 +322,7 @@ LUA_API void xzlua_set_error(const char *text) {
 LUA_API int xzlua_bind(lua_State *L, int slot, XZScalar invoke) {
     if (L->top <= L->ci->func + 1 || !ttisCclosure(L->top - 1) || slot < 0)
         return 0;
+    if (invoke && xzlua_codecs_invalidated(L)) invoke = nullptr;
 #ifdef XZ_STANDARD
     if (!invoke) return xzlua_defer(L,clCvalue(L->top-1),slot);
 #endif
@@ -338,7 +339,7 @@ LUA_API int xzlua_bind(lua_State *L, int slot, XZScalar invoke) {
 // A delayed plan may only activate its own still-intact closure. The top
 // of the current stack now holds arguments, not the closure being registered.
 LUA_API void xzlua_enable_scalar(lua_State *L, int slot, XZScalar invoke) {
-    if (!ttisCclosure(L->ci->func)) return;
+    if (xzlua_codecs_invalidated(L) || !ttisCclosure(L->ci->func)) return;
     auto *c = xzlua_registered(L,clCvalue(L->ci->func),slot);
     if (c && slot >= 0 && c->xzSlot == slot && !c->xzMethod) c->xzInvoke = invoke;
 }
@@ -347,6 +348,7 @@ LUA_API void xzlua_enable_scalar(lua_State *L, int slot, XZScalar invoke) {
 int xzlua_method_ic(lua_State *, const CClosure *, int, const TValue *, ZLuaICSlot *);
 int xzlua_constructor_ic(lua_State *, const void *, int, const void *, ZLuaICSlot *);
 int zlua_rt_populate_call_ic(lua_State *L, const void *fn, int n, const void *args, ZLuaICSlot *slot) {
+    if (xzlua_codecs_invalidated(L)) return 0;
     const auto *c = static_cast<const CClosure *>(fn);
     if (c->xzMethod) return xzlua_method_ic(L,c,n,static_cast<const TValue *>(args),slot);
     if (n == 4) return xzlua_constructor_ic(L,fn,n,args,slot);
@@ -561,6 +563,7 @@ extern "C" int xzlua_invoke_action(lua_State *L, int kind, const void *method,
 }
 
 extern "C" int xzlua_execute_frame(lua_State *L, const XZBound *fn) {
+    if (xzlua_codecs_invalidated(L)) return fn->f(L);
     if (fn->xzKind == SelectedRoute) return executeRoute(L,fn);
     const auto &plan = *static_cast<const XZFrame *>(fn->xzMethod);
     const auto *args = L->ci->func+1;

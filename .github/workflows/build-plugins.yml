@@ -63,7 +63,7 @@ jobs:
               '_xlua_report_table_size', '_xlua_report_object_relationship',
               '_xlua_registry_pointer', '_xlua_global_pointer',
               '_xzlua_probe_abi', '_xzlua_probe_invoke', '_xzlua_set_symbol_resolver',
-              '_xzlua_set_il2cpp_pcall', '_xzlua_push_native_cls',
+              '_xzlua_set_il2cpp_pcall', '_xzlua_push_native_cls', '_xzlua_invalidate_codecs',
               '_xzlua_jit_enabled', '_xzlua_inline_vectors', '_xzlua_retire_slot', '_xzlua_pool_clear',
           }
           for tag in ('bridge', 'aot'):
@@ -100,7 +100,7 @@ jobs:
               '_xlua_report_table_size', '_xlua_report_object_relationship',
               '_xlua_registry_pointer', '_xlua_global_pointer',
               '_xzlua_probe_abi', '_xzlua_probe_invoke', '_xzlua_set_symbol_resolver',
-              '_xzlua_set_il2cpp_pcall', '_xzlua_push_native_cls',
+              '_xzlua_set_il2cpp_pcall', '_xzlua_push_native_cls', '_xzlua_invalidate_codecs',
               '_xzlua_jit_enabled', '_xzlua_inline_vectors', '_xzlua_retire_slot', '_xzlua_pool_clear',
           }
           for tag in ('bridge', 'aot', 'jit'):

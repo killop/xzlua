@@ -1,6 +1,256 @@
+--- a/Assets/XLua/Src/LuaFunction.cs
++++ b/Assets/XLua/Src/LuaFunction.cs
+@@ -38,13 +38,20 @@
+                 var L = luaEnv.L;
+                 var translator = luaEnv.translator;
+                 int oldTop = LuaAPI.lua_gettop(L);
+-                int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-                LuaAPI.lua_getref(L, luaReference);
+-                translator.PushByType(L, a);
+-                int error = LuaAPI.lua_pcall(L, 1, 0, errFunc);
+-                if (error != 0)
+-                    luaEnv.ThrowExceptionFromError(oldTop);
+-                LuaAPI.lua_settop(L, oldTop);
++                try
++                {
++                    int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++                    LuaAPI.lua_getref(L, luaReference);
++                    translator.PushByType(L, a);
++                    int error = LuaAPI.lua_pcall(L, 1, 0, errFunc);
++                    if (error != 0)
++                        luaEnv.ThrowExceptionFromError(oldTop);
++                }
++                finally
++                {
++                    if (luaEnv.rawL != RealStatePtr.Zero)
++                        LuaAPI.lua_settop(L, oldTop);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -59,26 +66,23 @@
+                 var L = luaEnv.L;
+                 var translator = luaEnv.translator;
+                 int oldTop = LuaAPI.lua_gettop(L);
+-                int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-                LuaAPI.lua_getref(L, luaReference);
+-                translator.PushByType(L, a);
+-                int error = LuaAPI.lua_pcall(L, 1, 1, errFunc);
+-                if (error != 0)
+-                    luaEnv.ThrowExceptionFromError(oldTop);
+-                TResult ret;
+-                try
+-                {
++                try
++                {
++                    int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++                    LuaAPI.lua_getref(L, luaReference);
++                    translator.PushByType(L, a);
++                    int error = LuaAPI.lua_pcall(L, 1, 1, errFunc);
++                    if (error != 0)
++                        luaEnv.ThrowExceptionFromError(oldTop);
++                    TResult ret;
+                     translator.Get(L, -1, out ret);
+-                }
+-                catch (Exception e)
+-                {
+-                    throw e;
+-                }
+-                finally
+-                {
+-                    LuaAPI.lua_settop(L, oldTop);
+-                }
+-                return ret;
++                    return ret;
++                }
++                finally
++                {
++                    if (luaEnv.rawL != RealStatePtr.Zero)
++                        LuaAPI.lua_settop(L, oldTop);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -93,14 +97,21 @@
+                 var L = luaEnv.L;
+                 var translator = luaEnv.translator;
+                 int oldTop = LuaAPI.lua_gettop(L);
+-                int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-                LuaAPI.lua_getref(L, luaReference);
+-                translator.PushByType(L, a1);
+-                translator.PushByType(L, a2);
+-                int error = LuaAPI.lua_pcall(L, 2, 0, errFunc);
+-                if (error != 0)
+-                    luaEnv.ThrowExceptionFromError(oldTop);
+-                LuaAPI.lua_settop(L, oldTop);
++                try
++                {
++                    int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++                    LuaAPI.lua_getref(L, luaReference);
++                    translator.PushByType(L, a1);
++                    translator.PushByType(L, a2);
++                    int error = LuaAPI.lua_pcall(L, 2, 0, errFunc);
++                    if (error != 0)
++                        luaEnv.ThrowExceptionFromError(oldTop);
++                }
++                finally
++                {
++                    if (luaEnv.rawL != RealStatePtr.Zero)
++                        LuaAPI.lua_settop(L, oldTop);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -115,27 +126,24 @@
+                 var L = luaEnv.L;
+                 var translator = luaEnv.translator;
+                 int oldTop = LuaAPI.lua_gettop(L);
+-                int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-                LuaAPI.lua_getref(L, luaReference);
+-                translator.PushByType(L, a1);
+-                translator.PushByType(L, a2);
+-                int error = LuaAPI.lua_pcall(L, 2, 1, errFunc);
+-                if (error != 0)
+-                    luaEnv.ThrowExceptionFromError(oldTop);
+-                TResult ret;
+-                try
+-                {
++                try
++                {
++                    int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++                    LuaAPI.lua_getref(L, luaReference);
++                    translator.PushByType(L, a1);
++                    translator.PushByType(L, a2);
++                    int error = LuaAPI.lua_pcall(L, 2, 1, errFunc);
++                    if (error != 0)
++                        luaEnv.ThrowExceptionFromError(oldTop);
++                    TResult ret;
+                     translator.Get(L, -1, out ret);
+-                }
+-                catch (Exception e)
+-                {
+-                    throw e;
+-                }
+-                finally
+-                {
+-                    LuaAPI.lua_settop(L, oldTop);
+-                }
+-                return ret;
++                    return ret;
++                }
++                finally
++                {
++                    if (luaEnv.rawL != RealStatePtr.Zero)
++                        LuaAPI.lua_settop(L, oldTop);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -152,26 +160,33 @@
+                 var L = luaEnv.L;
+                 var translator = luaEnv.translator;
+                 int oldTop = LuaAPI.lua_gettop(L);
+-
+-                int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-                LuaAPI.lua_getref(L, luaReference);
+-                if (args != null)
+-                {
+-                    nArgs = args.Length;
+-                    for (int i = 0; i < args.Length; i++)
++                try
++                {
++                    int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++                    LuaAPI.lua_getref(L, luaReference);
++                    if (args != null)
+                     {
+-                        translator.PushAny(L, args[i]);
++                        nArgs = args.Length;
++                        for (int i = 0; i < args.Length; i++)
++                        {
++                            translator.PushAny(L, args[i]);
++                        }
+                     }
+-                }
+-                int error = LuaAPI.lua_pcall(L, nArgs, -1, errFunc);
+-                if (error != 0)
+-                    luaEnv.ThrowExceptionFromError(oldTop);
+-
+-                LuaAPI.lua_remove(L, errFunc);
+-                if (returnTypes != null)
+-                    return translator.popValues(L, oldTop, returnTypes);
+-                else
+-                    return translator.popValues(L, oldTop);
++                    int error = LuaAPI.lua_pcall(L, nArgs, -1, errFunc);
++                    if (error != 0)
++                        luaEnv.ThrowExceptionFromError(oldTop);
++
++                    LuaAPI.lua_remove(L, errFunc);
++                    if (returnTypes != null)
++                        return translator.popValues(L, oldTop, returnTypes);
++                    else
++                        return translator.popValues(L, oldTop);
++                }
++                finally
++                {
++                    if (luaEnv.rawL != RealStatePtr.Zero)
++                        LuaAPI.lua_settop(L, oldTop);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -195,10 +210,16 @@
+ #endif
+                 var L = luaEnv.L;
+                 var translator = luaEnv.translator;
+-                push(L);
+-                T ret = (T)translator.GetObject(L, -1, typeof(T));
+-                LuaAPI.lua_pop(luaEnv.L, 1);
+-                return ret;
++                int oldTop = LuaAPI.lua_gettop(L);
++                try
++                {
++                    push(L);
++                    return (T)translator.GetObject(L, -1, typeof(T));
++                }
++                finally
++                {
++                    LuaAPI.lua_settop(L, oldTop);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -212,10 +233,16 @@
+ #endif
+                 var L = luaEnv.L;
+                 int oldTop = LuaAPI.lua_gettop(L);
+-                push(L);
+-                env.push(L);
+-                LuaAPI.lua_setfenv(L, -2);
+-                LuaAPI.lua_settop(L, oldTop);
++                try
++                {
++                    push(L);
++                    env.push(L);
++                    LuaAPI.lua_setfenv(L, -2);
++                }
++                finally
++                {
++                    LuaAPI.lua_settop(L, oldTop);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -223,6 +250,7 @@
+ 
+         internal override void push(RealStatePtr L)
+         {
++            CheckState(L);
+             LuaAPI.lua_getref(L, luaReference);
+         }
+ 
 --- a/Assets/XLua/Src/LuaTable.cs
 +++ b/Assets/XLua/Src/LuaTable.cs
-@@ -29,6 +29,48 @@
+@@ -29,6 +29,49 @@
          {
          }
  
@@ -18,7 +268,8 @@
 +
 +        void ReadValue<T>(RealStatePtr state, out T value)
 +        {
-+            if (LuaAPI.lua_type(state, -1) == LuaTypes.LUA_TNIL && typeof(T).IsValueType())
++            if (LuaAPI.lua_type(state, -1) == LuaTypes.LUA_TNIL &&
++                typeof(T).IsValueType() && Nullable.GetUnderlyingType(typeof(T)) == null)
 +                throw new InvalidCastException("can not assign nil to " + typeof(T).GetFriendlyName());
 +            luaEnv.translator.Get(state, -1, out value);
 +        }
@@ -49,7 +300,7 @@
          // no boxing version get
          public void Get<TKey, TValue>(TKey key, out TValue value)
          {
-@@ -37,36 +79,10 @@
+@@ -37,36 +80,10 @@
              {
  #endif
                  var L = luaEnv.L;
@@ -90,7 +341,7 @@
                  }
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
-@@ -81,24 +97,11 @@
+@@ -81,24 +98,11 @@
              {
  #endif
                  var L = luaEnv.L;
@@ -120,7 +371,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -112,18 +115,14 @@
+@@ -112,18 +116,14 @@
              {
  #endif
                  var L = luaEnv.L;
@@ -147,7 +398,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -137,33 +136,36 @@
+@@ -137,33 +137,36 @@
              {
  #endif
                  var L = luaEnv.L;
@@ -211,7 +462,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -176,15 +178,34 @@
+@@ -176,15 +179,34 @@
              {
  #endif
                  var L = luaEnv.L;
@@ -255,10 +506,28 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -279,14 +300,21 @@
+@@ -260,11 +282,11 @@
+                 {
+ #endif
+                     var L = luaEnv.L;
+-                    int oldTop = LuaAPI.lua_gettop(L);
+-                    LuaAPI.lua_getref(L, luaReference);
+-                    var len = (int)LuaAPI.xlua_objlen(L, -1);
+-                    LuaAPI.lua_settop(L, oldTop);
+-                    return len;
++                    using (new TableFrame(L))
++                    {
++                        LuaAPI.lua_getref(L, luaReference);
++                        return (int)LuaAPI.xlua_objlen(L, -1);
++                    }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+                 }
+ #endif
+@@ -278,15 +300,18 @@
+         {
              var L = luaEnv.L;
              var translator = luaEnv.translator;
-             int oldTop = LuaAPI.lua_gettop(L);
+-            int oldTop = LuaAPI.lua_gettop(L);
 -            LuaAPI.lua_getref(L, luaReference);
 -            LuaAPI.lua_pushnil(L);
 -            while (LuaAPI.lua_next(L, -2) != 0)
@@ -267,28 +536,26 @@
 -                LuaAPI.lua_pop(L, 1);
 -            }
 -            LuaAPI.lua_settop(L, oldTop);
-+            try
++            var keys = new List<object>();
++            using (new TableFrame(L))
 +            {
 +                LuaAPI.lua_getref(L, luaReference);
 +                LuaAPI.lua_pushnil(L);
 +                while (LuaAPI.lua_next(L, -2) != 0)
 +                {
-+                    yield return translator.GetObject(L, -2);
++                    keys.Add(translator.GetObject(L, -2));
 +                    LuaAPI.lua_pop(L, 1);
 +                }
 +            }
-+            finally
-+            {
-+                if (luaEnv.rawL != RealStatePtr.Zero)
-+                    LuaAPI.lua_settop(L, oldTop);
-+            }
++            return keys;
          }
  
  #if THREAD_SAFE || HOTFIX_ENABLE
-@@ -297,19 +325,26 @@
+@@ -296,20 +321,23 @@
+         {
              var L = luaEnv.L;
              var translator = luaEnv.translator;
-             int oldTop = LuaAPI.lua_gettop(L);
+-            int oldTop = LuaAPI.lua_gettop(L);
 -            LuaAPI.lua_getref(L, luaReference);
 -            LuaAPI.lua_pushnil(L);
 -            while (LuaAPI.lua_next(L, -2) != 0)
@@ -302,7 +569,8 @@
 -                LuaAPI.lua_pop(L, 1);
 -            }
 -            LuaAPI.lua_settop(L, oldTop);
-+            try
++            var keys = new List<T>();
++            using (new TableFrame(L))
 +            {
 +                LuaAPI.lua_getref(L, luaReference);
 +                LuaAPI.lua_pushnil(L);
@@ -312,20 +580,37 @@
 +                    {
 +                        T v;
 +                        translator.Get(L, -2, out v);
-+                        yield return v;
++                        keys.Add(v);
 +                    }
 +                    LuaAPI.lua_pop(L, 1);
 +                }
 +            }
-+            finally
-+            {
-+                if (luaEnv.rawL != RealStatePtr.Zero)
-+                    LuaAPI.lua_settop(L, oldTop);
-+            }
++            return keys;
          }
  
          [Obsolete("use no boxing version: Get<TKey, TValue> !")]
-@@ -357,10 +392,11 @@
+@@ -340,10 +368,16 @@
+             lock (luaEnv.luaEnvLock)
+             {
+ #endif
+-                push(luaEnv.L);
+-                metaTable.push(luaEnv.L);
+-                LuaAPI.lua_setmetatable(luaEnv.L, -2);
+-                LuaAPI.lua_pop(luaEnv.L, 1);
++                var L = luaEnv.L;
++                using (new TableFrame(L))
++                {
++                    push(L);
++                    if (metaTable == null)
++                        LuaAPI.lua_pushnil(L);
++                    else
++                        metaTable.push(L);
++                    LuaAPI.lua_setmetatable(L, -2);
++                }
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -357,10 +391,11 @@
              lock (luaEnv.luaEnvLock)
              {
  #endif
@@ -341,7 +626,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -368,6 +404,7 @@
+@@ -368,6 +403,7 @@
  
          internal override void push(RealStatePtr L)
          {
@@ -521,7 +806,7 @@
  		internal LuaEnv luaEnv;
  		internal StaticLuaCallbacks metaFunctions;
  		internal List<Assembly> assemblies;
-@@ -132,64 +134,65 @@
+@@ -132,64 +134,74 @@
              interfaceBridgeCreators.Add(type, creator);
          }
  
@@ -540,6 +825,7 @@
              LuaAPI.lua_pop(L, 1);
  
              Action<RealStatePtr> loader;
++            Action<RealStatePtr> removedLoader = null;
              int top = LuaAPI.lua_gettop(L);
 -            if (delayWrap.TryGetValue(type, out loader))
 -            {
@@ -554,11 +840,13 @@
 -                    Type wrap = ce.EmitTypeWrap(type);
 -                    MethodInfo method = wrap.GetMethod("__Register", BindingFlags.Static | BindingFlags.Public);
 -                    method.Invoke(null, new object[] { L });
++            int journalMark = BeginLoadTransaction();
 +            bool succeeded = false;
 +            try
 +            {
 +                if (delayWrap.TryGetValue(type, out loader))
 +                {
++                    removedLoader = loader;
 +                    delayWrap.Remove(type);
 +                    loader(L);
                  }
@@ -574,7 +862,8 @@
 +                        UnityEngine.Debug.LogWarning(string.Format("{0} not gen, using reflection instead", type));
  #else
 -                Utils.ReflectionWrap(L, type, privateAccessibleFlags.Contains(type));
--#endif
++                        System.Console.WriteLine(string.Format("Warning: {0} not gen, using reflection instead", type));
+ #endif
 -#if NOT_GEN_WARNING
 -                if (!typeof(Delegate).IsAssignableFrom(type))
 -                {
@@ -582,8 +871,9 @@
 -                    UnityEngine.Debug.LogWarning(string.Format("{0} not gen, using reflection instead", type));
 -#else
 -                    System.Console.WriteLine(string.Format("Warning: {0} not gen, using reflection instead", type));
--#endif
--                }
++                    }
+ #endif
+                 }
 -#endif
 -            }
 -            if (top != LuaAPI.lua_gettop(L))
@@ -601,11 +891,6 @@
 -            }
 -            
 -            return true;
-+                        System.Console.WriteLine(string.Format("Warning: {0} not gen, using reflection instead", type));
-+#endif
-+                    }
-+#endif
-+                }
 +                if (top != LuaAPI.lua_gettop(L))
 +                {
 +                    throw new Exception("top change, before:" + top + ", after:" + LuaAPI.lua_gettop(L));
@@ -621,6 +906,7 @@
 +                }
 +
 +                CompleteRegistration(type);
++                CommitLoadTransaction();
 +                succeeded = true;
 +                return true;
 +            }
@@ -629,13 +915,18 @@
 +                if (!succeeded)
 +                {
 +                    LuaAPI.lua_settop(L, top);
++                    if (removedLoader != null && !delayWrap.ContainsKey(type))
++                    {
++                        delayWrap[type] = removedLoader;
++                    }
++                    RollbackLoadTransaction(L, journalMark);
 +                    AbortRegistration(L, type, typeKey, createdMeta, prevId);
 +                }
 +            }
          }
          
          public void Alias(Type type, string alias)
-@@ -208,7 +211,7 @@
+@@ -208,7 +220,7 @@
          {
              foreach(var assemblie in assemblies_usorted)
              {
@@ -644,7 +935,7 @@
                  {
                      assemblies.Add(assemblie);
                      break;
-@@ -272,7 +275,7 @@
+@@ -272,7 +284,7 @@
              ERROR
          }
  
@@ -653,7 +944,7 @@
          Type delegate_birdge_type;
  
          class CompareByArgRet : IEqualityComparer<MethodInfo>
-@@ -296,7 +299,7 @@
+@@ -296,7 +308,7 @@
  
          void initCSharpCallLua()
          {
@@ -662,7 +953,7 @@
              delegate_birdge_type = typeof(DelegateBridge);
              if (!DelegateBridge.Gen_Flag)
              {
-@@ -341,8 +344,9 @@
+@@ -341,8 +353,9 @@
  #endif
          }
  
@@ -674,7 +965,7 @@
  #endif
          MethodInfo[] genericAction = null;
          MethodInfo[] genericFunc = null;
-@@ -356,8 +360,17 @@
+@@ -356,8 +369,17 @@
              if (genericAction == null)
              {
                  var methods = typeof(DelegateBridge).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly);
@@ -694,7 +985,7 @@
              }
              if (genericAction.Length != 5 || genericFunc.Length != 5)
              {
-@@ -380,20 +393,14 @@
+@@ -380,20 +402,14 @@
                  }
                  if (genericDelegateCreator == null)
                  {
@@ -721,7 +1012,7 @@
                          genericDelegateCreator = (o) =>
  #if !UNITY_WSA || UNITY_EDITOR
                              Delegate.CreateDelegate(delegateType, o, methodInfo);
-@@ -435,10 +442,11 @@
+@@ -435,10 +451,11 @@
              {
                  // get by parameters
                  MethodInfo delegateMethod = delegateType.GetMethod("Invoke");
@@ -735,7 +1026,7 @@
                      {
                          var foundMethod = methods[i];
                          delegateCreator = (o) =>
-@@ -509,7 +517,7 @@
+@@ -509,7 +526,7 @@
              DelegateBridgeBase bridge;
              try
              {
@@ -744,7 +1035,7 @@
                  if (!DelegateBridge.Gen_Flag)
                  {
                      bridge = Activator.CreateInstance(delegate_birdge_type, new object[] { reference, luaEnv }) as DelegateBridgeBase;
-@@ -517,7 +525,7 @@
+@@ -517,7 +534,7 @@
                  else
  #endif
                  {
@@ -753,7 +1044,7 @@
                  }
              }
              catch(Exception e)
-@@ -600,16 +608,21 @@
+@@ -600,16 +617,21 @@
  
              if (!interfaceBridgeCreators.TryGetValue(interfaceType, out creator))
              {
@@ -766,7 +1057,6 @@
 -                interfaceBridgeCreators.Add(interfaceType, creator);
 -#else
 -                throw new InvalidCastException("This type must add to CSharpCallLua: " + interfaceType);
--#endif
 +#if (UNITY_EDITOR && NET_STANDARD_2_1) || ((UNITY_EDITOR || XLUA_GENERAL) && !NET_STANDARD_2_0)
 +                if (!DelegateBridge.Gen_Flag)
 +                {
@@ -778,14 +1068,14 @@
 +                    interfaceBridgeCreators.Add(interfaceType, creator);
 +                }
 +                else
-+#endif
+ #endif
 +                {
 +                    throw new InvalidCastException("This type must add to CSharpCallLua: " + interfaceType);
 +                }
              }
              LuaAPI.lua_pushvalue(L, idx);
              return creator(LuaAPI.luaL_ref(L), luaEnv);
-@@ -729,7 +742,7 @@
+@@ -729,7 +751,7 @@
              LuaAPI.xlua_rawseti(L, -2, 1);
              LuaAPI.lua_pop(L, 1);
  
@@ -794,7 +1084,114 @@
          }
  		
  		internal Type FindType(string className, bool isQualifiedName = false)
-@@ -787,24 +800,7 @@
+@@ -744,28 +766,98 @@
+ 				}
+ 			}
+             int p1 = className.IndexOf('[');
+-            if (p1 > 0 && !isQualifiedName)
+-            {
++            if (p1 > 0 && !isQualifiedName && className.IndexOf('`', 0, p1) >= 0)
++            {
++                int p2 = FindMatchingBracket(className, p1);
++                if (p2 <= p1 + 1)
++                {
++                    return null;
++                }
+                 string qualified_name = className.Substring(0, p1 + 1);
+-                string[] generic_params = className.Substring(p1 + 1, className.Length - qualified_name.Length - 1).Split(',');
+-                for(int i = 0; i < generic_params.Length; i++)
+-                {
+-                    Type generic_param = FindType(generic_params[i].Trim());
++                List<string> generic_params = SplitGenericArguments(className.Substring(p1 + 1, p2 - p1 - 1));
++                for (int i = 0; i < generic_params.Count; i++)
++                {
++                    string arg = generic_params[i].Trim();
++                    if (arg.Length >= 2 && arg[0] == '[' && arg[arg.Length - 1] == ']')
++                    {
++                        arg = arg.Substring(1, arg.Length - 2).Trim();
++                    }
++                    Type generic_param = FindType(arg);
+                     if (generic_param == null)
+                     {
+                         return null;
+                     }
+-                    if (i != 0 )
++                    if (i != 0)
+                     {
+                         qualified_name += ", ";
+                     }
+                     qualified_name = qualified_name + "[" + generic_param.AssemblyQualifiedName + "]";
+                 }
+-                qualified_name += "]";
++                qualified_name += className.Substring(p2);
+                 return FindType(qualified_name, true);
+             }
+ 			return null;
+ 		}
++
++        static int FindMatchingBracket(string text, int openIndex)
++        {
++            int depth = 0;
++            bool escaped = false;
++            for (int i = openIndex; i < text.Length; i++)
++            {
++                char c = text[i];
++                if (escaped)
++                {
++                    escaped = false;
++                    continue;
++                }
++                if (c == '\\')
++                {
++                    escaped = true;
++                    continue;
++                }
++                if (c == '[')
++                {
++                    ++depth;
++                }
++                else if (c == ']')
++                {
++                    if (--depth == 0) return i;
++                }
++            }
++            return -1;
++        }
++
++        static List<string> SplitGenericArguments(string text)
++        {
++            var result = new List<string>();
++            int depth = 0;
++            bool escaped = false;
++            int start = 0;
++            for (int i = 0; i < text.Length; i++)
++            {
++                char c = text[i];
++                if (escaped)
++                {
++                    escaped = false;
++                    continue;
++                }
++                if (c == '\\')
++                {
++                    escaped = true;
++                    continue;
++                }
++                if (c == '[') ++depth;
++                else if (c == ']' && depth > 0) --depth;
++                else if (c == ',' && depth == 0)
++                {
++                    result.Add(text.Substring(start, i - start));
++                    start = i + 1;
++                }
++            }
++            result.Add(text.Substring(start));
++            return result;
++        }
+ 
+         bool hasMethod(Type type, string methodName)
+         {
+@@ -787,24 +879,7 @@
  			{
  				objects.Remove(obj_index_to_collect);
                  
@@ -820,7 +1217,7 @@
  			}
  		}
  		
-@@ -818,6 +814,7 @@
+@@ -818,6 +893,7 @@
              else if (!is_valuetype)
              {
                  reverseMap[obj] = index;
@@ -828,7 +1225,7 @@
              }
  			
  			return index;
-@@ -910,7 +907,7 @@
+@@ -910,7 +986,7 @@
          public void Get<T>(RealStatePtr L, int index, out T v)
          {
              Func<RealStatePtr, int, T> get_func;
@@ -837,7 +1234,7 @@
              {
                  v = get_func(L, index);
              }
-@@ -923,7 +920,7 @@
+@@ -923,7 +999,7 @@
          public void PushByType<T>(RealStatePtr L,  T v)
          {
              Action<RealStatePtr, T> push_func;
@@ -846,7 +1243,7 @@
              {
                  push_func(L, v);
              }
-@@ -937,7 +934,7 @@
+@@ -937,7 +1013,7 @@
          public T GetByType<T>(RealStatePtr L, int index)
          {
              Func<RealStatePtr, int, T> get_func;
@@ -855,7 +1252,7 @@
              {
                  return get_func(L, index);
              }
-@@ -997,8 +994,6 @@
+@@ -997,8 +1073,6 @@
              }
          }
  
@@ -864,7 +1261,7 @@
          //only store the type id to type map for struct
          Dictionary<int, Type> typeMap = new Dictionary<int, Type>();
  
-@@ -1008,14 +1003,14 @@
+@@ -1008,14 +1082,14 @@
              return getTypeId(L, type, out isFirst);
          }
  
@@ -884,7 +1281,7 @@
                  {
                      Utils.MakePrivateAccessible(L, type);
                  }
-@@ -1026,7 +1021,7 @@
+@@ -1026,7 +1100,7 @@
          {
              int type_id;
              is_first = false;
@@ -893,7 +1290,7 @@
              {
                  if (type.IsArray)
                  {
-@@ -1043,7 +1038,7 @@
+@@ -1043,7 +1117,7 @@
                  is_first = true;
                  Type alias_type = null;
                  aliasCfg.TryGetValue(type, out alias_type);
@@ -902,7 +1299,7 @@
  
                  if (LuaAPI.lua_isnil(L, -1)) //no meta yet, try to use reflection meta
                  {
-@@ -1051,7 +1046,7 @@
+@@ -1051,7 +1125,7 @@
  
                      if (TryDelayWrapLoader(L, alias_type == null ? type : alias_type))
                      {
@@ -911,7 +1308,7 @@
                      }
                      else
                      {
-@@ -1060,7 +1055,7 @@
+@@ -1060,7 +1134,7 @@
                  }
  
                  //循环依赖，自身依赖自己的class，比如有个自身类型的静态readonly对象。
@@ -920,7 +1317,7 @@
                  {
                      LuaAPI.lua_pop(L, 1);
                  }
-@@ -1092,7 +1087,7 @@
+@@ -1092,7 +1166,7 @@
                          typeMap.Add(type_id, type);
                      }
  
@@ -929,7 +1326,39 @@
                  }
              }
              return type_id;
-@@ -1354,8 +1349,9 @@
+@@ -1314,12 +1388,29 @@
+ 
+             if (udata != -1)
+             {
+-                objects.Replace(udata, obj);
++                object old = objects.Replace(udata, obj);
++                if (!ReferenceEquals(old, obj))
++                {
++                    ClearCachedObjectMapping(old, udata);
++                    if (obj != null)
++                    {
++                        var objType = obj.GetType();
++                        if (objType.IsEnum())
++                        {
++                            if (!enumMap.ContainsKey(obj)) enumMap[obj] = udata;
++                        }
++                        else if (!objType.IsValueType() && !reverseMap.ContainsKey(obj))
++                        {
++                            reverseMap[obj] = udata;
++                            if (reverseMap.Count > identityPeak) identityPeak = reverseMap.Count;
++                        }
++                    }
++                }
+             }
+             else
+             {
+                 UpdateCSObject update;
+-                if (custom_update_funcs.TryGetValue(obj.GetType(), out update))
++                if (obj != null && custom_update_funcs.TryGetValue(obj.GetType(), out update))
+                 {
+                     update(L, index, obj);
+                 }
+@@ -1354,8 +1445,9 @@
                      return null;
                  }
              }
@@ -941,7 +1370,7 @@
  #if !UNITY_5 && !XLUA_GENERAL && !UNITY_2017 && !UNITY_2017_1_OR_NEWER && !UNITY_2018
                  if (obj != null && obj is UnityEngine.Object && ((obj as UnityEngine.Object) == null))
                  {
-@@ -1365,12 +1361,11 @@
+@@ -1365,12 +1457,11 @@
  #endif
                  return obj;
              }
@@ -955,7 +1384,7 @@
          }
  
  		internal object FastGetCSObj(RealStatePtr L,int index)
-@@ -1378,24 +1373,34 @@
+@@ -1378,24 +1469,34 @@
              return getCsObj(L, index, LuaAPI.xlua_tocsobj_fast(L,index));
          }
  
@@ -1002,7 +1431,7 @@
          }
  
          internal void PushFixCSFunction(RealStatePtr L, LuaCSFunction func)
-@@ -1406,9 +1411,9 @@
+@@ -1406,9 +1507,9 @@
              }
              else
              {
@@ -1015,7 +1444,7 @@
              }
          }
  
-@@ -1458,45 +1463,54 @@
+@@ -1458,45 +1559,54 @@
  
          internal object[] popValues(RealStatePtr L,int oldTop)
  		{
@@ -1089,7 +1518,7 @@
  			}
  		}
  
-@@ -1520,99 +1534,172 @@
+@@ -1520,99 +1630,176 @@
              return custom_push_funcs.ContainsKey(type);
          }
  
@@ -1108,6 +1537,10 @@
 +        }
 +
 +        internal bool HasAnyCustomCaster => objectCasters != null && objectCasters.HasAnyCustomCaster;
++
++        internal int codecVersion;
++        internal static volatile int globalCustomCodecCount;
++        partial void OnCodecChanged();
 +
 +        partial void OnMetatableReplaced(RealStatePtr L, Type type, int typeId);
 +
@@ -1331,3 +1764,13 @@
              {
                  throw new InvalidOperationException("push or get of " + type + " has register!");
              }
+@@ -1646,6 +1833,9 @@
+                 get(L, idx, out obj);
+                 return obj;
+             });
++            ++codecVersion;
++            System.Threading.Interlocked.Increment(ref globalCustomCodecCount);
++            OnCodecChanged();
+         }
+ 
+         int decimal_type_id = -1;

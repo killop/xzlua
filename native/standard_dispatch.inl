@@ -142,11 +142,11 @@ static bool fieldAccess(lua_State *L, const XZBound *c, const TValue *arg, const
 static int dispatch(lua_State *L) {
     auto *c = activePlan(L,clCvalue(L->ci->func));
     if (!c) return luaL_error(L,"invalid xLua callback slot");
-    if (L->hookmask) return c->f(L);
+    auto *p = xzlua_store(G(L));
+    if (L->hookmask || (p && p->codecsInvalidated)) return c->f(L);
     if (c->xzKind >= XZ_FRAME_CALL) return xzlua_execute_frame(L,c);
     const auto *args = L->ci->func+1;
     const auto n = L->top-args;
-    auto *p = xzlua_store(G(L));
     if (c->xzKind == StaticField) {
         if (n) return c->f(L);
         // The first successful accessor owns .cctor execution.
@@ -177,6 +177,7 @@ int xzlua_read_record(lua_State *, const void *, const void *);
 static XZ_NOINLINE bool tryNativeTypeField(lua_State *L, const Layout *plan, const TValue *arg,
                                const TString *key, const TValue *input, TValue *dest, bool allowText) {
     if (!plan || !plan->nativeType) return false;
+    if (auto *st = xzlua_store(G(L)); st && st->codecsInvalidated) return false;
     const bool write = input != nullptr;
     for (const Member &m : plan->fields) {
         if (m.name.size() != key->shrlen ||
@@ -354,7 +355,7 @@ static XZ_FORCEINLINE int tryMemberFast(lua_State *L, const CClosure *index, con
         const int slot = xzlua_fixed_slot(fn);
         if (slot < 0) return 0;
         auto *all = xzlua_store(G(L));
-        if (!all || static_cast<size_t>(slot) >= all->slots.size()) return 0;
+        if (!all || all->codecsInvalidated || static_cast<size_t>(slot) >= all->slots.size()) return 0;
         const auto &e = all->slots[static_cast<size_t>(slot)];
         const auto *c = (e.source == fn) ? e.plan : nullptr;
         if (!c) return 0;
