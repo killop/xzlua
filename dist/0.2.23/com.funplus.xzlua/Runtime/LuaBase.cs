@@ -28,6 +28,7 @@ namespace XLua
 
         protected int _errorFuncRef { get { return luaEnv.errorFuncRef; } }
         protected RealStatePtr _L { get { return luaEnv.L; } }
+        protected RealStatePtr _rawL { get { return luaEnv.rawL; } }
         protected ObjectTranslator _translator { get { return luaEnv.translator; } }
 #if THREAD_SAFE || HOTFIX_ENABLE
         protected object _envLock { get { return luaEnv.luaEnvLock; } }

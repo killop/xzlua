@@ -102,7 +102,7 @@ namespace XLua.CSObjectWrap
                 }
                 finally
                 {
-                    if (luaEnv.rawL != RealStatePtr.Zero)
+                    if (_rawL != RealStatePtr.Zero)
                         LuaAPI.lua_settop(L, err_func - 1);
                 }
 #if THREAD_SAFE || HOTFIX_ENABLE
@@ -139,7 +139,7 @@ namespace XLua.CSObjectWrap
 					}
 					finally
 					{
-						if (luaEnv.rawL != RealStatePtr.Zero)
+						if (_rawL != RealStatePtr.Zero)
 							LuaAPI.lua_settop(L, oldTop);
 					}
 #if THREAD_SAFE || HOTFIX_ENABLE
@@ -169,7 +169,7 @@ namespace XLua.CSObjectWrap
 					}
 					finally
 					{
-						if (luaEnv.rawL != RealStatePtr.Zero)
+						if (_rawL != RealStatePtr.Zero)
 							LuaAPI.lua_settop(L, oldTop);
 					}
 #if THREAD_SAFE || HOTFIX_ENABLE
@@ -338,7 +338,7 @@ namespace XLua.CSObjectWrap
 					}
 					finally
 					{
-						if (luaEnv.rawL != RealStatePtr.Zero)
+						if (_rawL != RealStatePtr.Zero)
 							LuaAPI.lua_settop(L, err_func - 1);
 					}
 #if THREAD_SAFE || HOTFIX_ENABLE
@@ -408,7 +408,7 @@ namespace XLua.CSObjectWrap
 					}
 					finally
 					{
-						if (luaEnv.rawL != RealStatePtr.Zero)
+						if (_rawL != RealStatePtr.Zero)
 							LuaAPI.lua_settop(L, err_func - 1);
 					}
 #if THREAD_SAFE || HOTFIX_ENABLE

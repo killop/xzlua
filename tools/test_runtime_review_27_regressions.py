@@ -1126,10 +1126,17 @@ class RuntimeReview27RegressionTests(unittest.TestCase):
             self.assertEqual(violations, [], f'Unguarded C#->Lua stack entry points found: {violations}')
 
             # Also verify generated bridge templates guard stack restoration in finally blocks
+            # AND never reference internal LuaEnv members (templates compile in Assembly-CSharp!).
             for tpl in ('Editor/Template/LuaDelegateBridge.tpl.txt', 'Editor/Template/LuaInterfaceBridge.tpl.txt'):
                 txt = (src_root / tpl).read_text('utf8', errors='replace')
                 self.assertIn('finally', txt, f'{tpl} missing finally stack restoration guard')
                 self.assertIn('LuaAPI.lua_settop(L,', txt, f'{tpl} missing lua_settop restoration')
+                self.assertIn('_rawL', txt, f'{tpl} must use protected _rawL across Assembly-CSharp boundary')
+                for forbidden in ('luaEnv.rawL', 'luaEnv.luaEnvLock', 'luaEnv.translator', 'luaEnv.errorFuncRef'):
+                    self.assertNotIn(
+                        forbidden, txt,
+                        f'{tpl} references internal {forbidden} which fails cross-assembly in Assembly-CSharp!',
+                    )
 
     def test_all_27_regressions_across_engines_and_macro_variants(self):
         """Verify T01-T27 across D+/E1/E2 x FastPath ON/OFF plus non-THREAD_SAFE, UNITY_EDITOR CodeEmit, NATIVE_LUA_PUSHSTRING, and HOTFIX_ENABLE."""

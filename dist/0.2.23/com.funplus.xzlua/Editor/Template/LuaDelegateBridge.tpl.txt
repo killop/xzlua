@@ -91,7 +91,7 @@ namespace XLua
                 }
                 finally
                 {
-                    if (luaEnv.rawL != RealStatePtr.Zero)
+                    if (_rawL != RealStatePtr.Zero)
                         LuaAPI.lua_settop(L, errFunc - 1);
                 }
 #if THREAD_SAFE || HOTFIX_ENABLE

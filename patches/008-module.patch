@@ -915,7 +915,7 @@
 +                }
 +                finally
 +                {
-+                    if (luaEnv.rawL != RealStatePtr.Zero)
++                    if (_rawL != RealStatePtr.Zero)
 +                        LuaAPI.lua_settop(L, errFunc - 1);
 +                }
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -1112,7 +1112,7 @@
 +				}
 +				finally
 +				{
-+				    if (luaEnv.rawL != RealStatePtr.Zero)
++				    if (_rawL != RealStatePtr.Zero)
 +				        LuaAPI.lua_settop(L, err_func - 1);
 +				}
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -1153,7 +1153,7 @@
 +					}
 +					finally
 +					{
-+						if (luaEnv.rawL != RealStatePtr.Zero)
++						if (_rawL != RealStatePtr.Zero)
 +							LuaAPI.lua_settop(L, oldTop);
 +					}
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -1192,7 +1192,7 @@
 +					}
 +					finally
 +					{
-+						if (luaEnv.rawL != RealStatePtr.Zero)
++						if (_rawL != RealStatePtr.Zero)
 +							LuaAPI.lua_settop(L, oldTop);
 +					}
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -1341,7 +1341,7 @@
 +					}
 +					finally
 +					{
-+						if (luaEnv.rawL != RealStatePtr.Zero)
++						if (_rawL != RealStatePtr.Zero)
 +							LuaAPI.lua_settop(L, err_func - 1);
 +					}
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -1452,7 +1452,7 @@
 +					}
 +					finally
 +					{
-+						if (luaEnv.rawL != RealStatePtr.Zero)
++						if (_rawL != RealStatePtr.Zero)
 +							LuaAPI.lua_settop(L, err_func - 1);
 +					}
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -2213,20 +2213,21 @@
 -
 --- a/Assets/XLua/Src/LuaBase.cs
 +++ b/Assets/XLua/Src/LuaBase.cs
-@@ -26,10 +26,11 @@
+@@ -26,10 +26,12 @@
          protected readonly int luaReference;
          protected readonly LuaEnv luaEnv;
  
 -#if UNITY_EDITOR || XLUA_GENERAL
          protected int _errorFuncRef { get { return luaEnv.errorFuncRef; } }
          protected RealStatePtr _L { get { return luaEnv.L; } }
++        protected RealStatePtr _rawL { get { return luaEnv.rawL; } }
          protected ObjectTranslator _translator { get { return luaEnv.translator; } }
 +#if THREAD_SAFE || HOTFIX_ENABLE
 +        protected object _envLock { get { return luaEnv.luaEnvLock; } }
  #endif
  
          public LuaBase(int reference, LuaEnv luaenv)
-@@ -55,22 +56,27 @@
+@@ -55,22 +57,27 @@
              {
                  if (luaReference != 0)
                  {
@@ -2267,7 +2268,7 @@
                  }
                  disposed = true;
              }
-@@ -109,8 +115,21 @@
+@@ -109,8 +116,21 @@
              return pointer.ToInt32();
          }
  

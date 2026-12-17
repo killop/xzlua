@@ -272,12 +272,19 @@ namespace XLua
                 if (VmCalls.TryPair(luaEnv, errorFuncRef, luaReference, p0, p1, out var result)) return result;
                 RealStatePtr L = _L;
                 int errFunc = LuaAPI.pcall_prepare(L, errorFuncRef, luaReference);
-                LuaAPI.xlua_pushinteger(L, p0);
-                LuaAPI.xlua_pushinteger(L, p1);
-                PCall(L, 2, 1, errFunc);
-                int __gen_ret = LuaAPI.xlua_tointeger(L, errFunc + 1);
-                LuaAPI.lua_settop(L, errFunc - 1);
-                return __gen_ret;
+                try
+                {
+                    LuaAPI.xlua_pushinteger(L, p0);
+                    LuaAPI.xlua_pushinteger(L, p1);
+                    PCall(L, 2, 1, errFunc);
+                    int __gen_ret = LuaAPI.xlua_tointeger(L, errFunc + 1);
+                    return __gen_ret;
+                }
+                finally
+                {
+                    if (_rawL != RealStatePtr.Zero)
+                        LuaAPI.lua_settop(L, errFunc - 1);
+                }
 #if THREAD_SAFE || HOTFIX_ENABLE
             }
 #endif
