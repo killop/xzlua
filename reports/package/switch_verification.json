@@ -2,14 +2,14 @@
   "unity": "2022.3.62f2",
   "package": {
     "name": "com.funplus.xzlua",
-    "version": "0.2.15",
+    "version": "0.2.16",
     "protocol": 2,
     "defaultEngine": "E1",
-    "content": "cdd1dd7407ec06bc7f026861cb1f7d1e2e24771ec660a38fbfca77e8f355b8dc"
+    "content": "806d1d4f77e402f3e1ef2afb97b095860f6fee0d61d0e4d4173f82a4268c59ec"
   },
   "uiCheck": {
     "pkg": "com.funplus.xzlua",
-    "ver": "0.2.15",
+    "ver": "0.2.16",
     "detected": "E1",
     "engines": "D+,E1,E2",
     "scanUnlocked": "True"
@@ -25,48 +25,57 @@
   "engines": {
     "E1": {
       "tag": "aot",
-      "buildSeconds": 32.47,
-      "pluginSha256": "af27b8d630e67afba35ab676bc9bb44a278543fd77cd638aed8ec2ee868622a1",
+      "buildSeconds": 28.62,
+      "pluginSha256": "a9359b96d17dfa65640d4b568adfe2174af01462558a1e1da450d7dca4474ff2",
       "inlineVectors": true,
       "jitEnabled": 0,
       "jitEntries": 0,
       "nativeFastPathActive": true,
-      "abiMask": 511,
+      "abiMask": 1023,
       "sum": 500500,
       "hp": 123,
       "vec": 15,
       "mixed12Check": 85,
-      "cctorMarker": 777
+      "cctorMarker": 777,
+      "privateAccessibleSecret": 42,
+      "installCsTableCheck": 107,
+      "slotRetirementSafe": true
     },
     "D+": {
       "tag": "bridge",
-      "buildSeconds": 10.27,
-      "pluginSha256": "c0a79c3320d4bda7bf68afef7dd3bd320a4273351849ed0583b103d012491076",
+      "buildSeconds": 10.47,
+      "pluginSha256": "81fd1a27317d8fd14890b1e0458458307286b70a83bddcfcc8bdf9195ff33e68",
       "inlineVectors": false,
       "jitEnabled": 0,
       "jitEntries": 0,
       "nativeFastPathActive": true,
-      "abiMask": 511,
+      "abiMask": 1023,
       "sum": 500500,
       "hp": 123,
       "vec": 15,
       "mixed12Check": 85,
-      "cctorMarker": 777
+      "cctorMarker": 777,
+      "privateAccessibleSecret": 42,
+      "installCsTableCheck": 107,
+      "slotRetirementSafe": true
     },
     "E2": {
       "tag": "jit",
-      "buildSeconds": 7.08,
-      "pluginSha256": "4d739b68156b5dfb5593068df8740f85814bc91a628e304489951bb6fcd8ab47",
+      "buildSeconds": 7.28,
+      "pluginSha256": "c063c58a0051023bb7602ac83867d0ec2f9576fbb5dbdda05e7ce319171f076e",
       "inlineVectors": true,
       "jitEnabled": 1,
       "jitEntries": 64,
       "nativeFastPathActive": true,
-      "abiMask": 511,
+      "abiMask": 1023,
       "sum": 500500,
       "hp": 123,
       "vec": 15,
       "mixed12Check": 85,
-      "cctorMarker": 777
+      "cctorMarker": 777,
+      "privateAccessibleSecret": 42,
+      "installCsTableCheck": 107,
+      "slotRetirementSafe": true
     }
   },
   "restoredToDefault": true,
@@ -75,18 +84,24 @@
     "autoPreserveSucceeded": true,
     "ignoreIfMissingPresent": true,
     "scannedFiles": 1,
-    "resolvedTypes": 7,
+    "resolvedTypes": 13,
     "unresolvedCount": 0,
     "additionalPreserved": [
+      "System.Collections.Generic.Dictionary`2",
       "System.Collections.Generic.List`1",
+      "System.String",
       "UnexportedGame.AliasRootTool",
+      "UnexportedGame.ArrayElemTool",
       "UnexportedGame.BracketTool",
+      "UnexportedGame.DictValueItem",
       "UnexportedGame.DirectUtil",
       "UnexportedGame.GenericArgItem",
       "UnexportedGame.GlobalRootTool",
-      "UnexportedGame.OuterBox/NestedCalc"
+      "UnexportedGame.MultiVarTool",
+      "UnexportedGame.OuterBox/NestedCalc",
+      "UnexportedGame.TableClosureTool"
     ],
     "ghostFalsePositives": 0,
-    "playerOutput": "XZLINK_PLAYER|status=ok|a=45|b=22|c=99|d=7|e=8"
+    "playerOutput": "XZLINK_PLAYER|status=ok|a=45|b=22|c=99|d=7|e=8|mv=12|tc=14|dict=True|arr=True"
   }
 }
