@@ -21,7 +21,7 @@ SIGNATURE_LOADER = 'XZLua.SignatureLoader'
 EDITOR = 'XZLua.Editor'
 MODULE = 'Assets/XZLuaGenerated'
 PLUGIN = 'Runtime/Plugins/x86_64/xlua.dll'
-VERSION = '0.2.13'
+VERSION = '0.2.20'
 PROTOCOL = 2
 
 # Canonical UPM plugin layout and Unity PluginImporter platform filters.
@@ -158,6 +158,60 @@ def plugin_meta(rel, guid):
             '      settings:\n'
             '        CPU: AnyCPU\n'
         )
+    elif rel == 'Runtime/XZLua/Native/XZLuaIl2CppGuard.cpp':
+        guard_base = base.replace(
+            '  defineConstraints: []\n',
+            '  defineConstraints:\n  - ENABLE_IL2CPP\n',
+            1,
+        )
+        guard_body = (
+            '  - first:\n'
+            '      Android: Android\n'
+            '    second:\n'
+            '      enabled: 1\n'
+            '      settings:\n'
+            '        CPU: AnyCPU\n'
+            '  - first:\n'
+            '      Editor: Editor\n'
+            '    second:\n'
+            '      enabled: 0\n'
+            '      settings:\n'
+            '        DefaultValueInitialized: true\n'
+            '  - first:\n'
+            '      Standalone: Linux64\n'
+            '    second:\n'
+            '      enabled: 1\n'
+            '      settings:\n'
+            '        CPU: x86_64\n'
+            '  - first:\n'
+            '      Standalone: OSXUniversal\n'
+            '    second:\n'
+            '      enabled: 1\n'
+            '      settings:\n'
+            '        CPU: AnyCPU\n'
+            '  - first:\n'
+            '      Standalone: Win64\n'
+            '    second:\n'
+            '      enabled: 1\n'
+            '      settings:\n'
+            '        CPU: x86_64\n'
+            '  - first:\n'
+            '      iPhone: iOS\n'
+            '    second:\n'
+            '      enabled: 1\n'
+            '      settings:\n'
+            '        AddToEmbeddedBinaries: false\n'
+            '        CPU: AnyCPU\n'
+            '        CompileFlags:\n'
+            '        FrameworkDependencies:\n'
+            '  - first:\n'
+            '      PS5: PS5\n'
+            '    second:\n'
+            '      enabled: 1\n'
+            '      settings:\n'
+            '        CPU: AnyCPU\n'
+        )
+        return guard_base + guard_body + '  userData:\n  assetBundleName:\n  assetBundleVariant:\n'
     else:
         return None
     return base + body + '  userData:\n  assetBundleName:\n  assetBundleVariant:\n'
@@ -414,6 +468,7 @@ def collisions(project, package):
                 if key in reserved:
                     yield rel+' duplicates '+str(reserved[key])
             elif name in ('xlua.dll','libxlua.so','libxlua.a','libxlua.dylib',
+                           'xzluail2cppguard.cpp',
                            'xzlua.runtime.dll','xzlua.signatureloader.dll','xzlua.editor.dll',
                            'xzsignatures.g.cs','xluagenautoregister.cs','delegatesgensbridge.cs'):
                 yield rel

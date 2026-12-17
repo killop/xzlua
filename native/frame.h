@@ -33,6 +33,7 @@ struct XZRecord {
 extern "C" int xzlua_probe_invoke(const void *addMethod, const void *vecMethod,
                                   const void *pod12Method, const void *throwMethod,
                                   void *sentinelObj, uint32_t *outMask);
+extern "C" int xzlua_has_il2cpp_pcall();
 
 // A route contains the winner chosen by the common binder, keyed by
 // exact Lua arity and tag class. It has no scoring or conversion fallback.

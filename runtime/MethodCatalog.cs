@@ -1,4 +1,4 @@
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_2023_1_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE && !XZLUA_REFLECTION_CATALOG
+#if ENABLE_IL2CPP && ((UNITY_STANDALONE_WIN && UNITY_64) || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && (!UNITY_2023_1_OR_NEWER || XZLUA_FORCE_NATIVE_ABI) && !UNITY_EDITOR && !HOTFIX_ENABLE && !XZLUA_REFLECTION_CATALOG
 #define XZLUA_METADATA_NAMES
 #endif
 using System;
@@ -211,7 +211,7 @@ namespace XLua
                 if (il2cpp_method_get_declaring_type(candidate) != owner || il2cpp_method_is_generic(candidate)) continue;
                 var flags = il2cpp_method_get_flags(candidate, out _);
                 if ((flags & mask) != MethodAttributes.Public) continue;
-                if (Marshal.PtrToStringAnsi(il2cpp_method_get_name(candidate)) != name) continue;
+                if (Marshal.PtrToStringUTF8(il2cpp_method_get_name(candidate)) != name) continue;
                 if (il2cpp_method_get_param_count(candidate) != top - 1) continue;
                 if (method != IntPtr.Zero) return IntPtr.Zero; // overloaded same arity
                 method = candidate;

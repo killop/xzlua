@@ -74,6 +74,21 @@ def assemble(folder, vm=None, *, vendor=None, patches=patchset.DIR):
         shutil.copyfile(vm,assets/'Plugins/x86_64/xlua.dll')
         for name in ('ScalarHost.cs','Layout.cs','VMCalls.cs'):
             shutil.copyfile(ROOT/'native'/name,code/name)
+        guard_dir = code/'Native'
+        guard_dir.mkdir(exist_ok=True)
+        shutil.copyfile(ROOT/'native/XZLuaIl2CppGuard.cpp',guard_dir/'XZLuaIl2CppGuard.cpp')
+        import upm as _upm
+        from freeze import sha as _sha
+        folder_guid = _sha((_upm.NAME + '/Runtime/XZLua/Native').encode())[:32]
+        (code/'Native.meta').write_text(
+            f'fileFormatVersion: 2\nguid: {folder_guid}\nfolderAsset: yes\nDefaultImporter:\n  externalObjects: {{}}\n',
+            encoding='utf8', newline='\n',
+        )
+        guard_guid = _sha((_upm.NAME + '/Runtime/XZLua/Native/XZLuaIl2CppGuard.cpp').encode())[:32]
+        (guard_dir/'XZLuaIl2CppGuard.cpp.meta').write_text(
+            _upm.plugin_meta('Runtime/XZLua/Native/XZLuaIl2CppGuard.cpp', guard_guid),
+            encoding='utf8', newline='\n',
+        )
         shutil.copyfile(ROOT/'native/zluavm/LICENSE',assets/'XLua/ZLuaVM-License.txt')
     lua = (ROOT/'native/zluavm/lua.h').read_text('utf8')
     copyright_text = lua[lua.rindex('* Copyright (C)'):].split('****')[0]

@@ -1,0 +1,45 @@
+name: Tier-1 Fast Industrial Sanitizers & QEMU ARM64
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'native/**'
+      - 'runtime/**'
+      - 'patches/**'
+      - 'tools/fault_harness.cpp'
+      - 'tools/linux_sanitizer_gate.py'
+      - '.github/workflows/tier1-sanitizers.yml'
+
+jobs:
+  clang-asan-ubsan-coverage:
+    name: Linux Clang ASan+UBSan, TSan, clang-tidy & llvm-cov
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Clang, clang-tidy & LLVM coverage tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm clang-tidy
+      - name: Run Clang ASan + UBSan (12 suites x 3 engines + 2-SO EH)
+        run: python3 -B tools/linux_sanitizer_gate.py --mode asan-ubsan
+      - name: Run Clang TSan (4-thread concurrent multi-LuaEnv & data race check)
+        run: python3 -B tools/linux_sanitizer_gate.py --mode tsan
+      - name: Run llvm-cov native branch & line coverage report
+        run: python3 -B tools/linux_sanitizer_gate.py --mode coverage
+
+  qemu-arm64-real-execution:
+    name: QEMU ARM64 Real Machine-Code Execution (incl. ARM64 JIT & 2-SO EH)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install aarch64 cross-toolchain & qemu-user
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-aarch64-linux-gnu gcc-aarch64-linux-gnu qemu-user
+      - name: Execute ARM64 libxlua.so (D+/E1/E2 JIT) + XZLuaIl2CppGuard.cpp under qemu-aarch64
+        run: python3 -B tools/linux_sanitizer_gate.py --mode qemu-arm64

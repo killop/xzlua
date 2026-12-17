@@ -1,4 +1,4 @@
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_2023_1_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if ENABLE_IL2CPP && ((UNITY_STANDALONE_WIN && UNITY_64) || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && (!UNITY_2023_1_OR_NEWER || XZLUA_FORCE_NATIVE_ABI) && !UNITY_EDITOR && !HOTFIX_ENABLE
 #define XZLUA_NATIVE_SUPPORTED
 #endif
 using System;
@@ -115,7 +115,7 @@ namespace XLua
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal IntPtr TableKey(IntPtr state, string key) =>
-            ReferenceEquals(lastKey,key) ? lastToken : InternKey(state,key);
+            !AllowFastVm ? IntPtr.Zero : ReferenceEquals(lastKey,key) ? lastToken : InternKey(state,key);
 
         IntPtr InternKey(IntPtr state, string key)
         {
@@ -232,6 +232,14 @@ namespace XLua
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryNotify(LuaEnv env, int err, int func, int arg)
+        {
+            if (!env.translator.AllowFastVm) return false;
+            Notify(env,err,func,arg);
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int Pair(LuaEnv env, int err, int func, int a, int b)
         {
             int status=xzlua_call_pair(env.L,err,func,a,b,out int value);
@@ -239,8 +247,17 @@ namespace XLua
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryPair(LuaEnv env, int err, int func, int a, int b, out int result)
+        {
+            if (!env.translator.AllowFastVm) { result=0; return false; }
+            result=Pair(env,err,func,a,b);
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool Vector(LuaEnv env, int err, int func, Vector3 input, out Vector3 result)
         {
+            if (!env.translator.AllowFastVm) { result=default; return false; }
             int tag=env.translator.InlineVector3;
             int status;
             if (tag!=0) status=xzlua_call_vector(env.L,err,func,tag,ref input,out result);

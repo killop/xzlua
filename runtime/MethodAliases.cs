@@ -30,9 +30,8 @@ namespace XLua
                 return;
             }
             var method = methodWrapsCache._GenMethodWrap(member.DeclaringType,member.Name,new[] { member });
-            slot = fix_cs_functions.Count;
-            PushFixCSFunction(state,method.Call);
-            aliasSlots.Add(member,slot);
+            slot = ReserveMethodSlot(state,method);
+            aliasSlots[member] = slot;
         }
 
         void PushSlot(IntPtr state,int slot)

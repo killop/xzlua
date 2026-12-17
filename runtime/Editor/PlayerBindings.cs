@@ -101,7 +101,7 @@ namespace CSObjectWrapEditor
             foreach (var pair in files)
             {
                 string path = Path.Combine(output, pair.Key);
-                string current = File.Exists(path) ? File.ReadAllText(path) : null;
+                string current = File.Exists(path) ? File.ReadAllText(path).Replace("\r\n", "\n") : null;
                 if (current == pair.Value && pair.Key.EndsWith(".cs", StringComparison.Ordinal))
                 {
                     ++manualScripts;
@@ -161,6 +161,8 @@ namespace CSObjectWrapEditor
 
         static bool Owned(string text)
         {
+            if (text == null) return false;
+            text = text.Replace("\r\n", "\n");
             int end = text.IndexOf('\n');
             if (end < 0) return false;
             string first = text.Substring(0,end);
@@ -176,14 +178,14 @@ namespace CSObjectWrapEditor
         {
             var sources = Directories(OutputDirectory()).SelectMany(AutomaticFiles)
                 .Where(p => p.EndsWith(".cs",StringComparison.Ordinal))
-                .ToDictionary(p => Path.GetFullPath(p),p => File.ReadAllText(p),StringComparer.OrdinalIgnoreCase);
+                .ToDictionary(p => Path.GetFullPath(p),p => File.ReadAllText(p).Replace("\r\n", "\n"),StringComparer.OrdinalIgnoreCase);
             bool IsAutomatic(string text) => text.StartsWith(Header, StringComparison.Ordinal) && Owned(text);
             if (!messages.Any(m => m.type == CompilerMessageType.Error && !string.IsNullOrEmpty(m.file) &&
                     sources.TryGetValue(Path.GetFullPath(m.file), out var text) && IsAutomatic(text))) return;
             foreach (var source in sources)
             {
                 if (!IsAutomatic(source.Value)) continue;
-                string body = "#if !UNITY_EDITOR\n" + source.Value.Substring(source.Value.IndexOf('\n')+1) +
+                string body = "#if false\n" + source.Value.Substring(source.Value.IndexOf('\n')+1) +
                     "\n#endif\n";
                 File.WriteAllText(source.Key, LegacyHeader + Hash(body) + "\n" + body, new UTF8Encoding(false));
             }
@@ -280,6 +282,7 @@ namespace CSObjectWrapEditor
 
         static void ResumePlay()
         {
+            PlayerBindings.ConfigureIl2CppGuardPluginDelegate();
             string marker = SessionState.GetString(PendingPlay, "");
             SessionState.EraseString(PendingPlay);
             if (marker.Length == 0) return;
@@ -293,31 +296,93 @@ namespace CSObjectWrapEditor
         }
     }
 
-    internal sealed class PlayerBindings : BuildPlayerProcessor, IPostBuildPlayerScriptDLLs
+    internal sealed class PlayerBindings : BuildPlayerProcessor, IPostBuildPlayerScriptDLLs, IPostprocessBuildWithReport
     {
         static string expected;
+        static bool hasActiveBuildTarget;
+        static BuildTarget activeBuildTarget;
+        static int buildSubtarget;
+        internal static int LastBuildSubtarget => buildSubtarget;
 
-        internal static bool Enabled(BuildTarget target) =>
-            PlayerSettings.GetScriptingBackend(BuildPipeline.GetBuildTargetGroup(target)) ==
-                ScriptingImplementation.IL2CPP;
+        internal static void SetActiveBuildContext(BuildTarget target, int subtarget)
+        {
+            activeBuildTarget = target;
+            buildSubtarget = subtarget;
+            hasActiveBuildTarget = true;
+            ConfigureIl2CppGuardPluginDelegate();
+        }
+
+        internal static void ClearActiveBuildContext()
+        {
+            hasActiveBuildTarget = false;
+        }
+
+        // Unity 2022.3 Bee ignores defineConstraints on native .cpp source plugins;
+        // bind PluginImporter.SetIncludeInBuildDelegate dynamically for ALL delivery
+        // layouts (com.funplus.xzlua, com.xzlua.runtime, and standalone Assets/) so
+        // XZLuaIl2CppGuard.cpp is strictly included only on IL2CPP builds and excluded
+        // on Standalone/Android Mono builds.
+        internal static void ConfigureIl2CppGuardPluginDelegate()
+        {
+            try
+            {
+                var guids = AssetDatabase.FindAssets("XZLuaIl2CppGuard");
+                if (guids == null || guids.Length == 0) return;
+                foreach (var guid in guids)
+                {
+                    string assetPath = AssetDatabase.GUIDToAssetPath(guid);
+                    if (string.IsNullOrEmpty(assetPath) ||
+                        !assetPath.EndsWith("/XZLuaIl2CppGuard.cpp", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var importer = AssetImporter.GetAtPath(assetPath) as PluginImporter;
+                    if (importer == null) continue;
+                    importer.SetIncludeInBuildDelegate(_ =>
+                    {
+                        BuildTarget t = hasActiveBuildTarget ? activeBuildTarget : EditorUserBuildSettings.activeBuildTarget;
+                        int st = hasActiveBuildTarget
+                            ? buildSubtarget
+                            : (BuildPipeline.GetBuildTargetGroup(t) == BuildTargetGroup.Standalone
+                                ? (int)EditorUserBuildSettings.standaloneBuildSubtarget
+                                : 0);
+                        return Enabled(t, st);
+                    });
+                }
+            }
+            catch { }
+        }
+
+        internal static bool Enabled(BuildTarget target, int subtarget = 0)
+        {
+            var group = BuildPipeline.GetBuildTargetGroup(target);
+            var named = group == BuildTargetGroup.Standalone && subtarget == (int)StandaloneBuildSubtarget.Server
+                ? UnityEditor.Build.NamedBuildTarget.Server
+                : UnityEditor.Build.NamedBuildTarget.FromBuildTargetGroup(group);
+            return PlayerSettings.GetScriptingBackend(named) == ScriptingImplementation.IL2CPP;
+        }
 
         public override void PrepareForBuild(BuildPlayerContext context)
         {
             expected = null;
-            if (!Enabled(context.BuildPlayerOptions.target)) return;
+            SetActiveBuildContext(context.BuildPlayerOptions.target, context.BuildPlayerOptions.subtarget);
+            if (!Enabled(context.BuildPlayerOptions.target, buildSubtarget)) return;
             // Always re-evaluate the current configuration before a build.
             expected = BindingGeneration.Synchronize(out bool scriptsChanged);
             if (scriptsChanged) AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
         }
 
+        public void OnPostprocessBuild(BuildReport report)
+        {
+            ClearActiveBuildContext();
+        }
+
         public void OnPostBuildPlayerScriptDLLs(BuildReport report)
         {
-            if (!Enabled(report.summary.platform)) return;
+            if (!Enabled(report.summary.platform, buildSubtarget)) return;
             if (expected == BindingGeneration.Manual && XLua.DelegateBridge.Gen_Flag) return;
             // The project module can be compiled into Assembly-CSharp or an
             // independent asmdef. Never assume that Runtime owns the marker.
             string dll = CompilationPipeline.GetAssemblyNameFromScriptPath(
-                BindingGeneration.OutputDirectory().Replace(Application.dataPath,"Assets") + "/XZSignatures.g.cs");
+                "Assets" + BindingGeneration.OutputDirectory().Substring(Application.dataPath.Length) + "/XZSignatures.g.cs");
             // The compiler stores type identifiers as UTF-8 in the metadata string heap.
             // Read the Player copy only, without loading a duplicate assembly into Mono.
             if (expected != null && expected != BindingGeneration.Manual && report.GetFiles().Any(f => f.role == "ManagedLibrary" &&

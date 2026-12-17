@@ -25,6 +25,8 @@ REQUIRED_EXPORTS = (
     'xzlua_probe_abi',
     'xzlua_probe_invoke',
     'xzlua_set_symbol_resolver',
+    'xzlua_set_il2cpp_pcall',
+    'xzlua_push_native_cls',
     'xzlua_jit_enabled',
     'xzlua_inline_vectors',
     'xzlua_jit_entries',

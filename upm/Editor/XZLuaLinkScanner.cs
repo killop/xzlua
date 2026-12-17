@@ -217,7 +217,7 @@ namespace CSObjectWrapEditor
                     int nameEnd = nameStart;
                     while (nameEnd < data.Length && data[nameEnd] != 0) ++nameEnd;
                     string sName = Encoding.ASCII.GetString(data, nameStart, nameEnd - nameStart);
-                    cur = ((nameEnd + 1) + 3) & ~3;
+                    cur = metaOff + ((((nameEnd + 1) - metaOff) + 3) & ~3);
                     if (sName == "#~" || sName == "#-")
                     {
                         tildeOff = metaOff + (int)sOff;
@@ -249,6 +249,11 @@ namespace CSObjectWrapEditor
                         rowCounts[t] = ReadUInt32(data, p);
                         p += 4;
                     }
+                }
+                if ((heapSizes & 0x40) != 0)
+                {
+                    if (p + 4 > tildeOff + tildeSize) return result;
+                    p += 4; // ECMA-335 #- uncompressed ExtraData uint32
                 }
 
                 uint typeDefCount = rowCounts[0x02];
@@ -475,12 +480,14 @@ namespace CSObjectWrapEditor
 
                 // 1. If UnityLinker provided the exact compiled Player DLL folder, read ECMA-335 TypeDef
                 // metadata directly so #if !UNITY_EDITOR and Player-only precompiled DLLs are indexed.
+                var parsedPlayerAssemblies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (!string.IsNullOrEmpty(playerInputDirectory) && Directory.Exists(playerInputDirectory))
                 {
                     foreach (var dll in Directory.EnumerateFiles(playerInputDirectory, "*.dll", SearchOption.TopDirectoryOnly))
                     {
                         string asmName = Path.GetFileNameWithoutExtension(dll);
                         if (IsEditorOrIgnoredAssembly(asmName)) continue;
+                        parsedPlayerAssemblies.Add(asmName);
                         var names = PeTypeDefReader.ReadVisibleTypeFullNames(dll);
                         for (int i = 0; i < names.Count; ++i)
                             idx.RegisterType(asmName, names[i], excluded, isOtherPlatform: false);
@@ -489,6 +496,8 @@ namespace CSObjectWrapEditor
 
                 // 2. Index Editor AppDomain assemblies (active Player assemblies -> ByDottedName;
                 // non-Editor assemblies excluded from this target -> OtherPlatformDottedNames).
+                // Never merge Editor AppDomain types into ByDottedName for an assembly already
+                // parsed from playerInputDirectory, or #if UNITY_EDITOR types leak into Player link.xml!
                 foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
                 {
                     if (asm.IsDynamic) continue;
@@ -496,16 +505,20 @@ namespace CSObjectWrapEditor
                     try { asmName = asm.GetName().Name; }
                     catch { continue; }
                     if (IsEditorOrIgnoredAssembly(asmName)) continue;
+                    // Always exclude Editor-only asmdefs BEFORE hasTargetSet/parsedPlayerAssemblies
+                    // so custom-named Editor asmdefs never pollute OtherPlatformDottedNames.
+                    if (compiledEditorOnlyNames != null && compiledEditorOnlyNames.Contains(asmName))
+                        continue;
 
                     bool isOtherPlatform = false;
-                    if (hasTargetSet)
+                    if (parsedPlayerAssemblies.Contains(asmName))
+                    {
+                        isOtherPlatform = true;
+                    }
+                    else if (hasTargetSet)
                     {
                         if (!targetPlayerAssemblies.Contains(asmName))
                             isOtherPlatform = true;
-                    }
-                    else if (compiledEditorOnlyNames != null && compiledEditorOnlyNames.Contains(asmName))
-                    {
-                        continue;
                     }
 
                     Type[] types;
@@ -1926,8 +1939,10 @@ namespace CSObjectWrapEditor
             if (writeOutputs)
             {
                 Directory.CreateDirectory(Path.Combine(projectRoot, LibraryDir));
-                File.WriteAllText(libXmlFull, xml, new UTF8Encoding(false));
-                File.WriteAllText(libReportFull, (JsonUtility.ToJson(report, true) + "\n").Replace("\r\n", "\n"), new UTF8Encoding(false));
+                var utf8NoBom = new UTF8Encoding(false);
+                if (!File.Exists(libXmlFull) || !string.Equals(File.ReadAllText(libXmlFull, Encoding.UTF8), xml, StringComparison.Ordinal))
+                    File.WriteAllText(libXmlFull, xml, utf8NoBom);
+                File.WriteAllText(libReportFull, (JsonUtility.ToJson(report, true) + "\n").Replace("\r\n", "\n"), utf8NoBom);
 
                 // Never mutate Assets/ mid-build (UnityLinker); only update optional Assets export on manual/UI scan.
                 if (allowAssetsMutation)
@@ -1936,10 +1951,14 @@ namespace CSObjectWrapEditor
                     {
                         Directory.CreateDirectory(Path.GetDirectoryName(assetsXmlFull));
                         string stamped = StampOwnedXml(xml);
-                        if (!File.Exists(assetsXmlFull) || IsOwnedXml(File.ReadAllText(assetsXmlFull, Encoding.UTF8)))
+                        string existingAssetsXml = File.Exists(assetsXmlFull) ? File.ReadAllText(assetsXmlFull, Encoding.UTF8) : null;
+                        if (existingAssetsXml == null || IsOwnedXml(existingAssetsXml))
                         {
-                            File.WriteAllText(assetsXmlFull, stamped, new UTF8Encoding(false));
-                            AssetDatabase.ImportAsset(AssetsXmlRel, ImportAssetOptions.ForceSynchronousImport);
+                            if (!string.Equals(existingAssetsXml, stamped, StringComparison.Ordinal))
+                            {
+                                File.WriteAllText(assetsXmlFull, stamped, utf8NoBom);
+                                AssetDatabase.ImportAsset(AssetsXmlRel, ImportAssetOptions.ForceSynchronousImport);
+                            }
                         }
                     }
                     else

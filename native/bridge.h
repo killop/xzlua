@@ -42,6 +42,7 @@ static inline const CClosure *xzlua_source(const XZBound *slot) { return slot->s
 #include "ltable.h"
 #include "lgc.h"
 #include "ltm.h"
+#include "ldo.h"
 #include "lvm.h"
 using XZBound = CClosure;
 inline XZLayouts *&xzlua_store(global_State *g) { return g->xzLayouts; }

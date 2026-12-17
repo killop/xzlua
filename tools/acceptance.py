@@ -21,7 +21,7 @@ RELEASES = (
     'memory/builds.json', 'slots/builds.json', 'compact/builds.json',
     'direct/builds.json', 'lean/builds.json', 'shared/builds.json', 'demand/builds.json',
     'native/builds.json', 'portable/builds.json', 'platforms/builds.json',
-    'aligned/builds.json', 'hardened/builds.json', 'hardened2/builds.json',
+    'aligned/builds.json', 'hardened/builds.json', 'hardened2/builds.json', 'hardened3/builds.json',
 )
 
 

@@ -29,8 +29,10 @@ class CandidateChecks(unittest.TestCase):
             # Both hooks run at upstream collection points.
             self.assertEqual(gc.count('xzlua_sweep_text(g);'),1)
             self.assertIn('  xzlua_sweep_text(g);\n  luaS_clearcache(g);',gc)
+            self.assertEqual(gc.count('xzlua_udata_free(G(L), gco2u(o));'),1)
             original = gc.replace('  xzlua_sweep_text(g);\n','').replace('#include "finalizer.h"\n','').replace(
-                '  if (xzlua_finish_packed(L,tm,&v)) return;\n','')
+                '  if (xzlua_finish_packed(L,tm,&v)) return;\n','').replace(
+                'xzlua_udata_free(G(L), gco2u(o)); ','')
             self.assertEqual(original,(source/'lgc.c').read_text('utf8'))
             for path in (Path(tmp)/'lgc.c', ROOT/'native/zluavm/lgc.cpp'):
                 self.assertEqual(path.read_text('utf8').count('xzlua_finish_packed('),1)

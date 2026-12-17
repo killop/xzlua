@@ -65,6 +65,17 @@ namespace CSObjectWrapEditor
         static XZLuaEngineSwitcher()
         {
             EditorApplication.delayCall += SyncOnEditorLoad;
+            EditorApplication.delayCall += ConfigureIl2CppGuardPluginDelegate;
+        }
+
+        internal static void SetActiveBuildContext(BuildTarget target, int subtarget)
+        {
+            PlayerBindings.SetActiveBuildContext(target, subtarget);
+        }
+
+        internal static void ConfigureIl2CppGuardPluginDelegate()
+        {
+            PlayerBindings.ConfigureIl2CppGuardPluginDelegate();
         }
 
         public static bool IsEditorRestartRequired() => SessionState.GetBool(SessionRestartNeededKey, false);
@@ -100,7 +111,13 @@ namespace CSObjectWrapEditor
                 }
                 return;
             }
-            if (!IsPackageWritable()) return;
+            if (!IsPackageWritable())
+            {
+                Debug.LogWarning("[XZLua] Package is read-only (" + GetPackageSourceLabel() + "): active engine is " +
+                    installed + " while " + XZLuaProjectSettings.RelativePath + " requests " + desired +
+                    ". Embed com.funplus.xzlua into Packages/ to switch engines.");
+                return;
+            }
             var result = ApplyEngine(desired, saveSettings: true, allowRefresh: true);
             if (result.Status == XZLuaSwitchStatus.Applied)
                 Debug.Log("[XZLua] Auto-synced native engine to " + desired + " from " + XZLuaProjectSettings.RelativePath);
@@ -668,13 +685,11 @@ namespace CSObjectWrapEditor
 
         // Restore both ancestor folder .meta files and the plugin's own .meta from Plugins~/meta/*.meta.tpl.
         // Always clears ReadOnly attribute so restored .meta files remain switchable under Perforce.
-        static void RestoreCachedMetaIfMissing(string packageRoot, string relPath, string activeDst)
+        // Tracks every newly created folder or .meta in `backups` so transactional rollback leaves zero orphans.
+        static void RestoreCachedMetaIfMissing(string packageRoot, string relPath, string activeDst, List<BackupRecord> backups)
         {
             string activeRoot = Path.Combine(packageRoot, RuntimePluginsRel);
             string metaRoot = Path.Combine(packageRoot, PluginsCacheDir, "meta");
-            string parentDir = Path.GetDirectoryName(activeDst);
-            if (!string.IsNullOrEmpty(parentDir))
-                Directory.CreateDirectory(parentDir);
 
             var parts = relPath.Replace('\\', '/').Split('/');
             string prefix = "";
@@ -682,7 +697,11 @@ namespace CSObjectWrapEditor
             {
                 prefix = i == 0 ? parts[i] : prefix + "/" + parts[i];
                 string folderDst = Path.Combine(activeRoot, prefix.Replace('/', Path.DirectorySeparatorChar));
-                Directory.CreateDirectory(folderDst);
+                if (!Directory.Exists(folderDst))
+                {
+                    Directory.CreateDirectory(folderDst);
+                    backups?.Add(new BackupRecord { Dst = folderDst, HadOriginal = false, WasDirectory = true });
+                }
                 string folderMetaDst = folderDst + ".meta";
                 if (!File.Exists(folderMetaDst))
                 {
@@ -691,12 +710,20 @@ namespace CSObjectWrapEditor
                     {
                         File.Copy(folderMetaSrc, folderMetaDst, overwrite: false);
                         ClearReadOnlyFlag(folderMetaDst);
+                        backups?.Add(new BackupRecord { Dst = folderMetaDst, HadOriginal = false, WasDirectory = false });
                     }
                     else
                     {
                         Debug.LogWarning("[XZLua] Missing cached folder meta template: Plugins~/meta/" + prefix + ".meta.tpl");
                     }
                 }
+            }
+
+            string parentDir = Path.GetDirectoryName(activeDst);
+            if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
+            {
+                Directory.CreateDirectory(parentDir);
+                backups?.Add(new BackupRecord { Dst = parentDir, HadOriginal = false, WasDirectory = true });
             }
 
             string metaDst = activeDst + ".meta";
@@ -707,6 +734,7 @@ namespace CSObjectWrapEditor
                 {
                     File.Copy(metaSrc, metaDst, overwrite: false);
                     ClearReadOnlyFlag(metaDst);
+                    backups?.Add(new BackupRecord { Dst = metaDst, HadOriginal = false, WasDirectory = false });
                 }
                 else
                 {
@@ -901,6 +929,20 @@ namespace CSObjectWrapEditor
                     if (IsReadOnlyEntry(extra)) readOnlyFiles.Add(known);
                     if (File.Exists(extra + ".meta") && IsReadOnlyEntry(extra + ".meta"))
                         readOnlyFiles.Add(known + ".meta");
+                    // Also preflight ancestor folder .meta files that PruneEmptyPluginAncestorDirs may delete.
+                    string anc = Path.GetDirectoryName(extra);
+                    string normActive = Path.GetFullPath(activeRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    while (!string.IsNullOrEmpty(anc))
+                    {
+                        string normAnc = Path.GetFullPath(anc).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        if (string.Equals(normAnc, normActive, StringComparison.OrdinalIgnoreCase)) break;
+                        if (File.Exists(normAnc + ".meta") && IsReadOnlyEntry(normAnc + ".meta"))
+                        {
+                            string ancRel = normAnc.Substring(normActive.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Replace('\\', '/') + ".meta";
+                            if (!readOnlyFiles.Contains(ancRel)) readOnlyFiles.Add(ancRel);
+                        }
+                        anc = Path.GetDirectoryName(normAnc);
+                    }
                     removePlan.Add((known, extra));
                 }
             }
@@ -978,12 +1020,15 @@ namespace CSObjectWrapEditor
                 {
                     var item = copyPlan[i];
                     failurePath = item.pf.path;
+                    // Restore/create ancestor folders & .meta BEFORE CopyEntryTransactional so
+                    // newly created directories (e.g. Runtime/Plugins/iOS/) are recorded in `backups`
+                    // and cleaned up cleanly if a later copy/remove triggers rollback.
+                    RestoreCachedMetaIfMissing(root, item.pf.path, item.dst, backups);
                     if (item.needsCopy)
                     {
                         backups.Add(CopyEntryTransactional(item.src, item.dst, txToken));
                         ++changed;
                     }
-                    RestoreCachedMetaIfMissing(root, item.pf.path, item.dst);
                 }
 
                 for (int i = 0; i < removePlan.Count; ++i)
@@ -1124,6 +1169,7 @@ namespace CSObjectWrapEditor
                 : settings.engine;
 
             BuildTarget target = context.BuildPlayerOptions.target;
+            XZLuaEngineSwitcher.SetActiveBuildContext(target, context.BuildPlayerOptions.subtarget);
             if (settings.enforceWxGuard)
             {
                 string wxError = XZLuaEngineSwitcher.ValidateBuildTarget(desired, target);

@@ -98,7 +98,7 @@ def export(product, destination):
             assemble(stage,plugin if vm else None)
             manifest=files(stage/'Assets')
             for rel,digest in manifest.items():
-                if not rel.endswith(('.cs','.dll','.lua.txt','.lua','.bytes','.tpl.txt')): continue
+                if not rel.endswith(('.cs','.cpp','.dll','.lua.txt','.lua','.bytes','.tpl.txt')): continue
                 for candidate in [folder,product/'probe'/name]:
                     check(sha((candidate/'project/Assets'/rel).read_bytes())==digest,rel)
             path=destination/f'XZLua-Win64-{vm or "standard"}.zip'

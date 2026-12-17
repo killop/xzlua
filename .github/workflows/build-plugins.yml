@@ -10,6 +10,9 @@ on:
     paths:
       - '.github/workflows/build-plugins.yml'
       - 'native/**'
+      - 'runtime/**'
+      - 'upm/**'
+      - 'patches/**'
       - 'baselines/native.json'
       - 'baselines/lua53.json'
       - 'vendor/lua-5.3.5/**'
@@ -25,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  XZLUA_VERSION: '0.2.16'
+  XZLUA_VERSION: '0.2.20'
 
 jobs:
   apple-ios-macos:
@@ -60,6 +63,7 @@ jobs:
               '_xlua_report_table_size', '_xlua_report_object_relationship',
               '_xlua_registry_pointer', '_xlua_global_pointer',
               '_xzlua_probe_abi', '_xzlua_probe_invoke', '_xzlua_set_symbol_resolver',
+              '_xzlua_set_il2cpp_pcall', '_xzlua_push_native_cls',
               '_xzlua_jit_enabled', '_xzlua_inline_vectors', '_xzlua_retire_slot', '_xzlua_pool_clear',
           }
           for tag in ('bridge', 'aot'):
@@ -96,6 +100,7 @@ jobs:
               '_xlua_report_table_size', '_xlua_report_object_relationship',
               '_xlua_registry_pointer', '_xlua_global_pointer',
               '_xzlua_probe_abi', '_xzlua_probe_invoke', '_xzlua_set_symbol_resolver',
+              '_xzlua_set_il2cpp_pcall', '_xzlua_push_native_cls',
               '_xzlua_jit_enabled', '_xzlua_inline_vectors', '_xzlua_retire_slot', '_xzlua_pool_clear',
           }
           for tag in ('bridge', 'aot', 'jit'):
@@ -198,6 +203,7 @@ jobs:
           print('Native fingerprint gate OK:', fp)
           PY
           chmod 755 prebuilt/apple/macos/*/xlua.bundle/Contents/MacOS/xlua prebuilt/linux/*/libxlua.so
+          find "$PKG" -type f \( -name '*.so' -o -path '*/Contents/MacOS/xlua' \) -exec chmod 755 {} +
           python3 -B tools/funplus_upm.py --overlay "$PKG" D+ ios-arm64       prebuilt/apple/ios/bridge/libxlua.a
           python3 -B tools/funplus_upm.py --overlay "$PKG" E1 ios-arm64       prebuilt/apple/ios/aot/libxlua.a
           python3 -B tools/funplus_upm.py --overlay "$PKG" D+ macos-universal prebuilt/apple/macos/bridge/xlua.bundle
@@ -206,6 +212,7 @@ jobs:
           python3 -B tools/funplus_upm.py --overlay "$PKG" D+ linux-x86_64    prebuilt/linux/bridge/libxlua.so
           python3 -B tools/funplus_upm.py --overlay "$PKG" E1 linux-x86_64    prebuilt/linux/aot/libxlua.so
           python3 -B tools/funplus_upm.py --overlay "$PKG" E2 linux-x86_64    prebuilt/linux/jit/libxlua.so
+          find "$PKG" -type f \( -name '*.so' -o -path '*/Contents/MacOS/xlua' \) -exec chmod 755 {} +
           python3 -B tools/funplus_upm.py --refresh-validation "$PKG"
           python3 -B tools/funplus_upm.py --verify "$PKG"
           ls -la "$PKG/Runtime/Plugins"

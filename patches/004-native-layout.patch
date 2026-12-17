@@ -27,15 +27,15 @@
                       .Select(t => new { Type = t, Fields = t.GetFields(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly) })
 --- a/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
-@@ -52,7 +52,14 @@
+@@ -56,7 +56,14 @@
              lock (_envLock)
              {
  #endif
 -                RealStatePtr L = _L;
 +                <%if delegate.ReturnType.FullName == "System.Int32" and parameters.Length == 2 and
-+                      parameters[0].ParameterType.FullName == "System.Int32" and parameters[1].ParameterType.FullName == "System.Int32" then%>return VmCalls.Pair(luaEnv,errorFuncRef,luaReference,p0,p1);
-+                <%elseif delegate.ReturnType.FullName == "System.Void" and parameters.Length == 1 and parameters[0].ParameterType.FullName == "System.Int32" then%>VmCalls.Notify(luaEnv,errorFuncRef,luaReference,p0);
-+                <%else%><%if delegate.ReturnType.FullName == "System.Int32" and parameters.Length == 1 and
++                      parameters[0].ParameterType.FullName == "System.Int32" and parameters[1].ParameterType.FullName == "System.Int32" then%>if (VmCalls.TryPair(luaEnv,errorFuncRef,luaReference,p0,p1,out var result)) return result;
++                <%elseif delegate.ReturnType.FullName == "System.Void" and parameters.Length == 1 and parameters[0].ParameterType.FullName == "System.Int32" then%>if (VmCalls.TryNotify(luaEnv,errorFuncRef,luaReference,p0)) return;
++                <%elseif delegate.ReturnType.FullName == "System.Int32" and parameters.Length == 1 and
 +                      parameters[0].ParameterType.FullName == "System.String" then%>if (VmCalls.Text(luaEnv,errorFuncRef,luaReference,p0,out var result)) return result;
 +                <%elseif delegate.ReturnType.FullName == "UnityEngine.Vector3" and parameters.Length == 1 and
 +                      parameters[0].ParameterType.FullName == "UnityEngine.Vector3" then%>if (VmCalls.Vector(luaEnv,errorFuncRef,luaReference,p0,out var result)) return result;
@@ -43,15 +43,6 @@
                  int errFunc = LuaAPI.pcall_prepare(L, errorFuncRef, luaReference);
                  <%if CallNeedTranslator(delegate, "") then %>ObjectTranslator translator = _translator;<%end%>
                  <%
-@@ -75,7 +82,7 @@
-                 end) %>
-                 <%if has_return then %><%=GetCasterStatement(delegate.ReturnType, "errFunc + 1", "__gen_ret", true)%>;<% end%>
-                 LuaAPI.lua_settop(L, errFunc - 1);
--                <%if has_return then %>return  __gen_ret;<% end%>
-+                <%if has_return then %>return  __gen_ret;<% end%><%end%>
- #if THREAD_SAFE || HOTFIX_ENABLE
-             }
- #endif
 --- a/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
 @@ -55,9 +55,11 @@
@@ -71,12 +62,11 @@
  				LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
 --- a/Assets/XLua/Src/Editor/Template/LuaWrapPusher.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaWrapPusher.tpl.txt
-@@ -46,6 +46,18 @@
- 				    (L, idx) => { Get(L, idx, out <%=full_type_name%> v); return v; },
- 				    (L, idx, obj) => Update<%=CSVariableName(type_info.Type)%>(L, idx, (<%=full_type_name%>)obj));<%else%>
- 				translator.RegisterPushAndGetAndUpdate<<%=full_type_name%>>(Push<%=CSVariableName(type_info.Type)%>, Get, Update<%=CSVariableName(type_info.Type)%>);<%end%><%
-+                if not type_info.Type.IsEnum and type_info.Flag ~= CS.XLua.OptimizeFlag.PackAsTable and
-+                   full_type_name ~= "UnityEngine.Vector2" then
+@@ -33,6 +33,17 @@
+             if not type_info.Type.IsValueType then return end
+             local full_type_name = CsFullTypeName(type_info.Type)%>
+ 				translator.RegisterPushAndGetAndUpdate<<%=full_type_name%>>(Push<%=CSVariableName(type_info.Type)%>, Get, Update<%=CSVariableName(type_info.Type)%>);<%
++                if not type_info.Type.IsEnum and type_info.Flag ~= CS.XLua.OptimizeFlag.PackAsTable then
 +                    local offset = 0
 +                    ForEachCsList(type_info.FieldInfos, function(member)
 +                        local scalar = member.Type.FullName
@@ -90,7 +80,7 @@
  			end)%>
  			<%ForEachCsList(tableoptimzetypes, function(type_info)
              local full_type_name = CsFullTypeName(type_info.Type)%>
-@@ -58,6 +70,8 @@
+@@ -45,6 +56,8 @@
  		local enum_ref_var_name = CSVariableName(type_info.Type)..'_EnumRef'
          local full_type_name = CsFullTypeName(type_info.Type)
  		local is_enum = type_info.Type.IsEnum
@@ -99,15 +89,24 @@
          %>int <%=type_id_var_name%> = -1;<%if is_enum then%>
  		int <%=enum_ref_var_name%> = -1;
          <%end%>
-@@ -67,6 +81,7 @@
+@@ -54,14 +67,15 @@
              {
  			    
                  <%=type_id_var_name%> = Owner.GetTypeId(L, typeof(<%=full_type_name%>));
 +                <%if not is_enum and type_info.Size == 12 then%>BindRecord(L,typeof(<%=full_type_name%>),<%=type_id_var_name%>);<%end%>
++            }
  				<%if is_enum then%>
  				if (<%=enum_ref_var_name%> == -1)
  				{
-@@ -92,7 +107,8 @@
+ 				    Utils.LoadCSTable(L, typeof(<%=full_type_name%>));
+ 				    <%=enum_ref_var_name%> = LuaAPI.luaL_ref(L, RegistryIndex);
+ 				}
+ 				<%end%>
+-            }
+ 			<%if is_enum then%>
+ 			if (LuaAPI.xlua_tryget_cachedud(L, (int)val, <%=enum_ref_var_name%>) == 1)
+             {
+@@ -79,7 +93,8 @@
  			LuaAPI.lua_rawset(L, -3);
  			<%end)%>
  			<%else%>
@@ -117,13 +116,13 @@
              if (!<%=is_enum and "CopyByValue" or "XZLuaPacked"%>.Pack(buff, 0, <%=is_enum and "(int)" or ""%>val))
              {
                  throw new Exception("pack fail fail for <%=full_type_name%> ,value="+val);
-@@ -109,16 +125,32 @@
+@@ -96,16 +111,32 @@
          }
  		
          public void Get(RealStatePtr L, int index, out <%=full_type_name%> val)
 -        {
 -		    LuaTypes type = LuaAPI.lua_type(L, index);
-+        {<%if not dims and not is_enum and type_info.Flag ~= CS.XLua.OptimizeFlag.PackAsTable then%>
++        {<%if not is_enum and type_info.Flag ~= CS.XLua.OptimizeFlag.PackAsTable then%>
 +            IntPtr packed = ReadPacked(L,index,<%=type_id_var_name%>,<%=type_info.Size%>);
 +            if (packed != IntPtr.Zero)
 +            {
@@ -153,7 +152,8 @@
  				int e;
                  <%end%>if (!<%=is_enum and "CopyByValue" or "XZLuaPacked"%>.UnPack(buff, 0, out <%=is_enum and "e" or "val"%>))
                  {
-@@ -148,11 +180,17 @@
+@@ -134,12 +166,18 @@
+ 			<%else%>
              if (LuaAPI.lua_type(L, index) == LuaTypes.LUA_TUSERDATA)
              {
 +                if (<%=type_id_var_name%> == -1)
@@ -182,7 +182,7 @@
              get
              {
                  if (rawL == RealStatePtr.Zero)
-@@ -89,6 +90,7 @@
+@@ -96,6 +97,7 @@
                  translator = new ObjectTranslator(this, rawL);
                  translator.createFunctionMetatable(rawL);
                  translator.OpenLib(rawL);
@@ -190,14 +190,14 @@
                  ObjectTranslatorPool.Instance.Add(rawL, translator);
  
                  LuaAPI.lua_atpanic(rawL, StaticLuaCallbacks.Panic);
-@@ -188,6 +190,7 @@
+@@ -195,6 +197,7 @@
                  translator.CreateArrayMetatable(rawL);
                  translator.CreateDelegateMetatable(rawL);
                  translator.CreateEnumerablePairs(rawL);
 +                translator.ActivateNativeTypes(rawL);
-             }
-         }
- 
+                 initialized = true;
+                 }
+                 finally
 --- a/Assets/XLua/Src/LuaFunction.cs
 +++ b/Assets/XLua/Src/LuaFunction.cs
 @@ -57,6 +57,8 @@
@@ -214,7 +214,7 @@
  #endif
                  var L = luaEnv.L;
 +                var invoke = VmPair<T1,T2,TResult>.Call;
-+                if (invoke != null) return invoke(luaEnv,luaEnv.errorFuncRef,luaReference,a1,a2);
++                if (invoke != null && luaEnv.translator.AllowFastVm) return invoke(luaEnv,luaEnv.errorFuncRef,luaReference,a1,a2);
                  var translator = luaEnv.translator;
                  int oldTop = LuaAPI.lua_gettop(L);
                  int errFunc = LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
@@ -403,7 +403,7 @@
  
              initCSharpCallLua();
          }
-@@ -773,6 +776,7 @@
+@@ -778,6 +781,7 @@
  		
  		internal void collectObject(int obj_index_to_collect)
  		{
@@ -411,7 +411,7 @@
  			object o;
  			
  			if (objects.TryGetValue(obj_index_to_collect, out o))
-@@ -802,6 +806,12 @@
+@@ -807,6 +811,12 @@
  		
  		int addObject(object obj, bool is_valuetype, bool is_enum)
  		{
@@ -424,7 +424,7 @@
              int index = objects.Add(obj);
              if (is_enum)
              {
-@@ -827,7 +837,7 @@
+@@ -832,7 +842,7 @@
              int type_id = LuaAPI.xlua_gettypeid(L, idx);
              if (type_id != -1)
              {
@@ -433,7 +433,7 @@
              }
              return type;
          }
-@@ -874,9 +884,7 @@
+@@ -879,9 +889,7 @@
  
              if (udata != -1)
              {
@@ -444,7 +444,7 @@
              }
              else
              {
-@@ -1006,7 +1014,8 @@
+@@ -1011,7 +1019,8 @@
              if (!privateAccessibleFlags.ContainsKey(type)) //未处理
              {
                  privateAccessibleFlags[type] = null;
@@ -454,7 +454,7 @@
                  {
                      Utils.MakePrivateAccessible(L, type);
                  }
-@@ -1017,7 +1026,7 @@
+@@ -1022,7 +1031,7 @@
          {
              int type_id;
              is_first = false;
@@ -463,7 +463,7 @@
              {
                  if (type.IsArray)
                  {
-@@ -1251,7 +1260,11 @@
+@@ -1256,7 +1265,11 @@
              bool is_valuetype = type.GetTypeInfo().IsValueType;
  #endif
              bool needcache = !is_valuetype || is_enum;
@@ -476,7 +476,7 @@
              {
                  if (LuaAPI.xlua_tryget_cachedud(L, index, cacheRef) == 1)
                  {
-@@ -1265,7 +1278,11 @@
+@@ -1270,7 +1283,11 @@
              int type_id = getTypeId(L, type, out is_first);
  
              //如果一个type的定义含本身静态readonly实例时，getTypeId会push一个实例，这时候应该用这个实例
@@ -489,7 +489,7 @@
              {
                  if (LuaAPI.xlua_tryget_cachedud(L, index, cacheRef) == 1)
                  {
-@@ -1275,6 +1292,7 @@
+@@ -1280,6 +1297,7 @@
  
              index = addObject(o, is_valuetype, is_enum);
              LuaAPI.xlua_pushcsobj(L, index, type_id, needcache, cacheRef);
@@ -497,7 +497,7 @@
          }
  
          public void PushObject(RealStatePtr L, object o, int type_id)
-@@ -1285,8 +1303,12 @@
+@@ -1290,8 +1308,12 @@
                  return;
              }
  
@@ -511,7 +511,7 @@
              {
                  if (LuaAPI.xlua_tryget_cachedud(L, index, cacheRef) == 1)
                  {
-@@ -1297,6 +1319,7 @@
+@@ -1302,6 +1324,7 @@
              index = addObject(o, false, false);
  
              LuaAPI.xlua_pushcsobj(L, index, type_id, true, cacheRef);
@@ -519,7 +519,7 @@
          }
  
          public void Update(RealStatePtr L, int index, object obj)
-@@ -1305,6 +1328,7 @@
+@@ -1310,6 +1333,7 @@
  
              if (udata != -1)
              {
@@ -527,7 +527,7 @@
                  objects.Replace(udata, obj);
              }
              else
-@@ -1374,6 +1398,8 @@
+@@ -1379,6 +1403,8 @@
              int udata = LuaAPI.xlua_tocsobj_safe(L, index);
              if (udata != -1)
              {
@@ -536,7 +536,7 @@
                  object o = objects.Replace(udata, null);
                  if (o != null && reverseMap.ContainsKey(o))
                  {
-@@ -1393,6 +1419,7 @@
+@@ -1398,6 +1424,7 @@
                  int index = Reserve(L,Role.Ready,func);
                  if (func.Target is MethodWrap plan && !plan.IsIndexer)
                      RegisterScalar(L,index,plan);
@@ -544,6 +544,14 @@
              }
          }
  
+@@ -1502,6 +1529,7 @@
+             if (push != null) custom_push_funcs.Add(type, push);
+             if (get != null) custom_get_funcs.Add(type, get);
+             if (update != null) custom_update_funcs.Add(type, update);
++            if (luaEnv != null) ExcludeNativeType(luaEnv.rawL, type);
+         }
+ 
+         public bool HasCustomOp(Type type)
 --- a/Assets/XLua/Src/StaticLuaCallbacks.cs
 +++ b/Assets/XLua/Src/StaticLuaCallbacks.cs
 @@ -179,6 +179,7 @@
@@ -596,7 +604,7 @@
  			LuaAPI.xlua_pushasciistring(L, "__gc");
  			LuaAPI.lua_pushstdcallcfunction(L, translator.metaFunctions.GcMeta);
 -			LuaAPI.lua_rawset(L, obj_meta);
-+            if (type.IsValueType && translator.HasCustomOp(type)) ObjectTranslator.WrapPoolFinalizer(L);
++            if (translator.AllowFastVm && type.IsValueType && translator.HasCustomOp(type)) ObjectTranslator.WrapPoolFinalizer(L);
 +            LuaAPI.lua_rawset(L, obj_meta);
  
  			LuaAPI.xlua_pushasciistring(L, "__tostring");

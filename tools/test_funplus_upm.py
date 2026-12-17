@@ -1,20 +1,27 @@
-"""Verify the unified single-package FunPlus UPM release (dist/0.2.16/com.funplus.xzlua)
-and all 0.2.16 architectural hardening gates (16 KB Android + congruence, GLIBC <= 2.28 /
+"""Verify the unified single-package FunPlus UPM release (dist/0.2.20/com.funplus.xzlua)
+and all 0.2.16-0.2.20 architectural hardening gates (16 KB Android + congruence, GLIBC <= 2.28 /
 CXXABI <= 1.3.11 / no GLIBC_PRIVATE, +x, LF-only, deterministic POSIX tarball, transactional
-engine switcher + SessionState + allow-list W^X guard, nested-block Lua scanner + PE reader,
-cross-DSO C++ exception probe 0x3FF, single-point slot retirement, atomic 4-table adoption).
+engine switcher + SessionState + allow-list W^X guard + SetIncludeInBuildDelegate IL2CPP filter,
+nested-block Lua scanner + PE reader without #if UNITY_EDITOR leak, in-DSO IL2CPP C++ exception
+trampoline 0x7FF + ELF fail-closed 0x67F + XZ_NOINLINE zero stray .gcc_except_table, O(1) slot
+backpointer retirement + freeobj(LUA_TUSERDATA) xzlua_udata_free, luaD_pcall protection, GC-rooted
+clsRef + re-entrancy-safe two-phase native type publish + CS[obj:GetType()] support, GCM XZLuaModule
+templates, C# preprocessor balance + UPM visibility linter, multi-asmdef Hotfix.cs, and full kill-switch).
 """
 import json
 from pathlib import Path
+import re
 import shutil
 import struct
 import tarfile
 import unittest
 
+import arm64_verify
 import binary_gates
 from freeze import ROOT, sha
 import funplus_upm
 import native
+import package
 import sources
 import upm
 from workdirs import scratch
@@ -144,7 +151,9 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         self.assertIn('xzlua_retire_slot', layout_cpp)
         self.assertIn('xzlua_pool_clear', layout_cpp)
         self.assertIn('deregisterRoot', layout_cpp)
-        self.assertIn('(mask & 0x27Fu) == 0x27Fu', layout_cpp)
+        self.assertIn('const uint32_t requiredMask = 0x67Fu;', layout_cpp)
+        self.assertIn('const uint32_t requiredMask = 0x27Fu;', layout_cpp)
+        self.assertIn('((mask & requiredMask) == requiredMask)', layout_cpp)
         self.assertIn('static void writeSlot', store_inl)
         self.assertIn('findFreeBit', store_inl)
         self.assertIn('!api.registerRoot(', store_inl)
@@ -154,7 +163,10 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         self.assertIn('publishNativeTypeLua', types_inl)
         self.assertIn('tryRegisterNativeTypeProtected', types_inl)
         self.assertIn('xzlua_native_action_fallback', types_inl)
-        self.assertIn('if (!luaL_newmetatable(', types_inl)
+        self.assertIn('clearRegistryEntryZeroAlloc', types_inl)
+        self.assertIn('luaH_getstr(reg, fqnStr)', types_inl)
+        self.assertIn('luaH_getint(reg, plan->typeId)', types_inl)
+        self.assertNotIn('luaL_newmetatable(', types_inl)
         self.assertNotIn('p->objectStore.writeBox(typeObj);', types_inl)
         self.assertIn('!UNITY_2023_1_OR_NEWER', scalar_cs)
         self.assertIn('UNITY_STANDALONE_LINUX', scalar_cs)
@@ -172,13 +184,178 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         rel_idx = cb_cs.index('internal void ReleaseBindings()')
         self.assertLess(cb_cs.index('ShutdownNativeStorage();', rel_idx), cb_cs.index('objects.Clear();', rel_idx))
 
-        # ZLuaVM staging fixes (lgc.cpp marking & OP_GETTABLE needAnchor) without touching frozen files
+        # 0.2.17 R1-R6 runtime / bridge / unified architecture invariants
+        guard_cpp = (ROOT / 'native/XZLuaIl2CppGuard.cpp').read_text('utf8')
+        std_disp = (ROOT / 'native/standard_dispatch.inl').read_text('utf8')
+        posix_sock = (ROOT / 'native/posix_usocket.c').read_text('utf8')
+        vmcalls_cs = (ROOT / 'native/VMCalls.cs').read_text('utf8')
+        aliases_cs = (ROOT / 'runtime/MethodAliases.cs').read_text('utf8')
+        storage_cs = (ROOT / 'runtime/ObjectStorage.cs').read_text('utf8')
+        binding_cs = (ROOT / 'runtime/Binding.cs').read_text('utf8')
+        siggen_cs = (ROOT / 'runtime/Editor/SignatureGenerator.cs').read_text('utf8')
+        player_cs = (ROOT / 'runtime/Editor/PlayerBindings.cs').read_text('utf8')
+        patch003 = (ROOT / 'patches/003-shared-codecs.patch').read_text('utf8')
+        patch004 = (ROOT / 'patches/004-native-layout.patch').read_text('utf8')
+        patch005 = (ROOT / 'patches/005-demand-binding.patch').read_text('utf8')
+        patch006 = (ROOT / 'patches/006-typed-input.patch').read_text('utf8')
+        patch007 = (ROOT / 'patches/007-editor-player.patch').read_text('utf8')
+        patch008 = (ROOT / 'patches/008-module.patch').read_text('utf8')
+        binding_mod = (ROOT / 'runtime/BindingModule.cs').read_text('utf8')
+        method_desc = (ROOT / 'runtime/MethodDescription.cs').read_text('utf8')
+        std_hooks = (ROOT / 'native/standard_hooks.h').read_text('utf8')
+
+        self.assertIn('xzlua_il2cpp_pcall', guard_cpp)
+        self.assertIn('xzlua_il2cpp_get_pcall', guard_cpp)
+        self.assertIn('xzlua_set_il2cpp_pcall', host_cpp)
+        self.assertIn('runProtectedIl2Cpp', host_cpp)
+        self.assertIn('runLocalFallbackIl2Cpp', host_cpp)
+        self.assertIn('il2cpp_format_stack_trace', host_cpp)
+        self.assertIn('il2cpp_format_stack_trace', platform_h)
+        self.assertIn('char copy[sizeof(message)]', host_cpp)
+        self.assertIn('xzlua_il2cpp_get_pcall', scalar_cs)
+        self.assertIn('(UNITY_STANDALONE_WIN && UNITY_64)', scalar_cs)
+        self.assertIn('AllowFastVm', scalar_cs)
+        self.assertIn('SnapshotFastFlags()', scalar_cs)
+        self.assertIn('0x400u', layout_cpp)
+        self.assertIn('runLuaProtected', layout_cpp)
+        self.assertIn('luaD_pcall(L,', layout_cpp)
+        self.assertIn('xzlua_udata_free', layout_cpp)
+        self.assertIn('xzlua_udata_free', std_hooks)
+        self.assertIn('LUA_RIDX_GLOBALS', layout_cpp)
+        self.assertNotIn('lua_getglobal(', layout_cpp)
+        self.assertIn('xzlua_push_native_cls', layout_cpp)
+        self.assertIn('plan->clsRef', layout_cpp)
+        self.assertIn('p->runtimeTypeClass', layout_cpp)
+        self.assertIn('p->freshStrings', layout_cpp)
+        self.assertIn('xzlua_staged_lgc_guard', layout_cpp)
+        self.assertIn('shapeBefore', layout_cpp)
+        self.assertIn('reverse.removeIf(oldObj, index)', layout_cpp)
+        self.assertIn('std::call_once', layout_cpp)
+        self.assertIn('bool attachUdata(', store_inl)
+        self.assertIn('XZObject **outUdata = nullptr', store_inl)
+        self.assertIn('useRegisterRoot && api.registerRoot', store_inl)
+        self.assertIn('takeUdata', store_inl)
+        self.assertIn('drain(', store_inl)
+        self.assertIn('reserveNativeTypeCommit', types_inl)
+        self.assertIn('prepareCSParentTable', types_inl)
+        self.assertIn('plan->clsRef = luaL_ref', types_inl)
+        self.assertIn('p->runtimeTypeClass', types_inl)
+        self.assertIn('p->freshStrings', types_inl)
+        self.assertNotIn('lua_isstring(L, 2)', types_inl)
+        self.assertIn('primaryAssembly', types_inl)
+        self.assertIn('if (Write && ttisnil(entry))', std_disp)
+        self.assertIn('xzlua_native_field_index', std_disp)
+        self.assertIn('POLLNVAL', posix_sock)
+        self.assertIn('ReserveMethodSlot', cb_cs)
+        self.assertLess(cb_cs.index('fix_cs_functions.Add(new Slot(kind,value,name));'),
+                        cb_cs.index('PushSlot(state,index);'))
+        self.assertIn('ReserveMethodSlot', aliases_cs)
+        self.assertIn('internal bool Adopting;', storage_cs)
+        self.assertIn('#if USE_UNI_LUA', binding_cs)
+        self.assertIn('#if XLUA_GENERAL', binding_cs)
+        self.assertIn('#if UNITY_EDITOR && UNITY_2019_3_OR_NEWER && !XLUA_GENERAL', binding_cs)
+        self.assertIn('DeferredNames = ResolvedNames = 0;', binding_cs)
+        self.assertIn('ObjectTranslatorPool.Instance.ResetForPlayMode();', binding_cs)
+        self.assertIn('Nullable.GetUnderlyingType(type)', binding_cs)
+        self.assertIn('typeof(decimal)', binding_cs)
+        self.assertIn('Enum.ToObject(target, value)', method_desc)
+        self.assertNotIn('PtrToStringAnsi', catalog_cs)
+        self.assertNotIn('RegisterCustom(', binding_mod)
+        self.assertIn('!AllowFastVm', vmcalls_cs)
+        self.assertIn('public static bool TryPair(', vmcalls_cs)
+        self.assertIn('public static bool TryNotify(', vmcalls_cs)
+        self.assertIn('xzlua_push_native_cls', layout_cs)
+        self.assertIn('ProbeInlineVectors()', layout_cs)
+        self.assertIn('#if XZLUA_INLINE_VECTORS && !XZLUA_BOXED_VECTORS', layout_cs)
+        self.assertIn('UseInlineVectors', layout_cs)
+        self.assertIn('if (row.Adopting) return true;', layout_cs)
+        self.assertIn('if (Lua.lua_isnil(L, index)) return 0;', binding_cs)
+        self.assertIn('if (type.IsByRef) type = type.GetElementType();', method_desc)
+        self.assertIn('!((UNITY_STANDALONE_WIN && UNITY_64) || UNITY_STANDALONE_OSX', siggen_cs)
+        self.assertIn('GetGenericParameterConstraints()', siggen_cs)
+        self.assertIn('bool nativeOnly = false;', siggen_cs)
+        self.assertIn('type.GetEvents(allDeclared).Length == 0', siggen_cs)
+        self.assertIn('!extendedTypes.Contains(type)', siggen_cs)
+        self.assertIn('!m.Name.StartsWith("add_"', siggen_cs)
+        self.assertIn('NamedBuildTarget.Server', player_cs)
+        self.assertIn('StandaloneBuildSubtarget.Server', player_cs)
+        self.assertIn('LastBuildSubtarget', player_cs)
+        self.assertIn('IPostprocessBuildWithReport', player_cs)
+        self.assertIn('ConfigureIl2CppGuardPluginDelegate', player_cs)
+        self.assertIn('text = text.Replace("\\r\\n", "\\n")', player_cs)
+        self.assertIn('#if false', player_cs)
+        self.assertIn('if (!DelegateBridge.Gen_Flag)', patch003)
+        self.assertIn('customGetActive', patch003)
+        self.assertIn('ExcludeNativeType(luaEnv.rawL, type)', patch004)
+        self.assertNotIn('full_type_name ~= "UnityEngine.Vector2"', patch004)
+        self.assertIn('AllowFastVm', patch004)
+        self.assertIn('VmCalls.TryPair(', patch004)
+        self.assertIn('VmCalls.TryNotify(', patch004)
+        self.assertNotIn('_translator.AllowFastVm', patch004)
+        self.assertIn('BindPrimitiveField(owner, field', patch005)
+        self.assertIn('internal void ResetForPlayMode()', patch005)
+        self.assertIn('LuaTypes.LUA_TUSERDATA', patch005)
+        self.assertIn('DetachEvents();', patch006)
+        self.assertIn('private volatile bool disposed = false;', patch006)
+        self.assertIn('target == null && translator.TryCustomGet', patch006)
+        self.assertIn('if (!initers.Contains(initer))', patch006)
+        self.assertIn("if type(key) == 'userdata'", patch006)
+        self.assertIn('PlayerBindings.LastBuildSubtarget', patch007)
+        self.assertIn('XZLuaDelegateBridge', patch008)
+        self.assertIn('Editor/Hotfix.cs', patch008)
+        self.assertIn('Editor/Template/LuaRegisterGCM.tpl.txt', patch008)
+        self.assertIn('Editor/Template/LuaEnumWrapGCM.tpl.txt', patch008)
+        self.assertIn('canCallBridgeDirect ? injectModule.TryImport(generatedBridgeTypeDef) : null;', patch008)
+        self.assertIn('resolverOfBridgeAssembly', patch008)
+        self.assertIn('System.Environment.ExitCode = 1;', patch008)
+        self.assertIn('System.Console.Error.WriteLine("Error:" + info);', patch008)
+        self.assertIn('InMemory', patch008)
+        self.assertIn('BeginErrorReadLine()', patch008)
+        self.assertIn('UNITY_EDITOR_LINUX', patch008)
+        self.assertIn('Monitor.Enter(luaEnv.luaEnvLock, ref lockTaken)', patch008)
+        self.assertNotIn('|| generatedBridgeTypeDef.IsPublic', patch008)
+        self.assertNotIn('cold_unity', patch008)
+        # CI workflow chmod +x guard before --refresh-validation (P1-6)
+        ci_yml = (ROOT / '.github/workflows/build-plugins.yml').read_text('utf8')
+        chmod_pos = ci_yml.find('find "$PKG" -type f \\( -name \'*.so\'')
+        refresh_pos = ci_yml.find('--refresh-validation "$PKG"')
+        self.assertTrue(0 < chmod_pos < refresh_pos, 'build-plugins.yml must chmod +x Android .so BEFORE --refresh-validation')
+        self.assertIn('xzlua_set_il2cpp_pcall', arm64_verify.REQUIRED_EXPORTS)
+        self.assertIn('xzlua_push_native_cls', arm64_verify.REQUIRED_EXPORTS)
+
+        # D+ & E1/E2 VM staging fixes (lgc.c/lgc.cpp xzlua_udata_free + marking, lvm.cpp hookmask + zvec[0.0..2], xlua.c)
         frozen_gc = (ROOT / 'native/zluavm/lgc.cpp').read_bytes()
         patched_gc = native.zluavm_gc(frozen_gc.decode('utf8'))
         self.assertIn('ZLUA_WATCH_XLUA | ZLUA_WATCH_SOURCE', patched_gc)
+        self.assertIn('xzlua_udata_free(G(L), u);', patched_gc)
+        self.assertIn('xzlua_staged_lgc_guard', patched_gc)
         self.assertEqual((ROOT / 'native/zluavm/lgc.cpp').read_bytes(), frozen_gc)
         patched_vm = native.zluavm_dispatch((ROOT / 'native/zluavm/lvm.cpp').read_text('utf8'))
         self.assertIn('const int needAnchor = icCandidate && (GETARG_A(i) == GETARG_B(i));', patched_vm)
+        self.assertIn('!L->hookmask && (G(L)->zlua_vtypes[vid].flags & ZLUA_VTYPE_COMP_ADD)', patched_vm)
+        self.assertIn('!L->hookmask && (G(L)->zlua_vtypes[vid].flags & ZLUA_VTYPE_COMP_SUB)', patched_vm)
+        self.assertIn('!L->hookmask && (G(L)->zlua_vtypes[vid].flags & ZLUA_VTYPE_COMP_NEG)', patched_vm)
+        self.assertIn('if (!L->hookmask && mt != NULL && zlua_ic_dispatchable(mt))', patched_vm)
+        self.assertIn('if (tointeger(key, &idx)', patched_vm)
+        patched_xlua = native.xlua_inline_vec_clone((ROOT / 'native/xlua/xlua.c').read_text('utf-8-sig'))
+        self.assertIn('if (from == NULL)', patched_xlua)
+        self.assertIn('zlua_try_read_zvec_any(L, 1, NULL, vals, &dims)', patched_xlua)
+        self.assertIn('XZLUA_INLINE_VECTORS', patched_xlua)
+        self.assertIn('XZLUA_BOXED_VECTORS', patched_xlua)
+        with scratch() as tmp:
+            t = Path(tmp)
+            native.standard_sources(t)
+            self.assertIn('xzlua_udata_free(G(L), gco2u(o));', (t / 'lgc.c').read_text('utf8'))
+            # Standalone Assets assemble() must emit XZLuaIl2CppGuard.cpp.meta (WebGL-safe).
+            fake_dll = t / 'xlua.dll'
+            fake_dll.write_bytes(b'MZ')
+            package.assemble(t / 'assets_pkg', fake_dll)
+            gmeta = (t / 'assets_pkg/Assets/XLua/Src/XZLua/Native/XZLuaIl2CppGuard.cpp.meta').read_text('utf8')
+            self.assertIn('Standalone: Win64\n', gmeta)
+            self.assertNotIn('Standalone: Win\n', gmeta)
+            self.assertIn('iPhone: iOS\n', gmeta)
+            self.assertNotIn('CPU: ARM64', gmeta)
+            self.assertTrue((t / 'assets_pkg/Assets/XLua/Src/XZLua/Native.meta').is_file())
 
         # Root Cause 4 & 5: UPM Editor Switcher, SettingsProvider & Lua Link Scanner invariants
         ui_dir = PKG_DIR / 'Editor/XZLua'
@@ -194,6 +371,13 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         self.assertIn('class XZLuaEngineBuildGuard : BuildPlayerProcessor', switcher_cs)
         self.assertNotIn('IPreprocessBuildWithReport', switcher_cs)
         self.assertIn('CopyEntryTransactional', switcher_cs)
+        # P2-8: RestoreCachedMetaIfMissing must run BEFORE CopyEntryTransactional in ApplyEngine
+        self.assertLess(switcher_cs.find('RestoreCachedMetaIfMissing(root, item.pf.path, item.dst, backups);'),
+                        switcher_cs.find('backups.Add(CopyEntryTransactional(item.src, item.dst, txToken));'))
+        # P1-8 & P3-4: XZLuaLinkScanner checks compiledEditorOnlyNames BEFORE hasTargetSet + handles ExtraData
+        self.assertLess(scanner_cs.find('if (compiledEditorOnlyNames != null && compiledEditorOnlyNames.Contains(asmName))'),
+                        scanner_cs.find('if (parsedPlayerAssemblies.Contains(asmName))'))
+        self.assertIn('(heapSizes & 0x40)', scanner_cs)
         self.assertIn('PruneEmptyPluginAncestorDirs', switcher_cs)
         self.assertIn('IsHostNativePluginLoadedInProcess', switcher_cs)
         self.assertIn('_dyld_image_count', switcher_cs)
@@ -201,6 +385,11 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         self.assertIn('AppliedRestartEditor', switcher_cs)
         self.assertIn('PermissionError', switcher_cs)
         self.assertIn('ResolveSafeSubPath', switcher_cs)
+        self.assertIn('PlayerBindings.ConfigureIl2CppGuardPluginDelegate()', switcher_cs)
+        player_bindings_cs = (PKG_DIR / 'Editor/XZLua/PlayerBindings.cs').read_text('utf8')
+        self.assertIn('SetIncludeInBuildDelegate', player_bindings_cs)
+        self.assertIn('IPostprocessBuildWithReport', player_bindings_cs)
+        self.assertIn('parsedPlayerAssemblies', scanner_cs)
         self.assertIn('TrySaveSettings', provider_cs)
         self.assertIn('StringArraysEqual', provider_cs)
         self.assertIn('Refresh Status', provider_cs)
@@ -383,6 +572,49 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
             self.assertEqual(names, sorted(names))
             funplus_upm.verify(pkg, tarball=tarball, check_binaries=False)
 
+    def test_csharp_preprocessor_balance_and_upm_visibility(self):
+        """Structural offline compiler guard: every C# source must have balanced #if/#endif
+        (prevents CS1027) and no UPM generated template may touch internal ObjectTranslator APIs."""
+        roots = [ROOT / 'native', ROOT / 'runtime', ROOT / 'upm/Editor']
+        if PKG_DIR.is_dir():
+            roots.append(PKG_DIR)
+        checked = 0
+        for base in roots:
+            for cs in sorted(base.rglob('*.cs')):
+                checked += 1
+                depth = 0
+                in_block = False
+                for lineno, line in enumerate(cs.read_text('utf-8-sig', errors='replace').splitlines(), 1):
+                    s = line.strip()
+                    if in_block:
+                        if '*/' in s:
+                            in_block = False
+                        continue
+                    if s.startswith('/*'):
+                        if '*/' not in s[2:]:
+                            in_block = True
+                        continue
+                    if s.startswith('//'):
+                        continue
+                    m = re.match(r'^#\s*(if|elif|else|endif)\b', s)
+                    if not m:
+                        continue
+                    kw = m.group(1)
+                    if kw == 'if':
+                        depth += 1
+                    elif kw == 'endif':
+                        depth -= 1
+                        self.assertGreaterEqual(depth, 0, f'unmatched #endif in {cs}:{lineno}')
+                    else:
+                        self.assertGreater(depth, 0, f'unmatched #{kw} in {cs}:{lineno}')
+                self.assertEqual(depth, 0, f'unclosed #if (depth={depth}) in {cs}')
+        self.assertGreater(checked, 20)
+
+        if PKG_DIR.is_dir():
+            for tpl in sorted((PKG_DIR / 'Editor/Template').glob('*.tpl.txt')):
+                text = tpl.read_text('utf-8-sig', errors='replace')
+                self.assertNotIn('_translator.AllowFastVm', text, f'cross-asmdef internal access in {tpl.name}')
+
     def test_live_unity_three_engine_switch_and_hardening_verification(self):
         proof = json.loads(PROOF.read_text('utf8'))
         val = json.loads((DIST_DIR / 'validation.json').read_text('utf8'))
@@ -396,11 +628,11 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         self.assertTrue(proof['buildGuardAutoSyncBeforePlayerBindings'])
         self.assertTrue(proof['restoredToDefault'])
 
-        # Lazy kill-switch proof: EnableNativeFastPath=false never runs ProbeNativeAbi()!
+        # Lazy kill-switch proof: EnableNativeFastPath=false disables ABI probe AND VM fast paths!
         ks = proof['killSwitchProof']
         self.assertFalse(ks['nativeFastPathActive'])
         self.assertEqual(ks['abiMask'], 0)
-        self.assertEqual((ks['sum'], ks['hp']), (5050, 107))
+        self.assertEqual((ks['sum'], ks['hp'], ks['vsum'], ks['tbl']), (5050, 107, 9, 41))
 
         # Verify all 3 engines actually executed inside IL2CPP Player with exact expected capabilities.
         e1 = proof['engines']['E1']
@@ -422,13 +654,23 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
 
         for row in (e1, dp, e2):
             self.assertTrue(row['nativeFastPathActive'])
-            self.assertEqual(row['abiMask'], 0x3FF)
+            self.assertEqual(row['abiMask'], 0x7FF)
             self.assertEqual((row['sum'], row['hp'], row['vec']), (500500, 123, 15))
             self.assertEqual(row['mixed12Check'], 85)
             self.assertEqual(row['cctorMarker'], 777)
             self.assertEqual(row['privateAccessibleSecret'], 42)
             self.assertEqual(row['installCsTableCheck'], 107)
             self.assertTrue(row['slotRetirementSafe'])
+            self.assertTrue(row['csTypeLookupOk'])
+            self.assertEqual(row['structCloneSum'], 15)
+            self.assertEqual(row['rayTableCheck'], 6)
+            self.assertEqual(row['lazyMethodAcc'], 266)
+            self.assertEqual(row['customSetterVal'], 33)
+            self.assertTrue(row['exceptionFormatOk'])
+            self.assertEqual(row['vecIndexerSum'], 24)
+            self.assertEqual(row['overloadPick'], 227)
+            self.assertEqual(row['bridgePairCheck'], 34)
+            self.assertEqual(row['bridgeNotifyCheck'], 17)
 
     def test_live_unity_high_stripping_lua_link_scanner_ab(self):
         proof = json.loads(PROOF.read_text('utf8'))

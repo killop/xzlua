@@ -91,7 +91,9 @@ class AlignedReleaseTests(unittest.TestCase):
         self.assertIn('EnableNativeFastPath', binding_cs)
         self.assertIn('NativeFastPathActive', binding_cs)
         self.assertIn('NativeBindingActive', binding_cs)
-        self.assertIn('XZRuntimeOptions.EnableNativeFastPath && EnsureNativeAbiVerified()', scalar_cs)
+        self.assertIn('SnapshotFastFlags()', scalar_cs)
+        self.assertIn('if (!XZRuntimeOptions.EnableNativeFastPath) return 0;', scalar_cs)
+        self.assertIn('EnsureNativeAbiVerified()', scalar_cs)
         self.assertIn('translator.NativeBindingActive', catalog_cs)
 
     def test_cross_abi_trc_and_ps5_proofs(self):

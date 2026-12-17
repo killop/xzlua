@@ -55,12 +55,17 @@ int socket_waitfd(p_socket ps, int sw, p_timeout tm) {
             ms = -1;
         } else {
             double scaled = t * 1000.0;
-            ms = (scaled >= (double)INT_MAX) ? INT_MAX : (int)scaled;
+            if (scaled >= (double)INT_MAX) ms = INT_MAX;
+            else {
+                ms = (int)scaled;
+                if (t > 0.0 && ms == 0) ms = 1;
+            }
         }
         ret = poll(&pfd, 1, ms);
     } while (ret == -1 && errno == EINTR);
     if (ret == -1) return errno;
     if (ret == 0) return IO_TIMEOUT;
+    if (pfd.revents & POLLNVAL) return EBADF;
     if (sw == WAITFD_C && (pfd.revents & (POLLIN | POLLERR | POLLHUP))) return IO_CLOSED;
     return IO_DONE;
 }

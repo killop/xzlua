@@ -4,7 +4,7 @@
 // xLua CopyByValue buffers have an eight-byte header. Require the exact
 // serializer metatable, even for two records with identical physical layout.
 static bool unpack(const TValue *v, const XZRecord *record, XZVector *value) {
-    if (!ttisfulluserdata(v) || uvalue(v)->metatable != record->mt ||
+    if (!record || !ttisfulluserdata(v) || uvalue(v)->metatable != record->mt ||
         uvalue(v)->len != 8 + sizeof(XZVector)) return false;
     auto *data = getudatamem(uvalue(v));
     if (!xzlua_is_packed(data,uvalue(v)->len)) return false;
@@ -13,6 +13,7 @@ static bool unpack(const TValue *v, const XZRecord *record, XZVector *value) {
 }
 
 static bool ready(lua_State *L, const XZRecord *record) {
+    if (!record) return false;
     const auto *mt = luaH_getint(hvalue(&G(L)->l_registry),record->ref);
     return record->mt && ttistable(mt) && hvalue(mt) == record->mt;
 }

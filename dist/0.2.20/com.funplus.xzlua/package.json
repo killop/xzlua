@@ -1,0 +1,141 @@
+{
+  "name": "com.funplus.xzlua",
+  "version": "0.2.20",
+  "unity": "2022.3",
+  "displayName": "XZLua",
+  "description": "Unified xLua-compatible Lua runtime for Unity with UI-switchable D+ (Bridge), E1 (ZLuaVM AOT), and E2 (ZLuaVM JIT) engines across Windows, macOS, Linux, Android, iOS, and PS5.",
+  "dependencies": {
+    "com.unity.modules.jsonserialize": "1.0.0"
+  },
+  "xzlua": {
+    "protocol": 2,
+    "defaultEngine": "E1",
+    "nativeInputs": "1f5ef863da65889590d0fc39a3559b9e50ec2a737410280cf58546c3e5b67f70",
+    "upstream": {
+      "xlua": {
+        "repo": "https://github.com/Tencent/xLua.git",
+        "version": "v2.1.16",
+        "commit": "e961a93675468fb402acbe34e42d4f559c89fc46"
+      },
+      "zlua": {
+        "repo": "https://github.com/focus-creative-games/zlua.git",
+        "version": "1.2.0",
+        "commit": "53c47d025ab8005140623c429771083234f6bfbb"
+      },
+      "zluavm": {
+        "repo": "https://github.com/killop/zxlua.git",
+        "commit": "36385f975020b0196109441da81f17b7ab2ac6e4"
+      },
+      "lua": {
+        "version": "5.3.5",
+        "archiveSha256": "4a2e743c9a80d4b0224170e0cc111b2dddb4d2256c49424772727d0f326a5753"
+      }
+    },
+    "engines": {
+      "D+": {
+        "tag": "bridge",
+        "displayName": "D+ (Standard Lua 5.3.5 + Native Bridge)",
+        "summary": "Standard Lua 5.3.5 VM with XZLua shared native bridge, zero-alloc demand binding, and boxed Vector2/3 aliasing. No JIT.",
+        "inlineVectors": false,
+        "jit": false,
+        "platforms": [
+          "Win64",
+          "macOS",
+          "Linux",
+          "Android",
+          "iOS",
+          "PS5"
+        ],
+        "blockedPlatforms": [],
+        "compatibleXLua": {
+          "version": "v2.1.16",
+          "commit": "e961a93675468fb402acbe34e42d4f559c89fc46",
+          "repo": "https://github.com/Tencent/xLua.git"
+        },
+        "referenceZLua": {
+          "version": "1.2.0",
+          "commit": "53c47d025ab8005140623c429771083234f6bfbb",
+          "repo": "https://github.com/focus-creative-games/zlua.git",
+          "usage": "ObjectRegistry slot storage, CodeWriter, ExtensionMethodUtil, ParamsArrayUtil, demand-binding design"
+        },
+        "luaCore": "5.3.5",
+        "plugins": {
+          "x86_64/xlua.dll": "a308c49731fcc3280be3634e202a60e0c2261a9a7f4c89de377c78d07dc25219",
+          "Android/libs/arm64-v8a/libxlua.so": "ebeb053e12280144768f49b716cfb6e6ce4187d7b004ea21aa285f03cfb056b5",
+          "Android/libs/x86_64/libxlua.so": "e8629d8dc0b730f9b79bf57f74ea917010f609c1504ba8d490cdebb1307acd0d"
+        }
+      },
+      "E1": {
+        "tag": "aot",
+        "displayName": "E1 (ZLuaVM AOT — Recommended Default)",
+        "summary": "ZLuaVM interpreter with bytecode inline caches and strict xLua boxed Vector2/Vector3 semantics by default (opt-in XZLUA_INLINE_VECTORS). All-platform W^X safe, 0 B steady-frame alloc, no JIT.",
+        "inlineVectors": true,
+        "jit": false,
+        "platforms": [
+          "Win64",
+          "macOS",
+          "Linux",
+          "Android",
+          "iOS",
+          "PS5"
+        ],
+        "blockedPlatforms": [],
+        "compatibleXLua": {
+          "version": "v2.1.16",
+          "commit": "e961a93675468fb402acbe34e42d4f559c89fc46",
+          "repo": "https://github.com/Tencent/xLua.git"
+        },
+        "referenceZLua": {
+          "version": "1.2.0",
+          "commit": "53c47d025ab8005140623c429771083234f6bfbb",
+          "repo": "https://github.com/focus-creative-games/zlua.git",
+          "usage": "ZLuaVM interpreter & inline caches, ObjectRegistry, CodeWriter, ExtensionMethodUtil, ParamsArrayUtil",
+          "zluavmCommit": "36385f975020b0196109441da81f17b7ab2ac6e4",
+          "zluavmRepo": "https://github.com/killop/zxlua.git"
+        },
+        "luaCore": "5.3.5",
+        "plugins": {
+          "x86_64/xlua.dll": "3cf83360f0035554f69f17f7e5bf8b7013c4687de4863c241b2ead3c280b4313",
+          "Android/libs/arm64-v8a/libxlua.so": "63483acfa14701ddd72619c2b312acc3e60b2d1cde138f6b0dafc8142f5d8115",
+          "Android/libs/x86_64/libxlua.so": "b352fc8d4b225363107d45a37f4c9c96464d6a2d8ea54f0d08646c4718fff230"
+        }
+      },
+      "E2": {
+        "tag": "jit",
+        "displayName": "E2 (ZLuaVM Native JIT)",
+        "summary": "ZLuaVM interpreter + inline caches + native x64/ARM64 JIT with strict xLua boxed Vector2/Vector3 semantics by default (opt-in XZLUA_INLINE_VECTORS). Blocked on iOS / PS5 (W^X).",
+        "inlineVectors": true,
+        "jit": true,
+        "platforms": [
+          "Win64",
+          "macOS",
+          "Linux",
+          "Android"
+        ],
+        "blockedPlatforms": [
+          "iOS",
+          "PS5"
+        ],
+        "compatibleXLua": {
+          "version": "v2.1.16",
+          "commit": "e961a93675468fb402acbe34e42d4f559c89fc46",
+          "repo": "https://github.com/Tencent/xLua.git"
+        },
+        "referenceZLua": {
+          "version": "1.2.0",
+          "commit": "53c47d025ab8005140623c429771083234f6bfbb",
+          "repo": "https://github.com/focus-creative-games/zlua.git",
+          "usage": "ZLuaVM interpreter, inline caches & native x64/ARM64 JIT, ObjectRegistry, CodeWriter, ExtensionMethodUtil, ParamsArrayUtil",
+          "zluavmCommit": "36385f975020b0196109441da81f17b7ab2ac6e4",
+          "zluavmRepo": "https://github.com/killop/zxlua.git"
+        },
+        "luaCore": "5.3.5",
+        "plugins": {
+          "x86_64/xlua.dll": "1a02300bbb56fdf15984d6c652019be5930822dd6e4028101ab4e060c2a86095",
+          "Android/libs/arm64-v8a/libxlua.so": "dcb74e7b5196bb591d05e815d2ddc386598089b903f0560b3a4cfef24f7fd312",
+          "Android/libs/x86_64/libxlua.so": "6be4ac361f2f35d03ed3c686b36b6e7abb49bad9ea23d6bafcf44e84741d831e"
+        }
+      }
+    }
+  }
+}

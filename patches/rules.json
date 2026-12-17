@@ -106,9 +106,12 @@
       ],
       "files": [
         "DelegateBridge.cs",
+        "Editor/Hotfix.cs",
         "Editor/Template/LuaDelegateBridge.tpl.txt",
+        "Editor/Template/LuaEnumWrapGCM.tpl.txt",
         "Editor/Template/LuaInterfaceBridge.tpl.txt",
         "Editor/Template/LuaRegister.tpl.txt",
+        "Editor/Template/LuaRegisterGCM.tpl.txt",
         "Editor/Template/LuaWrapPusher.tpl.txt",
         "Editor/Template/PackUnpack.tpl.txt",
         "Editor/Template/TemplateCommon.lua.txt",

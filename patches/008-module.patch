@@ -9,7 +9,7 @@
  
          public DelegateBridge(int reference, LuaEnv luaenv) : base(reference, luaenv)
          {
-@@ -142,13 +142,15 @@
+@@ -142,16 +142,30 @@
  #if HOTFIX_ENABLE
  
          private int _oldTop = 0;
@@ -19,35 +19,565 @@
  
          public void InvokeSessionStart()
          {
-             System.Threading.Monitor.Enter(luaEnv.luaEnvLock);
-             var L = luaEnv.L;
+-            System.Threading.Monitor.Enter(luaEnv.luaEnvLock);
+-            var L = luaEnv.L;
 -            _stack.Push(_oldTop);
-+            if (_stackTop == _stack.Length) Array.Resize(ref _stack, _stack.Length * 2);
-+            _stack[_stackTop++] = _oldTop;
-             _oldTop = LuaAPI.lua_gettop(L);
-             LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
-             LuaAPI.lua_getref(L, luaReference);
-@@ -160,7 +162,7 @@
+-            _oldTop = LuaAPI.lua_gettop(L);
+-            LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
+-            LuaAPI.lua_getref(L, luaReference);
++            bool lockTaken = false;
++            bool pushed = false;
++            try
++            {
++                System.Threading.Monitor.Enter(luaEnv.luaEnvLock, ref lockTaken);
++                var L = luaEnv.L;
++                if (_stackTop == _stack.Length) Array.Resize(ref _stack, _stack.Length * 2);
++                _stack[_stackTop++] = _oldTop;
++                pushed = true;
++                _oldTop = LuaAPI.lua_gettop(L);
++                LuaAPI.load_error_func(L, luaEnv.errorFuncRef);
++                LuaAPI.lua_getref(L, luaReference);
++            }
++            catch
++            {
++                if (pushed) _oldTop = _stack[--_stackTop];
++                if (lockTaken) System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
++                throw;
++            }
+         }
+ 
+         public void Invoke(int nRet)
+@@ -160,16 +174,28 @@
              if (error != 0)
              {
                  var lastOldTop = _oldTop;
 -                _oldTop = _stack.Pop();
+-                System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
+-                luaEnv.ThrowExceptionFromError(lastOldTop);
 +                _oldTop = _stack[--_stackTop];
-                 System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
-                 luaEnv.ThrowExceptionFromError(lastOldTop);
++                try
++                {
++                    luaEnv.ThrowExceptionFromError(lastOldTop);
++                }
++                finally
++                {
++                    System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
++                }
              }
-@@ -169,7 +171,7 @@
-         public void InvokeSessionEnd()
-         {
-             LuaAPI.lua_settop(luaEnv.L, _oldTop);
--            _oldTop = _stack.Pop();
-+            _oldTop = _stack[--_stackTop];
-             System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
          }
  
+         public void InvokeSessionEnd()
+         {
+-            LuaAPI.lua_settop(luaEnv.L, _oldTop);
+-            _oldTop = _stack.Pop();
+-            System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
++            try
++            {
++                LuaAPI.lua_settop(luaEnv.L, _oldTop);
++            }
++            finally
++            {
++                _oldTop = _stack[--_stackTop];
++                System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
++            }
+         }
+ 
+--- a/Assets/XLua/Src/Editor/Hotfix.cs
++++ b/Assets/XLua/Src/Editor/Hotfix.cs
+@@ -103,10 +103,24 @@
+ 
+         public static List<Assembly> GetHotfixAssembly()
+         {
+-            var projectPath = Assembly.Load("Assembly-CSharp").ManifestModule.FullyQualifiedName;
+-            Regex rgx = new Regex(@"^(.*)[\\/]Library[\\/]ScriptAssemblies[\\/]Assembly-CSharp.dll$");
+-            MatchCollection matches = rgx.Matches(projectPath);
+-            projectPath = matches[0].Groups[1].Value;
++            string projectPath = null;
++            Regex rgx = new Regex(@"^(.*)[\\/]Library[\\/]ScriptAssemblies[\\/][^\\/]+\.dll$", RegexOptions.IgnoreCase);
++            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
++            {
++                try
++                {
++                    string loc = asm.ManifestModule.FullyQualifiedName;
++                    if (string.IsNullOrEmpty(loc)) continue;
++                    Match m = rgx.Match(loc);
++                    if (m.Success)
++                    {
++                        projectPath = m.Groups[1].Value;
++                        break;
++                    }
++                }
++                catch { }
++            }
++            if (string.IsNullOrEmpty(projectPath)) projectPath = Path.GetFullPath(".");
+ 
+             List<Type> types = new List<Type>();
+             Action<Type, int> on_cfg = (type, hotfixType) =>
+@@ -142,8 +156,18 @@
+                 }
+                 catch { } // 防止有的工程有非法的dll导致中断
+             }
++            string normRoot = Path.GetFullPath(projectPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
++            var cmp = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+             return types.Select(t => t.Assembly).Distinct()
+-                .Where(a => a.ManifestModule.FullyQualifiedName.IndexOf(projectPath) == 0)
++                .Where(a =>
++                {
++                    try
++                    {
++                        string loc = a.ManifestModule.FullyQualifiedName;
++                        return !string.IsNullOrEmpty(loc) && Path.GetFullPath(loc).StartsWith(normRoot, cmp);
++                    }
++                    catch { return false; }
++                })
+                 .ToList();
+         }
+ 
+@@ -260,7 +284,10 @@
+     {
+         private TypeReference objType = null;
+         private TypeReference delegateBridgeType = null;
++        private TypeReference generatedBridgeType = null;
++        private AssemblyDefinition bridgeAssembly = null;
+         private AssemblyDefinition injectAssembly = null;
++        private bool canCallBridgeDirect = false;
+ 
+         private MethodReference delegateBridgeGetter = null;
+         private MethodReference hotfixFlagGetter = null;
+@@ -292,6 +319,65 @@
+ 
+             var delegateBridgeTypeDef = xluaAssembly.MainModule.Types.Single(t => t.FullName == "XLua.DelegateBridge");
+             delegateBridgeType = injectModule.TryImport(delegateBridgeTypeDef);
++            var generatedBridgeTypeDef = injectAssembly.MainModule.Types.FirstOrDefault(t => t.FullName == "XLua.XZLuaDelegateBridge")
++                ?? xluaAssembly.MainModule.Types.FirstOrDefault(t => t.FullName == "XLua.XZLuaDelegateBridge");
++            if (generatedBridgeTypeDef == null)
++            {
++                var probeDirs = new List<string>();
++                string injectDir = Path.GetDirectoryName(injectAssembly.MainModule.FullyQualifiedName);
++                if (!string.IsNullOrEmpty(injectDir)) probeDirs.Add(injectDir);
++                if (searchDirectorys != null)
++                {
++                    foreach (var d in searchDirectorys)
++                    {
++                        if (!string.IsNullOrEmpty(d) && !probeDirs.Contains(d)) probeDirs.Add(d);
++                    }
++                }
++                byte[] marker = System.Text.Encoding.ASCII.GetBytes("XZLuaDelegateBridge");
++                Func<string, bool> tryLoadBridge = (string candidatePath) =>
++                {
++                    if (string.IsNullOrEmpty(candidatePath) || !File.Exists(candidatePath)) return false;
++                    if (string.Equals(Path.GetFullPath(candidatePath), Path.GetFullPath(injectAssembly.MainModule.FullyQualifiedName), StringComparison.OrdinalIgnoreCase))
++                        return false;
++                    try
++                    {
++                        byte[] raw = File.ReadAllBytes(candidatePath);
++                        bool hasMarker = false;
++                        for (int i = 0; i <= raw.Length - marker.Length; ++i)
++                        {
++                            int j = 0;
++                            for (; j < marker.Length && raw[i + j] == marker[j]; ++j) {}
++                            if (j == marker.Length) { hasMarker = true; break; }
++                        }
++                        if (!hasMarker) return false;
++                        var candidateAsm = readAssembly(candidatePath);
++                        var foundDef = candidateAsm.MainModule.Types.FirstOrDefault(t => t.FullName == "XLua.XZLuaDelegateBridge");
++                        if (foundDef != null)
++                        {
++                            bridgeAssembly = candidateAsm;
++                            generatedBridgeTypeDef = foundDef;
++                            return true;
++                        }
++                        Clean(candidateAsm);
++                    }
++                    catch { }
++                    return false;
++                };
++                foreach (var d in probeDirs)
++                {
++                    if (tryLoadBridge(Path.Combine(d, "Assembly-CSharp.dll"))) break;
++                }
++                if (generatedBridgeTypeDef == null && !string.IsNullOrEmpty(injectDir) && Directory.Exists(injectDir))
++                {
++                    foreach (var dll in Directory.GetFiles(injectDir, "*.dll"))
++                    {
++                        if (tryLoadBridge(dll)) break;
++                    }
++                }
++            }
++            if (generatedBridgeTypeDef == null) generatedBridgeTypeDef = delegateBridgeTypeDef;
++            canCallBridgeDirect = generatedBridgeTypeDef.Module.Assembly == injectAssembly;
++            generatedBridgeType = canCallBridgeDirect ? injectModule.TryImport(generatedBridgeTypeDef) : null;
+             delegateBridgeGetter = injectModule.TryImport(xluaAssembly.MainModule.Types.Single(t => t.FullName == "XLua.HotfixDelegateBridge")
+                 .Methods.Single(m => m.Name == "Get"));
+             hotfixFlagGetter = injectModule.TryImport(xluaAssembly.MainModule.Types.Single(t => t.FullName == "XLua.HotfixDelegateBridge")
+@@ -306,7 +392,7 @@
+             inParams = injectModule.TryImport(delegateBridgeTypeDef.Methods.Single(m => m.Name == "InParams"));
+             outParam = injectModule.TryImport(delegateBridgeTypeDef.Methods.Single(m => m.Name == "OutParam"));
+ 
+-            hotfixBridgesDef = (from method in delegateBridgeTypeDef.Methods
++            hotfixBridgesDef = (from method in generatedBridgeTypeDef.Methods
+                               where method.Name.StartsWith("__Gen_Delegate_Imp")
+                               select method).ToList();
+             hotfixBridgeToDelegate = new Dictionary<MethodDefinition, MethodDefinition>();
+@@ -318,9 +404,15 @@
+ 
+             var resolverOfInjectAssembly = injectAssembly.MainModule.AssemblyResolver as BaseAssemblyResolver;
+             var resolverOfXluaAssembly = xluaAssembly.MainModule.AssemblyResolver as BaseAssemblyResolver;
++            var resolverOfBridgeAssembly = bridgeAssembly != null ? bridgeAssembly.MainModule.AssemblyResolver as BaseAssemblyResolver : null;
+             if (!isTheSameAssembly)
+             {
+                 resolverOfXluaAssembly.AddSearchDirectory(Path.GetDirectoryName(injectAssembly.MainModule.FullyQualifiedName));
++            }
++            if (resolverOfBridgeAssembly != null)
++            {
++                string injectDir = Path.GetDirectoryName(injectAssembly.MainModule.FullyQualifiedName);
++                if (!string.IsNullOrEmpty(injectDir)) resolverOfBridgeAssembly.AddSearchDirectory(injectDir);
+             }
+             Action<string> addSearchDirectory = (string dir) =>
+             {
+@@ -328,6 +420,10 @@
+                 if (!isTheSameAssembly)
+                 {
+                     resolverOfXluaAssembly.AddSearchDirectory(dir);
++                }
++                if (resolverOfBridgeAssembly != null)
++                {
++                    resolverOfBridgeAssembly.AddSearchDirectory(dir);
+                 }
+             };
+             addSearchDirectory("./Library/ScriptAssemblies/");
+@@ -499,7 +595,7 @@
+         {
+             bool ignoreValueType = hotfixType.HasFlag(HotfixFlagInTool.ValueTypeBoxing);
+ 
+-            bool isIntKey = hotfixType.HasFlag(HotfixFlagInTool.IntKey) && !method.DeclaringType.HasGenericParameters && isTheSameAssembly;
++            bool isIntKey = hotfixType.HasFlag(HotfixFlagInTool.IntKey) && !method.DeclaringType.HasGenericParameters && canCallBridgeDirect;
+ 
+             bool isAdaptByDelegate = !isIntKey && hotfixType.HasFlag(HotfixFlagInTool.AdaptByDelegate);
+ 
+@@ -553,7 +649,7 @@
+                     {
+                         continue;
+                     }
+-                    invoke = (isTheSameAssembly && !isAdaptByDelegate) ? hotfixBridgeDef : getDelegateInvokeFor(method, hotfixBridgeDef, ignoreValueType);
++                    invoke = (canCallBridgeDirect && !isAdaptByDelegate) ? hotfixBridgeDef : getDelegateInvokeFor(method, hotfixBridgeDef, ignoreValueType);
+                     return true;
+                 }
+             }
+@@ -692,7 +788,7 @@
+             {
+                 return true;
+             }
+-            CustomAttribute hotfixAttr = type.CustomAttributes.FirstOrDefault(ca => ca.AttributeType == hotfixAttributeType);
++            CustomAttribute hotfixAttr = type.CustomAttributes.FirstOrDefault(ca => isSameType(ca.AttributeType, hotfixAttributeType));
+             HotfixFlagInTool hotfixType;
+             if (hotfixAttr != null)
+             {
+@@ -813,19 +909,19 @@
+ 
+         static AssemblyDefinition readAssembly(string assemblyPath)
+         {
+-#if HOTFIX_SYMBOLS_DISABLE
+-            return AssemblyDefinition.ReadAssembly(assemblyPath);
+-#else
++            var readerParameters = new ReaderParameters();
++            var inMemoryProp = typeof(ReaderParameters).GetProperty("InMemory");
++            if (inMemoryProp != null && inMemoryProp.CanWrite)
++            {
++                inMemoryProp.SetValue(readerParameters, true, null);
++            }
++#if !HOTFIX_SYMBOLS_DISABLE
+             if (File.Exists(assemblyPath + ".mdb"))
+             {
+-                var readerParameters = new ReaderParameters { ReadSymbols = true };
+-                return AssemblyDefinition.ReadAssembly(assemblyPath, readerParameters);
+-            }
+-            else
+-            {
+-                return AssemblyDefinition.ReadAssembly(assemblyPath);
+-            }
+-#endif
++                readerParameters.ReadSymbols = true;
++            }
++#endif
++            return AssemblyDefinition.ReadAssembly(assemblyPath, readerParameters);
+         }
+ 
+         static void writeAssembly(AssemblyDefinition assembly, string assemblyPath)
+@@ -849,6 +945,7 @@
+         {
+             AssemblyDefinition injectAssembly = null;
+             AssemblyDefinition xluaAssembly = null;
++            Hotfix hotfix = null;
+             try
+             {
+                 injectAssembly = readAssembly(injectAssemblyPath);
+@@ -865,7 +962,7 @@
+                 xluaAssembly = (injectAssemblyPath == xluaAssemblyPath || injectAssembly.MainModule.FullyQualifiedName == xluaAssemblyPath) ? 
+                     injectAssembly : readAssembly(xluaAssemblyPath);
+ 
+-                Hotfix hotfix = new Hotfix();
++                hotfix = new Hotfix();
+                 hotfix.Init(injectAssembly, xluaAssembly, searchDirectorys, hotfixConfig);
+ 
+                 //var hotfixDelegateAttributeType = assembly.MainModule.Types.Single(t => t.FullName == "XLua.HotfixDelegateAttribute");
+@@ -875,6 +972,9 @@
+                 {
+                     if (!hotfix.InjectType(hotfixAttributeType, type))
+                     {
++#if XLUA_GENERAL
++                        System.Environment.ExitCode = 1;
++#endif
+                         return;
+                     }
+                 }
+@@ -888,12 +988,19 @@
+             catch(Exception e)
+             {
+                 Error(injectAssemblyPath + " inject Exception! " + e);
++#if XLUA_GENERAL
++                System.Environment.ExitCode = 1;
++#endif
+             }
+             finally
+             {
+                 if (injectAssembly != null)
+                 {
+                     Clean(injectAssembly);
++                }
++                if (hotfix != null && hotfix.bridgeAssembly != null)
++                {
++                    Clean(hotfix.bridgeAssembly);
+                 }
+                 if (xluaAssembly != null)
+                 {
+@@ -914,7 +1021,7 @@
+         static void Error(string info)
+         {
+ #if XLUA_GENERAL
+-            System.Console.WriteLine("Error:" + info);
++            System.Console.Error.WriteLine("Error:" + info);
+ #else
+             UnityEngine.Debug.LogError(info);
+ #endif
+@@ -925,6 +1032,11 @@
+ 			if (assembly.MainModule.SymbolReader != null)
+ 			{
+ 				assembly.MainModule.SymbolReader.Dispose();
++			}
++			var disposable = assembly as IDisposable;
++			if (disposable != null)
++			{
++				disposable.Dispose();
+ 			}
+ 		}
+ 
+@@ -1195,7 +1307,11 @@
+ 
+             FieldReference fieldReference = null;
+             VariableDefinition injection = null;
+-            bool isIntKey = hotfixType.HasFlag(HotfixFlagInTool.IntKey) && !type.HasGenericParameters && isTheSameAssembly;
++            bool isIntKey = hotfixType.HasFlag(HotfixFlagInTool.IntKey) && !type.HasGenericParameters && canCallBridgeDirect;
++            if (hotfixType.HasFlag(HotfixFlagInTool.IntKey) && !type.HasGenericParameters && !canCallBridgeDirect)
++            {
++                Info("XZLua Hotfix: IntKey downgraded to static delegate field for cross-assembly method " + method.FullName);
++            }
+             //isIntKey = !type.HasGenericParameters;
+ 
+             if (!isIntKey)
+@@ -1253,6 +1369,10 @@
+                 {
+                     processor.InsertBefore(insertPoint, processor.Create(OpCodes.Ldc_I4, bridgeIndexByKey.Count));
+                     processor.InsertBefore(insertPoint, processor.Create(OpCodes.Call, delegateBridgeGetter));
++                    if (generatedBridgeType != null && generatedBridgeType.FullName != delegateBridgeType.FullName)
++                    {
++                        processor.InsertBefore(insertPoint, processor.Create(OpCodes.Castclass, generatedBridgeType));
++                    }
+                 }
+                 else
+                 {
+@@ -1337,15 +1457,14 @@
+ 
+         bool injectGenericMethod(MethodDefinition method, HotfixFlagInTool hotfixType)
+         {
+-            //如果注入的是xlua所在之外的Assembly的话，不支持该方式
+-            if (!isTheSameAssembly)
+-            {
+-                return true;
+-            }
+             var type = method.DeclaringType;
+             
+             bool isFinalize = (method.Name == "Finalize" && method.IsSpecialName);
+-            bool isIntKey = hotfixType.HasFlag(HotfixFlagInTool.IntKey) && !type.HasGenericParameters;
++            bool isIntKey = hotfixType.HasFlag(HotfixFlagInTool.IntKey) && !type.HasGenericParameters && canCallBridgeDirect;
++            if (hotfixType.HasFlag(HotfixFlagInTool.IntKey) && !type.HasGenericParameters && !canCallBridgeDirect)
++            {
++                Info("XZLua Hotfix: IntKey downgraded to static delegate field for cross-assembly generic method " + method.FullName);
++            }
+             //isIntKey = !type.HasGenericParameters;
+ 
+             FieldReference fieldReference = null;
+@@ -1595,7 +1714,28 @@
+         public int callbackOrder { get { return 0; } }
+         public void OnPostBuildPlayerScriptDLLs(BuildReport report)
+         {
+-            var dir = Path.GetDirectoryName(report.files.Single(file => file.path.EndsWith("Assembly-CSharp.dll")).path);
++#if UNITY_2022_1_OR_NEWER
++            var files = report.GetFiles();
++#else
++            var files = report.files;
++#endif
++            var hotfixNames = new HashSet<string>(
++                HotfixConfig.GetHotfixAssemblyPaths().Select(p => Path.GetFileName(p)),
++                StringComparer.OrdinalIgnoreCase);
++            var targetFile = files.FirstOrDefault(file =>
++                !string.IsNullOrEmpty(file.path) && hotfixNames.Contains(Path.GetFileName(file.path)));
++            if (string.IsNullOrEmpty(targetFile.path))
++            {
++                targetFile = files.FirstOrDefault(file =>
++                    !string.IsNullOrEmpty(file.path) && file.path.EndsWith("Assembly-CSharp.dll", StringComparison.OrdinalIgnoreCase));
++            }
++            if (string.IsNullOrEmpty(targetFile.path))
++            {
++                targetFile = files.FirstOrDefault(file =>
++                    !string.IsNullOrEmpty(file.path) && file.role == "ManagedLibrary" && file.path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
++            }
++            if (string.IsNullOrEmpty(targetFile.path)) return;
++            var dir = Path.GetDirectoryName(targetFile.path);
+             Hotfix.HotfixInject(dir);
+         }
+     }
+@@ -1652,6 +1792,11 @@
+ #elif UNITY_EDITOR_WIN
+             var mono_path = Path.Combine(Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName),
+                 "Data/MonoBleedingEdge/bin/mono.exe");
++#elif UNITY_EDITOR_LINUX
++            var mono_path = Path.Combine(Path.GetDirectoryName(EditorApplication.applicationPath),
++                "Data/MonoBleedingEdge/bin/mono");
++#else
++            var mono_path = "mono";
+ #endif
+             var inject_tool_path = "./Tools/XLuaHotfixInject.exe";
+             if (!File.Exists(inject_tool_path))
+@@ -1665,8 +1810,17 @@
+             var hotfix_cfg_in_editor = CSObjectWrapEditor.GeneratorConfig.common_path + "hotfix_cfg_in_editor.data";
+ 
+             Dictionary<string, int> editor_cfg = new Dictionary<string, int>();
+-            Assembly editor_assembly = typeof(Hotfix).Assembly;
+-            HotfixConfig.GetConfig(editor_cfg, Utils.GetAllTypes().Where(t => t.Assembly == editor_assembly));
++            var editorAssemblies = new HashSet<Assembly> { typeof(Hotfix).Assembly };
++            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
++            {
++                string asmName = asm.GetName().Name;
++                if (asmName == "Assembly-CSharp-Editor" || asmName == "Assembly-CSharp-Editor-firstpass" ||
++                    asmName.EndsWith(".Editor", StringComparison.Ordinal) || asmName.EndsWith("-Editor", StringComparison.Ordinal))
++                {
++                    editorAssemblies.Add(asm);
++                }
++            }
++            HotfixConfig.GetConfig(editor_cfg, Utils.GetAllTypes().Where(t => editorAssemblies.Contains(t.Assembly)));
+ 
+             if (!Directory.Exists(CSObjectWrapEditor.GeneratorConfig.common_path))
+             {
+@@ -1683,7 +1837,9 @@
+                 }
+             }
+ 
+-            List<string> args = new List<string>() { assembly_csharp_path, typeof(LuaEnv).Module.FullyQualifiedName, id_map_file_path, hotfix_cfg_in_editor };
++            var xlua_asm_path = Path.Combine(assemblyDir, Path.GetFileName(typeof(LuaEnv).Module.FullyQualifiedName));
++            if (!File.Exists(xlua_asm_path)) xlua_asm_path = typeof(LuaEnv).Module.FullyQualifiedName;
++            List<string> args = new List<string>() { assembly_csharp_path, xlua_asm_path, id_map_file_path, hotfix_cfg_in_editor };
+ 
+             foreach (var path in
+                 (from asm in AppDomain.CurrentDomain.GetAssemblies() select asm.ManifestModule.FullyQualifiedName)
+@@ -1700,37 +1856,55 @@
+             }
+             var injectAssemblyPaths = HotfixConfig.GetHotfixAssemblyPaths();
+             var idMapFileNames = new List<string>();
+-            foreach (var injectAssemblyPath in injectAssemblyPaths)
+-            {
+-                args[0] = Path.Combine(assemblyDir, Path.GetFileName(injectAssemblyPath));
+-                if (ContainNotAsciiChar(args[0]))
+-                {
+-                    throw new Exception("project path must contain only ascii characters");
+-                }
+-
+-                if (injectAssemblyPaths.Count > 1)
+-                {
+-                    var injectAssemblyFileName = Path.GetFileName(injectAssemblyPath);
+-                    args[2] = CSObjectWrapEditor.GeneratorConfig.common_path + "Resources/hotfix_id_map_" + injectAssemblyFileName.Substring(0, injectAssemblyFileName.Length - 4) + ".lua.txt";
+-                    idMapFileNames.Add(args[2]);
+-                }
+-                Process hotfix_injection = new Process();
+-                hotfix_injection.StartInfo.FileName = mono_path;
++            try
++            {
++                foreach (var injectAssemblyPath in injectAssemblyPaths)
++                {
++                    args[0] = Path.Combine(assemblyDir, Path.GetFileName(injectAssemblyPath));
++                    if (ContainNotAsciiChar(args[0]))
++                    {
++                        throw new Exception("project path must contain only ascii characters");
++                    }
++
++                    if (injectAssemblyPaths.Count > 1)
++                    {
++                        var injectAssemblyFileName = Path.GetFileName(injectAssemblyPath);
++                        args[2] = CSObjectWrapEditor.GeneratorConfig.common_path + "Resources/hotfix_id_map_" + injectAssemblyFileName.Substring(0, injectAssemblyFileName.Length - 4) + ".lua.txt";
++                        idMapFileNames.Add(args[2]);
++                    }
++                    using (Process hotfix_injection = new Process())
++                    {
++                        hotfix_injection.StartInfo.FileName = mono_path;
+ #if UNITY_5_6_OR_NEWER
+-                hotfix_injection.StartInfo.Arguments = "--runtime=v4.0.30319 " + inject_tool_path + " \"" + String.Join("\" \"", args.ToArray()) + "\"";
++                        hotfix_injection.StartInfo.Arguments = "--runtime=v4.0.30319 " + inject_tool_path + " \"" + String.Join("\" \"", args.ToArray()) + "\"";
+ #else
+-                hotfix_injection.StartInfo.Arguments = inject_tool_path + " \"" + String.Join("\" \"", args.ToArray()) + "\"";
+-#endif
+-                hotfix_injection.StartInfo.WindowStyle = ProcessWindowStyle.Hidden;
+-                hotfix_injection.StartInfo.RedirectStandardOutput = true;
+-                hotfix_injection.StartInfo.UseShellExecute = false;
+-                hotfix_injection.StartInfo.CreateNoWindow = true;
+-                hotfix_injection.Start();
+-                UnityEngine.Debug.Log(hotfix_injection.StandardOutput.ReadToEnd());
+-                hotfix_injection.WaitForExit();
+-            }
+-
+-            File.Delete(hotfix_cfg_in_editor);
++                        hotfix_injection.StartInfo.Arguments = inject_tool_path + " \"" + String.Join("\" \"", args.ToArray()) + "\"";
++#endif
++                        hotfix_injection.StartInfo.WindowStyle = ProcessWindowStyle.Hidden;
++                        hotfix_injection.StartInfo.RedirectStandardOutput = true;
++                        hotfix_injection.StartInfo.RedirectStandardError = true;
++                        hotfix_injection.StartInfo.UseShellExecute = false;
++                        hotfix_injection.StartInfo.CreateNoWindow = true;
++                        var stderrBuf = new System.Text.StringBuilder();
++                        hotfix_injection.ErrorDataReceived += (_, e) => { if (e.Data != null) stderrBuf.AppendLine(e.Data); };
++                        hotfix_injection.Start();
++                        hotfix_injection.BeginErrorReadLine();
++                        string stdout = hotfix_injection.StandardOutput.ReadToEnd();
++                        hotfix_injection.WaitForExit();
++                        string stderr = stderrBuf.ToString();
++                        if (!string.IsNullOrEmpty(stdout)) UnityEngine.Debug.Log(stdout);
++                        if (!string.IsNullOrEmpty(stderr)) UnityEngine.Debug.LogError(stderr);
++                        if (hotfix_injection.ExitCode != 0)
++                        {
++                            throw new InvalidOperationException("XLuaHotfixInject failed with exit code " + hotfix_injection.ExitCode + " for " + args[0]);
++                        }
++                    }
++                }
++            }
++            finally
++            {
++                if (File.Exists(hotfix_cfg_in_editor)) File.Delete(hotfix_cfg_in_editor);
++            }
+             AssetDatabase.Refresh();
+         }
+     }
 --- a/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
-@@ -15,8 +15,15 @@
+@@ -15,8 +15,19 @@
  
  namespace XLua
  {
@@ -58,13 +588,17 @@
 +            new XZLuaDelegateBridge(reference, env);
 +    }
 +
++#if HOTFIX_ENABLE
++    public sealed class XZLuaDelegateBridge : DelegateBridge
++#else
 +    internal sealed class XZLuaDelegateBridge : DelegateBridge
++#endif
 +    {
 +        internal XZLuaDelegateBridge(int reference, LuaEnv env) : base(reference, env) {}
  		<%
  		ForEachCsList(delegates_groups, function(delegates_group, group_idx)
  		local delegate = delegates_group.Key
-@@ -42,12 +49,12 @@
+@@ -42,12 +53,12 @@
  		end) %>)
  		{
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -80,7 +614,7 @@
                  <%
                  local param_count = parameters.Length
                  local has_v_params = param_count > 0 and parameters[param_count - 1].IsParamArray
-@@ -75,11 +82,6 @@
+@@ -75,11 +86,6 @@
  		}
          <%end)%>
          
@@ -92,6 +626,81 @@
  		public override Delegate GetDelegateByType(Type type)
  		{
  		<%
+--- a/Assets/XLua/Src/Editor/Template/LuaEnumWrapGCM.tpl.txt
++++ b/Assets/XLua/Src/Editor/Template/LuaEnumWrapGCM.tpl.txt
+@@ -15,9 +15,10 @@
+ local enum_or_op = debug.getmetatable(CS.System.Reflection.BindingFlags.Public).__bor
+ %>
+ 
+-namespace XLua
++namespace XLua.CSObjectWrap
+ {
+-	public partial class ObjectTranslator
++    using Utils = XLua.Utils;
++	internal static class XZLuaEnumWrapGCM
+     {
+     <%ForEachCsList(types, function(type)
+ 	local fields = type2fields and type2fields[type] or type:GetFields(enum_or_op(CS.System.Reflection.BindingFlags.Public, CS.System.Reflection.BindingFlags.Static))
+@@ -29,32 +30,34 @@
+ 	end)
+ 	local v_type_name = CSVariableName(type)
+ 	%>
+-		public void __Register<%=v_type_name%>(RealStatePtr L)
++		public static void __Register<%=v_type_name%>(RealStatePtr L)
+         {
+-		    Utils.BeginObjectRegister(typeof(<%=CsFullTypeName(type)%>), L, this, 0, 0, 0, 0);
+-			Utils.EndObjectRegister(typeof(<%=CsFullTypeName(type)%>), L, this, null, null, null, null, null);
++		    ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
++		    Utils.BeginObjectRegister(typeof(<%=CsFullTypeName(type)%>), L, translator, 0, 0, 0, 0);
++			Utils.EndObjectRegister(typeof(<%=CsFullTypeName(type)%>), L, translator, null, null, null, null, null);
+ 			
+ 			Utils.BeginClassRegister(typeof(<%=CsFullTypeName(type)%>), L, null, <%=fields.Length + 1%>, 0, 0);
+ <%if #fields_to_gen <= 20 then%>
+             <% ForEachCsList(fields, function(field) 
+ 			if field.Name == "value__" or IsObsolute(field) then return end
+ 			%>
+-            Utils.RegisterObject(L, this, Utils.CLS_IDX, "<%=field.Name%>", <%=CsFullTypeName(type)%>.<%=UnK(field.Name)%>);
++            Utils.RegisterObject(L, translator, Utils.CLS_IDX, "<%=field.Name%>", <%=CsFullTypeName(type)%>.<%=UnK(field.Name)%>);
+             <%end)%>
+ <%else%>
+             Utils.RegisterEnumType(L, typeof(<%=CsFullTypeName(type)%>));
+ <%end%>
+ 			Utils.RegisterFunc(L, Utils.CLS_IDX, "__CastFrom", __CastFrom<%=v_type_name%>);
+             
+-            Utils.EndClassRegister(typeof(<%=CsFullTypeName(type)%>), L, this);
++            Utils.EndClassRegister(typeof(<%=CsFullTypeName(type)%>), L, translator);
+         }
+ 		
+-        int __CastFrom<%=v_type_name%>(RealStatePtr L, int __gen_top)
++        static int __CastFrom<%=v_type_name%>(RealStatePtr L, int __gen_top)
+ 		{
++			ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+ 			LuaTypes lua_type = LuaAPI.lua_type(L, 1);
+             if (lua_type == LuaTypes.LUA_TNUMBER)
+             {
+-                Push<%=v_type_name%>(L, (<%=CsFullTypeName(type)%>)LuaAPI.xlua_tointeger(L, 1));
++                XZLuaValues.For(translator).Push<%=v_type_name%>(L, (<%=CsFullTypeName(type)%>)LuaAPI.xlua_tointeger(L, 1));
+             }
+ 			<%if #fields_to_gen > 0 then%>
+             else if(lua_type == LuaTypes.LUA_TSTRING)
+@@ -66,7 +69,7 @@
+ 			        if field.Name == "value__" or IsObsolute(field) then return end
+ 			    %><%=(is_first and "" or "else ")%>if (LuaAPI.xlua_is_eq_str(L, 1, "<%=field.Name%>"))
+                 {
+-                    Push<%=v_type_name%>(L, <%=CsFullTypeName(type)%>.<%=UnK(field.Name)%>);
++                    XZLuaValues.For(translator).Push<%=v_type_name%>(L, <%=CsFullTypeName(type)%>.<%=UnK(field.Name)%>);
+                 }
+ 				<%
+ 				is_first = false
+@@ -78,7 +81,7 @@
+ <%else%>
+                 try
+ 				{
+-                    TranslateToEnumToTop(L, typeof(<%=CsFullTypeName(type)%>), 1);
++                    translator.TranslateToEnumToTop(L, typeof(<%=CsFullTypeName(type)%>), 1);
+ 				}
+ 				catch (System.Exception e)
+ 				{
 --- a/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
 @@ -52,12 +52,12 @@
@@ -305,21 +914,104 @@
 +        }
 +    }
  }
+--- a/Assets/XLua/Src/Editor/Template/LuaRegisterGCM.tpl.txt
++++ b/Assets/XLua/Src/Editor/Template/LuaRegisterGCM.tpl.txt
+@@ -15,9 +15,9 @@
+ require "TemplateCommon"
+ %>
+ 
+-namespace XLua.CSObjectWrap
++namespace XLua
+ {
+-    public class XLua_Gen_Initer_Register__
++    internal sealed partial class XZLuaModule
+ 	{
+         <%
+         local split_method_perfix = 'wrapInit'
+@@ -29,7 +29,7 @@
+         <%if wrap_in_split_method == 0 then%>static void <%=split_method_perfix%><%=split_method_count%>(LuaEnv luaenv, ObjectTranslator translator)
+         {
+         <%end%>
+-            translator.DelayWrapLoader(typeof(<%=CsFullTypeName(wrap)%>), translator.__Register<%=CSVariableName(wrap)%>);
++            translator.DelayWrapLoader(typeof(<%=CsFullTypeName(wrap)%>), <%=wrap.IsEnum and ("CSObjectWrap.XZLuaEnumWrapGCM.__Register" .. CSVariableName(wrap)) or ("CSObjectWrap." .. CSVariableName(wrap) .. "Wrap.__Register")%>);
+         <%if wrap_in_split_method == max_wrap_in_split_method then
+         wrap_in_split_method = 0
+         split_method_count = split_method_count + 1
+@@ -53,7 +53,7 @@
+         <%if wrap_in_split_method == 0 then%>static void <%=split_method_perfix%><%=split_method_count%>(LuaEnv luaenv, ObjectTranslator translator)
+         {
+         <%end%>
+-            translator.DelayWrapLoader(typeof(<%=generic_def.Name:gsub("`%d+", "") .. generic_arg_list%>), translator.__Register<%=CSVariableName(generic_def)%><%=generic_arg_list%>);
++            translator.DelayWrapLoader(typeof(<%=generic_def.Name:gsub("`%d+", "") .. generic_arg_list%>), <%=CSVariableName(generic_def)%>Wrap<%=generic_arg_list%>.__Register);
+         <%if wrap_in_split_method == max_wrap_in_split_method then
+         wrap_in_split_method = 0
+         split_method_count = split_method_count + 1
+@@ -70,35 +70,17 @@
+         split_method_count = split_method_count + 1
+         %>}<%end%>
+         
+-        static void Init(LuaEnv luaenv, ObjectTranslator translator)
++        protected override void Initialize(LuaEnv luaenv, ObjectTranslator translator)
+         {
++            XZLuaValues.Install(translator);
+             <%for i = 1, split_method_count do%>
+             <%=split_method_perfix%><%=(i - 1)%>(luaenv, translator);
+             <%end%>
+             <%ForEachCsList(itf_bridges, function(itf_bridge)%>
+-            translator.AddInterfaceBridgeCreator(typeof(<%=CsFullTypeName(itf_bridge)%>), <%=CSVariableName(itf_bridge)%>Bridge.__Create);
++            translator.AddInterfaceBridgeCreator(typeof(<%=CsFullTypeName(itf_bridge)%>), CSObjectWrap.<%=CSVariableName(itf_bridge)%>Bridge.__Create);
+             <%end)%>
+         }
+         
+-	    static XLua_Gen_Initer_Register__()
+-        {
+-		    XLua.LuaEnv.AddIniter(Init);
+-		}
+-		
+-		
+-	}
+-	
+-}
+-namespace XLua
+-{
+-	public partial class ObjectTranslator
+-	{
+-		static XLua.CSObjectWrap.XLua_Gen_Initer_Register__ s_gen_reg_dumb_obj = new XLua.CSObjectWrap.XLua_Gen_Initer_Register__();
+-		static XLua.CSObjectWrap.XLua_Gen_Initer_Register__ gen_reg_dumb_obj {get{return s_gen_reg_dumb_obj;}}
+-	}
+-	
+-	internal partial class InternalGlobals
+-    {
+ 	    <%
+ 		local type_to_methods = {}
+ 		local seq_tbl = {}
+@@ -115,9 +97,9 @@
+ 		%><%if pi ~= 0 then%>, <%end%><%if parameter.IsOut then %>out <% elseif parameter.ParameterType.IsByRef then %>ref <% end %> <%=CsFullTypeName(parameter.ParameterType)%> <%=parameter.Name%><%
+ 		end)%>);
+ 		<%end)%>
+-	    static InternalGlobals()
++	    protected override Dictionary<Type, IEnumerable<MethodInfo>> Extensions()
+ 		{
+-		    extensionMethodMap = new Dictionary<Type, IEnumerable<MethodInfo>>()
++		    return new Dictionary<Type, IEnumerable<MethodInfo>>()
+ 			{
+ 			    <%for _, methods_info in ipairs(seq_tbl) do%>
+ 				{typeof(<%=CsFullTypeName(methods_info.type)%>), new List<MethodInfo>(){
+@@ -132,9 +114,6 @@
+ 				}},
+ 				<%end%>
+ 			};
+-			
+-			genTryArrayGetPtr = StaticLuaCallbacks.__tryArrayGet;
+-            genTryArraySetPtr = StaticLuaCallbacks.__tryArraySet;
+-		}
+-	}
++        }
++    }
+ }
 --- a/Assets/XLua/Src/Editor/Template/LuaWrapPusher.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaWrapPusher.tpl.txt
-@@ -11,40 +11,48 @@
- using System;
- <%
- require "TemplateCommon"
-+local cold_unity = {
-+    ["UnityEngine.Vector4"] = true,
-+    ["UnityEngine.Color"] = true,
-+    ["UnityEngine.Quaternion"] = true,
-+    ["UnityEngine.Ray"] = true,
-+    ["UnityEngine.Bounds"] = true,
-+    ["UnityEngine.Ray2D"] = true,
-+}
- %>
+@@ -15,36 +15,31 @@
  
  namespace XLua
  {
@@ -355,12 +1047,7 @@
              if not type_info.Type.IsValueType then return end
              local full_type_name = CsFullTypeName(type_info.Type)%>
 -				translator.RegisterPushAndGetAndUpdate<<%=full_type_name%>>(translator.Push<%=CSVariableName(type_info.Type)%>, translator.Get, translator.Update<%=CSVariableName(type_info.Type)%>);<%
-+<%if cold_unity[full_type_name] then%>
-+				RegisterCustom(typeof(<%=full_type_name%>),
-+				    (L, obj) => Push<%=CSVariableName(type_info.Type)%>(L, (<%=full_type_name%>)obj),
-+				    (L, idx) => { Get(L, idx, out <%=full_type_name%> v); return v; },
-+				    (L, idx, obj) => Update<%=CSVariableName(type_info.Type)%>(L, idx, (<%=full_type_name%>)obj));<%else%>
-+				translator.RegisterPushAndGetAndUpdate<<%=full_type_name%>>(Push<%=CSVariableName(type_info.Type)%>, Get, Update<%=CSVariableName(type_info.Type)%>);<%end%><%
++				translator.RegisterPushAndGetAndUpdate<<%=full_type_name%>>(Push<%=CSVariableName(type_info.Type)%>, Get, Update<%=CSVariableName(type_info.Type)%>);<%
  			end)%>
  			<%ForEachCsList(tableoptimzetypes, function(type_info)
              local full_type_name = CsFullTypeName(type_info.Type)%>
@@ -379,7 +1066,7 @@
          <%ForEachCsList(purevaluetypes, function(type_info)
          local type_id_var_name = CSVariableName(type_info.Type) .. '_TypeID'
  		local enum_ref_var_name = CSVariableName(type_info.Type)..'_EnumRef'
-@@ -57,13 +65,13 @@
+@@ -57,13 +52,13 @@
          {
              if (<%=type_id_var_name%> == -1)
              {
@@ -396,7 +1083,7 @@
  				}
  				<%end%>
              }
-@@ -85,7 +93,7 @@
+@@ -85,7 +80,7 @@
  			<%end)%>
  			<%else%>
              IntPtr buff = LuaAPI.xlua_pushstruct(L, <%=is_enum and 4 or type_info.Size%>, <%=type_id_var_name%>);
@@ -405,7 +1092,7 @@
              {
                  throw new Exception("pack fail fail for <%=full_type_name%> ,value="+val);
              }
-@@ -112,7 +120,7 @@
+@@ -112,7 +107,7 @@
  				
                  IntPtr buff = LuaAPI.lua_touserdata(L, index);<%if is_enum then%>
  				int e;
@@ -414,7 +1101,7 @@
                  {
                      throw new Exception("unpack fail for <%=full_type_name%>");
                  }<%if is_enum then%>
-@@ -121,11 +129,11 @@
+@@ -121,11 +116,11 @@
              }<%if not is_enum then%>
  			else if (type ==LuaTypes.LUA_TTABLE)
  			{
@@ -428,7 +1115,7 @@
              }
          }
  		
-@@ -145,7 +153,7 @@
+@@ -145,7 +140,7 @@
  				}
  				
                  IntPtr buff = LuaAPI.lua_touserdata(L, index);
@@ -437,7 +1124,7 @@
                  {
                      throw new Exception("pack fail for <%=full_type_name%> ,value="+val);
                  }
-@@ -176,7 +184,7 @@
+@@ -176,7 +171,7 @@
  				<%ForEachCsList(type_info.Fields, function(fieldInfo)%>
  				if (Utils.LoadField(L, index, "<%=fieldInfo.Name%>"))
  				{
@@ -446,7 +1133,7 @@
  				}
  				LuaAPI.lua_pop(L, 1);
  				<%end)%>
-@@ -194,35 +202,40 @@
+@@ -194,25 +189,28 @@
          
      }
  	
@@ -462,7 +1149,6 @@
 +		ForEachCsList(purevaluetypes, function(type_info)
  		if not type_info.Type.IsValueType then return end
  		local full_type_name = CsFullTypeName(type_info.Type)
-+		if cold_unity[full_type_name] then return end
  		%>
 -			<%=(idx == 0 and '' or 'else ')%>if (type == typeof(<%=full_type_name%>[]))
 +			<%=(is_first_get and '' or 'else ')%>if (type == typeof(<%=full_type_name%>[]))
@@ -482,10 +1168,7 @@
  		{
  		<%
  		local is_first = true
- 		ForEachCsList(purevaluetypes, tableoptimzetypes, function(type_info)
- 		local full_type_name = CsFullTypeName(type_info.Type)
-+		if cold_unity[full_type_name] then return end
- 		%>
+@@ -222,7 +220,7 @@
  			<%=(is_first and '' or 'else ')%>if (type == typeof(<%=full_type_name%>[]))
  			{
  			    <%=full_type_name%>[] array = obj as <%=full_type_name%>[];

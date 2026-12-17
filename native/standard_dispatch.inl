@@ -208,9 +208,17 @@ static XZ_NOINLINE int tryMethodMeta(lua_State *L, Table *meta, const TValue *ge
                                      const TValue *arg, TString *key, TValue *dest) {
     const auto *v = luaH_getshortstr(meta, G(L)->tmname[TM_INDEX]);
     if (ttisCclosure(v) && clCvalue(v)->f == xzlua_native_method_index) {
-        // Respect custom/hotfixed getters[key] overrides before direct native field read.
-        if (gettersUp && ttistable(gettersUp) && !ttisnil(luaH_getshortstr(hvalue(gettersUp), key)))
-            return -1;
+        // Respect custom/hotfixed getters[key] overrides AND custom getters metatables
+        // before taking the direct native field read fast path.
+        if (gettersUp) {
+            if (!ttistable(gettersUp)) return -1;
+            Table *gt = hvalue(gettersUp);
+            if (!ttisnil(luaH_getshortstr(gt, key))) return -1;
+            if (gt->metatable) {
+                const auto *gv = luaH_getshortstr(gt->metatable, G(L)->tmname[TM_INDEX]);
+                if (!ttisCclosure(gv) || clCvalue(gv)->f != xzlua_native_field_index) return -1;
+            }
+        }
         auto *plan = static_cast<const Layout *>(pvalue(clCvalue(v)->upvalue));
         return tryNativeTypeField(L, plan, arg, key, nullptr, dest, false) ? 1 : -1;
     }
@@ -334,10 +342,12 @@ static XZ_FORCEINLINE int tryMemberFast(lua_State *L, const CClosure *index, con
     const auto *accessors = up + (Write ? 0 : 1);
     if (!ttistable(accessors)) return 0;
     Table *accTable = hvalue(accessors);
-    if (accTable->metatable) {
-        return Write ? tryWriteMeta(L, accTable->metatable, arg, key, input, DirectDest ? dest : nullptr, !DirectDest) : 0;
-    }
     const auto *entry = luaH_getshortstr(accTable, key);
+    if (accTable->metatable) {
+        if (Write && ttisnil(entry))
+            return tryWriteMeta(L, accTable->metatable, arg, key, input, DirectDest ? dest : nullptr, !DirectDest);
+        return 0;
+    }
     if (!ttisCclosure(entry)) return 0;
     auto *fn = clCvalue(entry);
     if (fn->f == dispatch) {

@@ -122,6 +122,7 @@ uint32_t il2cpp_type_get_attrs(const void *);
 void *il2cpp_object_new(void *);
 void il2cpp_runtime_class_init(void *);
 void il2cpp_format_exception(const void *, char *, int);
+void il2cpp_format_stack_trace(const void *, char *, int);
 }
 
 static inline void *xzlua_resolve_static_il2cpp(const char *name) {
@@ -187,6 +188,7 @@ static inline void *xzlua_resolve_static_il2cpp(const char *name) {
         XZ_SYM(il2cpp_object_new),
         XZ_SYM(il2cpp_runtime_class_init),
         XZ_SYM(il2cpp_format_exception),
+        XZ_SYM(il2cpp_format_stack_trace),
 #undef XZ_SYM
     };
     if (!name) return nullptr;

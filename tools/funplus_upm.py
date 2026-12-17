@@ -21,11 +21,11 @@ import upm
 from workdirs import scratch
 
 NAME = 'com.funplus.xzlua'
-VERSION = '0.2.16'
+VERSION = '0.2.20'
 DEFAULT_ENGINE = 'E1'
 UI_EDITOR_DIR = ROOT / 'upm' / 'Editor'
 
-TEXT_SUFFIXES = {'.cs', '.txt', '.md', '.json', '.meta', '.asmdef', '.plist', '.xml', '.tpl', '.lua'}
+TEXT_SUFFIXES = {'.cs', '.cpp', '.txt', '.md', '.json', '.meta', '.asmdef', '.plist', '.xml', '.tpl', '.lua'}
 
 # Only D+, E1, and E2 are shipped in the unified package (D / standard is omitted).
 ENGINES = (
@@ -130,6 +130,7 @@ def engine_metadata(prov):
             displayName='D+ (Standard Lua 5.3.5 + Native Bridge)',
             summary='Standard Lua 5.3.5 VM with XZLua shared native bridge, zero-alloc demand binding, and boxed Vector2/3 aliasing. No JIT.',
             inlineVectors=False,
+            defaultVectorMode='boxed',
             jit=False,
             platforms=['Win64', 'macOS', 'Linux', 'Android', 'iOS', 'PS5'],
             blockedPlatforms=[],
@@ -148,8 +149,9 @@ def engine_metadata(prov):
             id='E1',
             tag='aot',
             displayName='E1 (ZLuaVM AOT — Recommended Default)',
-            summary='ZLuaVM interpreter with bytecode inline caches and inline Vector2/Vector3 values. All-platform W^X safe, 0 B steady-frame alloc, lowest P99 without JIT.',
+            summary='ZLuaVM interpreter with bytecode inline caches and strict xLua boxed Vector2/Vector3 semantics by default (opt-in XZLUA_INLINE_VECTORS). All-platform W^X safe, 0 B steady-frame alloc, no JIT.',
             inlineVectors=True,
+            defaultVectorMode='boxed',
             jit=False,
             platforms=['Win64', 'macOS', 'Linux', 'Android', 'iOS', 'PS5'],
             blockedPlatforms=[],
@@ -168,8 +170,9 @@ def engine_metadata(prov):
             id='E2',
             tag='jit',
             displayName='E2 (ZLuaVM Native JIT)',
-            summary='ZLuaVM interpreter + inline caches + native x64/ARM64 JIT compiler for peak numeric Lua throughput. Blocked on iOS / PS5 (W^X).',
+            summary='ZLuaVM interpreter + inline caches + native x64/ARM64 JIT with strict xLua boxed Vector2/Vector3 semantics by default (opt-in XZLUA_INLINE_VECTORS). Blocked on iOS / PS5 (W^X).',
             inlineVectors=True,
+            defaultVectorMode='boxed',
             jit=True,
             platforms=['Win64', 'macOS', 'Linux', 'Android'],
             blockedPlatforms=['iOS', 'PS5'],
@@ -822,6 +825,18 @@ def verify(pkg_dir, *, tarball=None, check_binaries=True):
             active_entries = _discover_plugin_entries(pkg / 'Runtime/Plugins')
             check(active_entries == set(manifest_map.keys()),
                   f'Runtime/Plugins entries {sorted(active_entries)} != default {DEFAULT_ENGINE} {sorted(manifest_map.keys())}')
+
+    # Verify in-DSO IL2CPP exception trampoline source plugin & strict ENABLE_IL2CPP meta
+    guard_cpp = pkg / 'Runtime/XZLua/Native/XZLuaIl2CppGuard.cpp'
+    guard_meta = pkg / 'Runtime/XZLua/Native/XZLuaIl2CppGuard.cpp.meta'
+    check(guard_cpp.is_file(), 'missing Runtime/XZLua/Native/XZLuaIl2CppGuard.cpp')
+    check(guard_meta.is_file(), 'missing Runtime/XZLua/Native/XZLuaIl2CppGuard.cpp.meta')
+    guard_meta_text = guard_meta.read_text('utf8')
+    check('PluginImporter:' in guard_meta_text and 'ENABLE_IL2CPP' in guard_meta_text,
+          'XZLuaIl2CppGuard.cpp.meta must use PluginImporter with ENABLE_IL2CPP constraint')
+    check('Standalone: Win64\n' in guard_meta_text and 'Standalone: Win\n' not in guard_meta_text and
+          'iPhone: iOS\n' in guard_meta_text and 'CPU: ARM64' not in guard_meta_text,
+          'XZLuaIl2CppGuard.cpp.meta must enable Win64 (not Win32 x86) and iOS AnyCPU (Simulator-safe)')
 
     # Verify Editor UI scripts exist
     for name in ('XZLuaSettings.cs', 'XZLuaEngineSwitcher.cs', 'XZLuaSettingsProvider.cs', 'XZLuaLinkScanner.cs'):

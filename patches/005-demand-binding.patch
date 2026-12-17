@@ -49,6 +49,44 @@
                      return lastTranslator;
                  }
                  
+@@ -109,6 +120,37 @@
+ #endif
+             }
+         }
++
++#if UNITY_EDITOR && !XLUA_GENERAL
++        internal void ResetForPlayMode()
++        {
++#if THREAD_SAFE || HOTFIX_ENABLE
++            lock (this)
++#endif
++            {
++#if SINGLE_ENV
++                if (lastTranslator != null && (lastTranslator.luaEnv == null || lastTranslator.luaEnv.rawL == RealStatePtr.Zero))
++                    lastTranslator = default(ObjectTranslator);
++#else
++                lastTranslator = default(ObjectTranslator);
++                lastPtr = default(RealStatePtr);
++                List<RealStatePtr> dead = null;
++                foreach (var kv in translators)
++                {
++                    if (kv.Value == null || !kv.Value.IsAlive)
++                    {
++                        if (dead == null) dead = new List<RealStatePtr>();
++                        dead.Add(kv.Key);
++                    }
++                }
++                if (dead != null)
++                {
++                    for (int i = 0; i < dead.Count; i++) translators.Remove(dead[i]);
++                }
++#endif
++            }
++        }
++#endif
+     }
+ }
+ 
 --- a/Assets/XLua/Src/StaticLuaCallbacks.cs
 +++ b/Assets/XLua/Src/StaticLuaCallbacks.cs
 @@ -30,6 +30,11 @@
@@ -121,7 +159,19 @@
          [MonoPInvokeCallback(typeof(LuaCSFunction))]
          internal static int LoadSocketCore(RealStatePtr L)
          {
-@@ -1132,8 +1145,7 @@
+@@ -851,8 +864,9 @@
+             try
+             {
+                 ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
+-                string className = LuaAPI.lua_tostring(L, 1);
+-                Type type = translator.FindType(className);
++                Type type = LuaAPI.lua_type(L, 1) == LuaTypes.LUA_TUSERDATA
++                    ? translator.FastGetCSObj(L, 1) as Type
++                    : translator.FindType(LuaAPI.lua_tostring(L, 1));
+                 if (type != null)
+                 {
+                     if (translator.GetTypeId(L, type) >= 0)
+@@ -1132,8 +1146,7 @@
                  {
                      return LuaAPI.luaL_error(L, "ToFunction: #1 argument must be a MethodBase");
                  }
@@ -131,7 +181,7 @@
                  return 1;
              }
              catch (Exception e)
-@@ -1162,8 +1174,7 @@
+@@ -1162,8 +1175,7 @@
                      typeArguments[i] = type;
                  }
                  var method = genericMethod.MakeGenericMethod(typeArguments);
@@ -184,7 +234,7 @@
 -		{
 +		internal static LuaCSFunction genFieldGetter(Type type, FieldInfo field, ObjectTranslator owner)
 +		{
-+			var direct = SignatureCalls.Accessor(owner, field, false);
++			var direct = SignatureCalls.Accessor(owner, field, false) ?? SignatureCalls.BindPrimitiveField(owner, field, false);
 +			if (direct != null) return direct;
  			if (field.IsStatic)
  			{
@@ -197,7 +247,7 @@
 -		{
 +		internal static LuaCSFunction genFieldSetter(Type type, FieldInfo field, ObjectTranslator owner)
 +		{
-+			var direct = SignatureCalls.Accessor(owner, field, true);
++			var direct = SignatureCalls.Accessor(owner, field, true) ?? SignatureCalls.BindPrimitiveField(owner, field, true);
 +			if (direct != null) return direct;
  			if (field.IsStatic)
  			{

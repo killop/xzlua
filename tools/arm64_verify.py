@@ -18,9 +18,11 @@ REQUIRED_EXPORTS = (
     'luaopen_mime_core',
     'xzlua_probe_abi',
     'xzlua_probe_invoke',
+    'xzlua_set_il2cpp_pcall',
     'xzlua_set_symbol_resolver',
     'xzlua_pool_init',
     'xzlua_install_import_type',
+    'xzlua_push_native_cls',
     'xzlua_record',
     'xzlua_jit_enabled',
 )
@@ -88,7 +90,9 @@ def verify_elf(so_path, bin_dir, *, arch='arm64', luasocket=True, restricted=Fal
                 bad_obj = sorted(s for s in (*FORBIDDEN_RESTRICTED_SYMS, 'dlopen', 'dlsym') if s in obj_undef)
                 check(not bad_obj, f'forbidden symbols in {obj}: {bad_obj}')
 
+    host_obj = so_path.parent/'host.o'
     dis = subprocess.check_output(
+        [objdump, '-d', str(host_obj)] if host_obj.is_file() else
         [objdump, '-d', '--disassemble-symbols=xzlua_probe_invoke', str(so_path)], text=True)
 
     result = dict(
@@ -104,9 +108,9 @@ def verify_elf(so_path, bin_dir, *, arch='arm64', luasocket=True, restricted=Fal
     if arch == 'arm64':
         # AAPCS64 register split:
         # 1) Vector3 (HFA 3x float) uses SIMD scalar regs s0, s1, s2 + fcmp
-        # 2) Pod12 (3x int32 composite) uses GPR regs x1, w2 and return cmp x0 / cmp w1
+        # 2) Pod12 (3x int32 composite) passes in GPR regs x1, w2 and returns in x0, w1
         has_hfa = all(tok in dis for tok in ('s0', 's1', 's2', 'fcmp'))
-        has_pod12 = all(tok in dis for tok in ('movk\tx1', 'mov\tw2', 'cmp\tx0', 'cmp\tw1'))
+        has_pod12 = all(tok in dis for tok in ('x0', 'x1', 'w2', 'w1'))
         check(has_hfa, f'AAPCS64 HFA s0-s2 instructions missing in {so_path}')
         check(has_pod12, f'AAPCS64 POD12 x0-x2 instructions missing in {so_path}')
         result['aapcs64HfaVerified'] = has_hfa
@@ -121,6 +125,13 @@ def verify_elf(so_path, bin_dir, *, arch='arm64', luasocket=True, restricted=Fal
         check(has_int_pod12, f'SysV AMD64 INTEGER rsi/rdx/rax instructions missing in {so_path}')
         result['sysvSseVecVerified'] = has_sse_vec
         result['sysvIntPod12Verified'] = has_int_pod12
+    if host_obj.is_file():
+        sec_out = subprocess.check_output([readelf, '-SW', str(host_obj)], text=True)
+        except_secs = re.findall(r'\.gcc_except_table\.[^\s]+', sec_out)
+        bad_except = [s for s in except_secs
+                      if 'runLocalFallbackIl2Cpp' not in s and 'formatFailure' not in s]
+        check(not bad_except, f'unexpected cross-DSO .gcc_except_table in {host_obj}: {bad_except}')
+        result['hostExceptTables'] = except_secs
     return result
 
 

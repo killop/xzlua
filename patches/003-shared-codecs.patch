@@ -541,16 +541,39 @@
                  }
              }
              catch(Exception e)
-@@ -600,7 +592,7 @@
+@@ -600,16 +592,21 @@
  
              if (!interfaceBridgeCreators.TryGetValue(interfaceType, out creator))
              {
 -#if (UNITY_EDITOR || XLUA_GENERAL) && !NET_STANDARD_2_0
+-                var bridgeType = ce.EmitInterfaceImpl(interfaceType);
+-                creator = (int reference, LuaEnv luaenv) =>
+-                {
+-                    return Activator.CreateInstance(bridgeType, new object[] { reference, luaEnv }) as LuaBase;
+-                };
+-                interfaceBridgeCreators.Add(interfaceType, creator);
+-#else
+-                throw new InvalidCastException("This type must add to CSharpCallLua: " + interfaceType);
+-#endif
 +#if (UNITY_EDITOR && NET_STANDARD_2_1) || ((UNITY_EDITOR || XLUA_GENERAL) && !NET_STANDARD_2_0)
-                 var bridgeType = ce.EmitInterfaceImpl(interfaceType);
-                 creator = (int reference, LuaEnv luaenv) =>
-                 {
-@@ -729,7 +721,7 @@
++                if (!DelegateBridge.Gen_Flag)
++                {
++                    var bridgeType = ce.EmitInterfaceImpl(interfaceType);
++                    creator = (int reference, LuaEnv luaenv) =>
++                    {
++                        return Activator.CreateInstance(bridgeType, new object[] { reference, luaEnv }) as LuaBase;
++                    };
++                    interfaceBridgeCreators.Add(interfaceType, creator);
++                }
++                else
++#endif
++                {
++                    throw new InvalidCastException("This type must add to CSharpCallLua: " + interfaceType);
++                }
+             }
+             LuaAPI.lua_pushvalue(L, idx);
+             return creator(LuaAPI.luaL_ref(L), luaEnv);
+@@ -729,7 +726,7 @@
              LuaAPI.xlua_rawseti(L, -2, 1);
              LuaAPI.lua_pop(L, 1);
  
@@ -559,7 +582,7 @@
          }
  		
  		internal Type FindType(string className, bool isQualifiedName = false)
-@@ -818,6 +810,7 @@
+@@ -818,6 +815,7 @@
              else if (!is_valuetype)
              {
                  reverseMap[obj] = index;
@@ -567,7 +590,7 @@
              }
  			
  			return index;
-@@ -910,7 +903,7 @@
+@@ -910,7 +908,7 @@
          public void Get<T>(RealStatePtr L, int index, out T v)
          {
              Func<RealStatePtr, int, T> get_func;
@@ -576,7 +599,7 @@
              {
                  v = get_func(L, index);
              }
-@@ -923,7 +916,7 @@
+@@ -923,7 +921,7 @@
          public void PushByType<T>(RealStatePtr L,  T v)
          {
              Action<RealStatePtr, T> push_func;
@@ -585,7 +608,7 @@
              {
                  push_func(L, v);
              }
-@@ -937,7 +930,7 @@
+@@ -937,7 +935,7 @@
          public T GetByType<T>(RealStatePtr L, int index)
          {
              Func<RealStatePtr, int, T> get_func;
@@ -594,7 +617,7 @@
              {
                  return get_func(L, index);
              }
-@@ -997,8 +990,6 @@
+@@ -997,8 +995,6 @@
              }
          }
  
@@ -603,7 +626,7 @@
          //only store the type id to type map for struct
          Dictionary<int, Type> typeMap = new Dictionary<int, Type>();
  
-@@ -1008,14 +999,14 @@
+@@ -1008,14 +1004,14 @@
              return getTypeId(L, type, out isFirst);
          }
  
@@ -623,7 +646,7 @@
                  {
                      Utils.MakePrivateAccessible(L, type);
                  }
-@@ -1026,7 +1017,7 @@
+@@ -1026,7 +1022,7 @@
          {
              int type_id;
              is_first = false;
@@ -632,7 +655,7 @@
              {
                  if (type.IsArray)
                  {
-@@ -1043,7 +1034,7 @@
+@@ -1043,7 +1039,7 @@
                  is_first = true;
                  Type alias_type = null;
                  aliasCfg.TryGetValue(type, out alias_type);
@@ -641,7 +664,7 @@
  
                  if (LuaAPI.lua_isnil(L, -1)) //no meta yet, try to use reflection meta
                  {
-@@ -1051,7 +1042,7 @@
+@@ -1051,7 +1047,7 @@
  
                      if (TryDelayWrapLoader(L, alias_type == null ? type : alias_type))
                      {
@@ -650,7 +673,7 @@
                      }
                      else
                      {
-@@ -1060,7 +1051,7 @@
+@@ -1060,7 +1056,7 @@
                  }
  
                  //循环依赖，自身依赖自己的class，比如有个自身类型的静态readonly对象。
@@ -659,7 +682,7 @@
                  {
                      LuaAPI.lua_pop(L, 1);
                  }
-@@ -1092,7 +1083,7 @@
+@@ -1092,7 +1088,7 @@
                          typeMap.Add(type_id, type);
                      }
  
@@ -668,7 +691,7 @@
                  }
              }
              return type_id;
-@@ -1354,8 +1345,9 @@
+@@ -1354,8 +1350,9 @@
                      return null;
                  }
              }
@@ -680,7 +703,7 @@
  #if !UNITY_5 && !XLUA_GENERAL && !UNITY_2017 && !UNITY_2017_1_OR_NEWER && !UNITY_2018
                  if (obj != null && obj is UnityEngine.Object && ((obj as UnityEngine.Object) == null))
                  {
-@@ -1365,12 +1357,11 @@
+@@ -1365,12 +1362,11 @@
  #endif
                  return obj;
              }
@@ -694,7 +717,7 @@
          }
  
  		internal object FastGetCSObj(RealStatePtr L,int index)
-@@ -1391,13 +1382,6 @@
+@@ -1391,13 +1387,6 @@
              }
          }
  
@@ -708,7 +731,7 @@
          internal void PushFixCSFunction(RealStatePtr L, LuaCSFunction func)
          {
              if (func == null)
-@@ -1406,9 +1390,9 @@
+@@ -1406,9 +1395,9 @@
              }
              else
              {
@@ -721,7 +744,7 @@
              }
          }
  
-@@ -1520,99 +1504,127 @@
+@@ -1520,99 +1509,153 @@
              return custom_push_funcs.ContainsKey(type);
          }
  
@@ -729,6 +752,32 @@
 -        
 -        bool tryGetPushFuncByType<T>(Type type, out T func) where T : class
 -        {
++        private HashSet<Type> customGetActive;
++
++        internal bool TryCustomGet(RealStatePtr L, int idx, Type type, out object obj)
++        {
++            if (custom_get_funcs.TryGetValue(type, out var get))
++            {
++                if (customGetActive == null) customGetActive = new HashSet<Type>();
++                if (!customGetActive.Add(type))
++                {
++                    obj = null;
++                    return false;
++                }
++                try
++                {
++                    obj = get(L, idx);
++                    return true;
++                }
++                finally
++                {
++                    customGetActive.Remove(type);
++                }
++            }
++            obj = null;
++            return false;
++        }
++
 +
 +        // Only the environment-independent builtins can be shared. Decimal,
 +        // registered structs and conversion callbacks belong to the translator.

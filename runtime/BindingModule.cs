@@ -78,8 +78,6 @@ namespace XLua
             protected object Cast(IntPtr state, int index, Type type) =>
                 Owner.objectCasters.GetCaster(type)(state, index, null);
             protected object FastGetCSObj(IntPtr state, int index) => Owner.FastGetCSObj(state, index);
-            protected void RegisterCustom(Type type, PushCSObject push, GetCSObject get, UpdateCSObject update) =>
-                Owner.registerCustomOp(type, push, get, update);
         }
     }
 }

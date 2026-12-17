@@ -72,6 +72,20 @@ namespace XLua
             }
         }
 
+        internal static LuaDLL.lua_CSFunction BindPrimitiveField(ObjectTranslator t, FieldInfo field, bool writing)
+        {
+            if (t == null || field == null || field.IsStatic || (writing && field.IsInitOnly)) return null;
+            var owner = field.DeclaringType;
+            if (owner == null || !t.PlainReceiver(owner)) return null;
+            var q = new Lookup { Kind = Operation.Field, Owner = owner, Name = field.Name, Writing = writing, Translator = t, Member = field };
+            var ft = field.FieldType;
+            if (ft == typeof(int)) q.BindField<int>();
+            else if (ft == typeof(float)) q.BindField<float>();
+            else if (ft == typeof(double)) q.BindField<double>();
+            else if (ft == typeof(bool)) q.BindField<bool>();
+            return q.Accessor;
+        }
+
         static readonly char[] Escaped = { '+', ',', '[', ']', '*', '&', '\\' };
 
         // Plain top-level types need no assembly-qualified generic arguments.

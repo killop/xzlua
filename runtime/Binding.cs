@@ -1,3 +1,9 @@
+#if USE_UNI_LUA
+#error XZLua (com.funplus.xzlua) requires native C/C++ LuaVM plugins and does not support USE_UNI_LUA. Remove USE_UNI_LUA from Scripting Define Symbols.
+#endif
+#if XLUA_GENERAL
+#error XZLua runtime (com.funplus.xzlua) targets Unity and does not support XLUA_GENERAL. Only Editor/Hotfix.cs supports standalone XLUA_GENERAL compilation for XLuaHotfixInject.exe.
+#endif
 using System;
 using System.Reflection;
 using Lua = XLua.LuaDLL.Lua;
@@ -16,6 +22,18 @@ namespace XLua
             get => enableNativeFastPath;
             set => enableNativeFastPath = value;
         }
+
+#if UNITY_EDITOR && UNITY_2019_3_OR_NEWER && !XLUA_GENERAL
+        [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetForPlayMode()
+        {
+            enableNativeFastPath = true;
+            XZDiagnostics.Reset();
+            MethodDescription.Reset();
+            ObjectTranslatorPool.Instance.ResetForPlayMode();
+            DelegateBridge.DelegateBridgeList = new DelegateBridge[0];
+        }
+#endif
     }
 
     public partial class LuaEnv
@@ -78,6 +96,17 @@ namespace XLua
             Selections++;
             if (direct) Typed++;
             else Reflected++;
+        }
+
+        internal static void Reset()
+        {
+            ArityGroups = ArityBytes = ArityLookups = 0;
+            Analyses = MetadataHits = MetadataEntries = MetadataEvictions = 0;
+            UnsupportedShape = MissingBinding = UnsupportedPlatform = InvocationErrors = 0;
+            ReusedInputs = 0;
+            Selections = Typed = Reflected = Prepared = FieldBinds = EventBinds = ConstructorBinds = Candidates = 0;
+            AliasHits = 0;
+            DeferredNames = ResolvedNames = 0;
         }
     }
 
@@ -260,13 +289,35 @@ namespace XLua
 
         static int Cost(IntPtr L, int index, Type type)
         {
+            type = Nullable.GetUnderlyingType(type) ?? type;
             if (type == typeof(object)) return 8;
+            if (Lua.lua_isnil(L, index)) return 0;
             if (type == typeof(int) || type == typeof(double) || type == typeof(float))
             {
-                bool integer = IsInt32(L, index);
-                if (type == typeof(int)) return integer ? 0 : 3;
-                return (integer ? 1 : 0) + (type == typeof(float) ? 1 : 0);
+                if (type == typeof(int)) return IsInt32(L, index) ? 0 : 3;
+                bool isInt = Lua.lua_isinteger(L, index);
+                return (isInt ? 1 : 0) + (type == typeof(float) ? 1 : 0);
             }
+            if (type == typeof(long))
+            {
+                if (!Lua.lua_isinteger(L, index)) return 4;
+                return IsInt32(L, index) ? 1 : 0;
+            }
+            if (type == typeof(ulong))
+            {
+                if (!Lua.lua_isinteger(L, index)) return 4;
+                if (Lua.lua_toint64(L, index) < 0) return 5;
+                return IsInt32(L, index) ? 1 : 0;
+            }
+            if (type == typeof(uint) || type == typeof(ushort) || type == typeof(byte) || type == typeof(char))
+            {
+                if (!Lua.lua_isinteger(L, index)) return 4;
+                return Lua.lua_toint64(L, index) < 0 ? 5 : 1;
+            }
+            if (type == typeof(short) || type == typeof(sbyte))
+                return Lua.lua_isinteger(L, index) ? 1 : 4;
+            if (type == typeof(decimal))
+                return Lua.lua_isnumber(L, index) ? 3 : 0;
             return 0;
         }
 

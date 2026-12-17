@@ -42,6 +42,19 @@ namespace XLua
             bool handled = false;
             NativeClear(ref handled);
             if (handled) return;
+            for (int id = 0; id < pageCount; ++id)
+            {
+                var roots = pages[id]?.Roots;
+                if (roots == null) continue;
+                int baseIndex = id * Size;
+                int limit = Math.Min(Size, count - baseIndex);
+                for (int s = 0; s < limit; ++s)
+                {
+                    var slot = roots.Get((uint)s);
+                    if (!ReferenceEquals(slot.ViewType, null) && !ReferenceEquals(slot.Obj, null))
+                        RetireNativeSlot(baseIndex + s);
+                }
+            }
             Array.Clear(pages,0,pageCount);
             pageCount = count = 0;
             spare = available = None;
@@ -156,6 +169,7 @@ namespace XLua
         {
             internal int Id;
             internal bool Loaded;
+            internal bool Adopting;
             internal IntPtr Layout;
             internal IntPtr Record;
             internal bool RecordChecked;

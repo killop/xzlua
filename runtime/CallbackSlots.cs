@@ -145,8 +145,17 @@ namespace XLua
         int Reserve(IntPtr state, Role kind, object value, int name = 0)
         {
             int index = fix_cs_functions.Count;
-            PushSlot(state,index);
+            // Commit the slot BEFORE PushSlot so a Lua GC finalizer re-entering
+            // C# during closure creation can never observe a stale Count or shift slots.
             fix_cs_functions.Add(new Slot(kind,value,name));
+            PushSlot(state,index);
+            return index;
+        }
+
+        internal int ReserveMethodSlot(IntPtr state, MethodWrap method)
+        {
+            int index = Reserve(state,Role.Ready,(LuaCSFunction)method.Call);
+            if (!method.IsIndexer) RegisterScalar(state,index,method);
             return index;
         }
 

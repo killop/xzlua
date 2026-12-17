@@ -1,15 +1,23 @@
-"""Live Unity 2022.3 verification of com.funplus.xzlua unified package (0.2.16).
+"""Live Unity 2022.3 verification of com.funplus.xzlua unified package (0.2.20).
 
 Proves in real Unity 2022.3.62f2 IL2CPP:
   1. Manifest, upstream commits, SettingsProvider, W^X allow-list guard (iOS/PS5/WSA/Switch/tvOS/WebGL),
      and non-locking pure-reflection Lua scanner (!IsHostNativePluginLoadedInProcess).
   2. Engine switching E1 -> D+ -> E2 (auto-synced by BuildPlayerProcessor -200 before PlayerBindings,
      with empty iOS/ folder + iOS.meta pruning!) -> E1 (clean restore).
-  3. Native runtime hardening: lazy kill-switch (EnableNativeFastPath=false keeps abiMask==0),
-     cross-DSO C++ exception unwinding probe (abiMask==0x3FF / 1023), native type .cctor execution,
-     mixed 12B {float, int} struct safe fallback, UnityEngine.Object DestroyImmediate + Tick slot
-     retirement (no UAF on raw field fast path), xlua.private_accessible atomic 4-table adoption
-     on natively registered type, and installCSTable namespace metatable preservation.
+  3. Native runtime hardening (0.2.16–0.2.19):
+     - Full kill-switch (EnableNativeFastPath=false disables native ABI + VM fast paths, abiMask==0),
+     - In-DSO C++ exception trampoline (XZLuaIl2CppGuard.cpp compiled into GameAssembly, abiMask==0x7FF / 2047)
+       and uniform "c# exception:" error formatting,
+     - Cross-assembly UPM DelegatesGensBridge VmCalls.TryPair / VmCalls.TryNotify (0.2.18 P0-2),
+     - Native type .cctor execution, mixed 12B {float, int} struct safe fallback,
+     - UnityEngine.Object DestroyImmediate + Tick O(1) backpointer slot retirement (no UAF),
+     - Un-materialized CS[p:GetType()] BEFORE private_accessible (0.2.19 P1-1),
+     - xlua.setclass + GC + native adoption clsRef root safety (0.2.19 P0-1),
+     - Atomic 4-table + CS[type] native type adoption under strict _G.__index guard (0.2.18 P1-2),
+     - WatchedTableGuard 2nd lazy method IC/JIT preservation, D+/E1/E2 custom setters[k] override parity,
+     - Strict official xLua boxed Vector2/Vector3 default semantics (v:Normalize(), v:Set(), aliasing, xlua.structclone, v[0.0]/v[0..2]),
+     - Nullable<int> default parameter, Nullable<int> vs float, negative ulong vs long overload scoring (0.2.19 P1-9).
   4. High-stripping A/B Lua CS.* Auto-Link Scanner covering local CS = CS self-init, multi-var
      aliases, table-constructor closures, assembly-qualified closed generics & multi-dim arrays,
      for/repeat scope isolation, bare excluded namespaces, and ignoreIfMissing="1".
@@ -187,12 +195,58 @@ namespace UnifiedSmoke
         public static readonly System.Collections.Generic.List<Type> LuaCall = new System.Collections.Generic.List<Type>
         {
             typeof(Vector3),
+            typeof(Ray),
             typeof(Mixed12),
             typeof(StaticInitProbe),
+            typeof(LazyProbe),
+            typeof(SetterProbe),
+            typeof(OverloadProbe),
             typeof(RetireProbeComp),
             typeof(FreshNs.Sub.FirstNative),
             typeof(FreshNs.Sub.SecondSibling),
         };
+
+        [CSharpCallLua]
+        public static readonly System.Collections.Generic.List<Type> CSharpCall = new System.Collections.Generic.List<Type>
+        {
+            typeof(Func<int, int, int>),
+            typeof(Action<int>),
+        };
+
+        [GCOptimize]
+        public static readonly System.Collections.Generic.List<Type> GCOpt = new System.Collections.Generic.List<Type>
+        {
+            typeof(Vector3),
+            typeof(Ray),
+        };
+    }
+
+    // Verify 0.2.18/0.2.19 overload scoring & optional Nullable<T> default binding (P1-9).
+    public sealed class OverloadProbe
+    {
+        public int Pick(short x) => 1;
+        public int Pick(float x) => 2;
+        public int Pick(decimal x) => 3;
+        public int PickNull(int? x) => 10;
+        public int PickNull(float x) => 20;
+        public int PickSign(ulong x) => 100;
+        public int PickSign(long x) => 200;
+        public int OptNullable(int? x = 5) => x ?? -1;
+    }
+
+    // Native-eligible class with 2 lazy methods to verify WatchedTableGuard preserves
+    // ZLUA_WATCH_XLUA & IC/JIT after discovering the 2nd lazy method (0.2.17 P1-4).
+    public sealed class LazyProbe
+    {
+        public int Acc = 0;
+        public void Ping1(int x) { Acc += x; }
+        public void Ping2(int x) { Acc += x * 2; }
+    }
+
+    // Native-eligible class to verify custom setters[k] override works identically on D+, E1, and E2 (0.2.17 P1-5).
+    public sealed class SetterProbe
+    {
+        public int Val = 1;
     }
 
     [GCOptimize]
@@ -223,6 +277,8 @@ namespace UnifiedSmoke
         public Vector3 Pos = new Vector3(1f, 2f, 3f);
         public int Add(int a, int b) => a + b;
         public Mixed12 StepMixed(Mixed12 m) => new Mixed12 { X = m.X + 1.5f, Y = m.Y + 2.5f, Tag = m.Tag + 5 };
+        public int CheckRay(Ray r) => Mathf.RoundToInt(r.origin.x + r.origin.y + r.origin.z);
+        public void Boom(int code) => throw new InvalidOperationException("BOOM_0217_" + code);
     }
 
     public static class SmokeRunner
@@ -283,23 +339,28 @@ namespace UnifiedSmoke
 
         public static void RunKillSwitchProbe()
         {
-            // Must disable BEFORE creating the very first LuaEnv so ProbeNativeAbi() never runs!
+            // Must disable BEFORE creating the very first LuaEnv so ProbeNativeAbi() never runs
+            // and all VM fast paths (inline vectors, table keys, VmCalls) stay disabled.
             XZRuntimeOptions.EnableNativeFastPath = false;
             using (var env = new LuaEnv())
             {
                 var hero = new Hero();
                 env.Global.Set("hero", hero);
+                env.Global.Set("kval", 41);
+                int tblVal = env.Global.Get<int>("kval");
                 var res = env.DoString(@"
                     local s = 0
                     for i = 1, 100 do s = s + hero:Add(i, 0) end
                     hero.Hp = hero.Hp + 7
-                    return s, hero.Hp
+                    local v = CS.UnityEngine.Vector3(2, 3, 4)
+                    return s, hero.Hp, math.floor(v.x + v.y + v.z + 0.5)
                 ");
                 long sum = Convert.ToInt64(res[0]);
                 int hp = Convert.ToInt32(res[1]);
-                if (sum != 5050 || hp != 107)
-                    throw new Exception($"KillSwitch unexpected result: sum={sum} hp={hp}");
-                Debug.Log($"XZKILL|fast={env.NativeFastPathActive}|abi={XZDiagnostics.NativeAbiMask}|sum={sum}|hp={hp}");
+                int vsum = Convert.ToInt32(res[2]);
+                if (sum != 5050 || hp != 107 || vsum != 9 || tblVal != 41)
+                    throw new Exception($"KillSwitch unexpected result: sum={sum} hp={hp} vsum={vsum} tblVal={tblVal}");
+                Debug.Log($"XZKILL|fast={env.NativeFastPathActive}|abi={XZDiagnostics.NativeAbiMask}|sum={sum}|hp={hp}|vsum={vsum}|tbl={tblVal}");
             }
         }
 
@@ -333,15 +394,83 @@ namespace UnifiedSmoke
                     local m1 = hero:StepMixed(m0)
                     local mcheck = math.floor(m1.X * 10 + 0.5) + math.floor(m1.Y * 10 + 0.5) + m1.Tag
                     local p = CS.UnifiedSmoke.StaticInitProbe()
+                    -- 0.2.19 P1-1: CS[p:GetType()] BEFORE any adoption / private_accessible!
+                    local csTypePreOk = (CS[p:GetType()] == CS.UnifiedSmoke.StaticInitProbe)
+                    -- 0.2.18 P1-2: Strict _G.__index guard during native type adoption & xlua.private_accessible:
+                    setmetatable(_G, { __index = function(_, k) error('STRICT_G:' .. tostring(k)) end })
                     xlua.private_accessible(CS.UnifiedSmoke.StaticInitProbe)
+                    setmetatable(_G, nil)
                     local secret = p.secretCode
+                    -- 0.2.19 P0-1: Replace CS.FreshNs.Sub.FirstNative + collectgarbage() then adopt (must NOT UAF plan->type):
+                    local origFirstCls = CS.FreshNs.Sub.FirstNative
+                    CS.FreshNs.Sub.FirstNative = nil
+                    collectgarbage('collect'); collectgarbage('collect')
+                    local clsRootOk = (CS[firstNative:GetType()] == origFirstCls)
+                    CS.FreshNs.Sub.FirstNative = origFirstCls
                     -- Sibling lookup in namespace created natively by installCSTable:
                     local sib = CS.FreshNs.Sub.SecondSibling.Ping()
                     -- Warm up direct field read on UnityEngine.Object before DestroyImmediate:
                     local msum = 0
                     for i = 1, 64 do msum = msum + probeComp.Marker end
-                    return s, hero.Hp, math.floor(v.x + v.y + v.z + 0.5), mcheck, p.Seed, secret, firstNative.Value + sib, msum
+
+                    -- 0.2.17 P0-4 + 0.2.19 P1-1: CS[typeof(T)] / CS[obj:GetType()] before & after adoption:
+                    local csTypeOk = csTypePreOk and clsRootOk and (CS[p:GetType()] == CS.UnifiedSmoke.StaticInitProbe)
+
+                    -- 0.2.17 P0-9 + 0.2.19 strict xLua boxed Vector3 semantics (Normalize/Set/Scale/aliasing/structclone/v[0..2]):
+                    local vorig = CS.UnityEngine.Vector3(4, 5, 6)
+                    local vclone = xlua.structclone(vorig)
+                    local cloneSum = math.floor(vclone.x + vclone.y + vclone.z + 0.5)
+                    vclone[0.0] = 9; vclone[1] = 8; vclone[2] = 7
+                    local vecIdxSum = math.floor(vclone[0.0] + vclone[1] + vclone[2] + 0.5)
+                    local vn = CS.UnityEngine.Vector3(3, 4, 0)
+                    vn:Normalize()
+                    assert(math.abs(vn.x - 0.6) < 1e-4 and math.abs(vn.y - 0.8) < 1e-4, 'v:Normalize() must mutate in place')
+                    vn:Set(7, 8, 9)
+                    local valias = vn
+                    valias.x = 99
+                    assert(vn.x == 99 and vn.y == 8 and vn.z == 9, 'xLua Vector3 Set/aliasing must match official xLua')
+                    assert(vorig.x == 4, 'structclone must not alias original')
+
+                    -- 0.2.18/0.2.19 P1-9: Float vs short/int?, negative ulong vs long, and Nullable<int> default:
+                    local op = CS.UnifiedSmoke.OverloadProbe()
+                    local ovPick = op:Pick(1.5) + op:PickNull(1.5) + op:PickSign(-5000000000) + op:OptNullable()
+
+                    -- 0.2.17 P1-1: Ray table -> struct deserialization (cold_unity removed):
+                    local rayCheck = hero:CheckRay({ origin = CS.UnityEngine.Vector3(1, 2, 3), direction = CS.UnityEngine.Vector3(0, 1, 0) })
+
+                    -- 0.2.17 P1-4: WatchedTableGuard 2nd lazy method preserves IC/JIT:
+                    local lp = CS.UnifiedSmoke.LazyProbe()
+                    local function runLazy1(obj)
+                        for i = 1, 128 do obj:Ping1(1) end
+                    end
+                    runLazy1(lp)
+                    lp:Ping2(5)
+                    runLazy1(lp)
+                    local lazyAcc = lp.Acc
+
+                    -- 0.2.17 P1-5: Custom setters[k] override works on D+, E1, and E2:
+                    local sp = CS.UnifiedSmoke.SetterProbe()
+                    sp.Val = 5
+                    local _, spSetters = debug.getupvalue(getmetatable(sp).__newindex, 1)
+                    local customSet = 0
+                    spSetters.Val = function(o, val) customSet = val * 3 end
+                    sp.Val = 11
+
+                    -- 0.2.17 R1 + P2-2: In-DSO C++ exception trampoline & uniform "c# exception:" format:
+                    local excOk, excMsg = pcall(function() hero:Boom(9) end)
+                    local excFormatOk = (not excOk) and (type(excMsg) == 'string') and
+                        (string.find(excMsg, 'c# exception:', 1, true) ~= nil) and
+                        (string.find(excMsg, 'BOOM_0217_9', 1, true) ~= nil)
+
+                    return s, hero.Hp, math.floor(v.x + v.y + v.z + 0.5), mcheck, p.Seed, secret, firstNative.Value + sib, msum, csTypeOk, cloneSum, rayCheck, lazyAcc, customSet, excFormatOk, vecIdxSum, ovPick
                 ");
+                // 0.2.18 P0-2: Cross-assembly DelegatesGensBridge VmCalls.TryPair & TryNotify:
+                var addDel = env.DoString("return function(a, b) return a * 10 + b end")[0] as Func<int, int, int>;
+                int pairCheck = addDel != null ? addDel(3, 4) : -1;
+                env.DoString("notifySum = 0; function onNotify(x) notifySum = notifySum + x end");
+                var notifyDel = env.Global.Get<Action<int>>("onNotify");
+                notifyDel(17);
+                int notifyCheck = env.Global.Get<int>("notifySum");
                 long sum = Convert.ToInt64(res[0]);
                 int hp = Convert.ToInt32(res[1]);
                 int vec = Convert.ToInt32(res[2]);
@@ -350,6 +479,14 @@ namespace UnifiedSmoke
                 int secret = Convert.ToInt32(res[5]);
                 int nsCheck = Convert.ToInt32(res[6]);
                 int msum = Convert.ToInt32(res[7]);
+                bool csTypeOk = Convert.ToBoolean(res[8]);
+                int cloneSum = Convert.ToInt32(res[9]);
+                int rayCheck = Convert.ToInt32(res[10]);
+                int lazyAcc = Convert.ToInt32(res[11]);
+                int customSet = Convert.ToInt32(res[12]);
+                bool excFormatOk = Convert.ToBoolean(res[13]);
+                int vecIdxSum = Convert.ToInt32(res[14]);
+                int ovPick = Convert.ToInt32(res[15]);
                 int cctor = StaticInitProbe.BootMarker;
 
                 // Destroy UnityEngine.Object and run Tick + GC so native pool slot retires atomically!
@@ -365,15 +502,17 @@ namespace UnifiedSmoke
                 bool retireSafe = !Convert.ToBoolean(staleRes[0]);
 
                 if (sum != 500500 || hp != 123 || vec != 15 || mcheck != 85 || seed != 10 ||
-                    cctor != 777 || secret != 42 || nsCheck != 107 || msum != 3520 || !retireSafe)
-                    throw new Exception($"Unexpected Lua result: sum={sum} hp={hp} vec={vec} mcheck={mcheck} seed={seed} cctor={cctor} secret={secret} ns={nsCheck} msum={msum} retireSafe={retireSafe}");
+                    cctor != 777 || secret != 42 || nsCheck != 107 || msum != 3520 || !retireSafe ||
+                    !csTypeOk || cloneSum != 15 || rayCheck != 6 || lazyAcc != 266 || customSet != 33 || !excFormatOk ||
+                    vecIdxSum != 24 || ovPick != 227 || pairCheck != 34 || notifyCheck != 17)
+                    throw new Exception($"Unexpected Lua result: sum={sum} hp={hp} vec={vec} mcheck={mcheck} seed={seed} cctor={cctor} secret={secret} ns={nsCheck} msum={msum} retireSafe={retireSafe} csType={csTypeOk} clone={cloneSum} ray={rayCheck} lazy={lazyAcc} setter={customSet} exc={excFormatOk} vecIdx={vecIdxSum} ovPick={ovPick} pair={pairCheck} notify={notifyCheck}");
 
                 bool inlineVec = xzlua_inline_vectors() != 0;
                 int jit = XZDiagnostics.xzlua_jit_enabled();
                 ulong jitEntries = XZDiagnostics.xzlua_jit_entries();
                 bool fast = env.NativeFastPathActive;
                 uint abi = XZDiagnostics.NativeAbiMask;
-                Debug.Log($"XZSMOKE|inline={inlineVec}|jit={jit}|jitEntries={jitEntries}|fast={fast}|abi={abi}|sum={sum}|hp={hp}|vec={vec}|mixed={mcheck}|cctor={cctor}|secret={secret}|ns={nsCheck}|retire={retireSafe}");
+                Debug.Log($"XZSMOKE|inline={inlineVec}|jit={jit}|jitEntries={jitEntries}|fast={fast}|abi={abi}|sum={sum}|hp={hp}|vec={vec}|mixed={mcheck}|cctor={cctor}|secret={secret}|ns={nsCheck}|retire={retireSafe}|csType={csTypeOk}|clone={cloneSum}|ray={rayCheck}|lazy={lazyAcc}|setter={customSet}|exc={excFormatOk}|vecIdx={vecIdxSum}|ovPick={ovPick}|pair={pairCheck}|notify={notifyCheck}");
             }
         }
     }
@@ -649,10 +788,14 @@ def verify_live(pkg_dir, work, unity):
         kv = parse_kv(smoke_line, 'XZSMOKE')
         check(kv['inline'] == expect['inline'], f'{eng} inline mismatch: {kv}')
         check(kv['jit'] == expect['jit'], f'{eng} jit mismatch: {kv}')
-        check(kv['fast'] == 'True' and kv['abi'] == '1023', f'{eng} fast/abi mismatch (expected 0x3FF=1023): {kv}')
+        check(kv['fast'] == 'True' and kv['abi'] == '2047', f'{eng} fast/abi mismatch (expected 0x7FF=2047): {kv}')
         check(kv['mixed'] == '85' and kv['cctor'] == '777', f'{eng} mixed12/cctor mismatch: {kv}')
         check(kv['secret'] == '42' and kv['ns'] == '107' and kv['retire'] == 'True',
               f'{eng} 0.2.16 runtime invariants mismatch: {kv}')
+        check(kv['csType'] == 'True' and kv['clone'] == '15' and kv['ray'] == '6' and
+              kv['lazy'] == '266' and kv['setter'] == '33' and kv['exc'] == 'True' and
+              kv['vecIdx'] == '24' and kv['ovPick'] == '227' and kv['pair'] == '34' and kv['notify'] == '17',
+              f'{eng} 0.2.17-0.2.19 runtime invariants mismatch: {kv}')
         if expect['need_jit_entries']:
             check(int(kv['jitEntries']) > 0, f'{eng} expected jitEntries > 0: {kv}')
         built_dll_sha = sha((out_bin / 'Control_Data/Plugins/x86_64/xlua.dll').read_bytes())
@@ -669,9 +812,10 @@ def verify_live(pkg_dir, work, unity):
             kill_line = next((l for l in kill_log.read_text('utf8', errors='replace').splitlines() if l.startswith('XZKILL|')), None)
             check(kill_line is not None, 'XZKILL missing in ' + str(kill_log))
             kkv = parse_kv(kill_line, 'XZKILL')
-            check(kkv['fast'] == 'False' and kkv['abi'] == '0' and kkv['sum'] == '5050' and kkv['hp'] == '107',
+            check(kkv['fast'] == 'False' and kkv['abi'] == '0' and kkv['sum'] == '5050' and
+                  kkv['hp'] == '107' and kkv['vsum'] == '9' and kkv['tbl'] == '41',
                   f'Lazy kill-switch failed: {kkv}')
-            kill_switch_proof = dict(nativeFastPathActive=False, abiMask=0, sum=5050, hp=107)
+            kill_switch_proof = dict(nativeFastPathActive=False, abiMask=0, sum=5050, hp=107, vsum=9, tbl=41)
             print('  Lazy kill-switch PASSED:', kkv, flush=True)
 
         results[eng] = dict(
@@ -691,6 +835,16 @@ def verify_live(pkg_dir, work, unity):
             privateAccessibleSecret=int(kv['secret']),
             installCsTableCheck=int(kv['ns']),
             slotRetirementSafe=kv['retire'] == 'True',
+            csTypeLookupOk=kv['csType'] == 'True',
+            structCloneSum=int(kv['clone']),
+            rayTableCheck=int(kv['ray']),
+            lazyMethodAcc=int(kv['lazy']),
+            customSetterVal=int(kv['setter']),
+            exceptionFormatOk=kv['exc'] == 'True',
+            vecIndexerSum=int(kv['vecIdx']),
+            overloadPick=int(kv['ovPick']),
+            bridgePairCheck=int(kv['pair']),
+            bridgeNotifyCheck=int(kv['notify']),
         )
         print(f'  Player {eng} PASSED ({build_s}s): {kv}', flush=True)
 
@@ -804,7 +958,7 @@ def verify_live(pkg_dir, work, unity):
     )
     out_json = work / 'switch_verification.json'
     upm.put(out_json, proof)
-    print('ALL 0.2.16 ARCHITECTURAL HARDENING PROOFS PASSED IN REAL UNITY IL2CPP!', flush=True)
+    print('ALL 0.2.20 ARCHITECTURAL HARDENING PROOFS PASSED IN REAL UNITY IL2CPP!', flush=True)
     return proof
 
 

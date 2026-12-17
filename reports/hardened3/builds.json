@@ -1,0 +1,162 @@
+{
+  "profiles": {
+    "D": {
+      "version": "0.2.20-standard.1",
+      "plugin": "f80b9a5f5e70633262bc638a8656ee163f949a3fb4fe1d297d4abc51a7ea6dae",
+      "changes": {
+        "XLua/Src/DelegateBridge.cs": "f85282ccfea82b48910da90a67109163b3ef833a29340c58a647fbf5137b2a5b",
+        "XLua/Src/Editor/Generator.cs": "3cceb7de8c1384d2f46f0c920bfbec143c8663f84b40fe96735f37c9fe0f996f",
+        "XLua/Src/Editor/Hotfix.cs": "fa261ef76ce2fc82170cafceafbad20de03af7fd41849621bfeee123ec3b99b3",
+        "XLua/Src/LuaEnv.cs": "0b572be3a0cc713d2cae6791865a8463ce70bd87df84420c913e7caa21062b37",
+        "XLua/Src/ObjectCasters.cs": "40b3c7d76c6812b710582729f24d2f848b91396a22b431b894f173954b5306a7",
+        "XLua/Src/ObjectTranslator.cs": "a32dd0ad31ae69d80ec399abc9d8a5e9f99a7dcae41ebac3b5035d7d21faffbe",
+        "XLua/Src/ObjectTranslatorPool.cs": "32081b4164fc050c899a438bb1663be5e1015b20bfacabcc15c3a4de92efe0bd",
+        "XLua/Src/StaticLuaCallbacks.cs": "972ecb73f45764862c7cb275564d2a484a3b7f729d905ba1c6591c6aedf64f22",
+        "XLua/Src/Utils.cs": "35de1d58b40500ea8733baab9b575fc9169cfef75c88a3125ba1760ff7fd827f",
+        "XLua/Src/XZLua/Binding.cs": "671e75151cc11a99be3791e518d55ea63f52b5499d6d27865c53cc0da1c98b89",
+        "XLua/Src/XZLua/BindingModule.cs": "01b4c4b2e41c460fbeee396fc62938871c788f7c257886c6a04163e3c9d80d8a",
+        "XLua/Src/XZLua/CallbackSlots.cs": "737be7173c36df246971b287b06fe89201b4fe8b7d15cfd78fa44f65e10bd4d2",
+        "XLua/Src/XZLua/Editor/PlayerBindings.cs": "2712d8f588b9c15318328bd8aa66993aa6bd8c843fdd6b3665757c52d5143302",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "15be6149a8e568029f1dfaf2bce787d5ae4a9f54f9028de2cceeef1f5be51e37",
+        "XLua/Src/XZLua/MethodAliases.cs": "3869282e1005c741d02e54daeede6eba4eb268104a135f7828fb22809b50011d",
+        "XLua/Src/XZLua/MethodCatalog.cs": "4767bb4299e3aa4b63319f5b436bd22949dc3bcce1cfeb30fe9ffd2c17f04ed6",
+        "XLua/Src/XZLua/MethodDescription.cs": "2bc1458d4645b9b67bf6f9430e41263f4ecaca591ccf3df7df04040b66ba6be2",
+        "XLua/Src/XZLua/ObjectStorage.cs": "c4bdc25ce06fc78d3aee0acd0ac7bf426fed53dba837f143921fe56b38b29bfd",
+        "XLua/Src/XZLua/SignatureCalls.cs": "42902c01f656de4cf25dc387733ff59ddd3afba23ea2e86ea58d824eab661df8"
+      }
+    },
+    "D+": {
+      "version": "0.2.20-bridge.1",
+      "plugin": "a308c49731fcc3280be3634e202a60e0c2261a9a7f4c89de377c78d07dc25219",
+      "changes": {
+        "XLua/Src/DelegateBridge.cs": "270e636971886e35f48f5d93e5a173efd69168fca54887f39685cdddd3c69ef6",
+        "XLua/Src/Editor/Generator.cs": "a0df1f62c3af1d35fc382ff7f313218d304fdb70fa56fd408ce2146c158ba804",
+        "XLua/Src/Editor/Hotfix.cs": "fa261ef76ce2fc82170cafceafbad20de03af7fd41849621bfeee123ec3b99b3",
+        "XLua/Src/LuaEnv.cs": "d1713eca88a764d5559f74019a4d376958163c584691a0608d812547e3cdedd6",
+        "XLua/Src/LuaFunction.cs": "7b060e24545429616ec844b8880bde0b14e3b53a2490cfab5e7b9d3255ce0fea",
+        "XLua/Src/ObjectCasters.cs": "40b3c7d76c6812b710582729f24d2f848b91396a22b431b894f173954b5306a7",
+        "XLua/Src/ObjectTranslator.cs": "151fc264f6ff651c2bf204c46cf8a4db32cee502588539672a9189e8e9cd9c34",
+        "XLua/Src/ObjectTranslatorPool.cs": "32081b4164fc050c899a438bb1663be5e1015b20bfacabcc15c3a4de92efe0bd",
+        "XLua/Src/StaticLuaCallbacks.cs": "bd7d5dcc1b8904526a60c5516d99c111c22ee4692a112aba1a515f686e48be58",
+        "XLua/Src/Utils.cs": "d5f9a4bab360147e143e220cda5d8d3a5542eb60784a083c1ef79a253ea650df",
+        "XLua/Src/XZLua/Binding.cs": "671e75151cc11a99be3791e518d55ea63f52b5499d6d27865c53cc0da1c98b89",
+        "XLua/Src/XZLua/BindingModule.cs": "01b4c4b2e41c460fbeee396fc62938871c788f7c257886c6a04163e3c9d80d8a",
+        "XLua/Src/XZLua/CallbackSlots.cs": "737be7173c36df246971b287b06fe89201b4fe8b7d15cfd78fa44f65e10bd4d2",
+        "XLua/Src/XZLua/Editor/PlayerBindings.cs": "2712d8f588b9c15318328bd8aa66993aa6bd8c843fdd6b3665757c52d5143302",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "15be6149a8e568029f1dfaf2bce787d5ae4a9f54f9028de2cceeef1f5be51e37",
+        "XLua/Src/XZLua/Layout.cs": "806db5edf2cbddd0fcfd0e544fc39a2163e51915641c3b7d8d50174039871b02",
+        "XLua/Src/XZLua/MethodAliases.cs": "3869282e1005c741d02e54daeede6eba4eb268104a135f7828fb22809b50011d",
+        "XLua/Src/XZLua/MethodCatalog.cs": "4767bb4299e3aa4b63319f5b436bd22949dc3bcce1cfeb30fe9ffd2c17f04ed6",
+        "XLua/Src/XZLua/MethodDescription.cs": "2bc1458d4645b9b67bf6f9430e41263f4ecaca591ccf3df7df04040b66ba6be2",
+        "XLua/Src/XZLua/ObjectStorage.cs": "c4bdc25ce06fc78d3aee0acd0ac7bf426fed53dba837f143921fe56b38b29bfd",
+        "XLua/Src/XZLua/ScalarHost.cs": "db66269d40cac700eb0d5bf0c39dfeda4150ca8bced3ad7b822d267312a75319",
+        "XLua/Src/XZLua/SignatureCalls.cs": "42902c01f656de4cf25dc387733ff59ddd3afba23ea2e86ea58d824eab661df8",
+        "XLua/Src/XZLua/VMCalls.cs": "6a9047fcd34b86029c5b6ebca972184cc5751ca24c5ce06a10f531f84866a018"
+      },
+      "extraPlugins": {
+        "android-arm64": {
+          "path": "Runtime/Plugins/Android/libs/arm64-v8a/libxlua.so",
+          "sha256": "ebeb053e12280144768f49b716cfb6e6ce4187d7b004ea21aa285f03cfb056b5",
+          "bytes": 625696
+        },
+        "android-x86_64": {
+          "path": "Runtime/Plugins/Android/libs/x86_64/libxlua.so",
+          "sha256": "e8629d8dc0b730f9b79bf57f74ea917010f609c1504ba8d490cdebb1307acd0d",
+          "bytes": 653192
+        }
+      }
+    },
+    "E1": {
+      "version": "0.2.20-aot.1",
+      "plugin": "3cf83360f0035554f69f17f7e5bf8b7013c4687de4863c241b2ead3c280b4313",
+      "changes": {
+        "XLua/Src/DelegateBridge.cs": "270e636971886e35f48f5d93e5a173efd69168fca54887f39685cdddd3c69ef6",
+        "XLua/Src/Editor/Generator.cs": "a0df1f62c3af1d35fc382ff7f313218d304fdb70fa56fd408ce2146c158ba804",
+        "XLua/Src/Editor/Hotfix.cs": "fa261ef76ce2fc82170cafceafbad20de03af7fd41849621bfeee123ec3b99b3",
+        "XLua/Src/LuaEnv.cs": "d1713eca88a764d5559f74019a4d376958163c584691a0608d812547e3cdedd6",
+        "XLua/Src/LuaFunction.cs": "7b060e24545429616ec844b8880bde0b14e3b53a2490cfab5e7b9d3255ce0fea",
+        "XLua/Src/ObjectCasters.cs": "40b3c7d76c6812b710582729f24d2f848b91396a22b431b894f173954b5306a7",
+        "XLua/Src/ObjectTranslator.cs": "151fc264f6ff651c2bf204c46cf8a4db32cee502588539672a9189e8e9cd9c34",
+        "XLua/Src/ObjectTranslatorPool.cs": "32081b4164fc050c899a438bb1663be5e1015b20bfacabcc15c3a4de92efe0bd",
+        "XLua/Src/StaticLuaCallbacks.cs": "bd7d5dcc1b8904526a60c5516d99c111c22ee4692a112aba1a515f686e48be58",
+        "XLua/Src/Utils.cs": "d5f9a4bab360147e143e220cda5d8d3a5542eb60784a083c1ef79a253ea650df",
+        "XLua/Src/XZLua/Binding.cs": "671e75151cc11a99be3791e518d55ea63f52b5499d6d27865c53cc0da1c98b89",
+        "XLua/Src/XZLua/BindingModule.cs": "01b4c4b2e41c460fbeee396fc62938871c788f7c257886c6a04163e3c9d80d8a",
+        "XLua/Src/XZLua/CallbackSlots.cs": "737be7173c36df246971b287b06fe89201b4fe8b7d15cfd78fa44f65e10bd4d2",
+        "XLua/Src/XZLua/Editor/PlayerBindings.cs": "2712d8f588b9c15318328bd8aa66993aa6bd8c843fdd6b3665757c52d5143302",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "15be6149a8e568029f1dfaf2bce787d5ae4a9f54f9028de2cceeef1f5be51e37",
+        "XLua/Src/XZLua/Layout.cs": "806db5edf2cbddd0fcfd0e544fc39a2163e51915641c3b7d8d50174039871b02",
+        "XLua/Src/XZLua/MethodAliases.cs": "3869282e1005c741d02e54daeede6eba4eb268104a135f7828fb22809b50011d",
+        "XLua/Src/XZLua/MethodCatalog.cs": "4767bb4299e3aa4b63319f5b436bd22949dc3bcce1cfeb30fe9ffd2c17f04ed6",
+        "XLua/Src/XZLua/MethodDescription.cs": "2bc1458d4645b9b67bf6f9430e41263f4ecaca591ccf3df7df04040b66ba6be2",
+        "XLua/Src/XZLua/ObjectStorage.cs": "c4bdc25ce06fc78d3aee0acd0ac7bf426fed53dba837f143921fe56b38b29bfd",
+        "XLua/Src/XZLua/ScalarHost.cs": "db66269d40cac700eb0d5bf0c39dfeda4150ca8bced3ad7b822d267312a75319",
+        "XLua/Src/XZLua/SignatureCalls.cs": "42902c01f656de4cf25dc387733ff59ddd3afba23ea2e86ea58d824eab661df8",
+        "XLua/Src/XZLua/VMCalls.cs": "6a9047fcd34b86029c5b6ebca972184cc5751ca24c5ce06a10f531f84866a018"
+      },
+      "extraPlugins": {
+        "android-arm64": {
+          "path": "Runtime/Plugins/Android/libs/arm64-v8a/libxlua.so",
+          "sha256": "63483acfa14701ddd72619c2b312acc3e60b2d1cde138f6b0dafc8142f5d8115",
+          "bytes": 678568
+        },
+        "android-x86_64": {
+          "path": "Runtime/Plugins/Android/libs/x86_64/libxlua.so",
+          "sha256": "b352fc8d4b225363107d45a37f4c9c96464d6a2d8ea54f0d08646c4718fff230",
+          "bytes": 705152
+        }
+      }
+    },
+    "E2": {
+      "version": "0.2.20-jit.1",
+      "plugin": "1a02300bbb56fdf15984d6c652019be5930822dd6e4028101ab4e060c2a86095",
+      "changes": {
+        "XLua/Src/DelegateBridge.cs": "270e636971886e35f48f5d93e5a173efd69168fca54887f39685cdddd3c69ef6",
+        "XLua/Src/Editor/Generator.cs": "a0df1f62c3af1d35fc382ff7f313218d304fdb70fa56fd408ce2146c158ba804",
+        "XLua/Src/Editor/Hotfix.cs": "fa261ef76ce2fc82170cafceafbad20de03af7fd41849621bfeee123ec3b99b3",
+        "XLua/Src/LuaEnv.cs": "d1713eca88a764d5559f74019a4d376958163c584691a0608d812547e3cdedd6",
+        "XLua/Src/LuaFunction.cs": "7b060e24545429616ec844b8880bde0b14e3b53a2490cfab5e7b9d3255ce0fea",
+        "XLua/Src/ObjectCasters.cs": "40b3c7d76c6812b710582729f24d2f848b91396a22b431b894f173954b5306a7",
+        "XLua/Src/ObjectTranslator.cs": "151fc264f6ff651c2bf204c46cf8a4db32cee502588539672a9189e8e9cd9c34",
+        "XLua/Src/ObjectTranslatorPool.cs": "32081b4164fc050c899a438bb1663be5e1015b20bfacabcc15c3a4de92efe0bd",
+        "XLua/Src/StaticLuaCallbacks.cs": "bd7d5dcc1b8904526a60c5516d99c111c22ee4692a112aba1a515f686e48be58",
+        "XLua/Src/Utils.cs": "d5f9a4bab360147e143e220cda5d8d3a5542eb60784a083c1ef79a253ea650df",
+        "XLua/Src/XZLua/Binding.cs": "671e75151cc11a99be3791e518d55ea63f52b5499d6d27865c53cc0da1c98b89",
+        "XLua/Src/XZLua/BindingModule.cs": "01b4c4b2e41c460fbeee396fc62938871c788f7c257886c6a04163e3c9d80d8a",
+        "XLua/Src/XZLua/CallbackSlots.cs": "737be7173c36df246971b287b06fe89201b4fe8b7d15cfd78fa44f65e10bd4d2",
+        "XLua/Src/XZLua/Editor/PlayerBindings.cs": "2712d8f588b9c15318328bd8aa66993aa6bd8c843fdd6b3665757c52d5143302",
+        "XLua/Src/XZLua/Editor/SignatureGenerator.cs": "15be6149a8e568029f1dfaf2bce787d5ae4a9f54f9028de2cceeef1f5be51e37",
+        "XLua/Src/XZLua/Layout.cs": "806db5edf2cbddd0fcfd0e544fc39a2163e51915641c3b7d8d50174039871b02",
+        "XLua/Src/XZLua/MethodAliases.cs": "3869282e1005c741d02e54daeede6eba4eb268104a135f7828fb22809b50011d",
+        "XLua/Src/XZLua/MethodCatalog.cs": "4767bb4299e3aa4b63319f5b436bd22949dc3bcce1cfeb30fe9ffd2c17f04ed6",
+        "XLua/Src/XZLua/MethodDescription.cs": "2bc1458d4645b9b67bf6f9430e41263f4ecaca591ccf3df7df04040b66ba6be2",
+        "XLua/Src/XZLua/ObjectStorage.cs": "c4bdc25ce06fc78d3aee0acd0ac7bf426fed53dba837f143921fe56b38b29bfd",
+        "XLua/Src/XZLua/ScalarHost.cs": "db66269d40cac700eb0d5bf0c39dfeda4150ca8bced3ad7b822d267312a75319",
+        "XLua/Src/XZLua/SignatureCalls.cs": "42902c01f656de4cf25dc387733ff59ddd3afba23ea2e86ea58d824eab661df8",
+        "XLua/Src/XZLua/VMCalls.cs": "6a9047fcd34b86029c5b6ebca972184cc5751ca24c5ce06a10f531f84866a018"
+      },
+      "extraPlugins": {
+        "android-arm64": {
+          "path": "Runtime/Plugins/Android/libs/arm64-v8a/libxlua.so",
+          "sha256": "dcb74e7b5196bb591d05e815d2ddc386598089b903f0560b3a4cfef24f7fd312",
+          "bytes": 763864
+        },
+        "android-x86_64": {
+          "path": "Runtime/Plugins/Android/libs/x86_64/libxlua.so",
+          "sha256": "6be4ac361f2f35d03ed3c686b36b6e7abb49bad9ea23d6bafcf44e84741d831e",
+          "bytes": 814496
+        }
+      }
+    }
+  },
+  "protocol": 2,
+  "native": {
+    "inputs": "1f5ef863da65889590d0fc39a3559b9e50ec2a737410280cf58546c3e5b67f70",
+    "dlls": {
+      "bridge": "a308c49731fcc3280be3634e202a60e0c2261a9a7f4c89de377c78d07dc25219",
+      "aot": "3cf83360f0035554f69f17f7e5bf8b7013c4687de4863c241b2ead3c280b4313",
+      "jit": "1a02300bbb56fdf15984d6c652019be5930822dd6e4028101ab4e060c2a86095"
+    }
+  },
+  "previousBuilds": "9fdf444535142c4d4af576b3b9ef8e2f68ffbe6cdd274652bd454e0fb16045ba"
+}

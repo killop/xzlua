@@ -14,6 +14,7 @@ namespace XLua
         // Assembly reload creates a new domain. Never retain dynamic/custom methods.
         const int Capacity = 1024;
         static readonly MethodDescription[] recent = new MethodDescription[Capacity];
+        internal static void Reset() => Array.Clear(recent, 0, recent.Length);
         readonly MethodBase member;
         internal readonly Type[] Parameters, Inputs;
         internal readonly int[] In, Out, Ref;
@@ -61,9 +62,13 @@ namespace XLua
         {
             var value = parameter.DefaultValue;
             var type = parameter.ParameterType;
-            if (value == null || value.GetType() == type) return value;
+            if (type.IsByRef) type = type.GetElementType();
+            if (value == null || type.IsInstanceOfType(value)) return value;
             if (value is Missing) return type.IsValueType ? Activator.CreateInstance(type) : Missing.Value;
-            return Convert.ChangeType(value,type);
+            var target = Nullable.GetUnderlyingType(type) ?? type;
+            if (target.IsEnum) return Enum.ToObject(target, value);
+            if (target.IsInterface || target == typeof(object)) return value;
+            return Convert.ChangeType(value, target);
         }
 
         MethodDescription(MethodBase method)

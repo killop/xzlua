@@ -43,11 +43,42 @@ namespace CSObjectWrapEditor
                                  Func<MethodBase, bool> excluded, Func<MemberInfo, bool> excludedField)
         {
             var values = new HashSet<Type>(structs) {
-                typeof(int), typeof(double), typeof(float), typeof(string), typeof(bool)
+                typeof(int), typeof(uint), typeof(long), typeof(ulong),
+                typeof(short), typeof(ushort), typeof(byte), typeof(sbyte),
+                typeof(char), typeof(decimal), typeof(double), typeof(float),
+                typeof(string), typeof(bool)
             };
             var owners = new List<Owner>();
             var plans = new List<string[]>();
             var families = new Dictionary<string,int>(StringComparer.Ordinal);
+            var extendedTypes = new HashSet<Type>();
+            foreach (var extOwner in XLua.Utils.GetAllTypes(false))
+            {
+                if (extOwner == null || !extOwner.IsAbstract || !extOwner.IsSealed ||
+                    !extOwner.IsDefined(typeof(System.Runtime.CompilerServices.ExtensionAttribute), false)) continue;
+                try
+                {
+                    foreach (var extM in extOwner.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly))
+                    {
+                        if (!extM.IsDefined(typeof(System.Runtime.CompilerServices.ExtensionAttribute), false)) continue;
+                        var ps = extM.GetParameters();
+                        if (ps.Length > 0 && ps[0].ParameterType != null)
+                        {
+                            var pt = ps[0].ParameterType;
+                            if (pt.IsGenericParameter)
+                            {
+                                foreach (var c in pt.GetGenericParameterConstraints())
+                                    if (c != null) extendedTypes.Add(c);
+                            }
+                            else
+                            {
+                                extendedTypes.Add(pt);
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
             var flags = BindingFlags.Public | BindingFlags.DeclaredOnly | BindingFlags.Static | BindingFlags.Instance;
             foreach (var type in types.Distinct().Where(t => Name(t) != null).OrderBy(Name, StringComparer.Ordinal))
             {
@@ -63,7 +94,8 @@ namespace CSObjectWrapEditor
                     type.BaseType == typeof(object) && !typeof(UnityEngine.Object).IsAssignableFrom(type) &&
                     !typeof(Delegate).IsAssignableFrom(type) && ctorsNative &&
                     type.GetInterfaces().Length == 0 && type.GetProperties(allDeclared).Length == 0 &&
-                    type.GetNestedTypes(allDeclared).Length == 0;
+                    type.GetEvents(allDeclared).Length == 0 && type.GetNestedTypes(allDeclared).Length == 0 &&
+                    !extendedTypes.Contains(type);
                 bool allNativeLayouts = nativeCapable;
                 if (!type.IsAbstract || !type.IsSealed)
                 {
@@ -72,7 +104,13 @@ namespace CSObjectWrapEditor
                         if (f.IsSpecialName || f.IsLiteral || f.GetRequiredCustomModifiers().Length != 0 ||
                             excludedField(f) || f.IsDefined(typeof(ObsoleteAttribute), false) ||
                             Name(f.FieldType) == null || !values.Contains(f.FieldType) ||
-                            !System.Text.RegularExpressions.Regex.IsMatch(f.Name, @"^[a-zA-Z_]\w*$")) continue;
+                            !System.Text.RegularExpressions.Regex.IsMatch(f.Name, @"^[a-zA-Z_]\w*$"))
+                        {
+                            // Native type discovery rejects classes with unsupported public fields,
+                            // so never strip managed layouts if any field is skipped here.
+                            allNativeLayouts = false;
+                            continue;
+                        }
                         string access = (f.IsStatic ? owner : "o") + ".@" + f.Name;
                         string value = Name(f.FieldType);
                         string get = f.IsStatic ? $"StaticGetter<{value}>(q.Translator,()=>{access})" :
@@ -98,6 +136,7 @@ namespace CSObjectWrapEditor
                             layouts.Add($"if ({match}) {{ q.BindField<{value}>(); return; }}");
                             continue;
                         }
+                        allNativeLayouts = false;
                         members.Add($"if (q.Field(\"{f.Name}\",{(write?"true":"false")})) {{ if (q.Translator != null) q.Accessor = {bind}; return; }}");
                     }
                 }
@@ -146,15 +185,27 @@ namespace CSObjectWrapEditor
                     if (m.IsStatic || m.IsVirtual || m.IsGenericMethod ||
                         (!m.IsSpecialName && !seenMethodNames.Add(m.Name)))
                         allNativeLayouts = false;
-                    if ((!m.IsStatic && type.IsValueType) || m.IsGenericMethod || m.IsDefined(typeof(ObsoleteAttribute), false) || excluded(m)) continue;
+                    if ((!m.IsStatic && type.IsValueType) || m.IsGenericMethod || m.IsDefined(typeof(ObsoleteAttribute), false) || excluded(m))
+                    {
+                        allNativeLayouts = false;
+                        continue;
+                    }
                     var args = m.GetParameters();
-                    if (args.Length + (m.IsStatic ? 0 : 1) > 4) continue;
+                    if (args.Length + (m.IsStatic ? 0 : 1) > 4)
+                    {
+                        allNativeLayouts = false;
+                        continue;
+                    }
                     // Only the declared params tail supports an array slot.
                     // Keep its CLR type in the key, not the expanded element.
                     Type rest = args.Length > 0 && ZLua.Emit.ParamsArrayUtil.IsParamsParameter(args[args.Length-1])
                         ? args[args.Length-1].ParameterType : null;
                     if (rest != null && (!rest.IsArray || rest.GetArrayRank() != 1 || m.ReturnType == rest ||
-                        args.Take(args.Length-1).Any(p => p.ParameterType == rest))) continue;
+                        args.Take(args.Length-1).Any(p => p.ParameterType == rest)))
+                    {
+                        allNativeLayouts = false;
+                        continue;
+                    }
                     Type Element(Type t) => t == rest ? t.GetElementType() : t;
                     string Argument(Type t) => t == rest ? Name(Element(t)) + "[]" : Name(t);
                     var layout = args.Select(a => a.ParameterType).ToList();
@@ -165,10 +216,16 @@ namespace CSObjectWrapEditor
                     if (!m.IsStatic) layout.Insert(0, type);
                     if (m.ReturnType != typeof(void)) layout.Add(m.ReturnType);
                     if (layout.Select(Element).Any(t => t == null || Name(t) == null || (!values.Contains(t) && (t.IsValueType || t.IsInterface))))
+                    {
+                        allNativeLayouts = false;
                         continue;
+                    }
                     // Only parameterize the open receiver. Concrete argument types,
                     // output direction and the selected MethodInfo are never erased.
                     bool nativeAction = !m.IsStatic && !m.IsVirtual && !m.IsSpecialName &&
+                        !m.Name.StartsWith("add_", StringComparison.Ordinal) &&
+                        !m.Name.StartsWith("remove_", StringComparison.Ordinal) &&
+                        !m.Name.StartsWith("op_", StringComparison.Ordinal) &&
                         m.ReturnType == typeof(void) && !pair && rest == null && args.Length <= 1 &&
                         (args.Length == 0 || (!args[0].IsOptional && !args[0].IsOut && !args[0].ParameterType.IsByRef &&
                             (args[0].ParameterType == typeof(int) || args[0].ParameterType == typeof(float) ||
@@ -186,7 +243,11 @@ namespace CSObjectWrapEditor
                     layouts.Add($"if (q.Kind == {condition} && q.B == {Slot(1)} && q.Result == typeof({result}) && q.C == {Slot(2)} && q.D == {Slot(3)})\n" +
                         "            {\n                if (q.Probe) q.Found = true; else q.Factory = " + name + ";\n                return;\n            }");
                 }
-                bool nativeOnly = allNativeLayouts && members.Count == 0 && layouts.Count != 0;
+                // Keep Find entries and shared Layout<O> open-delegate factories available even for
+                // native-capable classes so EnableNativeFastPath=false, ABI probe fallback,
+                // private_accessible, and hook misses never degrade to boxing MethodInfo.Invoke.
+                // Only per-owner ManagedField lambdas are conditionally compiled under XZLUA_MANAGED_FIELDS.
+                bool nativeOnly = false;
                 int layoutId = -1;
                 if (layouts.Count != 0)
                 {
@@ -212,7 +273,7 @@ namespace CSObjectWrapEditor
             // Conditional calls and their CLR field lambdas are removed by
             // the C# compiler only for a Player with the matching native ABI.
             bool native = typeof(XLua.SignatureCalls).Assembly.GetType("XLua.NativeSignature") != null;
-            if (native) code.WriteLine("#if !ENABLE_IL2CPP || !(UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) || !UNITY_2022_3_OR_NEWER || UNITY_2023_1_OR_NEWER || UNITY_EDITOR || HOTFIX_ENABLE");
+            if (native) code.WriteLine("#if !ENABLE_IL2CPP || !((UNITY_STANDALONE_WIN && UNITY_64) || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) || !UNITY_2022_3_OR_NEWER || (UNITY_2023_1_OR_NEWER && !XZLUA_FORCE_NATIVE_ABI) || UNITY_EDITOR || HOTFIX_ENABLE");
             code.WriteLine("#define XZLUA_MANAGED_FIELDS");
             if (native) code.WriteLine("#endif");
             code.WriteLine("using System;");

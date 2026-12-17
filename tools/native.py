@@ -108,6 +108,13 @@ def standard_sources(out):
     if gc.count(sweep) != 1:
         raise ValueError('unexpected Lua cache sweep')
     gc = gc.replace(sweep, '  xzlua_sweep_text(g);\n'+sweep)
+    free_ud = '    case LUA_TUSERDATA: luaM_freemem(L, o, sizeudata(gco2u(o))); break;'
+    if gc.count(free_ud) != 1:
+        raise ValueError('unexpected Lua userdata free')
+    gc = gc.replace(
+        free_ud,
+        '    case LUA_TUSERDATA: xzlua_udata_free(G(L), gco2u(o)); luaM_freemem(L, o, sizeudata(gco2u(o))); break;',
+    )
     hook = '#include "ltm.h"'
     if gc.count(hook) != 1:
         raise ValueError('unexpected Lua collector headers')
@@ -185,7 +192,132 @@ def zluavm_dispatch(vm):
         '  }',
     )
 
-    # 2. Refresh stale/empty verified userdata field ICs before falling back into
+    # 2. Respect L->hookmask (EmmyLua / LuaPanda / debug.sethook) on all VM IC hit paths
+    #    for full hook-parity with D+ (stock Lua) and Editor Mono.
+    vm = replace_once(
+        vm,
+        'if (ZLUA_VM_LIKELY(ic->epoch == curEpoch && zlua_ic_try_get(L, ic, upval, rc, ra))) {',
+        'if (ZLUA_VM_LIKELY(!L->hookmask && ic->epoch == curEpoch && zlua_ic_try_get(L, ic, upval, rc, ra))) {',
+    )
+    vm = replace_once(
+        vm,
+        'if (ZLUA_VM_LIKELY(ic->epoch == curEpoch && zlua_ic_try_get(L, ic, rb, rc, ra))) {',
+        'if (ZLUA_VM_LIKELY(!L->hookmask && ic->epoch == curEpoch && zlua_ic_try_get(L, ic, rb, rc, ra))) {',
+    )
+    vm = replace_once(
+        vm,
+        'if (ZLUA_VM_LIKELY(ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(L, ic, upval, rb, rc))) {',
+        'if (ZLUA_VM_LIKELY(!L->hookmask && ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(L, ic, upval, rb, rc))) {',
+    )
+    vm = replace_once(
+        vm,
+        'if (ZLUA_VM_LIKELY(ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(L, ic, ra, rb, rc))) {',
+        'if (ZLUA_VM_LIKELY(!L->hookmask && ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(L, ic, ra, rb, rc))) {',
+    )
+    vm = replace_once(
+        vm,
+        'if (ZLUA_VM_LIKELY(ic->epoch == curEpoch && ic->kind == ZLUA_IC_OBJ_METHOD &&',
+        'if (ZLUA_VM_LIKELY(!L->hookmask && ic->epoch == curEpoch && ic->kind == ZLUA_IC_OBJ_METHOD &&',
+    )
+    # 2b. Respect L->hookmask on inline-vector read/arithmetic fast paths and
+    #     support Vector2/Vector3 integer indexers (v[0..2] / v[0..2] = val) in-place.
+    vm = replace_once(
+        vm,
+        '          if (mt != NULL && zlua_ic_dispatchable(mt) && ttisshrstring(key) && tsvalue(key)->shrlen == 1) {\n'
+        '            const uint8_t ch = (uint8_t)getstr(tsvalue(key))[0];\n'
+        '            if (ch != 0) {\n'
+        '              const int dims = G(L)->zlua_vtypes[vid].dims;\n'
+        '              if (ch == G(L)->zlua_vtypes[vid].fieldChar[0]) { setfltvalue(val, (lua_Number)t->value_.v2.x); return; }\n'
+        '              if (ch == G(L)->zlua_vtypes[vid].fieldChar[1]) { setfltvalue(val, (lua_Number)t->value_.v2.y); return; }\n'
+        '              if (dims == 3 && ch == G(L)->zlua_vtypes[vid].fieldChar[2]) { setfltvalue(val, (lua_Number)t->z_); return; }\n'
+        '            }\n'
+        '          }',
+        '          if (!L->hookmask && mt != NULL && zlua_ic_dispatchable(mt)) {\n'
+        '            const int dims = G(L)->zlua_vtypes[vid].dims;\n'
+        '            if (ttisshrstring(key) && tsvalue(key)->shrlen == 1) {\n'
+        '              const uint8_t ch = (uint8_t)getstr(tsvalue(key))[0];\n'
+        '              if (ch != 0) {\n'
+        '                if (ch == G(L)->zlua_vtypes[vid].fieldChar[0]) { setfltvalue(val, (lua_Number)t->value_.v2.x); return; }\n'
+        '                if (ch == G(L)->zlua_vtypes[vid].fieldChar[1]) { setfltvalue(val, (lua_Number)t->value_.v2.y); return; }\n'
+        '                if (dims == 3 && ch == G(L)->zlua_vtypes[vid].fieldChar[2]) { setfltvalue(val, (lua_Number)t->z_); return; }\n'
+        '              }\n'
+        '            }\n'
+        '            else if (ttisnumber(key)) {\n'
+        '              lua_Integer idx;\n'
+        '              if (tointeger(key, &idx)) {\n'
+        '                if (idx == 0) { setfltvalue(val, (lua_Number)t->value_.v2.x); return; }\n'
+        '                if (idx == 1) { setfltvalue(val, (lua_Number)t->value_.v2.y); return; }\n'
+        '                if (dims == 3 && idx == 2) { setfltvalue(val, (lua_Number)t->z_); return; }\n'
+        '              }\n'
+        '            }\n'
+        '          }',
+    )
+    vm = replace_once(
+        vm,
+        '          if (mt != NULL && zlua_ic_dispatchable(mt) && ttisshrstring(key) && tsvalue(key)->shrlen == 1) {\n'
+        '            const uint8_t ch = (uint8_t)getstr(tsvalue(key))[0];\n'
+        '            if (ch != 0) {\n'
+        '              const int dims = G(L)->zlua_vtypes[vid].dims;\n'
+        '              int comp = -1;\n'
+        '              if (ch == G(L)->zlua_vtypes[vid].fieldChar[0]) comp = 0;\n'
+        '              else if (ch == G(L)->zlua_vtypes[vid].fieldChar[1]) comp = 1;\n'
+        '              else if (dims == 3 && ch == G(L)->zlua_vtypes[vid].fieldChar[2]) comp = 2;\n'
+        '              if (comp >= 0) {\n'
+        '                lua_Number nv;\n'
+        '                if (!tonumber(val, &nv))\n'
+        '                  luaG_runerror(L, "zlua: expected number for struct float field");\n'
+        '                TValue *mut = (TValue *)t;\n'
+        '                if (comp == 0) mut->value_.v2.x = (float)nv;\n'
+        '                else if (comp == 1) mut->value_.v2.y = (float)nv;\n'
+        '                else mut->z_ = (float)nv;\n'
+        '                return;\n'
+        '              }\n'
+        '            }\n'
+        '          }',
+        '          if (mt != NULL && zlua_ic_dispatchable(mt)) {\n'
+        '            const int dims = G(L)->zlua_vtypes[vid].dims;\n'
+        '            int comp = -1;\n'
+        '            if (ttisshrstring(key) && tsvalue(key)->shrlen == 1) {\n'
+        '              const uint8_t ch = (uint8_t)getstr(tsvalue(key))[0];\n'
+        '              if (ch != 0) {\n'
+        '                if (ch == G(L)->zlua_vtypes[vid].fieldChar[0]) comp = 0;\n'
+        '                else if (ch == G(L)->zlua_vtypes[vid].fieldChar[1]) comp = 1;\n'
+        '                else if (dims == 3 && ch == G(L)->zlua_vtypes[vid].fieldChar[2]) comp = 2;\n'
+        '              }\n'
+        '            }\n'
+        '            else if (ttisnumber(key)) {\n'
+        '              lua_Integer idx;\n'
+        '              if (tointeger(key, &idx) && idx >= 0 && idx < dims) comp = (int)idx;\n'
+        '            }\n'
+        '            if (comp >= 0) {\n'
+        '              lua_Number nv;\n'
+        '              if (!tonumber(val, &nv))\n'
+        '                luaG_runerror(L, "zlua: expected number for struct float field");\n'
+        '              TValue *mut = (TValue *)t;\n'
+        '              if (comp == 0) mut->value_.v2.x = (float)nv;\n'
+        '              else if (comp == 1) mut->value_.v2.y = (float)nv;\n'
+        '              else mut->z_ = (float)nv;\n'
+        '              return;\n'
+        '            }\n'
+        '          }',
+    )
+    vm = replace_once(
+        vm,
+        'if (ZLUA_VM_LIKELY((G(L)->zlua_vtypes[vid].flags & ZLUA_VTYPE_COMP_ADD) != 0)) {',
+        'if (ZLUA_VM_LIKELY(!L->hookmask && (G(L)->zlua_vtypes[vid].flags & ZLUA_VTYPE_COMP_ADD) != 0)) {',
+    )
+    vm = replace_once(
+        vm,
+        'if (ZLUA_VM_LIKELY((G(L)->zlua_vtypes[vid].flags & ZLUA_VTYPE_COMP_SUB) != 0)) {',
+        'if (ZLUA_VM_LIKELY(!L->hookmask && (G(L)->zlua_vtypes[vid].flags & ZLUA_VTYPE_COMP_SUB) != 0)) {',
+    )
+    vm = replace_once(
+        vm,
+        'if (ZLUA_VM_LIKELY((G(L)->zlua_vtypes[vid].flags & ZLUA_VTYPE_COMP_NEG) != 0)) {',
+        'if (ZLUA_VM_LIKELY(!L->hookmask && (G(L)->zlua_vtypes[vid].flags & ZLUA_VTYPE_COMP_NEG) != 0)) {',
+    )
+
+    # 3. Refresh stale/empty verified userdata field ICs before falling back into
     # C# FieldInfo.GetValue/SetValue (eliminates 32B/field boxing after epoch bumps).
     vm = replace_once(
         vm,
@@ -258,7 +390,11 @@ def zluavm_dispatch(vm):
 
 
 def zluavm_gc(gc):
-    """Ensure ZLuaVM GC marks XZLua watched table slots (zlua_index/zlua_newindex) without altering frozen lgc.cpp."""
+    """Ensure ZLuaVM GC marks XZLua watched table slots and notifies xzlua_udata_free before Udata pool reuse."""
+    hdr = '#include "lvm.h"'
+    if gc.count(hdr) != 1:
+        raise ValueError('unexpected ZLuaVM lgc.cpp header')
+    gc = gc.replace(hdr, hdr + '\n\nextern "C" void xzlua_udata_free(global_State *g, void *u);')
     old = (
         '#if ZLUA_FAST_METATABLE && !defined(ZLUA_VM)\n'
         '  if (zlua_ic_dispatchable(h) || (h->zlua_ic_cached & ZLUA_WATCH_SOURCE)) {\n'
@@ -277,7 +413,96 @@ def zluavm_gc(gc):
     )
     if gc.count(old) != 1:
         raise ValueError('unexpected ZLuaVM traversetable guard')
-    return gc.replace(old, new)
+    gc = gc.replace(old, new)
+    free_ud = (
+        '    case LUA_TUSERDATA: {\n'
+        '      Udata *u = gco2u(o);'
+    )
+    if gc.count(free_ud) != 1:
+        raise ValueError('unexpected ZLuaVM freeobj userdata case')
+    gc = gc.replace(
+        free_ud,
+        '    case LUA_TUSERDATA: {\n'
+        '      Udata *u = gco2u(o);\n'
+        '      xzlua_udata_free(G(L), u);',
+    )
+    # Link-time guard symbol referenced by layout.cpp so bypassing tools/native.py
+    # and compiling frozen lgc.cpp directly fails to link instead of shipping a GC UAF.
+    return gc + '\nextern "C" const int xzlua_staged_lgc_guard = 1;\n'
+
+
+def xlua_inline_vec_clone(src):
+    """Allow xlua.structclone(v) and float xlua.genaccessor reads on inline zvec2/zvec3."""
+    old = (
+        '\tif (!is_cs_data(L, 1) || from->fake_id != -1) {\n'
+        '\t\treturn luaL_error(L, "invalid c# struct!");\n'
+        '\t}'
+    )
+    new = (
+        '\tif (!is_cs_data(L, 1)) {\n'
+        '\t\treturn luaL_error(L, "invalid c# struct!");\n'
+        '\t}\n'
+        '\tif (from == NULL) {\n'
+        '\t\tlua_pushvalue(L, 1);\n'
+        '\t\treturn 1;\n'
+        '\t}\n'
+        '\tif (from->fake_id != -1) {\n'
+        '\t\treturn luaL_error(L, "invalid c# struct!");\n'
+        '\t}'
+    )
+    if src.count(old) != 1:
+        raise ValueError('unexpected xlua.c css_clone guard')
+    src = src.replace(old, new)
+    old_float = 'DIRECT_ACCESS(float, lua_pushnumber, lua_tonumber);'
+    new_float = (
+        'extern int zlua_try_read_zvec_any(lua_State *L, int idx, void **outKlass, float *outFloats, int *outDims);\n'
+        'int xlua_struct_get_float(lua_State *L) {\n'
+        '\tCSharpStruct *css = (CSharpStruct *)lua_touserdata(L, 1);\n'
+        '\tint offset = xlua_tointeger(L, lua_upvalueindex(1));\n'
+        '\tfloat val;\n'
+        '\tif (css == NULL) {\n'
+        '\t\tfloat vals[3];\n'
+        '\t\tint dims = 0;\n'
+        '\t\tif (offset >= 0 && (offset & 3) == 0 &&\n'
+        '\t\t    zlua_try_read_zvec_any(L, 1, NULL, vals, &dims) &&\n'
+        '\t\t    (offset >> 2) < dims) {\n'
+        '\t\t\tlua_pushnumber(L, vals[offset >> 2]);\n'
+        '\t\t\treturn 1;\n'
+        '\t\t}\n'
+        '\t\treturn luaL_error(L, "invalid c# struct!");\n'
+        '\t}\n'
+        '\tif (css->fake_id != -1 || css->len < offset + sizeof(float)) {\n'
+        '\t\treturn luaL_error(L, "invalid c# struct!");\n'
+        '\t} else {\n'
+        '\t\tmemcpy(&val, (&(css->data[0]) + offset), sizeof(float));\n'
+        '\t\tlua_pushnumber(L, val);\n'
+        '\t\treturn 1;\n'
+        '\t}\n'
+        '}\n'
+        'int xlua_struct_set_float(lua_State *L) {\n'
+        '\tCSharpStruct *css = (CSharpStruct *)lua_touserdata(L, 1);\n'
+        '\tint offset = xlua_tointeger(L, lua_upvalueindex(1));\n'
+        '\tfloat val;\n'
+        '\tif (css == NULL) {\n'
+        '\t\tfloat vals[3];\n'
+        '\t\tint dims = 0;\n'
+        '\t\tif (zlua_try_read_zvec_any(L, 1, NULL, vals, &dims)) {\n'
+        '\t\t\treturn luaL_error(L, "inline vector (XZLUA_INLINE_VECTORS) cannot be mutated via detached genaccessor setter; assign field directly or remove XZLUA_INLINE_VECTORS / build with XZLUA_BOXED_VECTORS");\n'
+        '\t\t}\n'
+        '\t\treturn luaL_error(L, "invalid c# struct!");\n'
+        '\t}\n'
+        '\tif (css->fake_id != -1 || css->len < offset + sizeof(float)) {\n'
+        '\t\treturn luaL_error(L, "invalid c# struct!");\n'
+        '\t} else {\n'
+        '\t\tval = (float)lua_tonumber(L, 2);\n'
+        '\t\tmemcpy((&(css->data[0]) + offset), &val, sizeof(float));\n'
+        '\t\treturn 0;\n'
+        '\t}\n'
+        '}'
+    )
+    if src.count(old_float) != 1:
+        raise ValueError('unexpected xlua.c float DIRECT_ACCESS')
+    return src.replace(old_float, new_float)
 
 
 def _collect_sources(out, *, standard, posix, luasocket=True):
@@ -314,6 +539,11 @@ def _collect_sources(out, *, standard, posix, luasocket=True):
         if in_socket and not luasocket:
             continue
         if posix and p.name == 'wsocket.c':
+            continue
+        if p.name == 'xlua.c' and not standard:
+            staged_xlua = out/'xlua.c'
+            staged_xlua.write_text(xlua_inline_vec_clone(p.read_text('utf-8-sig')), encoding='utf8', newline='\n')
+            xlua_c.append(staged_xlua)
             continue
         xlua_c.append(p)
     if posix and luasocket:
@@ -471,7 +701,7 @@ def _compile_macos_universal(out, jit, *, standard=False, luasocket=True, bundle
     cxx = subprocess.check_output(['xcrun', '--sdk', 'macosx', '-f', 'clang++'], text=True).strip()
     lipo = subprocess.check_output(['xcrun', '--sdk', 'macosx', '-f', 'lipo'], text=True).strip()
     strip = subprocess.check_output(['xcrun', '--sdk', 'macosx', '-f', 'strip'], text=True).strip()
-    ver = bundle_version or os.environ.get('XZLUA_VERSION') or '0.2.16'
+    ver = bundle_version or os.environ.get('XZLUA_VERSION') or '0.2.20'
     slices = []
     for arch, min_ver in (('arm64', '11.0'), ('x86_64', '10.15')):
         sub = out/arch

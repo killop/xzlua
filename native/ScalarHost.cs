@@ -1,4 +1,4 @@
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_2023_1_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if ENABLE_IL2CPP && ((UNITY_STANDALONE_WIN && UNITY_64) || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && (!UNITY_2023_1_OR_NEWER || XZLUA_FORCE_NATIVE_ABI) && !UNITY_EDITOR && !HOTFIX_ENABLE
 #define XZLUA_NATIVE_SUPPORTED
 #endif
 using System;
@@ -54,6 +54,12 @@ namespace XLua
         }
 
 #if XZLUA_NATIVE_SUPPORTED
+        [DllImport("__Internal", CallingConvention = CallingConvention.Cdecl)]
+        static extern IntPtr xzlua_il2cpp_get_pcall();
+
+        [DllImport(XZNativeLib.Name, CallingConvention = CallingConvention.Cdecl)]
+        static extern void xzlua_set_il2cpp_pcall(IntPtr fn);
+
         [DllImport(XZNativeLib.Name, CallingConvention = CallingConvention.Cdecl)]
         static extern int xzlua_probe_abi(uint sentinelObjHandle, uint sentinelTypeHandle,
             uint sentinelArrayHandle, uint addMethodHandle, uint vecMethodHandle,
@@ -146,6 +152,17 @@ namespace XLua
                     !TryGCHandleToUInt32(hThrow, out uint rawThrow))
                     return false;
 
+                // Register the in-DSO C++ exception trampoline compiled directly
+                // into GameAssembly / libil2cpp BEFORE probing ThrowSentinel() so
+                // exception catching executes inside the throwing DSO on all platforms.
+                try
+                {
+                    IntPtr pcall = xzlua_il2cpp_get_pcall();
+                    if (pcall != IntPtr.Zero) xzlua_set_il2cpp_pcall(pcall);
+                }
+                catch (EntryPointNotFoundException) { }
+                catch (DllNotFoundException) { }
+
                 int ok = xzlua_probe_abi(rawObj, rawType, rawArr, rawAdd, rawVec, rawPod, rawThrow, out uint mask);
                 XZDiagnostics.NativeAbiMask = mask;
                 return ok != 0;
@@ -162,9 +179,35 @@ namespace XLua
                 if (hObj.IsAllocated) hObj.Free();
             }
         }
-
-        readonly bool allowNativeCalls = XZRuntimeOptions.EnableNativeFastPath && EnsureNativeAbiVerified();
 #endif
+
+        static byte SnapshotFastFlags()
+        {
+#if HOTFIX_ENABLE
+            return 0;
+#else
+            if (!XZRuntimeOptions.EnableNativeFastPath) return 0;
+#if XZLUA_NATIVE_SUPPORTED
+            return EnsureNativeAbiVerified() ? (byte)3 : (byte)1;
+#else
+            return 1;
+#endif
+#endif
+        }
+
+        byte fastFlags = SnapshotFastFlags();
+        internal bool AllowFastVm => (fastFlags & 1) != 0;
+#if XZLUA_NATIVE_SUPPORTED
+        bool allowNativeCalls => (fastFlags & 2) != 0;
+        internal void DisableNativeCalls() => fastFlags &= unchecked((byte)~2);
+#endif
+        static string StripNativeExceptionPrefix(string msg)
+        {
+            const string prefix = "c# exception:";
+            if (msg != null && msg.StartsWith(prefix, StringComparison.Ordinal))
+                return msg.Substring(prefix.Length);
+            return msg;
+        }
         static readonly ScalarCallback callback = InvokeScalar;
 
         [DllImport(XZNativeLib.Name, CallingConvention = CallingConvention.Cdecl)]
@@ -206,7 +249,7 @@ namespace XLua
             catch (EntryPointNotFoundException) { missingCatalogApi = true; return; }
             catch (DllNotFoundException) { missingCatalogApi = true; return; }
             if (status < 0) return;
-            if (status > 0) throw new InvalidOperationException(Marshal.PtrToStringUTF8(error));
+            if (status > 0) throw new InvalidOperationException(StripNativeExceptionPrefix(Marshal.PtrToStringUTF8(error)));
             invoked = true;
             XZDiagnostics.Selected(true);
         }
@@ -220,11 +263,15 @@ namespace XLua
         partial void InstallNames(IntPtr state,int methods,int count) =>
             xzlua_defer_names(state,methods,count);
 
-        partial void AttachSlot(int slot, MethodWrap method) =>
-            method.AttachSlot(slot,NativeBinding);
+        partial void AttachSlot(int slot, MethodWrap method)
+        {
+            if (!AllowFastVm) return;
+            method.AttachSlot(slot, NativeBinding);
+        }
 
         partial void RegisterScalar(IntPtr L, int slot, MethodWrap method)
         {
+            if (!AllowFastVm) return;
             bool direct = method != null && method.RegisterSlot(L,slot,NativeBinding);
             if (xzlua_bind(L,slot,direct ? callback : null) != 1)
                 throw new InvalidOperationException("Could not register the method closure");
@@ -244,7 +291,7 @@ namespace XLua
             catch (Exception error)
             {
                 result = 0;
-                xzlua_set_error(error.Message);
+                xzlua_set_error("c# exception:" + error.Message + ",stack:" + error.StackTrace);
                 return 1;
             }
         }

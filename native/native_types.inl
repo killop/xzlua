@@ -40,10 +40,12 @@ static void refreshImages(XZLayouts *p) {
     try {
         std::vector<const void *> next;
         next.reserve(count);
-        // Match ObjectTranslator.assemblies search order: XZLua.Runtime, mscorlib,
-        // System, System.Core, then remaining loaded assemblies in domain order.
-        static const char *const priority[] = {
-            "XZLua.Runtime.dll", "mscorlib.dll", "System.dll", "System.Core.dll"
+        // Match ObjectTranslator.assemblies search order: executing assembly (e.g.
+        // XZLua.Runtime.dll or Assembly-CSharp.dll), mscorlib, System, System.Core,
+        // then remaining loaded assemblies in domain order.
+        const char *primary = p->primaryAssembly.empty() ? "XZLua.Runtime.dll" : p->primaryAssembly.c_str();
+        const char *const priority[] = {
+            primary, "mscorlib.dll", "System.dll", "System.Core.dll"
         };
         std::vector<bool> used(count, false);
         for (const char *wanted : priority) {
@@ -124,8 +126,12 @@ static void pushNativeObject(lua_State *L, XZLayouts *p, void *obj, Layout *plan
     int slot = p->objectStore.add(obj, true, false);
     if (slot < 0) luaL_error(L, "out of memory registering native object");
     ud->index = slot;
-    ud->receiver = obj;
-    ud->layout = plan;
+    // Only expose borrowed receiver/layout pointers if backpointer tracking succeeds,
+    // preserving the single-point retirement invariant even under native OOM.
+    if (p->objectStore.attachUdata(slot, ud)) {
+        ud->receiver = obj;
+        ud->layout = plan;
+    }
     // Cache in xLua's weak-values cache table (same as xlua_pushcsobj).
     // Because __gc is already attached with ud->index == slot, even a LUA_ERRMEM
     // inside lua_rawseti will cleanly collect ud and release the native slot.
@@ -164,6 +170,7 @@ static int xzlua_native_gc(lua_State *L) {
 #endif
             o->receiver = nullptr;
             o->layout = nullptr;
+            p->objectStore.detachUdata(id, o);
             o->index = -1;
             void *oldObj = nullptr;
             bool hadCleanup = false;
@@ -222,8 +229,8 @@ static int xzlua_native_ctor(lua_State *L) {
 static int xzlua_native_cls_index(lua_State *L) {
     auto *plan = static_cast<Layout *>(lua_touserdata(L, lua_upvalueindex(1)));
     auto *p = xzlua_store(G(L));
-    if (!plan || !p) return 0;
-    const char *key = lua_isstring(L, 2) ? lua_tostring(L, 2) : nullptr;
+    if (!plan || !p || table(L, 1) != plan->type) return 0;
+    const char *key = (lua_type(L, 2) == LUA_TSTRING) ? lua_tostring(L, 2) : nullptr;
     if (key && std::strcmp(key, "UnderlyingSystemType") == 0) {
         callMaterialize(L, p, plan, MatOp::UnderlyingType, nullptr, 1);
         // Cache cls.UnderlyingSystemType = type so future typeof(T) is a rawget.
@@ -428,10 +435,10 @@ static void *findPublicDeclaredMethod(const Metadata &api, void *klass, const ch
 
 // methods.__index: resolve declared method or event lazily on first access.
 static int xzlua_native_method_index(lua_State *L) {
-    if (!lua_isstring(L, 2)) return 0;
+    if (lua_type(L, 2) != LUA_TSTRING) return 0;
     auto *plan = static_cast<Layout *>(lua_touserdata(L, lua_upvalueindex(1)));
     auto *p = xzlua_store(G(L));
-    if (!plan || !p) return 0;
+    if (!plan || !p || table(L, 1) != plan->methodsTable) return 0;
     const char *name = lua_tostring(L, 2);
     const auto &api = runtime();
     // Public (6), non-Static (0x10), non-SpecialName (0x800), non-Virtual (0x40), non-generic.
@@ -451,6 +458,11 @@ static int xzlua_native_method_index(lua_State *L) {
             lua_pushcclosure(L, xzlua_native_action_call, 6);
         } else {
             callMaterialize(L, p, plan, MatOp::Method, name, 1);
+            // Guard against re-entrant population during callMaterialize (matches delayedMethod).
+            lua_pushvalue(L, 2);
+            lua_rawget(L, 1);
+            if (!lua_isnil(L, -1)) return 1;
+            lua_pop(L, 1);
         }
         // Cache in methods[name] so subsequent lookups are rawget hits.
         lua_pushvalue(L, 2);
@@ -482,6 +494,10 @@ static int xzlua_native_method_index(lua_State *L) {
     if (addM) {
         callMaterialize(L, p, plan, MatOp::Event, name, 1);
         lua_pushvalue(L, 2);
+        lua_rawget(L, 1);
+        if (!lua_isnil(L, -1)) return 1;
+        lua_pop(L, 1);
+        lua_pushvalue(L, 2);
         lua_pushvalue(L, -2);
         rawsetWatched(L, 1);
         return 1;
@@ -491,10 +507,10 @@ static int xzlua_native_method_index(lua_State *L) {
 
 // getters.__index / setters.__index: create lazy field accessor only if needed.
 static int xzlua_native_field_index(lua_State *L) {
-    if (!lua_isstring(L, 2)) return 0;
+    if (lua_type(L, 2) != LUA_TSTRING) return 0;
     auto *plan = static_cast<Layout *>(lua_touserdata(L, lua_upvalueindex(1)));
     const int write = static_cast<int>(lua_tointeger(L, lua_upvalueindex(2)));
-    if (!plan) return 0;
+    if (!plan || table(L, 1) != (write ? plan->settersTable : plan->gettersTable)) return 0;
     size_t len = 0;
     const char *name = lua_tolstring(L, 2, &len);
     for (size_t i = 0; i < plan->fields.size(); ++i) {
@@ -514,13 +530,11 @@ static int xzlua_native_field_index(lua_State *L) {
     return 0;
 }
 
-// Set CS.<ns>.<name> = cls (cls is at clsIdx, pops nothing).
-// Every created intermediate namespace table receives CS's namespace metatable
-// and ['.fqn'] so lazy CS.<ns>.<OtherType> lookups continue to work identically
-// to xLua's LuaEnv namespace metatables.
-static bool installCSTable(lua_State *L, const char *fqn, size_t len, int clsIdx) {
+// Prepare CS.<ns> parent namespace table and leaf key string on stack WITHOUT
+// publishing `cls` yet (so no `Layout*` closure becomes visible before final commit).
+// On success pushes [parentNsTable, leafKeyString] (+2 stack slots) and returns true.
+static bool prepareCSParentTable(lua_State *L, const char *fqn, size_t len) {
     const int savedTop = lua_gettop(L);
-    clsIdx = lua_absindex(L, clsIdx);
     if (!lua_checkstack(L, 8)) return false;
     lua_pushlstring(L, "xlua_csharp_namespace", 21);
     lua_rawget(L, LUA_REGISTRYINDEX);
@@ -554,10 +568,10 @@ static bool installCSTable(lua_State *L, const char *fqn, size_t len, int clsIdx
         lua_remove(L, -2);
         start = i + 1;
     }
+    // Keep only [parentNsTable, leafKeyString] above savedTop.
+    lua_replace(L, csIdx);
+    lua_settop(L, csIdx);
     lua_pushlstring(L, fqn + start, len - start);
-    lua_pushvalue(L, clsIdx);
-    lua_rawset(L, -3);
-    lua_settop(L, savedTop);
     return true;
 }
 
@@ -682,18 +696,17 @@ static Layout *analyzeNativeType(global_State *owner, XZLayouts *p, void *klass,
             const size_t off = api.offset(f);
             if (off >= INT32_MAX || off < sizeof(void *) * 2 || off + width > instSize) return nullptr;
             bool writable = (fflags & 0x0020) == 0; // !InitOnly
-            if (kind == ZLUA_IC_OBJ_FIELD_STRING && !api.store) writable = false;
+            if (kind == ZLUA_IC_OBJ_FIELD_STRING && (!api.store || p->freshStrings)) writable = false;
             fields.push_back({fname, static_cast<unsigned>(off), kind, false, writable});
         }
 
-        auto *plan = new Layout{owner, klass, nullptr, nullptr};
+        auto *plan = new Layout(owner, klass, nullptr, nullptr);
         try {
             plan->nativeType = true;
             plan->ctor = defaultCtor;
             plan->hasCctor = hasCctor;
             plan->fullName.assign(fqn, len);
             plan->fields = std::move(fields);
-            p->types.push_back(plan);
         } catch (...) {
             delete plan;
             return nullptr;
@@ -704,24 +717,47 @@ static Layout *analyzeNativeType(global_State *owner, XZLayouts *p, void *klass,
     }
 }
 
-// Phase B (pure Lua C API publication, ZERO live C++ destructors on stack):
-// Safe across Lua longjmp in XZ_STANDARD; plan is already owned by p->types.
-static bool publishNativeTypeLua(lua_State *L, XZLayouts *p, Layout *plan) {
-    if (!lua_checkstack(L, 16)) {
-        if (!p->types.empty() && p->types.back() == plan) p->types.pop_back();
-        delete plan;
+// Pre-reserve all C++ containers needed by publishNativeTypeLua BEFORE mutating Lua
+// state so final commit after installCSTable is noexcept/infallible.
+static bool reserveNativeTypeCommit(XZLayouts *p) {
+    if (!p->classToLayout.reserve(1) || !p->typeIdToLayout.reserve(1))
+        return false;
+    try {
+        p->types.reserve(p->types.size() + 1);
+        return true;
+    } catch (...) {
         return false;
     }
+}
+
+// Phase B (pure Lua C API publication, ZERO live C++ destructors on stack):
+// Safe across Lua longjmp in XZ_STANDARD; caller owns `plan` until this returns true.
+// Transaction invariant:
+//   1. Build ALL private Lua objects + intermediate CS namespace tables (zero `plan` exposure).
+//   2. Re-check classToLayout & LUA_REGISTRYINDEX[fqn] in case a GC finalizer during Step 1
+//      re-entrantly registered this same type (prevents split-brain duplicate registration).
+//   3. Reserve C++ containers AFTER all GC-triggering allocations complete (prevents
+//      std::bad_alloc or silent PtrMap drop after re-entrant TypeB registration).
+//   4. Anchor `mt` (`typeId`) and `cls` (`clsRef`) in registry, write LUA_REGISTRYINDEX[fqn]
+//      first and `parentNs[leafKey] = cls` last (neither rawset triggers __gc), then commit
+//      C++ maps infallibly. Any earlier failure leaves zero global references to `plan`.
+static bool publishNativeTypeLua(lua_State *L, XZLayouts *p, Layout *plan, int fqnArgIdx) {
+    if (!lua_checkstack(L, 24))
+        return false;
     const int savedTop = lua_gettop(L);
 
-    // 1. Create metatable registered under fqn in LUA_REGISTRYINDEX.
-    // Abort cleanly if another type already registered the same FQN (cross-assembly collision).
-    if (!luaL_newmetatable(L, plan->fullName.c_str())) {
+    // 1. Reuse caller-rooted fqn string and verify no existing registry metatable.
+    const int fqnIdx = fqnArgIdx;
+    lua_pushvalue(L, fqnIdx);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    if (!lua_isnil(L, -1)) {
         lua_settop(L, savedTop);
-        if (!p->types.empty() && p->types.back() == plan) p->types.pop_back();
-        delete plan;
         return false;
     }
+    lua_pop(L, 1);
+
+    // Build metatable privately on the Lua stack (NOT in LUA_REGISTRYINDEX[fqn] yet).
+    lua_createtable(L, 1, 6);
     const int mtIdx = lua_gettop(L);
     plan->mt = table(L, mtIdx);
 
@@ -729,11 +765,9 @@ static bool publishNativeTypeLua(lua_State *L, XZLayouts *p, Layout *plan) {
     lua_pushnumber(L, 1);
     lua_rawset(L, mtIdx);
 
-    lua_pushvalue(L, mtIdx);
-    const int typeId = luaL_ref(L, LUA_REGISTRYINDEX);
-    plan->typeId = typeId;
-    lua_pushnumber(L, typeId);
-    lua_rawseti(L, mtIdx, 1);
+    lua_pushlstring(L, "__name", 6);
+    lua_pushvalue(L, fqnIdx);
+    lua_rawset(L, mtIdx);
 
     // __gc -> xzlua_native_gc(upvalue 1 = GcMeta)
     lua_pushlstring(L, "__gc", 4);
@@ -831,18 +865,52 @@ static bool publishNativeTypeLua(lua_State *L, XZLayouts *p, Layout *plan) {
     lua_pushvalue(L, clsMetaIdx);
     lua_setmetatable(L, clsIdx);
 
-    // Install CS.<ns>.<name> = cls (with proper namespace metatable & .fqn).
-    if (!installCSTable(L, plan->fullName.c_str(), plan->fullName.size(), clsIdx)) {
-        luaL_unref(L, LUA_REGISTRYINDEX, typeId);
-        lua_pushnil(L);
-        lua_setfield(L, LUA_REGISTRYINDEX, plan->fullName.c_str());
+    // Prepare intermediate CS namespace chain BEFORE touching any global registry or `plan` table.
+    if (!prepareCSParentTable(L, plan->fullName.c_str(), plan->fullName.size())) {
         lua_settop(L, savedTop);
-        if (!p->types.empty() && p->types.back() == plan) p->types.pop_back();
-        delete plan;
+        return false;
+    }
+    const int parentNsIdx = lua_gettop(L) - 1;
+    const int leafKeyIdx = lua_gettop(L);
+
+    // 3. Post-build re-entrancy barrier: if any GC finalizer during Step 1/2 already
+    // registered this same klass or fqn, abort cleanly without touching global state.
+    if (p->classToLayout.find(reinterpret_cast<uintptr_t>(plan->klass)) != nullptr) {
+        lua_settop(L, savedTop);
+        return false;
+    }
+    lua_pushvalue(L, fqnIdx);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    if (!lua_isnil(L, -1)) {
+        lua_settop(L, savedTop);
+        return false;
+    }
+    lua_pop(L, 1);
+
+    // 4. Atomic global commit:
+    // Reserve C++ slots BEFORE any Lua registry writes so C++ OOM aborts with
+    // zero registry mutations. Then anchor mt (typeId) and cls (clsRef), write
+    // mt[1] = typeId BEFORE watch(plan->mt) (avoiding ZLUA_WATCH_REVOKED on E1/E2),
+    // write LUA_REGISTRYINDEX[fqn] = mt, attach IC watch hooks, and publish parentNs[leafKey] = cls.
+    if (!reserveNativeTypeCommit(p)) {
+        lua_settop(L, savedTop);
         return false;
     }
 
-    // Connect Layout IC hooks (same as xzlua_publish_class).
+    lua_pushvalue(L, mtIdx);
+    const int typeId = luaL_ref(L, LUA_REGISTRYINDEX);
+    plan->typeId = typeId;
+    lua_pushnumber(L, typeId);
+    lua_rawseti(L, mtIdx, 1);
+
+    lua_pushvalue(L, clsIdx);
+    plan->clsRef = luaL_ref(L, LUA_REGISTRYINDEX);
+
+    lua_pushvalue(L, fqnIdx);
+    lua_pushvalue(L, mtIdx);
+    lua_rawset(L, LUA_REGISTRYINDEX);
+
+    // Connect Layout IC watch hooks AFTER all writes to `mt` (including mt[1] = typeId) are finished.
     plan->read = binding(L, plan->mt, TM_INDEX);
     plan->write = binding(L, plan->mt, TM_NEWINDEX);
 #ifndef XZ_STANDARD
@@ -856,75 +924,172 @@ static bool publishNativeTypeLua(lua_State *L, XZLayouts *p, Layout *plan) {
     }
 #endif
 
-    const bool okClass = p->classToLayout.set(reinterpret_cast<uintptr_t>(plan->klass), plan);
-    const bool okTypeId = okClass && p->typeIdToLayout.set(static_cast<uintptr_t>(typeId) + 1, plan);
-    if (!okTypeId) {
-        if (okClass) p->classToLayout.set(reinterpret_cast<uintptr_t>(plan->klass), nullptr);
-        luaL_unref(L, LUA_REGISTRYINDEX, typeId);
-        lua_pushnil(L);
-        lua_setfield(L, LUA_REGISTRYINDEX, plan->fullName.c_str());
-        lua_settop(L, savedTop);
-        return false;
-    }
+    lua_pushvalue(L, leafKeyIdx);
+    lua_pushvalue(L, clsIdx);
+    lua_rawset(L, parentNsIdx);
+
+    // All three C++ containers were just reserved with zero intervening allocations: infallible.
+    p->classToLayout.set(reinterpret_cast<uintptr_t>(plan->klass), plan);
+    p->typeIdToLayout.set(static_cast<uintptr_t>(typeId) + 1, plan);
+    p->types.push_back(plan);
 
     lua_settop(L, savedTop);
     return true;
 }
 
-static bool tryRegisterNativeType(lua_State *L, XZLayouts *p, void *klass, const char *fqn, size_t len) {
-    Layout *plan = analyzeNativeType(G(L), p, klass, fqn, len);
-    if (!plan) return false;
-    return publishNativeTypeLua(L, p, plan);
+// Infallible zero-allocation direct registry slot clearing: never allocates, never throws
+// LUA_ERRMEM even under persistent OOM or long (>40B) FQN strings.
+static void clearRegistryEntryZeroAlloc(lua_State *L, Layout *plan, TString *fqnStr, bool clearRefs) {
+    Table *reg = hvalue(&G(L)->l_registry);
+    if (plan->mt != nullptr && fqnStr != nullptr) {
+        const TValue *v = luaH_getstr(reg, fqnStr);
+        if (ttistable(v) && hvalue(v) == plan->mt)
+            setnilvalue(const_cast<TValue *>(v));
+    }
+    if (clearRefs) {
+        if (plan->clsRef > 0) {
+            const TValue *v = luaH_getint(reg, plan->clsRef);
+            if (!ttisnil(v)) setnilvalue(const_cast<TValue *>(v));
+            plan->clsRef = LUA_NOREF;
+        }
+        if (plan->typeId > 0) {
+            const TValue *v = luaH_getint(reg, plan->typeId);
+            if (!ttisnil(v)) setnilvalue(const_cast<TValue *>(v));
+            plan->typeId = 0;
+        }
+    }
 }
 
-// Protected Lua C trampoline for P/Invoke callers (xzlua_find_native_type) so no
-// LUA_ERRMEM longjmp / lua_longjmp* can ever escape across a managed P/Invoke frame.
+// Protected Lua C trampoline for both P/Invoke (xzlua_find_native_type) and
+// Lua (xzlua_native_import_type) callers so LUA_ERRMEM never leaks `plan` or
+// leaves dangling Table* pointers in p->types, CS, or LUA_REGISTRYINDEX[fqn].
 static int xzlua_publish_native_type_protected(lua_State *L) {
     auto *p = static_cast<XZLayouts *>(lua_touserdata(L, 1));
     auto *plan = static_cast<Layout *>(lua_touserdata(L, 2));
-    lua_pushboolean(L, (p && plan && publishNativeTypeLua(L, p, plan)) ? 1 : 0);
+    lua_pushboolean(L, (p && plan && lua_type(L, 3) == LUA_TSTRING && publishNativeTypeLua(L, p, plan, 3)) ? 1 : 0);
+    return 1;
+}
+
+static int xzlua_push_fqn_protected(lua_State *L) {
+    auto *plan = static_cast<Layout *>(lua_touserdata(L, 1));
+    if (!plan) return 0;
+    lua_pushlstring(L, plan->fullName.c_str(), plan->fullName.size());
     return 1;
 }
 
 static bool tryRegisterNativeTypeProtected(lua_State *L, XZLayouts *p, void *klass, const char *fqn, size_t len) {
     Layout *plan = analyzeNativeType(G(L), p, klass, fqn, len);
     if (!plan) return false;
-    if (!lua_checkstack(L, 4)) {
-        if (!p->types.empty() && p->types.back() == plan) p->types.pop_back();
+    if (!lua_checkstack(L, 6)) {
         delete plan;
         return false;
     }
+    // Root the fqn Lua TString on our stack frame BEFORE calling publish so OOM rollback
+    // can clear LUA_REGISTRYINDEX[fqn] with zero allocations even for long (>40B) FQNs.
+    lua_pushcfunction(L, xzlua_push_fqn_protected);
+    lua_pushlightuserdata(L, plan);
+    if (lua_pcall(L, 1, 1, 0) != LUA_OK || lua_type(L, -1) != LUA_TSTRING) {
+        lua_pop(L, 1);
+        delete plan;
+        return false;
+    }
+    const int fqnRootIdx = lua_gettop(L);
+
     lua_pushcfunction(L, xzlua_publish_native_type_protected);
     lua_pushlightuserdata(L, p);
     lua_pushlightuserdata(L, plan);
-    if (lua_pcall(L, 2, 1, 0) != LUA_OK) {
-        lua_pop(L, 1); // pop error object; plan remains owned by p->types for teardown
+    lua_pushvalue(L, fqnRootIdx);
+    const int status = lua_pcall(L, 3, 1, 0);
+    if (status != LUA_OK) {
+        lua_pop(L, 1); // pop error object
+        TString *fqnStr = tsvalue(zlua_index2value(L, fqnRootIdx));
+        // 1. Infallibly remove zombie LUA_REGISTRYINDEX[fqn] with ZERO allocations first.
+        clearRegistryEntryZeroAlloc(L, plan, fqnStr, /*clearRefs=*/false);
+        // 2. Best-effort recycle clsRef/typeId into luaL_ref freelist when memory allows.
+        runLuaProtected(L, [&](lua_State *s) {
+            if (plan->clsRef != LUA_NOREF) {
+                luaL_unref(s, LUA_REGISTRYINDEX, plan->clsRef);
+                plan->clsRef = LUA_NOREF;
+            }
+            if (plan->typeId > 0) {
+                luaL_unref(s, LUA_REGISTRYINDEX, plan->typeId);
+                plan->typeId = 0;
+            }
+        });
+        // 3. If luaL_unref threw LUA_ERRMEM (e.g. registry key 0 rehash), clear ref slots directly.
+        clearRegistryEntryZeroAlloc(L, plan, fqnStr, /*clearRefs=*/true);
+        lua_pop(L, 1); // pop fqnRootIdx
+        delete plan;
         return false;
     }
     const bool ok = lua_toboolean(L, -1) != 0;
-    lua_pop(L, 1);
-    return ok;
+    lua_pop(L, 2); // pop bool result + fqnRootIdx
+    if (!ok) {
+        delete plan;
+        // If a GC finalizer registered this exact klass re-entrantly while we built `plan`,
+        // treat registration as succeeded so caller reuses the winning Layout.
+        auto *winner = static_cast<Layout *>(p->classToLayout.find(reinterpret_cast<uintptr_t>(klass)));
+        return winner != nullptr && winner->nativeType;
+    }
+    return true;
 }
 
 static int xzlua_native_import_type(lua_State *L) {
     auto *p = xzlua_store(G(L));
-    if (!L->hookmask && p && p->typesReady && p->objectStore.active && lua_type(L, 1) == LUA_TSTRING) {
-        size_t len = 0;
-        const char *fqn = lua_tolstring(L, 1, &len);
-        if (fqn && len > 0 && !hasSpecialTypeChar(fqn, len)) {
-            void *klass = findClassByFqn(p, fqn, len);
-            if (!klass) {
-                lua_pushnil(L);
-                return 1;
+    if (p && p->typesReady && p->objectStore.active) {
+        // Support CS[obj:GetType()] / CS[typeof(T)] for un-materialized natively registered types:
+        // verify the userdata's CLR object is genuinely a System.RuntimeType before calling api.type().
+        if (lua_type(L, 1) == LUA_TUSERDATA && p->runtimeTypeClass) {
+            const auto &api = runtime();
+            void *ud = lua_touserdata(L, 1);
+            const size_t udLen = ud ? lua_rawlen(L, 1) : 0;
+            int slot = -1;
+            if (udLen == sizeof(XZObject)) {
+                auto *o = static_cast<XZObject *>(ud);
+                if (o->magic == XZ_OBJECT_MAGIC) slot = o->index;
+            } else if (udLen == sizeof(int)) {
+                // Verify xlua_tag() on metatable (matches xlua_tocsobj_safe) so foreign
+                // 4-byte C userdata colliding with an active slot never triggers materialization.
+                if (lua_getmetatable(L, 1)) {
+                    lua_pushlightuserdata(L, xlua_tag());
+                    lua_rawget(L, -2);
+                    const bool isXluaUd = !lua_isnil(L, -1);
+                    lua_pop(L, 2);
+                    if (isXluaUd) std::memcpy(&slot, ud, sizeof(slot));
+                }
             }
-            auto *existing = static_cast<Layout *>(p->classToLayout.find(reinterpret_cast<uintptr_t>(klass)));
-            if (existing && existing->nativeType) {
-                lua_pushboolean(L, 1);
-                return 1;
+            void *obj = nullptr;
+            if (slot >= 0 && p->objectStore.tryGet(slot, obj) && obj && api.klass(obj) == p->runtimeTypeClass) {
+                void *klass = api.type(obj);
+                auto *existing = klass ? static_cast<Layout *>(p->classToLayout.find(reinterpret_cast<uintptr_t>(klass))) : nullptr;
+                if (existing && existing->nativeType) {
+                    // Adopt atomically so CS[type] = cls is populated in xlua_csharp_namespace.
+                    callMaterialize(L, p, existing, MatOp::UnderlyingType, nullptr, 0);
+                    lua_pushboolean(L, 1);
+                    return 1;
+                }
             }
-            if (!existing && tryRegisterNativeType(L, p, klass, fqn, len)) {
-                lua_pushboolean(L, 1);
-                return 1;
+            // Not a natively registered type: fall through to C# StaticLuaCallbacks.ImportType.
+        }
+        if (!L->hookmask && lua_type(L, 1) == LUA_TSTRING) {
+            size_t len = 0;
+            const char *fqn = lua_tolstring(L, 1, &len);
+            if (fqn && len > 0 && !hasSpecialTypeChar(fqn, len)) {
+                void *klass = findClassByFqn(p, fqn, len);
+                if (klass) {
+                    auto *existing = static_cast<Layout *>(p->classToLayout.find(reinterpret_cast<uintptr_t>(klass)));
+                    if (existing && existing->nativeType) {
+                        lua_pushboolean(L, 1);
+                        return 1;
+                    }
+                    if (!existing && tryRegisterNativeTypeProtected(L, p, klass, fqn, len)) {
+                        lua_pushboolean(L, 1);
+                        return 1;
+                    }
+                }
+                // Note: if findClassByFqn returns nullptr (e.g. refreshImages OOM or dynamic
+                // assembly not yet scanned), fall through to C# StaticLuaCallbacks.ImportType
+                // instead of caching an empty namespace table in CS.<Type>.
             }
         }
     }

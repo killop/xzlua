@@ -235,7 +235,7 @@
          {
 +#if UNITY_2022_3_OR_NEWER
 +            // PlayerBindings already validated the Player assembly before stripping.
-+            if (PlayerBindings.Enabled(target)) return;
++            if (PlayerBindings.Enabled(target, PlayerBindings.LastBuildSubtarget)) return;
 +#endif
              if (EditorApplication.isCompiling || Application.isPlaying)
              {
