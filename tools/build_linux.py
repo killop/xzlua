@@ -87,6 +87,14 @@ def compile_linux(out, jit, *, standard=False, luasocket=True, max_glibc=(2, 28)
     is_gcc = 'clang' not in Path(cc).name.lower()
 
     vm, xlua, src = native._collect_sources(out, standard=standard, posix=True, luasocket=luasocket)
+    # On ELF/Linux, luaconf.h defines LUA_API as `extern`. GCC rejects `extern "C" extern void`
+    # ("invalid use of 'extern' in linkage specification"), whereas explicit default visibility
+    # inside `extern "C"` works identically on GCC and Clang without altering frozen sources.
+    staged_mem = out / 'memory.cpp'
+    if not standard and staged_mem.is_file():
+        mem_txt = staged_mem.read_text('utf8')
+        fixed_mem = mem_txt.replace('extern "C" LUA_API void', 'extern "C" __attribute__((visibility("default"))) void')
+        staged_mem.write_text(fixed_mem, encoding='utf8', newline='\n')
     common = [
         '-fPIC', '-ffunction-sections', '-fdata-sections',
         '-D_GNU_SOURCE', '-D_DEFAULT_SOURCE=1', '-D_LARGEFILE_SOURCE=1', '-D_FILE_OFFSET_BITS=64',
