@@ -6,8 +6,8 @@
   "defaultEngine": "E1",
   "folder": "com.funplus.xzlua",
   "archive": "com.funplus.xzlua-0.2.15.tgz",
-  "sha256": "e1462ab1af4637052559fd3e7abd420c558f7ef9d08e40e30a04d35c88e69568",
-  "content": "72838a3382251ed60f3c6202c9d54afa9878afc6811856199f0977cffc4fe038",
+  "sha256": "903f2be2fe4dd6cb5ce60546ea635614fa4856a45500ed41f857bc85884c0c26",
+  "content": "cdd1dd7407ec06bc7f026861cb1f7d1e2e24771ec660a38fbfca77e8f355b8dc",
   "native": {
     "inputs": "3227a76e4108e1e295b659dbc2d13d7ab2f09b59cd99e1830341e2143c64243e",
     "dlls": {
@@ -53,7 +53,10 @@
       "plugins": {
         "x86_64/xlua.dll": "c0a79c3320d4bda7bf68afef7dd3bd320a4273351849ed0583b103d012491076",
         "Android/libs/arm64-v8a/libxlua.so": "6ef717adefee99f973e10892b431de7d9cb9c97a510320f5a9986f6b53d32968",
-        "Android/libs/x86_64/libxlua.so": "8cc0a47502a35a570eed6cf681cc8af3bc13a8a9515f391f54c61dcca8b4edac"
+        "Android/libs/x86_64/libxlua.so": "8cc0a47502a35a570eed6cf681cc8af3bc13a8a9515f391f54c61dcca8b4edac",
+        "iOS/libxlua.a": "6e5e99b781f3cbec2b768f54c446cf63db22d5284787a7b955f07bc753fb450b",
+        "macOS/xlua.bundle": "1e6740a08c3c13e46579517146b9214155d0d9577da35693ffab2c985fb39fca",
+        "Linux/x86_64/libxlua.so": "2f59c8373e8ff2622a5f6117f1817bacdef7d1480696170f5993152fd97e0363"
       }
     },
     "E1": {
@@ -74,7 +77,10 @@
       "plugins": {
         "x86_64/xlua.dll": "af27b8d630e67afba35ab676bc9bb44a278543fd77cd638aed8ec2ee868622a1",
         "Android/libs/arm64-v8a/libxlua.so": "98a8c212bdd86881069d1441bf00ff4d12522f03702c3bc2d2f6bc563ec8d823",
-        "Android/libs/x86_64/libxlua.so": "11714f8fd1b0acbc8b9303ba0ef4c9957fbe3b0380a2dc13fc770cd25977972b"
+        "Android/libs/x86_64/libxlua.so": "11714f8fd1b0acbc8b9303ba0ef4c9957fbe3b0380a2dc13fc770cd25977972b",
+        "iOS/libxlua.a": "527f9d092bd3c03a6d58b81fb16f574a19de22dca3e91baf647bc705d69bcb9e",
+        "macOS/xlua.bundle": "a78fc9450e8d22b0086b2031e821886166625237506f5ebe366366a5434416c1",
+        "Linux/x86_64/libxlua.so": "6a1b839f5024bb7dfc4c8596c04430b298790490e98838769d6948d35daafc03"
       }
     },
     "E2": {
@@ -95,7 +101,9 @@
       "plugins": {
         "x86_64/xlua.dll": "4d739b68156b5dfb5593068df8740f85814bc91a628e304489951bb6fcd8ab47",
         "Android/libs/arm64-v8a/libxlua.so": "c564555adcdfb6c5d29f713739b9f54187b917cbef9f598fc58bcd23734832da",
-        "Android/libs/x86_64/libxlua.so": "1f556035b13f6fd1aba1a9b598b438100eaa15f0aa63cad8775049888edb030e"
+        "Android/libs/x86_64/libxlua.so": "1f556035b13f6fd1aba1a9b598b438100eaa15f0aa63cad8775049888edb030e",
+        "macOS/xlua.bundle": "026728de7188a2e76bdbaeb37303d3624ee684d525b5e8621df5db2325319c64",
+        "Linux/x86_64/libxlua.so": "967087b9e04b18cfd25641bc789f61ca4e739a8f02c53af9ebbba921383cd8c0"
       }
     }
   }
