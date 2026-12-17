@@ -21,7 +21,7 @@ on:
       - 'tools/sources.py'
 
 concurrency:
-  group: build-plugins-${{ env.XZLUA_VERSION }}
+  group: build-plugins-${{ github.ref }}
   cancel-in-progress: false
 
 env:
