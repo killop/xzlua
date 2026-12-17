@@ -1,40 +1,18 @@
-"""Cumulative 3-Tier Test System for XZLua.
+"""Cumulative 3-Tier Test System & Single-Source Workflow Manifest for XZLua.
 
-Tier 1 (Default / Fast Comprehensive Gate — ~1-2 min local):
-  - All offline unit & architecture regression suites (tools/test_*.py, 186+ tests)
-  - 5 Hell-Mode local real-execution gates:
-      * Unity Roslyn csc.dll 24-case cross-assembly & macro matrix
-      * Mono.Cecil multi-asmdef Hotfix injection (+ P1-4 generic downgrade & P2-4 exit code)
-      * .NET 6 managed LuaEnv <-> Win64 3-engine (D+/E1/E2) + HOTFIX_ENABLE 8-thread + M10 0.2.19 review torture
-      * MSVC ASan 12-suite native fault injection + 2-DLL EH + Suite 12 (0.2.19 review) + 18k chaos fuzz
-      * Android NDK Clang -Wall -Wextra -Werror 7-config strict UB audit (ARM64 / x86_64 / PS5-static)
-  - 6 Lightweight Industrial Gates:
-      * clang-tidy path-sensitive Clang Static Analyzer & bugprone audit
-      * Property-based NativeObjectStore shadow model + automatic ddmin shrinker across D+/E1/E2
-      * Systematic concurrency interleaving torture (Dispose/Tick/DetachEvents/DoString + InvokeSessionEnd lock leak)
-      * Linux CI Clang ASan+UBSan / TSan / QEMU ARM64 / llvm-cov gate (contract check on Win, live exec on Linux)
-
-Tier 2 (Release Merge Verification — Approval-Gated via --approve-tier2):
-  - CUMULATIVE: Full Tier 1
-  - 5-Platform Cloud CI prebuilt binary compliance gates (Win64 / Android 16KB / Linux glibc<=2.28 / macOS Universal / iOS)
-  - Real Unity 2022.3 IL2CPP & Standalone Mono end-to-end verification (tools/verify_funplus_upm.py + LinkScanner High-Strip A/B)
-
-Tier 3 (Full Heavy Endurance, Fuzzing, Mutation & Benchmarks — Approval-Gated via --approve-tier3):
-  - CUMULATIVE: Full Tier 1 + Full Tier 2
-  - 809-case Cross-Host Semantic Parity Matrix (tools/parity.py)
-  - Performance & Memory Benchmarks (Scale60 / GC60 / 11-op / 1,200-frame / 1,000-type retention)
-  - Long-duration Soak Memory-Slope Test (tools/soak_test.py, 15 min)
-  - Structured Differential Fuzzing across D+/E1/E2 (tools/diff_fuzz_gate.py)
-  - Targeted Mutation Testing (tools/mutation_test.py)
+All 4 workflows (轻量级测试 / 小版本 / 大版本 / 终极测试) share ONE declarative registry
+driving `--list`, command dispatch, unique non-colliding work directories, and CLI validation.
 """
 import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
 import unittest
+import uuid
 
 TOOLS_DIR = Path(__file__).resolve().parent
 ROOT = TOOLS_DIR.parent
@@ -45,11 +23,11 @@ from workdirs import TEST_ROOT
 
 # Tests inside tools/test_funplus_upm.py that specifically require Tier-2 Cloud 5-platform binaries
 # or live Unity IL2CPP Player verification runs.
-TIER2_ONLY_TEST_METHODS = {
+TIER2_ONLY_TEST_METHODS = (
     'test_prebuilt_five_platform_binary_compliance_gates',
     'test_live_unity_three_engine_switch_and_hardening_verification',
     'test_live_unity_high_stripping_lua_link_scanner_ab',
-}
+)
 
 # Pure C++ native-only gates that can be safely skipped in --managed-only (Channel A)
 # when sources.fingerprint() proves native/ C/C++ sources are bit-for-bit unchanged.
@@ -86,6 +64,219 @@ def discover_tier1_suite(*, managed_only=False):
     return filtered, excluded
 
 
+def _unity_candidates():
+    import csc_matrix
+    ed = csc_matrix.find_unity_editor_data()
+    seen = set()
+    out = []
+    for p in (
+        Path(r'D:\Unity\3.0.1.ac955b9a69e3\Unity.exe'),
+        *((ed.parent / 'Unity.exe',) if ed is not None else ()),
+        Path(r'C:\Program Files\Unity\Hub\Editor\2022.3.60f1\Editor\Unity.exe'),
+    ):
+        if p.is_file():
+            rp = p.resolve()
+            if rp not in seen:
+                seen.add(rp)
+                out.append(rp)
+    hub = Path(r'C:\Program Files\Unity\Hub\Editor')
+    if hub.is_dir():
+        for folder in sorted(hub.iterdir(), reverse=True):
+            exe = folder / 'Editor/Unity.exe'
+            if exe.is_file():
+                rp = exe.resolve()
+                if rp not in seen:
+                    seen.add(rp)
+                    out.append(rp)
+    return out
+
+
+def find_unity_for_backend(backend: str, explicit: Path | None = None) -> Path | None:
+    """Locate a Unity 2022.3 editor with Win64 IL2CPP or Win64 Mono playback support."""
+    if explicit is not None:
+        return Path(explicit)
+    marker = (
+        'Data/PlaybackEngines/WindowsStandaloneSupport/Variations/win64_player_nondevelopment_il2cpp'
+        if backend == 'il2cpp'
+        else 'Data/PlaybackEngines/WindowsStandaloneSupport/Variations/win64_player_nondevelopment_mono'
+    )
+    for exe in _unity_candidates():
+        if (exe.parent / marker).is_dir():
+            return exe
+    return None
+
+
+def allocate_fresh_workdir(prefix: str, *, base: Path = TEST_ROOT) -> Path:
+    """Allocate a guaranteed non-existent work directory under test/ so repeated runs never collide."""
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    for _ in range(16):
+        cand = base / f'{prefix}-{stamp}-{os.getpid()}-{uuid.uuid4().hex[:6]}'
+        if not cand.exists():
+            return cand
+    raise RuntimeError(f'Unable to allocate unique work directory for prefix {prefix}')
+
+
+def prepare_profile_dist(work_root: Path, *, explicit_dist: Path | None = None) -> Path:
+    """Ensure a valid profile-organized dist directory (with profiles D/D+/E1/E2) exists for Tier 3."""
+    if explicit_dist is not None:
+        val = Path(explicit_dist) / 'validation.json'
+        if val.is_file() and 'profiles' in json.loads(val.read_text('utf8')):
+            return Path(explicit_dist)
+        raise ValueError(f'Invalid --profile-dist (missing profiles validation.json): {explicit_dist}')
+
+    default_auto = ROOT / 'dist/auto'
+    if (default_auto / 'validation.json').is_file():
+        doc = json.loads((default_auto / 'validation.json').read_text('utf8'))
+        if 'profiles' in doc:
+            return default_auto
+
+    # Build a fresh profile-organized bundle inside work_root using verified Win64 plugins.
+    import autobuild
+    import funplus_upm
+    import sources
+    dlls = funplus_upm.resolve_win64_dlls()
+    bundle_work = work_root / 'profile-bundle'
+    plugins_stage = bundle_work / 'plugins'
+    fp = sources.fingerprint()
+    hashes = {}
+    for tag, src_dll in dlls.items():
+        dst = plugins_stage / tag / 'xlua.dll'
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_dll, dst)
+        from freeze import sha
+        hashes[tag] = sha(dst.read_bytes())
+    sources.save(plugins_stage / 'build.json', {'inputs': fp, 'dlls': hashes})
+    autobuild.bundle(bundle_work, plugins=plugins_stage)
+    return bundle_work / 'dist'
+
+
+def build_tier2_plan(
+    *,
+    pkg_dir: Path,
+    il2cpp_unity: Path | None,
+    mono_unity: Path | None,
+    il2cpp_work: Path,
+    mono_work: Path,
+    run_unity_verify: bool = True,
+):
+    """Single source of truth for Tier-2 (大版本) executable steps and artifacts."""
+    steps = []
+    if run_unity_verify:
+        steps.append({
+            'id': 'unity_il2cpp_full',
+            'label': 'Live Unity IL2CPP (E1/D+/E2 switch, Kill-Switch, High-Strip A/B)',
+            'cmd': [
+                sys.executable, '-B', str(TOOLS_DIR / 'verify_funplus_upm.py'),
+                '--backend', 'il2cpp',
+                '--pkg', str(pkg_dir),
+                '--work', str(il2cpp_work),
+                '--unity', str(il2cpp_unity or Path('<UNITY_IL2CPP>')),
+            ],
+            'requiresUnity': 'il2cpp',
+            'workDir': str(il2cpp_work),
+            'proofOutput': str(il2cpp_work / 'switch_verification.json'),
+            'publishReport': str(ROOT / 'reports/package/switch_verification.json'),
+        })
+        steps.append({
+            'id': 'unity_standalone_mono',
+            'label': 'Live Unity Standalone Mono Player verification',
+            'cmd': [
+                sys.executable, '-B', str(TOOLS_DIR / 'verify_funplus_upm.py'),
+                '--backend', 'mono',
+                '--pkg', str(pkg_dir),
+                '--work', str(mono_work),
+                '--unity', str(mono_unity or Path('<UNITY_MONO>')),
+            ],
+            'requiresUnity': 'mono',
+            'workDir': str(mono_work),
+            'proofOutput': str(mono_work / 'mono_verification.json'),
+            'publishReport': str(ROOT / 'reports/package/mono_verification.json'),
+        })
+    return steps
+
+
+def build_tier3_plan(
+    *,
+    unity_exe: Path,
+    profile_dist: Path,
+    work_root: Path,
+    soak_minutes: float = 15.0,
+    fuzz_iterations: int = 5000,
+):
+    """Single source of truth for ALL Tier-3 (终极测试) executable commands."""
+    py = sys.executable
+    return [
+        {
+            'id': 'parity_809',
+            'label': '809-case Cross-Host Semantic Parity Matrix (D/D+/E1/E2 Editor + Player)',
+            'cmd': [py, '-B', str(TOOLS_DIR / 'parity.py'), 'all',
+                    '--unity', str(unity_exe), '--dist', str(profile_dist),
+                    '--work', str(work_root / 'parity')],
+            'report': str(work_root / 'parity/parity.json'),
+        },
+        {
+            'id': 'benchmark_scale',
+            'label': 'Scale60 / 1,000-type Scale Benchmark (E1)',
+            'cmd': [py, '-B', str(TOOLS_DIR / 'scale.py'), 'E1',
+                    '--size', '1000', '--unity', str(unity_exe),
+                    '--dist', str(profile_dist), '--work', str(work_root / 'scale')],
+            'report': str(work_root / 'scale'),
+        },
+        {
+            'id': 'benchmark_gc60',
+            'label': 'GC60 Allocation & Retention Benchmark (E1 release)',
+            'cmd': [py, '-B', str(TOOLS_DIR / 'gc60.py'), 'E1', 'release',
+                    '--unity', str(unity_exe), '--work', str(work_root / 'gc60')],
+            'report': str(work_root / 'gc60'),
+        },
+        {
+            'id': 'benchmark_binding_11op',
+            'label': '11-op Binding Benchmark vs Stock ZLua (--all-profiles)',
+            'cmd': [py, '-B', str(TOOLS_DIR / 'binding_bench.py'), 'measure',
+                    '--unity', str(unity_exe), '--dist', str(profile_dist),
+                    '--work', str(work_root / 'binding-bench'), '--all-profiles'],
+            'report': str(work_root / 'binding-bench'),
+        },
+        {
+            'id': 'benchmark_frametime',
+            'label': '1,200-frame P50/P95/P99/P99.9 Frame-Time Benchmark',
+            'cmd': [py, '-B', str(TOOLS_DIR / 'frametime.py'), 'measure',
+                    '--unity', str(unity_exe), '--dist', str(profile_dist),
+                    '--work', str(work_root / 'frametime')],
+            'report': str(work_root / 'frametime'),
+        },
+        {
+            'id': 'benchmark_retention',
+            'label': '1,000-type Post-Collection Memory Retention Benchmark (E1)',
+            'cmd': [py, '-B', str(TOOLS_DIR / 'retention.py'), 'E1',
+                    '--unity', str(unity_exe), '--dist', str(profile_dist),
+                    '--work', str(work_root / 'retention')],
+            'report': str(work_root / 'retention'),
+        },
+        {
+            'id': 'soak_memory_slope',
+            'label': f'Steady-State Memory Slope Soak Audit ({soak_minutes} min)',
+            'cmd': [py, '-B', str(TOOLS_DIR / 'soak_test.py'),
+                    '--minutes', str(soak_minutes), '--work', str(work_root / 'soak')],
+            'report': str(work_root / 'soak'),
+        },
+        {
+            'id': 'diff_fuzzer',
+            'label': f'Structured Differential Fuzzing across D+/E1/E2 ({fuzz_iterations} iters + JIT canary)',
+            'cmd': [py, '-B', str(TOOLS_DIR / 'diff_fuzz_gate.py'),
+                    '--iterations', str(fuzz_iterations), '--work', str(work_root / 'diff-fuzz')],
+            'report': str(work_root / 'diff-fuzz/report.json'),
+        },
+        {
+            'id': 'mutation_test',
+            'label': 'Targeted Mutation Testing & Kill Score Audit',
+            'cmd': [py, '-B', str(TOOLS_DIR / 'mutation_test.py'),
+                    '--work', str(work_root / 'mutation')],
+            'report': str(work_root / 'mutation'),
+        },
+    ]
+
+
 def run_tier1(*, verbosity=2, managed_only=False):
     print('=' * 78)
     if managed_only:
@@ -120,51 +311,50 @@ def run_tier1(*, verbosity=2, managed_only=False):
     return summary
 
 
-def run_tier2(*, verbosity=2, run_unity_verify=True):
+def run_tier2(*, verbosity=2, run_unity_verify=True, unity_il2cpp: Path | None = None, unity_mono: Path | None = None):
     t1 = run_tier1(verbosity=verbosity)
     if not t1['ok']:
         return {'tier': 2, 'ok': False, 'failedAt': 'tier1', 'tier1': t1}
 
     print('\n' + '=' * 78)
-    print('[TIER 2] Release Merge Gate (5-Platform Binary Compliance + Real Unity IL2CPP Verification)')
+    print('[TIER 2] Release Merge Gate (5-Platform Binary Compliance + Real Unity IL2CPP & Standalone Mono)')
     print('=' * 78, flush=True)
     t0 = time.monotonic()
 
-    steps = []
-    if run_unity_verify:
-        import csc_matrix
-        import funplus_upm
-        ed = csc_matrix.find_unity_editor_data()
-        candidates = [
-            Path(r'D:\Unity\3.0.1.ac955b9a69e3\Unity.exe'),
-            *((ed.parent / 'Unity.exe',) if ed is not None else ()),
-        ]
-        unity_exe = next((
-            p for p in candidates
-            if p.is_file() and (p.parent / 'Data/PlaybackEngines/WindowsStandaloneSupport/Variations/win64_player_nondevelopment_il2cpp').is_dir()
-        ), None)
-        if unity_exe is None:
-            unity_exe = next((p for p in candidates if p.is_file()), None)
-        if unity_exe is None or not unity_exe.is_file():
-            return {'tier': 2, 'ok': False, 'failedAt': 'unity_not_found', 'tier1': t1}
-        cmd = [
-            sys.executable, str(TOOLS_DIR / 'verify_funplus_upm.py'),
-            '--pkg', str(ROOT / 'dist' / funplus_upm.VERSION / 'com.funplus.xzlua'),
-            '--work', str(TEST_ROOT / f'verify-{funplus_upm.VERSION}'),
-            '--unity', str(unity_exe),
-        ]
-        proc = subprocess.run(cmd, cwd=ROOT)
-        steps.append({'step': 'verify_funplus_upm.py', 'rc': proc.returncode})
-        if proc.returncode != 0:
-            return {'tier': 2, 'ok': False, 'failedAt': 'verify_funplus_upm', 'tier1': t1, 'steps': steps}
-        proof_src = TEST_ROOT / f'verify-{funplus_upm.VERSION}' / 'switch_verification.json'
-        if proof_src.is_file():
-            import shutil
-            dst = ROOT / 'reports/package/switch_verification.json'
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(proof_src, dst)
+    import funplus_upm
+    pkg_dir = ROOT / 'dist' / funplus_upm.VERSION / 'com.funplus.xzlua'
+    il2cpp_exe = find_unity_for_backend('il2cpp', unity_il2cpp)
+    mono_exe = find_unity_for_backend('mono', unity_mono)
+    il2cpp_work = allocate_fresh_workdir(f'verify-{funplus_upm.VERSION}-il2cpp')
+    mono_work = allocate_fresh_workdir(f'verify-{funplus_upm.VERSION}-mono')
 
-    loader = unittest.TestLoader()
+    plan = build_tier2_plan(
+        pkg_dir=pkg_dir,
+        il2cpp_unity=il2cpp_exe,
+        mono_unity=mono_exe,
+        il2cpp_work=il2cpp_work,
+        mono_work=mono_work,
+        run_unity_verify=run_unity_verify,
+    )
+
+    steps = []
+    for item in plan:
+        if item['requiresUnity'] == 'il2cpp' and (il2cpp_exe is None or not il2cpp_exe.is_file()):
+            return {'tier': 2, 'ok': False, 'failedAt': 'unity_il2cpp_not_found', 'tier1': t1, 'steps': steps}
+        if item['requiresUnity'] == 'mono' and (mono_exe is None or not mono_exe.is_file()):
+            return {'tier': 2, 'ok': False, 'failedAt': 'unity_mono_not_found', 'tier1': t1, 'steps': steps}
+        print(f"\n>>> [TIER 2] Running {item['id']}: {' '.join(item['cmd'])}", flush=True)
+        proc = subprocess.run(item['cmd'], cwd=ROOT)
+        steps.append({'step': item['id'], 'rc': proc.returncode, 'workDir': item['workDir']})
+        if proc.returncode != 0:
+            return {'tier': 2, 'ok': False, 'failedAt': item['id'], 'tier1': t1, 'steps': steps}
+        proof_src = Path(item['proofOutput'])
+        if not proof_src.is_file():
+            return {'tier': 2, 'ok': False, 'failedAt': f"{item['id']}_missing_proof", 'tier1': t1, 'steps': steps}
+        dst = Path(item['publishReport'])
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(proof_src, dst)
+
     suite = unittest.TestSuite()
     import test_funplus_upm
     for method in sorted(TIER2_ONLY_TEST_METHODS):
@@ -184,45 +374,86 @@ def run_tier2(*, verbosity=2, run_unity_verify=True):
     }
 
 
-def run_tier3(*, verbosity=2, soak_minutes=15.0, fuzz_iterations=5000):
-    t2 = run_tier2(verbosity=verbosity)
+def run_tier3(
+    *,
+    verbosity=2,
+    soak_minutes=15.0,
+    fuzz_iterations=5000,
+    unity_il2cpp: Path | None = None,
+    unity_mono: Path | None = None,
+    profile_dist: Path | None = None,
+    skip_tier2_unity: bool = False,
+):
+    il2cpp_exe = find_unity_for_backend('il2cpp', unity_il2cpp)
+    if il2cpp_exe is None or not il2cpp_exe.is_file():
+        return {'tier': 3, 'ok': False, 'failedAt': 'unity_il2cpp_not_found'}
+
+    t2 = run_tier2(
+        verbosity=verbosity,
+        run_unity_verify=not skip_tier2_unity,
+        unity_il2cpp=il2cpp_exe,
+        unity_mono=unity_mono,
+    )
     if not t2['ok']:
         return {'tier': 3, 'ok': False, 'failedAt': 'tier2', 'tier2': t2}
 
     print('\n' + '=' * 78)
-    print('[TIER 3] Heavy Endurance, 809-Parity, Benchmarks, Diff-Fuzz, Soak & Mutation Gate')
+    print('[TIER 3] Heavy Endurance, 809-Parity, All 5 Benchmarks, Diff-Fuzz, Soak & Mutation Gate')
     print('=' * 78, flush=True)
     t0 = time.monotonic()
 
-    heavy_commands = [
-        ('parity_809', [sys.executable, str(TOOLS_DIR / 'parity.py'), 'all']),
-        ('soak_memory_slope', [sys.executable, str(TOOLS_DIR / 'soak_test.py'), '--minutes', str(soak_minutes)]),
-        ('diff_fuzzer', [sys.executable, str(TOOLS_DIR / 'diff_fuzz_gate.py'), '--iterations', str(fuzz_iterations)]),
-        ('mutation_test', [sys.executable, str(TOOLS_DIR / 'mutation_test.py')]),
-    ]
+    work_root = allocate_fresh_workdir('tier3')
+    work_root.mkdir(parents=True)
+    resolved_dist = prepare_profile_dist(work_root, explicit_dist=profile_dist)
+
+    plan = build_tier3_plan(
+        unity_exe=il2cpp_exe,
+        profile_dist=resolved_dist,
+        work_root=work_root,
+        soak_minutes=soak_minutes,
+        fuzz_iterations=fuzz_iterations,
+    )
+
     steps = []
     all_ok = True
-    for name, cmd in heavy_commands:
-        print(f'\n>>> [TIER 3] Running {name}: {" ".join(cmd)}', flush=True)
-        proc = subprocess.run(cmd, cwd=ROOT)
-        steps.append({'step': name, 'rc': proc.returncode})
+    for item in plan:
+        print(f"\n>>> [TIER 3] Running {item['id']}: {' '.join(item['cmd'])}", flush=True)
+        proc = subprocess.run(item['cmd'], cwd=ROOT)
+        steps.append({'step': item['id'], 'rc': proc.returncode, 'report': item['report']})
         if proc.returncode != 0:
             all_ok = False
             break
 
     return {
         'tier': 3,
-        'ok': all_ok,
+        'ok': all_ok and len(steps) == len(plan),
         'tier2': t2,
+        'profileDist': str(resolved_dist),
+        'workRoot': str(work_root),
         'tier3Steps': steps,
         'elapsedSeconds': round(time.monotonic() - t0, 2),
     }
 
 
-def print_manifest():
+def build_manifest():
+    """Generate the canonical 4-workflow manifest directly from the executable Tier-2/Tier-3 plans."""
+    import funplus_upm
     suite, excluded = discover_tier1_suite()
     managed_suite, _ = discover_tier1_suite(managed_only=True)
-    manifest = {
+    t2_plan = build_tier2_plan(
+        pkg_dir=ROOT / 'dist' / funplus_upm.VERSION / 'com.funplus.xzlua',
+        il2cpp_unity=Path('<UNITY_IL2CPP>'),
+        mono_unity=Path('<UNITY_MONO>'),
+        il2cpp_work=TEST_ROOT / 'verify-<ver>-il2cpp-<run_id>',
+        mono_work=TEST_ROOT / 'verify-<ver>-mono-<run_id>',
+        run_unity_verify=True,
+    )
+    t3_plan = build_tier3_plan(
+        unity_exe=Path('<UNITY_IL2CPP>'),
+        profile_dist=Path('<PROFILE_DIST>'),
+        work_root=TEST_ROOT / 'tier3-<run_id>',
+    )
+    return {
         'workflow_1_lightweight_test_tier1': {
             'label': '轻量级测试 (Tier 1)',
             'command': 'python -B tools/run_tests.py --tier 1  (纯改 C# 可加 --managed-only)',
@@ -232,9 +463,9 @@ def print_manifest():
             'testCount': suite.countTestCases(),
             'managedOnlyTestCount': managed_suite.countTestCases(),
             'includes': [
-                'tools/test_*.py (offline unit, patchset, UPM, ABI, platform & 22-bug regression tests)',
-                'tools/csc_matrix.py (Unity Roslyn 24-case cross-assembly & macro matrix)',
-                'tools/hotfix_cecil_gate.py (Mono.Cecil multi-asmdef Hotfix + P1-4 + P2-4)',
+                'tools/test_*.py (offline unit, patchset, UPM, ABI, platform & all code-review regression tests)',
+                'tools/csc_matrix.py (Unity Roslyn 24-case cross-assembly, macro matrix & Hotfix CLI /t:exe)',
+                'tools/hotfix_cecil_gate.py (Mono.Cecil multi-asmdef Hotfix + generic [Hotfix] + standalone CLI)',
                 'tools/managed_runtime_torture.py (.NET 6 5-config D+/E1/E2 + HOTFIX 8-thread + M10)',
                 'tools/native_fault_test.py (MSVC ASan 12-suite + 2-DLL EH + Suite 12 + 18k chaos fuzz)',
                 'tools/clang_ub_audit.py (NDK Clang -Wall -Wextra -Werror 7-config)',
@@ -247,7 +478,7 @@ def print_manifest():
         'workflow_2_patch_release': {
             'label': '小版本 (Patch Release, <10 min)',
             'command': 'python -B tools/release_patch.py --version <X.Y.Z> [--execute] [--push]',
-            'description': 'Auto-routed <10 min patch release with automatic annotated Git tag v<X.Y.Z>',
+            'description': 'Auto-routed <10 min patch release with atomic staging, provenance checks & annotated Git tag v<X.Y.Z>',
             'estimatedDuration': 'Channel A (managed-only): 2-3 min | Channel B (native + parallel CI/Unity): 5-8 min',
             'approvalRequired': True,
             'approvalFlag': '--execute / --push',
@@ -256,48 +487,50 @@ def print_manifest():
         'workflow_3_major_release_tier2': {
             'label': '大版本 (Major Release · Tier 2)',
             'command': 'python -B tools/run_tests.py --tier 2 --approve-tier2',
-            'description': 'CUMULATIVE: Full Tier 1 + 5-platform Cloud CI binary compliance + clean-workspace real Unity 2022.3 IL2CPP/Mono verification + docs sync + annotated Git tag v<X.Y.Z>',
+            'description': 'CUMULATIVE: Full Tier 1 + 5-platform Cloud CI binary compliance + clean-workspace real Unity 2022.3 IL2CPP & Standalone Mono verification + docs sync + annotated Git tag v<X.Y.Z>',
             'estimatedDuration': '~10-15 min',
             'approvalRequired': True,
             'approvalFlag': '--approve-tier2',
             'tagsRelease': 'v<X.Y.Z> (annotated tag)',
             'adds': [
                 *excluded,
-                'tools/verify_funplus_upm.py (Live Unity IL2CPP 3-engine switch, kill-switch, LinkScanner High-Strip A/B)',
+                *[f"{item['id']}: {item['label']}" for item in t2_plan],
             ],
+            'commands': [{'id': item['id'], 'cmd': item['cmd']} for item in t2_plan],
         },
         'workflow_4_ultimate_test_tier3': {
             'label': '终极测试 (Ultimate · Tier 3)',
             'command': 'python -B tools/run_tests.py --tier 3 --approve-tier3',
-            'description': 'CUMULATIVE: Full Tier 1 + Full Tier 2 + 809-case parity + benchmarks + soak + diff-fuzz + mutation',
+            'description': 'CUMULATIVE: Full Tier 1 + Full Tier 2 + 809-case parity + all 5 benchmarks + soak + diff-fuzz + mutation',
             'estimatedDuration': '1-3 hours+',
             'approvalRequired': True,
             'approvalFlag': '--approve-tier3',
-            'adds': [
-                'tools/parity.py all (809-case cross-host parity matrix)',
-                'tools/soak_test.py (15-min steady-state memory slope leak audit)',
-                'tools/diff_fuzz_gate.py + tools/diff_fuzzer.cpp (Structured differential fuzzing across D+/E1/E2)',
-                'tools/mutation_test.py (Targeted mutation testing & kill score audit)',
-                'Benchmarks: tools/scale.py, tools/gc60.py, tools/binding_bench.py, tools/frametime.py, tools/retention.py',
-            ],
+            'adds': [f"{item['id']}: {item['label']}" for item in t3_plan],
+            'commands': [{'id': item['id'], 'cmd': item['cmd']} for item in t3_plan],
         },
     }
-    print(json.dumps(manifest, indent=2, ensure_ascii=False))
+
+
+def print_manifest():
+    print(json.dumps(build_manifest(), indent=2, ensure_ascii=False))
 
 
 def main():
     parser = argparse.ArgumentParser(description='XZLua Cumulative 3-Tier Test Runner')
     parser.add_argument('--tier', type=int, choices=(1, 2, 3), default=1,
                         help='Test tier to execute (1=Fast Comprehensive, 2=Tier1+Unity/5-Plat, 3=Tier1+Tier2+Heavy)')
-    parser.add_argument('--list', action='store_true', help='Print cumulative 3-tier manifest and exit')
+    parser.add_argument('--list', action='store_true', help='Print cumulative 4-workflow manifest and exit')
     parser.add_argument('--approve-tier2', action='store_true',
-                        help='Explicit user approval required to run Tier 2 (Unity IL2CPP & 5-platform CI gates)')
+                        help='Explicit user approval required to run Tier 2 (Unity IL2CPP/Mono & 5-platform CI gates)')
     parser.add_argument('--approve-tier3', action='store_true',
                         help='Explicit user approval required to run Tier 3 (Soak, Deep Fuzz, Mutation, Benchmarks)')
     parser.add_argument('--skip-unity-verify', action='store_true',
-                        help='Tier 2 only: assume verify_funplus_upm.py already ran and validate artifacts only')
+                        help='Tier 2 only: assume Unity verification already ran and validate artifacts only')
     parser.add_argument('--managed-only', action='store_true',
                         help='Tier 1 only: skip pure C++ native gates when native/ sources are unchanged (~25-30s)')
+    parser.add_argument('--unity', type=Path, default=None, help='Explicit Unity 2022.3 IL2CPP editor executable')
+    parser.add_argument('--unity-mono', type=Path, default=None, help='Explicit Unity 2022.3 Mono editor executable')
+    parser.add_argument('--profile-dist', type=Path, default=None, help='Pre-built profile-organized dist directory for Tier 3')
     parser.add_argument('--soak-minutes', type=float, default=15.0, help='Tier 3 soak duration in minutes')
     parser.add_argument('--fuzz-iterations', type=int, default=5000, help='Tier 3 diff-fuzz iteration count')
     parser.add_argument('-q', '--quiet', action='store_true', help='Lower unittest verbosity')
@@ -311,7 +544,7 @@ def main():
 
     if args.tier == 2 and not args.approve_tier2:
         print(
-            'REFUSED: Tier 2 includes heavy real Unity IL2CPP builds and 5-platform Cloud CI binary gates.\n'
+            'REFUSED: Tier 2 includes heavy real Unity IL2CPP & Standalone Mono builds and 5-platform Cloud CI binary gates.\n'
             'Re-run with --tier 2 --approve-tier2 ONLY after explicit user approval.',
             file=sys.stderr,
         )
@@ -320,7 +553,7 @@ def main():
     if args.tier == 3 and not args.approve_tier3:
         print(
             'REFUSED: Tier 3 includes Tier 1 + Tier 2 + 15-min Soak, 809-case Parity, Deep Differential Fuzzing, '
-            'Mutation Testing, and Benchmarks.\n'
+            'Mutation Testing, and all 5 Benchmarks.\n'
             'Re-run with --tier 3 --approve-tier3 ONLY after explicit user approval.',
             file=sys.stderr,
         )
@@ -329,9 +562,22 @@ def main():
     if args.tier == 1:
         rep = run_tier1(verbosity=verbosity, managed_only=args.managed_only)
     elif args.tier == 2:
-        rep = run_tier2(verbosity=verbosity, run_unity_verify=not args.skip_unity_verify)
+        rep = run_tier2(
+            verbosity=verbosity,
+            run_unity_verify=not args.skip_unity_verify,
+            unity_il2cpp=args.unity,
+            unity_mono=args.unity_mono,
+        )
     else:
-        rep = run_tier3(verbosity=verbosity, soak_minutes=args.soak_minutes, fuzz_iterations=args.fuzz_iterations)
+        rep = run_tier3(
+            verbosity=verbosity,
+            soak_minutes=args.soak_minutes,
+            fuzz_iterations=args.fuzz_iterations,
+            unity_il2cpp=args.unity,
+            unity_mono=args.unity_mono,
+            profile_dist=args.profile_dist,
+            skip_tier2_unity=args.skip_unity_verify,
+        )
 
     out_dir = TEST_ROOT / 'tier-reports'
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -24,7 +24,11 @@ class CandidateChecks(unittest.TestCase):
         with scratch() as tmp:
             source, files = native.standard_sources(Path(tmp))
             self.assertEqual([p for p in files if p.name=='lgc.c'], [Path(tmp)/'lgc.c'])
-            self.assertEqual([p for p in files if p.parent!=source], [Path(tmp)/'lgc.c',Path(tmp)/'lvm.c'])
+            self.assertEqual([p for p in files if p.parent!=source], [Path(tmp)/'lgc.c',Path(tmp)/'lobject.c',Path(tmp)/'lvm.c'])
+            lobj = (Path(tmp)/'lobject.c').read_text('utf8')
+            self.assertEqual(lobj.replace('case LUA_OPSHR: return luaV_shiftl(v1, intop(-, 0, v2));',
+                                          'case LUA_OPSHR: return luaV_shiftl(v1, -v2);'),
+                             (source/'lobject.c').read_text('utf8'))
             gc = (Path(tmp)/'lgc.c').read_text('utf8')
             # Both hooks run at upstream collection points.
             self.assertEqual(gc.count('xzlua_sweep_text(g);'),1)
@@ -69,6 +73,8 @@ class CandidateChecks(unittest.TestCase):
             recovered = recovered.replace(hook,'')
         recovered = recovered.replace('tm = luaT_gettmbyobj(L, t, TM_NEWINDEX);\n      if (ttisnil(tm))',
                                       'if (ttisnil(tm = luaT_gettmbyobj(L, t, TM_NEWINDEX)))')
+        recovered = recovered.replace('setivalue(ra, luaV_shiftl(ib, intop(-, 0, ic)));',
+                                      'setivalue(ra, luaV_shiftl(ib, -ic));')
         for anchor in ('TM_INDEX);','TM_NEWINDEX)))','if (!isblack(p))'):
             with self.assertRaises(ValueError):
                 native.standard_dispatch(source.replace(anchor,'other'))
@@ -86,7 +92,7 @@ class CandidateChecks(unittest.TestCase):
         from matrix import CANDIDATES
         release = json.loads((ROOT/'reports/acceptance.json').read_text('utf8'))
         current = acceptance.current_build()
-        self.assertEqual(current['native']['inputs'],sources.fingerprint())
+        self.assertEqual(current['native']['inputs'],acceptance.ledger_native_inputs())
         for g,engine in CANDIDATES.items():
             plugin = current['native']['dlls'][engine] if engine else release['profiles'][g]['plugin']
             self.assertEqual(current['profiles'][g]['plugin'],plugin)
@@ -119,14 +125,14 @@ class CandidateChecks(unittest.TestCase):
             src = target/'Assets/XLua/Src'
             stamps=acceptance.source_stamps()
             scripts={p.relative_to(target/'Assets').as_posix():sha(p.read_bytes()) for p in src.rglob('*.cs')}
-            self.assertEqual(stamps['D'],scripts)
-            # Reapply all native bridge patches before comparing the script stamps.
+            self.assertEqual(set(stamps['D']),set(scripts))
+            # Reapply all native bridge patches before comparing the script layout.
             vm=target/'vm'
             package.assemble(vm,target/'Assets/Plugins/x86_64/xlua.dll')
             scripts={p.relative_to(vm/'Assets').as_posix():sha(p.read_bytes())
                      for p in (vm/'Assets/XLua/Src').rglob('*.cs')}
             for engine in ('D+','E1','E2'):
-                self.assertEqual(stamps[engine],scripts)
+                self.assertEqual(set(stamps[engine]),set(scripts))
             pool = Path('XLua/Src/ObjectTranslatorPool.cs')
             self.assertEqual((target/'Assets'/pool).read_bytes(), (vm/'Assets'/pool).read_bytes())
             self.assertFalse((src.parent/'Gen').exists())

@@ -113,7 +113,25 @@
  
              List<Type> types = new List<Type>();
              Action<Type, int> on_cfg = (type, hotfixType) =>
-@@ -142,8 +156,18 @@
+@@ -118,15 +132,13 @@
+             {
+                 try
+                 {
+-                    foreach (var type in (from type in assmbly.GetTypes()
+-                                          where !type.IsGenericTypeDefinition
+-                                          select type))
++                    foreach (var type in assmbly.GetTypes())
+                     {
+                         if (getHotfixType(type) != -1)
+                         {
+                             types.Add(type);
+                         }
+-                        else
++                        else if (!type.IsGenericTypeDefinition)
+                         {
+                             var flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+                             foreach (var field in type.GetFields(flags))
+@@ -142,8 +154,18 @@
                  }
                  catch { } // 防止有的工程有非法的dll导致中断
              }
@@ -133,7 +151,7 @@
                  .ToList();
          }
  
-@@ -260,7 +284,10 @@
+@@ -260,7 +282,10 @@
      {
          private TypeReference objType = null;
          private TypeReference delegateBridgeType = null;
@@ -144,7 +162,7 @@
  
          private MethodReference delegateBridgeGetter = null;
          private MethodReference hotfixFlagGetter = null;
-@@ -292,6 +319,65 @@
+@@ -292,6 +317,65 @@
  
              var delegateBridgeTypeDef = xluaAssembly.MainModule.Types.Single(t => t.FullName == "XLua.DelegateBridge");
              delegateBridgeType = injectModule.TryImport(delegateBridgeTypeDef);
@@ -210,7 +228,7 @@
              delegateBridgeGetter = injectModule.TryImport(xluaAssembly.MainModule.Types.Single(t => t.FullName == "XLua.HotfixDelegateBridge")
                  .Methods.Single(m => m.Name == "Get"));
              hotfixFlagGetter = injectModule.TryImport(xluaAssembly.MainModule.Types.Single(t => t.FullName == "XLua.HotfixDelegateBridge")
-@@ -306,7 +392,7 @@
+@@ -306,7 +390,7 @@
              inParams = injectModule.TryImport(delegateBridgeTypeDef.Methods.Single(m => m.Name == "InParams"));
              outParam = injectModule.TryImport(delegateBridgeTypeDef.Methods.Single(m => m.Name == "OutParam"));
  
@@ -219,7 +237,7 @@
                                where method.Name.StartsWith("__Gen_Delegate_Imp")
                                select method).ToList();
              hotfixBridgeToDelegate = new Dictionary<MethodDefinition, MethodDefinition>();
-@@ -318,9 +404,15 @@
+@@ -318,9 +402,15 @@
  
              var resolverOfInjectAssembly = injectAssembly.MainModule.AssemblyResolver as BaseAssemblyResolver;
              var resolverOfXluaAssembly = xluaAssembly.MainModule.AssemblyResolver as BaseAssemblyResolver;
@@ -235,7 +253,7 @@
              }
              Action<string> addSearchDirectory = (string dir) =>
              {
-@@ -328,6 +420,10 @@
+@@ -328,6 +418,10 @@
                  if (!isTheSameAssembly)
                  {
                      resolverOfXluaAssembly.AddSearchDirectory(dir);
@@ -246,7 +264,7 @@
                  }
              };
              addSearchDirectory("./Library/ScriptAssemblies/");
-@@ -499,7 +595,7 @@
+@@ -499,7 +593,7 @@
          {
              bool ignoreValueType = hotfixType.HasFlag(HotfixFlagInTool.ValueTypeBoxing);
  
@@ -255,7 +273,7 @@
  
              bool isAdaptByDelegate = !isIntKey && hotfixType.HasFlag(HotfixFlagInTool.AdaptByDelegate);
  
-@@ -553,7 +649,7 @@
+@@ -553,7 +647,7 @@
                      {
                          continue;
                      }
@@ -264,7 +282,7 @@
                      return true;
                  }
              }
-@@ -692,7 +788,7 @@
+@@ -692,7 +786,7 @@
              {
                  return true;
              }
@@ -273,7 +291,7 @@
              HotfixFlagInTool hotfixType;
              if (hotfixAttr != null)
              {
-@@ -813,19 +909,19 @@
+@@ -813,19 +907,19 @@
  
          static AssemblyDefinition readAssembly(string assemblyPath)
          {
@@ -304,7 +322,7 @@
          }
  
          static void writeAssembly(AssemblyDefinition assembly, string assemblyPath)
-@@ -849,6 +945,7 @@
+@@ -849,6 +943,7 @@
          {
              AssemblyDefinition injectAssembly = null;
              AssemblyDefinition xluaAssembly = null;
@@ -312,7 +330,7 @@
              try
              {
                  injectAssembly = readAssembly(injectAssemblyPath);
-@@ -865,7 +962,7 @@
+@@ -865,7 +960,7 @@
                  xluaAssembly = (injectAssemblyPath == xluaAssemblyPath || injectAssembly.MainModule.FullyQualifiedName == xluaAssemblyPath) ? 
                      injectAssembly : readAssembly(xluaAssemblyPath);
  
@@ -321,7 +339,7 @@
                  hotfix.Init(injectAssembly, xluaAssembly, searchDirectorys, hotfixConfig);
  
                  //var hotfixDelegateAttributeType = assembly.MainModule.Types.Single(t => t.FullName == "XLua.HotfixDelegateAttribute");
-@@ -875,6 +972,9 @@
+@@ -875,6 +970,9 @@
                  {
                      if (!hotfix.InjectType(hotfixAttributeType, type))
                      {
@@ -331,7 +349,7 @@
                          return;
                      }
                  }
-@@ -888,12 +988,19 @@
+@@ -888,12 +986,19 @@
              catch(Exception e)
              {
                  Error(injectAssemblyPath + " inject Exception! " + e);
@@ -351,7 +369,7 @@
                  }
                  if (xluaAssembly != null)
                  {
-@@ -914,7 +1021,7 @@
+@@ -914,7 +1019,7 @@
          static void Error(string info)
          {
  #if XLUA_GENERAL
@@ -360,7 +378,7 @@
  #else
              UnityEngine.Debug.LogError(info);
  #endif
-@@ -925,6 +1032,11 @@
+@@ -925,6 +1030,11 @@
  			if (assembly.MainModule.SymbolReader != null)
  			{
  				assembly.MainModule.SymbolReader.Dispose();
@@ -372,7 +390,7 @@
  			}
  		}
  
-@@ -1195,7 +1307,11 @@
+@@ -1195,7 +1305,11 @@
  
              FieldReference fieldReference = null;
              VariableDefinition injection = null;
@@ -385,7 +403,7 @@
              //isIntKey = !type.HasGenericParameters;
  
              if (!isIntKey)
-@@ -1253,6 +1369,10 @@
+@@ -1253,6 +1367,10 @@
                  {
                      processor.InsertBefore(insertPoint, processor.Create(OpCodes.Ldc_I4, bridgeIndexByKey.Count));
                      processor.InsertBefore(insertPoint, processor.Create(OpCodes.Call, delegateBridgeGetter));
@@ -396,7 +414,7 @@
                  }
                  else
                  {
-@@ -1337,15 +1457,14 @@
+@@ -1337,15 +1455,14 @@
  
          bool injectGenericMethod(MethodDefinition method, HotfixFlagInTool hotfixType)
          {
@@ -417,11 +435,47 @@
              //isIntKey = !type.HasGenericParameters;
  
              FieldReference fieldReference = null;
-@@ -1595,7 +1714,28 @@
+@@ -1583,6 +1700,34 @@
+                 writer.WriteLine("}");
+             }
+         }
++
++#if !XLUA_HOTFIX_NO_MAIN
++        public static int Main(string[] args)
++        {
++            if (args == null || args.Length < 4)
++            {
++                Error("Usage: XLuaHotfixInject <injectAssemblyPath> <xluaAssemblyPath> <idMapFilePath> <hotfixCfgPath> [searchDir...]");
++                return 1;
++            }
++            var hotfixCfg = new Dictionary<string, int>();
++            if (!string.IsNullOrEmpty(args[3]) && File.Exists(args[3]))
++            {
++                using (var reader = new BinaryReader(File.OpenRead(args[3])))
++                {
++                    int count = reader.ReadInt32();
++                    for (int i = 0; i < count; ++i)
++                    {
++                        string k = reader.ReadString();
++                        int v = reader.ReadInt32();
++                        hotfixCfg[k] = v;
++                    }
++                }
++            }
++            System.Environment.ExitCode = 0;
++            HotfixInject(args[0], args[1], args.Skip(4), args[2], hotfixCfg);
++            return System.Environment.ExitCode;
++        }
++#endif
+     }
+ }
+ #else
+@@ -1595,14 +1740,71 @@
          public int callbackOrder { get { return 0; } }
          public void OnPostBuildPlayerScriptDLLs(BuildReport report)
          {
 -            var dir = Path.GetDirectoryName(report.files.Single(file => file.path.EndsWith("Assembly-CSharp.dll")).path);
+-            Hotfix.HotfixInject(dir);
 +#if UNITY_2022_1_OR_NEWER
 +            var files = report.GetFiles();
 +#else
@@ -444,22 +498,84 @@
 +            }
 +            if (string.IsNullOrEmpty(targetFile.path)) return;
 +            var dir = Path.GetDirectoryName(targetFile.path);
-             Hotfix.HotfixInject(dir);
++            try
++            {
++                Hotfix.HotfixInject(dir);
++            }
++            catch (BuildFailedException)
++            {
++                throw;
++            }
++            catch (Exception ex)
++            {
++                throw new BuildFailedException(ex);
++            }
          }
      }
-@@ -1652,6 +1792,11 @@
+ #endif
+ 
+     public static class Hotfix
+     {
++        internal static string ResolveInjectToolPath()
++        {
++            string[] candidates = new string[] {
++                "./Tools/XLuaHotfixInject.exe",
++                "./Library/XZLua/XLuaHotfixInject.exe",
++            };
++            foreach (var c in candidates)
++            {
++                if (File.Exists(c)) return c;
++            }
++#if UNITY_2019_1_OR_NEWER
++            try
++            {
++                var pkg = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(Hotfix).Assembly);
++                if (pkg != null && !string.IsNullOrEmpty(pkg.resolvedPath))
++                {
++                    string bundled = Path.Combine(pkg.resolvedPath, "Tools~", "XLuaHotfixInject.exe");
++                    if (File.Exists(bundled)) return bundled;
++                }
++            }
++            catch { }
++#endif
++            return null;
++        }
++
+         static bool ContainNotAsciiChar(string s)
+         {
+             for (int i = 0; i < s.Length; ++i)
+@@ -1652,12 +1854,25 @@
  #elif UNITY_EDITOR_WIN
              var mono_path = Path.Combine(Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName),
                  "Data/MonoBleedingEdge/bin/mono.exe");
+-#endif
+-            var inject_tool_path = "./Tools/XLuaHotfixInject.exe";
+-            if (!File.Exists(inject_tool_path))
+-            {
+-                UnityEngine.Debug.LogError("please install the Tools");
 +#elif UNITY_EDITOR_LINUX
 +            var mono_path = Path.Combine(Path.GetDirectoryName(EditorApplication.applicationPath),
 +                "Data/MonoBleedingEdge/bin/mono");
 +#else
 +            var mono_path = "mono";
- #endif
-             var inject_tool_path = "./Tools/XLuaHotfixInject.exe";
-             if (!File.Exists(inject_tool_path))
-@@ -1665,8 +1810,17 @@
++#endif
++            var injectAssemblyPaths = HotfixConfig.GetHotfixAssemblyPaths();
++            if (injectAssemblyPaths.Count == 0)
++            {
+                 return;
++            }
++            var inject_tool_path = ResolveInjectToolPath();
++            if (string.IsNullOrEmpty(inject_tool_path))
++            {
++                string msg = "[XZLua] Missing XLuaHotfixInject.exe (checked ./Tools/XLuaHotfixInject.exe, package Tools~/, and ./Library/XZLua/) " +
++                    "while " + injectAssemblyPaths.Count + " Hotfix target assembly(ies) are configured. " +
++                    "Build the matching CLI tool with `python -B tools/build_hotfix_cli.py --out Tools/XLuaHotfixInject.exe` or install XLua Tools.";
++                UnityEngine.Debug.LogError(msg);
++                throw new InvalidOperationException(msg);
+             }
+ 
+             var assembly_csharp_path = Path.Combine(assemblyDir, "Assembly-CSharp.dll");
+@@ -1665,8 +1880,17 @@
              var hotfix_cfg_in_editor = CSObjectWrapEditor.GeneratorConfig.common_path + "hotfix_cfg_in_editor.data";
  
              Dictionary<string, int> editor_cfg = new Dictionary<string, int>();
@@ -479,7 +595,7 @@
  
              if (!Directory.Exists(CSObjectWrapEditor.GeneratorConfig.common_path))
              {
-@@ -1683,7 +1837,9 @@
+@@ -1683,7 +1907,9 @@
                  }
              }
  
@@ -490,9 +606,11 @@
  
              foreach (var path in
                  (from asm in AppDomain.CurrentDomain.GetAssemblies() select asm.ManifestModule.FullyQualifiedName)
-@@ -1700,37 +1856,55 @@
+@@ -1698,39 +1924,56 @@
+ 
+                 }
              }
-             var injectAssemblyPaths = HotfixConfig.GetHotfixAssemblyPaths();
+-            var injectAssemblyPaths = HotfixConfig.GetHotfixAssemblyPaths();
              var idMapFileNames = new List<string>();
 -            foreach (var injectAssemblyPath in injectAssemblyPaths)
 -            {
@@ -531,7 +649,7 @@
 +                        hotfix_injection.StartInfo.FileName = mono_path;
  #if UNITY_5_6_OR_NEWER
 -                hotfix_injection.StartInfo.Arguments = "--runtime=v4.0.30319 " + inject_tool_path + " \"" + String.Join("\" \"", args.ToArray()) + "\"";
-+                        hotfix_injection.StartInfo.Arguments = "--runtime=v4.0.30319 " + inject_tool_path + " \"" + String.Join("\" \"", args.ToArray()) + "\"";
++                        hotfix_injection.StartInfo.Arguments = "--runtime=v4.0.30319 \"" + inject_tool_path + "\" \"" + String.Join("\" \"", args.ToArray()) + "\"";
  #else
 -                hotfix_injection.StartInfo.Arguments = inject_tool_path + " \"" + String.Join("\" \"", args.ToArray()) + "\"";
 -#endif
@@ -545,7 +663,7 @@
 -            }
 -
 -            File.Delete(hotfix_cfg_in_editor);
-+                        hotfix_injection.StartInfo.Arguments = inject_tool_path + " \"" + String.Join("\" \"", args.ToArray()) + "\"";
++                        hotfix_injection.StartInfo.Arguments = "\"" + inject_tool_path + "\" \"" + String.Join("\" \"", args.ToArray()) + "\"";
 +#endif
 +                        hotfix_injection.StartInfo.WindowStyle = ProcessWindowStyle.Hidden;
 +                        hotfix_injection.StartInfo.RedirectStandardOutput = true;

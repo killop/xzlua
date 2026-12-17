@@ -230,8 +230,10 @@ static int xzlua_native_cls_index(lua_State *L) {
     auto *plan = static_cast<Layout *>(lua_touserdata(L, lua_upvalueindex(1)));
     auto *p = xzlua_store(G(L));
     if (!plan || !p || table(L, 1) != plan->type) return 0;
-    const char *key = (lua_type(L, 2) == LUA_TSTRING) ? lua_tostring(L, 2) : nullptr;
-    if (key && std::strcmp(key, "UnderlyingSystemType") == 0) {
+    size_t keyLen = 0;
+    const char *key = (lua_type(L, 2) == LUA_TSTRING) ? lua_tolstring(L, 2, &keyLen) : nullptr;
+    static constexpr size_t kUnderlyingLen = sizeof("UnderlyingSystemType") - 1;
+    if (key && keyLen == kUnderlyingLen && std::memcmp(key, "UnderlyingSystemType", kUnderlyingLen) == 0) {
         callMaterialize(L, p, plan, MatOp::UnderlyingType, nullptr, 1);
         // Cache cls.UnderlyingSystemType = type so future typeof(T) is a rawget.
         lua_pushvalue(L, 2);
@@ -415,10 +417,10 @@ static int classifyNativeAction(const Metadata &api, const void *method) {
     }
 }
 
-// Find a declared public instance method matching name (skipping any non-public
-// overload that il2cpp_class_get_method_from_name(klass, name, -1) might hit first).
-static void *findPublicDeclaredMethod(const Metadata &api, void *klass, const char *name,
+// Find a declared public instance method matching (name, nameLen), rejecting embedded NUL keys.
+static void *findPublicDeclaredMethod(const Metadata &api, void *klass, const char *name, size_t nameLen,
                                       uint32_t requiredMask, uint32_t requiredValue, int exactParams) {
+    if (!name || nameLen == 0) return nullptr;
     void *iter = nullptr;
     while (void *m = api.classMethods(klass, &iter)) {
         if (api.declaring(m) != klass) continue;
@@ -426,7 +428,7 @@ static void *findPublicDeclaredMethod(const Metadata &api, void *klass, const ch
         const uint32_t flags = api.methodFlags(m, &impl);
         if ((flags & requiredMask) != requiredValue) continue;
         const char *mname = api.methodName(m);
-        if (!mname || std::strcmp(mname, name) != 0) continue;
+        if (!mname || std::strlen(mname) != nameLen || std::memcmp(mname, name, nameLen) != 0) continue;
         if (exactParams >= 0 && static_cast<int>(api.methodParamCount(m)) != exactParams) continue;
         return m;
     }
@@ -439,11 +441,13 @@ static int xzlua_native_method_index(lua_State *L) {
     auto *plan = static_cast<Layout *>(lua_touserdata(L, lua_upvalueindex(1)));
     auto *p = xzlua_store(G(L));
     if (!plan || !p || table(L, 1) != plan->methodsTable) return 0;
-    const char *name = lua_tostring(L, 2);
+    size_t nameLen = 0;
+    const char *name = lua_tolstring(L, 2, &nameLen);
+    if (!name || nameLen == 0 || std::memchr(name, '\0', nameLen) != nullptr) return 0;
     const auto &api = runtime();
     // Public (6), non-Static (0x10), non-SpecialName (0x800), non-Virtual (0x40), non-generic.
     const uint32_t mask = 0x07u | 0x10u | 0x800u | 0x40u;
-    void *m = findPublicDeclaredMethod(api, plan->klass, name, mask, 0x06u, -1);
+    void *m = findPublicDeclaredMethod(api, plan->klass, name, nameLen, mask, 0x06u, -1);
     if (m && !api.methodIsGeneric(m)) {
         const void *entry = nullptr;
         std::memcpy(&entry, m, sizeof(entry));
@@ -475,17 +479,17 @@ static int xzlua_native_method_index(lua_State *L) {
     void *addM = nullptr;
     {
         const uint32_t evtMask = 0x07u | 0x10u | 0x40u | 0x800u;
-        size_t nameLen = std::strlen(name);
-        if (nameLen + 5 <= 256) {
+        const size_t addLen = nameLen + 4;
+        if (addLen + 1 <= 256) {
             char addBuf[256];
             std::memcpy(addBuf, "add_", 4);
             std::memcpy(addBuf + 4, name, nameLen + 1);
-            addM = findPublicDeclaredMethod(api, plan->klass, addBuf, evtMask, 0x06u | 0x800u, 1);
+            addM = findPublicDeclaredMethod(api, plan->klass, addBuf, addLen, evtMask, 0x06u | 0x800u, 1);
         } else {
             try {
                 std::string addName("add_");
                 addName.append(name, nameLen);
-                addM = findPublicDeclaredMethod(api, plan->klass, addName.c_str(), evtMask, 0x06u | 0x800u, 1);
+                addM = findPublicDeclaredMethod(api, plan->klass, addName.data(), addName.size(), evtMask, 0x06u | 0x800u, 1);
             } catch (...) {
                 addM = nullptr;
             }

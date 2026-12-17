@@ -45,7 +45,7 @@ class SharedInputs(unittest.TestCase):
         for filename in ('Inputs.cs','SignatureCalls.cs','Binding.cs','Indexer.cs','Accessors.cs'):
             key = 'XLua/Src/XZLua/'+filename
             hashes = {stamps[g][key] for g in CANDIDATES}
-            self.assertEqual(hashes,{sha((ROOT/'runtime'/filename).read_bytes())})
+            self.assertEqual(hashes,{acceptance.ledger_runtime_sha(filename)})
 
     def test_xlua_baseline_and_allocations(self):
         timing = acceptance.read(REPORT/'scale60.json')

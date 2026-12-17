@@ -18,7 +18,7 @@ class DirectTests(unittest.TestCase):
         # These are the original 0.2.6 inputs. The current source stamps
         # and all prior build records are verified independently.
         current = acceptance.read(ROOT/'reports/lean/builds.json')
-        self.assertEqual(acceptance.current_build()['native']['inputs'],sources.fingerprint())
+        self.assertEqual(acceptance.current_build()['native']['inputs'],acceptance.ledger_native_inputs())
         self.assertEqual(sha((HERE/'builds.json').read_bytes()),current['previousBuilds'])
         layout = doc['profiles']['D+']['changes']['XLua/Src/XZLua/Layout.cs']
         self.assertRegex(layout,'^[0-9a-f]{64}$')

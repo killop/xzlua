@@ -26,6 +26,15 @@
          const string LUADLL = "__Internal";
  #else
          const string LUADLL = "xlua";
+@@ -215,7 +215,7 @@
+ #if XLUA_GENERAL || (UNITY_WSA && !UNITY_EDITOR)
+             GCHandle.Alloc(function);
+ #endif
+-            IntPtr fn = Marshal.GetFunctionPointerForDelegate(function);
++            IntPtr fn = StaticCallbackCache.PointerFor(function);
+             xlua_push_csharp_function(L, fn, n);
+         }
+ 
 @@ -301,16 +301,26 @@
              else
              {
@@ -251,7 +260,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -384,8 +417,30 @@
+@@ -384,8 +417,31 @@
  
 -        private bool disposed = false;
 +        private volatile bool disposed = false;
@@ -271,6 +280,7 @@
          public void Dispose()
          {
 +            if (disposed) return;
++            ThrowIfUntrackedDelegatesAlive();
 +            DetachEvents();
 +#if THREAD_SAFE || HOTFIX_ENABLE
 +            lock (luaEnvLock)
@@ -283,7 +293,7 @@
 +#endif
              System.GC.Collect();
              System.GC.WaitForPendingFinalizers();
-@@ -403,16 +450,19 @@
+@@ -403,16 +451,19 @@
              {
  #endif
                  if (disposed) return;
@@ -304,7 +314,7 @@
                  translator = null;
  
                  rawL = IntPtr.Zero;
-@@ -450,13 +500,56 @@
+@@ -450,13 +501,56 @@
              public bool IsDelegate;
          }
  

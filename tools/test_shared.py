@@ -51,7 +51,7 @@ class SharedStorageTests(unittest.TestCase):
         builds = read('builds.json')
         inputs = acceptance.read(ROOT/'reports/demand/native-inputs.v8.json')
         self.assertEqual(builds['native']['inputs'],sha(json.dumps(inputs,sort_keys=True,separators=(',',':')).encode()))
-        self.assertEqual(acceptance.current_build()['native']['inputs'],sources.fingerprint())
+        self.assertEqual(acceptance.current_build()['native']['inputs'],acceptance.ledger_native_inputs())
         self.assertEqual(builds['previousBuilds'],sha((ROOT/'reports/lean/builds.json').read_bytes()))
         for g,engine in parity.CANDIDATES.items():
             record = builds['profiles'][g]

@@ -89,6 +89,13 @@ namespace CSObjectWrapEditor
             Table
         }
 
+        enum ScopeKind
+        {
+            Root,
+            Block,
+            Function
+        }
+
         readonly struct Token
         {
             public readonly TokKind Kind;
@@ -994,16 +1001,18 @@ namespace CSObjectWrapEditor
             var tokens = TokenizeLua(luaSource);
             // Scope stack: index 0 = file scope. null entry = shadowed non-CS local/parameter tombstone.
             var scopes = new List<Dictionary<string, string[]>> { new Dictionary<string, string[]>(StringComparer.Ordinal) };
+            var scopeKinds = new List<ScopeKind> { ScopeKind.Root };
             var containers = new List<ContainerKind> { ContainerKind.Block };
             var pendingForLocals = new List<string>();
             int count = tokens.Count;
             int i = 0;
 
             bool InTableConstructor() => containers.Count > 0 && containers[containers.Count - 1] == ContainerKind.Table;
-            void PushBlockScope()
+            void PushBlockScope(ScopeKind kind = ScopeKind.Block)
             {
                 containers.Add(ContainerKind.Block);
                 scopes.Add(new Dictionary<string, string[]>(StringComparer.Ordinal));
+                scopeKinds.Add(kind);
             }
             void PopBlockScope()
             {
@@ -1011,6 +1020,8 @@ namespace CSObjectWrapEditor
                     containers.RemoveAt(containers.Count - 1);
                 if (scopes.Count > 1)
                     scopes.RemoveAt(scopes.Count - 1);
+                if (scopeKinds.Count > 1)
+                    scopeKinds.RemoveAt(scopeKinds.Count - 1);
             }
             void BindScope(string name, string[] chain, bool isLocal)
             {
@@ -1019,15 +1030,39 @@ namespace CSObjectWrapEditor
                     scopes[scopes.Count - 1][name] = chain;
                     return;
                 }
-                for (int s = scopes.Count - 1; s >= 0; --s)
+                // Static-analysis soundness: assignments inside a deferred function body must NEVER
+                // clobber outer captured CS.* aliases (e.g. `Reset = function() UG = nil end`), and
+                // clearing an alias (`chain == null`) inside a conditional/loop block must stay local
+                // to that branch so subsequent outer code never drops a live CS.* reference.
+                int funcBoundary = 0;
+                for (int s = scopeKinds.Count - 1; s >= 0; --s)
+                {
+                    if (scopeKinds[s] == ScopeKind.Function)
+                    {
+                        funcBoundary = s;
+                        break;
+                    }
+                }
+                for (int s = scopes.Count - 1; s >= funcBoundary; --s)
                 {
                     if (scopes[s].ContainsKey(name))
                     {
-                        scopes[s][name] = chain;
+                        if (chain == null && s < scopes.Count - 1)
+                            scopes[scopes.Count - 1][name] = null;
+                        else
+                            scopes[s][name] = chain;
                         return;
                     }
                 }
-                scopes[0][name] = chain;
+                if (funcBoundary > 0)
+                {
+                    scopes[funcBoundary][name] = chain;
+                    return;
+                }
+                if (chain == null && scopes.Count > 1)
+                    scopes[scopes.Count - 1][name] = null;
+                else
+                    scopes[0][name] = chain;
             }
 
             // Scan a single sub-expression span [start, end) for any CS.* references (including
@@ -1036,6 +1071,7 @@ namespace CSObjectWrapEditor
             void ScanExpressionSpan(int start, int end)
             {
                 int savedScopes = scopes.Count;
+                int savedScopeKinds = scopeKinds.Count;
                 int savedContainers = containers.Count;
                 int p = start;
                 while (p < end)
@@ -1043,6 +1079,7 @@ namespace CSObjectWrapEditor
                     p = ProcessToken(p, end);
                 }
                 while (scopes.Count > savedScopes) scopes.RemoveAt(scopes.Count - 1);
+                while (scopeKinds.Count > savedScopeKinds) scopeKinds.RemoveAt(scopeKinds.Count - 1);
                 while (containers.Count > savedContainers) containers.RemoveAt(containers.Count - 1);
             }
 
@@ -1208,7 +1245,7 @@ namespace CSObjectWrapEditor
                 // Function scope (including implicit `self` for `function M:Foo(...)`).
                 if (tok.Kind == TokKind.KeywordFunction)
                 {
-                    PushBlockScope();
+                    PushBlockScope(ScopeKind.Function);
                     int p = idx + 1;
                     bool hasColon = false;
                     while (p < limit && (tokens[p].Kind == TokKind.Ident || tokens[p].Kind == TokKind.Dot || tokens[p].Kind == TokKind.Colon))
@@ -1379,20 +1416,26 @@ namespace CSObjectWrapEditor
             return results;
         }
 
-        static bool ResolveScopedAlias(string ident, List<Dictionary<string, string[]>> scopes, out string[] prefix)
+        static bool TryLookupLexicalBinding(string ident, List<Dictionary<string, string[]>> scopes, out string[] prefix)
         {
             for (int s = scopes.Count - 1; s >= 0; --s)
             {
                 if (scopes[s].TryGetValue(ident, out var found))
                 {
-                    if (found == null)
-                    {
-                        prefix = null;
-                        return false; // Explicitly shadowed by a non-CS local/parameter
-                    }
-                    prefix = found;
+                    prefix = found; // null indicates an explicit non-CS local/parameter tombstone
                     return true;
                 }
+            }
+            prefix = null;
+            return false;
+        }
+
+        static bool ResolveScopedAlias(string ident, List<Dictionary<string, string[]>> scopes, out string[] prefix)
+        {
+            if (TryLookupLexicalBinding(ident, scopes, out var found) && found != null)
+            {
+                prefix = found;
+                return true;
             }
             prefix = null;
             return false;
@@ -1410,24 +1453,23 @@ namespace CSObjectWrapEditor
             string name = tokens[pos].Text;
             line = tokens[pos].Line;
 
+            // Always resolve lexical scope bindings FIRST (including shadowed `CS`, `_G`, and `_ENV`).
+            if (TryLookupLexicalBinding(name, scopes, out var bound))
+            {
+                if (bound == null) return false;
+                prefix = bound;
+                nextPos = pos + 1;
+                return true;
+            }
+
             if (name == "CS")
             {
-                if (ResolveScopedAlias("CS", scopes, out var shadowed))
-                {
-                    prefix = shadowed;
-                    nextPos = pos + 1;
-                    return true;
-                }
-                // Check if `CS` itself was explicitly shadowed by a non-CS local tombstone
-                for (int s = scopes.Count - 1; s >= 0; --s)
-                    if (scopes[s].TryGetValue("CS", out var v) && v == null)
-                        return false;
                 prefix = Array.Empty<string>();
                 nextPos = pos + 1;
                 return true;
             }
 
-            // Support `_G.CS`, `_ENV.CS`, `_G["CS"]`, `_ENV["CS"]`
+            // Support unshadowed global `_G.CS`, `_ENV.CS`, `_G["CS"]`, `_ENV["CS"]`
             if (name == "_G" || name == "_ENV")
             {
                 if (pos + 2 < count && tokens[pos + 1].Kind == TokKind.Dot &&
@@ -1448,11 +1490,6 @@ namespace CSObjectWrapEditor
                 return false;
             }
 
-            if (ResolveScopedAlias(name, scopes, out prefix))
-            {
-                nextPos = pos + 1;
-                return true;
-            }
             return false;
         }
 
@@ -1831,7 +1868,13 @@ namespace CSObjectWrapEditor
             string playerInputDirectory = null)
         {
             var sw = Stopwatch.StartNew();
-            settings = settings ?? XZLuaProjectSettings.Load();
+            if (settings == null)
+            {
+                var load = XZLuaProjectSettings.LoadWithStatus();
+                if (load.IsCorrupted)
+                    throw new InvalidOperationException("Corrupted " + XZLuaProjectSettings.RelativePath + " (" + load.FilePath + "): " + load.Error);
+                settings = load.Settings;
+            }
             var mode = settings.GetLinkScanMode();
             string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
 
@@ -2036,7 +2079,10 @@ namespace CSObjectWrapEditor
         /// <summary>Batch-mode / CI entrypoint: -executeMethod CSObjectWrapEditor.XZLuaLinkScanner.ScanFromCommandLine</summary>
         public static void ScanFromCommandLine()
         {
-            var settings = XZLuaProjectSettings.Load();
+            var load = XZLuaProjectSettings.LoadWithStatus();
+            if (load.IsCorrupted)
+                throw new InvalidOperationException("Corrupted " + XZLuaProjectSettings.RelativePath + " (" + load.FilePath + "): " + load.Error);
+            var settings = load.Settings;
             string modeOverride = Environment.GetEnvironmentVariable("XZ_LINK_SCAN_MODE");
             if (!string.IsNullOrEmpty(modeOverride))
             {
@@ -2062,7 +2108,11 @@ namespace CSObjectWrapEditor
 
         public string GenerateAdditionalLinkXmlFile(BuildReport report, UnityLinkerBuildPipelineData data)
         {
-            var settings = XZLuaProjectSettings.Load();
+            var load = XZLuaProjectSettings.LoadWithStatus();
+            if (load.IsCorrupted)
+                throw new BuildFailedException("[XZLua] Corrupted settings file " + XZLuaProjectSettings.RelativePath +
+                    " (" + load.FilePath + "): " + load.Error + " Fix or restore the file before building.");
+            var settings = load.Settings;
             var mode = settings.GetLinkScanMode();
             if (mode == XZLuaLinkScanMode.Off)
                 return null;

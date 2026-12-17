@@ -44,16 +44,18 @@ python -B tools/release_patch.py --version 0.2.21 --execute --push
 
 按 `sources.fingerprint()` 与上一版 `dist/<prev>/validation.json` 自动分流：
 
-- **通道 A（`managed-only`，2–3 分钟）** —— `native/` C/C++ 一字节未改动：
-  1. 升版本号与 `.gitignore`，直接复用上一版已通过 17 项门禁的 5 端 17 份预编译插件并装配 `dist/<ver>/com.funplus.xzlua`；
-  2. 跑 `run_tests.py --tier 1 --managed-only`（~30s）；
-  3. 跑增量缓存 Unity `2022.3` IL2CPP 冒烟（`verify_funplus_upm.py --reuse-work --fast-e1-only`，~45–75s）；
-  4. 跑 5 端 17 项二进制合规门禁 + `git archive` 摘要核验 → 提交、推送 `main`、自动创建并推送附注 Tag **`v<ver>`**。
+- **通道 A（`managed-only`，2–3 分钟）** —— `native/` C/C++ 一字节未改动（版本号与 `sources.fingerprint()` 完全解耦）：
+  1. 校验严格递增版本号、历史目录不可变与干净 Git 分支；逐一核验上版 17 份预编译插件的来源摘要，在 `test/` 暂存副本中同步 macOS `Info.plist` 版本号（Mach-O 零改动），在独立暂存目录装配并校验 `com.funplus.xzlua`；
+  2. 升版本号与 `.gitignore`（不改 `tools/native.py`），原子落盘 `dist/<ver>/` 后跑 `run_tests.py --tier 1 --managed-only`（~25–30s）；
+  3. 跑增量缓存 Unity `2022.3` IL2CPP 冒烟（`verify_funplus_upm.py --reuse-work --fast-e1-only`，写独立报告 `reports/package/fast_smoke_verification.json`，绝不覆盖三引擎完整报告 `switch_verification.json`，~45–75s）；
+  4. 跑 5 端 17 项二进制合规门禁 + 托管源码一致核验 + `git archive` 摘要核验 → 仅显式暂存本次发布文件（禁用 `git add -A`），提交、推送 `main`、自动创建并推送附注 Tag **`v<ver>`**。
 - **通道 B（`native-parallel`，5–8 分钟）** —— 改动了 `native/` 需重编 5 端：
-  1. Win64 (3) 与 Android ARM64/x86_64 (6) 并行编译 + 23 符号 / DWARF EH / 60 个 PS5 静态表校验 + 装包（~30s）；
+  1. 校验版本号/干净分支后，Win64 (3) 与 Android ARM64/x86_64 (6) 并行编译 + 6 份 Android `.so` 来源摘要核验 + 23 符号 / DWARF EH / 60 个 PS5 静态表校验 + 暂存装包（~30s）；
   2. 跑完整 `run_tests.py --tier 1`（~65s）；
-  3. 推送 `dist/<ver>` 触发 GitHub Actions 五端编译与 Linux Sanitizers/QEMU（~2.5–4 分钟），**同一时间本机并行执行**增量 Unity IL2CPP 验收（`verify_funplus_upm.py --reuse-work`，~1.5–2 分钟）；
-  4. 两路汇合后拉取合入 `origin/ci/prebuilt-<ver>`，执行 3 项 Tier-2 校验（不重复跑 Tier 1，< 1s）+ 确定性 `.tgz` + `git archive` 核验 → 提交、推送 `main`、自动创建并推送附注 Tag **`v<ver>`**。
+  3. 显式暂存发布文件并推送 `main`，触发 GitHub Actions 五端编译与 Linux Sanitizers/QEMU（两条工作流按完整路径白名单触发，等待器按 `head_sha + branch + workflow path` 精确核对），**同一时间本机并行执行**增量 Unity IL2CPP 验收（`verify_funplus_upm.py --reuse-work`，~1.5–2 分钟）；
+  4. 两路汇合后拉取合入 `origin/ci/prebuilt-<ver>`，校验托管源码与 HEAD 100% 一致，执行 3 项 Tier-2 校验（< 1s）+ 确定性 `.tgz` + `git archive` 核验 → 显式提交、推送 `main`、自动创建并推送附注 Tag **`v<ver>`**。
+
+> **Hotfix CLI 工具说明**：开启 `HOTFIX_ENABLE` 且工程配置了 `[Hotfix]` 目标时，可用 `python -B tools/build_hotfix_cli.py --out Tools/XLuaHotfixInject.exe` 生成与当前包完全匹配的 CLI 工具；缺失工具时 Player 构建会明确中止（`BuildFailedException`）而不会静默跳过注入。
 
 ---
 

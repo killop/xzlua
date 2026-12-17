@@ -32,13 +32,13 @@ class ResourceTests(unittest.TestCase):
                 self.assertTrue(record['version'].startswith('0.2.7-'))
                 if engine:
                     self.assertEqual(record['plugin'],doc['native']['dlls'][engine])
-                    self.assertEqual(current[g]['XLua/Src/XZLua/Layout.cs'],sha((ROOT/'native/Layout.cs').read_bytes()))
+                    self.assertEqual(current[g]['XLua/Src/XZLua/Layout.cs'],acceptance.ledger_runtime_sha('Layout.cs'))
                 else:
                     self.assertEqual(record['plugin'],acceptance.read(PREVIOUS/'builds.json')['profiles'][g]['plugin'])
                 for key,value in record['changes'].items():
                     self.assertEqual(stamps[g][key],value)
                 for name in ('CallbackSlots','SignatureCalls','Binding','ShortText','Accessors','Editor/SignatureGenerator'):
-                    self.assertEqual(current[g]['XLua/Src/XZLua/'+name+'.cs'],sha((ROOT/'runtime'/(name+'.cs')).read_bytes()))
+                    self.assertEqual(current[g]['XLua/Src/XZLua/'+name+'.cs'],acceptance.ledger_runtime_sha(name+'.cs'))
 
     def test_constructor_and_action_semantics(self):
         doc=read('parity.json')

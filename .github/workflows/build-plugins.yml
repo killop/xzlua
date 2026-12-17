@@ -204,6 +204,7 @@ jobs:
           PY
           chmod 755 prebuilt/apple/macos/*/xlua.bundle/Contents/MacOS/xlua prebuilt/linux/*/libxlua.so
           find "$PKG" -type f \( -name '*.so' -o -path '*/Contents/MacOS/xlua' \) -exec chmod 755 {} +
+          python3 -B tools/funplus_upm.py --sync-managed-sources "$PKG"
           python3 -B tools/funplus_upm.py --overlay "$PKG" D+ ios-arm64       prebuilt/apple/ios/bridge/libxlua.a
           python3 -B tools/funplus_upm.py --overlay "$PKG" E1 ios-arm64       prebuilt/apple/ios/aot/libxlua.a
           python3 -B tools/funplus_upm.py --overlay "$PKG" D+ macos-universal prebuilt/apple/macos/bridge/xlua.bundle
@@ -213,6 +214,7 @@ jobs:
           python3 -B tools/funplus_upm.py --overlay "$PKG" E1 linux-x86_64    prebuilt/linux/aot/libxlua.so
           python3 -B tools/funplus_upm.py --overlay "$PKG" E2 linux-x86_64    prebuilt/linux/jit/libxlua.so
           find "$PKG" -type f \( -name '*.so' -o -path '*/Contents/MacOS/xlua' \) -exec chmod 755 {} +
+          python3 -B tools/funplus_upm.py --verify-managed-sources "$PKG"
           python3 -B tools/funplus_upm.py --refresh-validation "$PKG"
           python3 -B tools/funplus_upm.py --verify "$PKG"
           ls -la "$PKG/Runtime/Plugins"

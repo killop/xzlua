@@ -37,7 +37,7 @@ def retained(rows, phase):
 class PortableReleaseTests(unittest.TestCase):
     def test_release_and_distribution(self):
         builds = data('builds')
-        self.assertEqual(acceptance.current_build()['native']['inputs'], sources.fingerprint())
+        self.assertEqual(acceptance.current_build()['native']['inputs'], acceptance.ledger_native_inputs())
         self.assertEqual(sha((HERE/'builds.json').read_bytes()),
                          acceptance.read(ROOT/'reports/platforms/builds.json')['previousBuilds'])
         self.assertEqual(builds['previousBuilds'], sha((PREVIOUS/'builds.json').read_bytes()))

@@ -122,7 +122,18 @@ def standard_sources(out):
     (out/'lgc.c').write_text(gc, encoding='utf8', newline='\n')
     vm = standard_dispatch((source/'lvm.c').read_text('utf8'))
     (out/'lvm.c').write_text(vm, encoding='utf8', newline='\n')
-    return source, [out/p.name if p.name in ('lgc.c', 'lvm.c') else p for p in sorted(source.glob('*.c'))]
+    lobj = patch_safe_shr_object((source/'lobject.c').read_text('utf8'))
+    (out/'lobject.c').write_text(lobj, encoding='utf8', newline='\n')
+    return source, [out/p.name if p.name in ('lgc.c', 'lvm.c', 'lobject.c') else p for p in sorted(source.glob('*.c'))]
+
+
+def patch_safe_shr_object(src):
+    """Avoid signed integer negation UB on LUA_MININTEGER in constant-folded right shifts."""
+    old = '    case LUA_OPSHR: return luaV_shiftl(v1, -v2);'
+    new = '    case LUA_OPSHR: return luaV_shiftl(v1, intop(-, 0, v2));'
+    if src.count(old) != 1:
+        raise ValueError('unexpected lobject LUA_OPSHR')
+    return src.replace(old, new)
 
 
 def standard_dispatch(vm):
@@ -155,6 +166,11 @@ def standard_dispatch(vm):
         hit = ('\n      if (ttisfulluserdata(t) && ttisshrstring(key) && ttisCclosure(tm) &&'
                '\n          !L->hookmask && xzlua_try_member(L, clCvalue(tm), t, key, val, %d)) return;' % write)
         vm = replace_once(vm, site, lookup + hit + ('\n      if (ttisnil(tm))' if write else ''))
+    vm = replace_once(
+        vm,
+        '          setivalue(ra, luaV_shiftl(ib, -ic));',
+        '          setivalue(ra, luaV_shiftl(ib, intop(-, 0, ic)));',
+    )
     vm = replace_once(vm, '    vmfetch();\n    vmdispatch', '    vmfetch();\n  xz_dispatch:\n    vmdispatch')
     for op in ('ADD', 'SUB', 'CALL', 'RETURN', 'FORLOOP'):
         label = 'loop' if op == 'FORLOOP' else op.lower()
@@ -386,6 +402,11 @@ def zluavm_dispatch(vm):
         '          if (ic->kind == ZLUA_IC_EMPTY || ic->epoch != G(L)->zlua_ic_epoch) {\n'
         '            zlua_ic_populate_access(L, ic, ZLUA_WRITE, RA(i), RKB(i), ISK(GETARG_B(i)));',
     )
+    vm = replace_once(
+        vm,
+        '          setivalue(ra, luaV_shiftl(ib, -ic));',
+        '          setivalue(ra, luaV_shiftl(ib, intop(-, 0, ic)));',
+    )
     return vm
 
 
@@ -515,7 +536,9 @@ def _collect_sources(out, *, standard, posix, luasocket=True):
         staged_lvm.write_text(zluavm_dispatch((vm/'lvm.cpp').read_text('utf8')), encoding='utf8', newline='\n')
         staged_lgc = out/'lgc.cpp'
         staged_lgc.write_text(zluavm_gc((vm/'lgc.cpp').read_text('utf8')), encoding='utf8', newline='\n')
-        sources = [staged_lvm if p.name == 'lvm.cpp' else (staged_lgc if p.name == 'lgc.cpp' else p)
+        staged_lobj = out/'lobject.cpp'
+        staged_lobj.write_text(patch_safe_shr_object((vm/'lobject.cpp').read_text('utf8')), encoding='utf8', newline='\n')
+        sources = [staged_lvm if p.name == 'lvm.cpp' else (staged_lgc if p.name == 'lgc.cpp' else (staged_lobj if p.name == 'lobject.cpp' else p))
                    for p in sorted(vm.glob('*.cpp'))]
         sources.extend(sorted((vm/'jit').glob('*.cpp')))
     xlua = NATIVE/'xlua'
@@ -701,7 +724,10 @@ def _compile_macos_universal(out, jit, *, standard=False, luasocket=True, bundle
     cxx = subprocess.check_output(['xcrun', '--sdk', 'macosx', '-f', 'clang++'], text=True).strip()
     lipo = subprocess.check_output(['xcrun', '--sdk', 'macosx', '-f', 'lipo'], text=True).strip()
     strip = subprocess.check_output(['xcrun', '--sdk', 'macosx', '-f', 'strip'], text=True).strip()
-    ver = bundle_version or os.environ.get('XZLUA_VERSION') or '0.2.20'
+    ver = bundle_version or os.environ.get('XZLUA_VERSION')
+    if not ver:
+        import funplus_upm as _fupm
+        ver = _fupm.VERSION
     slices = []
     for arch, min_ver in (('arm64', '11.0'), ('x86_64', '10.15')):
         sub = out/arch

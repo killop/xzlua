@@ -238,19 +238,37 @@ def resolve_binaries_from_plugins_dir(plugins_dir):
     """Load Win64 + Android ARM64/x86_64 binaries from a local build directory (win64/, android-arm64/, android-x86_64/)."""
     root = Path(plugins_dir)
     fp = sources.fingerprint()
-    win_stamp = json.loads((root / 'win64/build.json').read_text('utf8'))
-    check(win_stamp['inputs'] == fp, 'plugins_dir Win64 native inputs drift')
+    win_stamp_path = root / 'win64/build.json'
+    check(win_stamp_path.is_file(), f'missing required build provenance: {win_stamp_path}')
+    win_stamp = json.loads(win_stamp_path.read_text('utf8'))
+    check(win_stamp.get('inputs') == fp, 'plugins_dir Win64 native inputs drift')
+    check(isinstance(win_stamp.get('dlls'), dict), 'plugins_dir Win64 build.json missing dlls map')
+
+    android_stamps = {}
     for sub in ('android-arm64', 'android-x86_64'):
         stamp_path = root / sub / 'build.json'
-        if stamp_path.is_file():
-            astamp = json.loads(stamp_path.read_text('utf8'))
-            check(astamp.get('inputs') == fp, f'plugins_dir {sub} native inputs drift')
+        check(stamp_path.is_file(), f'missing required Android build provenance: {stamp_path}')
+        astamp = json.loads(stamp_path.read_text('utf8'))
+        check(astamp.get('inputs') == fp, f'plugins_dir {sub} native inputs drift')
+        check(isinstance(astamp.get('sos'), dict), f'plugins_dir {sub} build.json missing sos map')
+        android_stamps[sub] = astamp
+
     binaries = {}
     for eng_id, tag in ENGINES:
         win = root / 'win64' / tag / 'xlua.dll'
         arm64 = root / 'android-arm64' / tag / 'libxlua.so'
         x86_64 = root / 'android-x86_64' / tag / 'libxlua.so'
-        check(sha(win.read_bytes()) == win_stamp['dlls'][tag], f'Win64 DLL mismatch for {eng_id}')
+        check(win.is_file(), f'missing Win64 DLL for {eng_id} ({tag}): {win}')
+        check(arm64.is_file(), f'missing Android arm64 .so for {eng_id} ({tag}): {arm64}')
+        check(x86_64.is_file(), f'missing Android x86_64 .so for {eng_id} ({tag}): {x86_64}')
+        check(tag in win_stamp['dlls'] and sha(win.read_bytes()) == win_stamp['dlls'][tag],
+              f'Win64 DLL provenance mismatch for {eng_id} ({tag})')
+        check(tag in android_stamps['android-arm64']['sos'] and
+              sha(arm64.read_bytes()) == android_stamps['android-arm64']['sos'][tag],
+              f'Android arm64 .so provenance mismatch for {eng_id} ({tag})')
+        check(tag in android_stamps['android-x86_64']['sos'] and
+              sha(x86_64.read_bytes()) == android_stamps['android-x86_64']['sos'][tag],
+              f'Android x86_64 .so provenance mismatch for {eng_id} ({tag})')
         binary_gates.verify_win64_dll(win)
         binary_gates.verify_android_so(arm64, 'arm64')
         binary_gates.verify_android_so(x86_64, 'x86_64')
@@ -260,6 +278,234 @@ def resolve_binaries_from_plugins_dir(plugins_dir):
             'android-x86_64': x86_64,
         }
     return binaries, win_stamp
+
+
+def stage_managed_tree(dst_dir):
+    """Assemble live HEAD managed Runtime/Editor/asmdef/Guard/License files into dst_dir (no prebuilt plugins needed)."""
+    dst = Path(dst_dir)
+    if dst.exists():
+        shutil.rmtree(dst)
+    dst.mkdir(parents=True, exist_ok=True)
+    prov = load_upstream_provenance()
+    with scratch() as tmp:
+        stage = Path(tmp)
+        dummy_vm = stage / 'dummy_xlua.dll'
+        dummy_vm.write_bytes(b'MZ')
+        package.assemble(stage / 'tree', dummy_vm)
+        assets = stage / 'tree/Assets'
+        for p in sorted(assets.rglob('*')):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(assets).as_posix()
+            dest = upm.map_path(rel)
+            if not dest or dest.startswith('Runtime/Plugins/'):
+                continue
+            if dest.endswith('.meta'):
+                continue
+            _put_lf(dst / dest, p.read_bytes())
+
+        check(UI_EDITOR_DIR.is_dir(), 'missing upm/Editor directory')
+        ui_files = sorted(UI_EDITOR_DIR.glob('*.cs'))
+        check(len(ui_files) >= 4, 'missing unified Editor UI scripts')
+        for cs in ui_files:
+            _put_lf(dst / 'Editor/XZLua' / cs.name, cs.read_bytes())
+
+        _put_lf(dst / 'Runtime' / (upm.RUNTIME + '.asmdef'),
+                dict(name=upm.RUNTIME, autoReferenced=True))
+        _put_lf(dst / 'Runtime/SignatureLoader' / (upm.SIGNATURE_LOADER + '.asmdef'),
+                dict(name=upm.SIGNATURE_LOADER, references=[upm.RUNTIME], autoReferenced=True))
+        _put_lf(dst / 'Editor' / (upm.EDITOR + '.asmdef'),
+                dict(name=upm.EDITOR, includePlatforms=['Editor'], references=[upm.RUNTIME], autoReferenced=True))
+
+        _put_lf(dst / 'LICENSE.md', (assets / 'XLua/LICENSE.txt').read_bytes())
+        notices = [
+            '# Third party notices',
+            '## Tencent xLua (' + prov['xlua']['version'] + ', commit ' + prov['xlua']['commit'] + ')',
+            'See LICENSE.md.',
+            '## Lua (' + prov['lua']['version'] + ')',
+            (assets / 'XLua/Lua-License.txt').read_text('utf8'),
+            '## Code Philosophy ZLua (' + prov['zlua']['version'] + ', commit ' + prov['zlua']['commit'] + ')',
+            (assets / 'XLua/Src/XZLua/ZLua-License.txt').read_text('utf8'),
+            '## ZLuaVM (commit ' + prov['zluavm']['commit'] + ')',
+            (assets / 'XLua/ZLuaVM-License.txt').read_text('utf8'),
+        ]
+        _put_lf(dst / 'Third Party Notices.md', '\n\n'.join(notices) + '\n')
+    return dst
+
+
+def _is_managed_source_rel(rel):
+    if rel == 'package.json' or rel.endswith('.meta'):
+        return False
+    if rel.startswith('Plugins~/') or rel.startswith('Runtime/Plugins/'):
+        return False
+    return True
+
+
+def managed_manifest(pkg_dir):
+    """Return {rel_path: sha256} for all managed C#, asmdef, Guard.cpp, and notice files inside pkg_dir."""
+    root = Path(pkg_dir)
+    out = {}
+    for p in sorted(root.rglob('*')):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(root).as_posix()
+        if _is_managed_source_rel(rel):
+            out[rel] = sha(p.read_bytes())
+    return out
+
+
+def verify_managed_sources_match_head(pkg_dir):
+    """Fail if any managed Runtime/Editor/Guard/Notice file in pkg_dir drifts from current HEAD sources."""
+    pkg = Path(pkg_dir)
+    check((pkg / 'package.json').is_file(), f'expected com.funplus.xzlua directory: {pkg}')
+    with scratch() as tmp:
+        live = stage_managed_tree(Path(tmp) / 'live')
+        expected = managed_manifest(live)
+    actual = managed_manifest(pkg)
+    missing = sorted(set(expected) - set(actual))
+    extra = sorted(set(actual) - set(expected))
+    changed = sorted(k for k in (set(expected) & set(actual)) if expected[k] != actual[k])
+    if missing or extra or changed:
+        details = []
+        if missing:
+            details.append(f'missing({len(missing)}): {missing[:10]}')
+        if extra:
+            details.append(f'extra({len(extra)}): {extra[:10]}')
+        if changed:
+            details.append(f'changed({len(changed)}): {changed[:10]}')
+        raise ValueError('Managed sources in package drift from HEAD: ' + '; '.join(details))
+    return {'ok': True, 'managedFiles': len(actual)}
+
+
+def sync_managed_sources(pkg_dir, *, write_tarball=True, check_binaries=True):
+    """Re-assemble ALL managed Runtime/Editor/asmdef/Guard/Notice files from HEAD into pkg_dir without touching plugins."""
+    pkg = Path(pkg_dir)
+    check((pkg / 'package.json').is_file(), f'expected com.funplus.xzlua directory: {pkg}')
+    with scratch() as tmp:
+        live = stage_managed_tree(Path(tmp) / 'live')
+        expected = managed_manifest(live)
+        actual = managed_manifest(pkg)
+        for stale in sorted(set(actual) - set(expected)):
+            f = pkg / stale
+            if f.is_file():
+                f.unlink()
+            meta = pkg / (stale + '.meta')
+            if meta.is_file():
+                meta.unlink()
+        for rel in sorted(expected):
+            _put_lf(pkg / rel, (live / rel).read_bytes())
+    # Clean up any empty directories or orphan .meta files outside Plugins~/ and Runtime/Plugins/
+    for m in sorted(pkg.rglob('*.meta')):
+        rel = m.relative_to(pkg).as_posix()
+        if rel.startswith('Plugins~/') or rel.startswith('Runtime/Plugins/'):
+            continue
+        if not m.with_suffix('').exists():
+            m.unlink()
+    _write_package_meta(pkg)
+    _cache_plugin_metas(pkg)
+    verify_managed_sources_match_head(pkg)
+    return refresh_validation(pkg, write_tarball=write_tarball, check_binaries=check_binaries)
+
+
+def resolve_win64_dlls(pkg_dir=None, plugins_dir=None, *, auto_build_if_native_changed=True):
+    """Resolve verified Win64 (bridge, aot, jit) DLL paths with SHA-256 provenance checking.
+
+    Preference order:
+      1. Explicit `plugins_dir` (verified against its build.json when present)
+      2. Cached local `test/build-<VERSION>/win64` (only if native fingerprint & hashes match HEAD)
+      3. Fingerprint-keyed `test/win64-cache/<fp12>` (only if native fingerprint & hashes match HEAD)
+      4. Package `Plugins~/{tag}/x86_64/xlua.dll` resolved via `Plugins~/manifest.json` (SHA-256 verified)
+      5. On Windows when live native/ edits differ from packaged binaries and `auto_build_if_native_changed=True`,
+         compile fresh Win64 DLLs into `test/win64-cache/<fp12>` so tests exercise live native changes.
+    """
+    from workdirs import TEST_ROOT
+    fp = sources.fingerprint()
+    tags = tuple(tag for _, tag in ENGINES)
+
+    def _try_build_dir(bdir, *, require_fp_match):
+        bdir = Path(bdir)
+        stamp_path = bdir / 'build.json'
+        if not stamp_path.is_file():
+            if not require_fp_match and all((bdir / t / 'xlua.dll').is_file() for t in tags):
+                return {t: bdir / t / 'xlua.dll' for t in tags}, 'explicit-dir'
+            return None
+        stamp = json.loads(stamp_path.read_text('utf8'))
+        if require_fp_match and stamp.get('inputs') != fp:
+            return None
+        dlls = stamp.get('dlls', {})
+        resolved = {}
+        for t in tags:
+            p = bdir / t / 'xlua.dll'
+            if not p.is_file() or t not in dlls or sha(p.read_bytes()) != dlls[t]:
+                return None
+            resolved[t] = p
+        return resolved, str(bdir)
+
+    if plugins_dir is not None:
+        hit = _try_build_dir(plugins_dir, require_fp_match=False)
+        check(hit is not None, f'Invalid or incomplete Win64 plugins_dir: {plugins_dir}')
+        return hit[0]
+
+    def _try_pkg_manifest(pdir, *, require_fp_match):
+        if pdir is None:
+            return None
+        pdir = Path(pdir)
+        mpath = pdir / 'Plugins~/manifest.json'
+        if not mpath.is_file():
+            return None
+        man = json.loads(mpath.read_text('utf8'))
+        if require_fp_match and man.get('nativeInputs') != fp:
+            return None
+        resolved = {}
+        for e in man.get('engines', []):
+            tag = e.get('tag')
+            if tag not in tags:
+                continue
+            finfo = next((f for f in e.get('files', []) if f.get('path') == 'x86_64/xlua.dll'), None)
+            if finfo is None:
+                return None
+            p = pdir / 'Plugins~' / tag / 'x86_64/xlua.dll'
+            if not p.is_file():
+                return None
+            check(sha(p.read_bytes()) == finfo['sha256'],
+                  f'Win64 DLL SHA-256 mismatch against Plugins~/manifest.json for {tag}: {p}')
+            resolved[tag] = p
+        if len(resolved) == len(tags):
+            return resolved
+        return None
+
+    # When an explicit pkg_dir is supplied, honor its Plugins~/ directly (SHA-256 verified against its manifest).
+    if pkg_dir is not None:
+        hit = _try_pkg_manifest(pkg_dir, require_fp_match=False)
+        check(hit is not None, f'Explicit pkg_dir missing valid Win64 Plugins~/manifest.json: {pkg_dir}')
+        return hit
+
+    for cand in (TEST_ROOT / f'build-{VERSION}' / 'win64', TEST_ROOT / 'win64-cache' / fp[:12]):
+        hit = _try_build_dir(cand, require_fp_match=True)
+        if hit is not None:
+            return hit[0]
+
+    default_pkg = ROOT / 'dist' / VERSION / NAME
+
+    # Clean checkout fast path (0s compile): published package matches current native fingerprint.
+    hit = _try_pkg_manifest(default_pkg, require_fp_match=True)
+    if hit is not None:
+        return hit
+
+    # Native sources were modified locally relative to published dist: compile into fingerprint cache on Windows.
+    if auto_build_if_native_changed and os.name == 'nt':
+        cache_dir = TEST_ROOT / 'win64-cache' / fp[:12]
+        if cache_dir.exists():
+            shutil.rmtree(cache_dir)
+        package.plugins(cache_dir)
+        hit = _try_build_dir(cache_dir, require_fp_match=True)
+        check(hit is not None, f'Failed to populate Win64 fingerprint cache at {cache_dir}')
+        return hit[0]
+
+    # Fallback to published package manifest if compilation is disabled.
+    hit = _try_pkg_manifest(default_pkg, require_fp_match=False)
+    check(hit is not None, f'Could not locate verified Win64 xlua.dlls for tags {tags}')
+    return hit
 
 
 def _meta_content_for_rel(rel, is_dir):
@@ -878,6 +1124,10 @@ def main():
                       help='verify and refresh validation.json + tarball for an existing com.funplus.xzlua')
     mode.add_argument('--sync-editor', type=Path, default=None,
                       help='sync upm/Editor/*.cs into an existing multi-platform com.funplus.xzlua')
+    mode.add_argument('--sync-managed-sources', type=Path, default=None,
+                      help='re-assemble ALL managed Runtime/Editor/Guard/Notice files from HEAD into an existing package')
+    mode.add_argument('--verify-managed-sources', type=Path, default=None,
+                      help='verify all managed Runtime/Editor/Guard/Notice files in package match current HEAD')
     args = parser.parse_args()
     if args.verify:
         cfg = verify(args.verify)
@@ -888,6 +1138,12 @@ def main():
     elif args.sync_editor:
         val = sync_editor(args.sync_editor)
         print(json.dumps(val, indent=2, ensure_ascii=False))
+    elif args.sync_managed_sources:
+        val = sync_managed_sources(args.sync_managed_sources)
+        print(json.dumps(val, indent=2, ensure_ascii=False))
+    elif args.verify_managed_sources:
+        res = verify_managed_sources_match_head(args.verify_managed_sources)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
     elif args.refresh_validation:
         val = refresh_validation(args.refresh_validation, write_tarball=True)
         print(json.dumps(val, indent=2, ensure_ascii=False))

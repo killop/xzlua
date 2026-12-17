@@ -283,6 +283,63 @@ namespace Torture
         public event Action<int> OnHit;
         public void FireHit(int v) => OnHit?.Invoke(v);
         public bool HasHitListeners => OnHit != null;
+
+        // #05: Numeric overload bounds (forward & reversed order + single-candidate byte compat)
+        public static string ByteOrFloatA(float n) => "float:" + n;
+        public static string ByteOrFloatA(byte n) => "byte:" + n;
+        public static string ByteOrFloatB(byte n) => "byte:" + n;
+        public static string ByteOrFloatB(float n) => "float:" + n;
+        public static string SByteOrFloat(sbyte n) => "sbyte:" + n;
+        public static string SByteOrFloat(float n) => "float:" + n;
+        public static string ShortOrFloat(short n) => "short:" + n;
+        public static string ShortOrFloat(float n) => "float:" + n;
+        public static string UShortOrFloat(ushort n) => "ushort:" + n;
+        public static string UShortOrFloat(float n) => "float:" + n;
+        public static string UIntOrDouble(uint n) => "uint:" + n;
+        public static string UIntOrDouble(double n) => "double:" + n;
+        public static string IntOrLong(int n) => "int:" + n;
+        public static string IntOrLong(long n) => "long:" + n;
+        public static byte OnlyByte(byte n) => n;
+    }
+
+    // #08: Custom event whose remove accessor reentrantly subscribes a callback in Lua
+    public sealed class ReentrantEventPublisher
+    {
+        private Action<int> _listeners;
+        public Action OnRemoveHook;
+        public int ListenerCount => _listeners == null ? 0 : _listeners.GetInvocationList().Length;
+        public event Action<int> E
+        {
+            add { _listeners += value; }
+            remove
+            {
+                _listeners -= value;
+                var hook = OnRemoveHook;
+                if (hook != null)
+                {
+                    OnRemoveHook = null;
+                    hook();
+                }
+            }
+        }
+    }
+
+    // #09: Class with private indexer & mixed-visibility indexer (loaded BEFORE xlua.private_accessible)
+    public sealed class PrivateIndexerTarget
+    {
+        private int _val = 4;
+        private int _mixed = 10;
+        private int getSecret() => _val;
+        private int this[int key]
+        {
+            get => _val + key;
+            set { _val = value; }
+        }
+        public int this[long key]
+        {
+            get => _mixed + (int)key;
+            private set { _mixed = value; }
+        }
     }
 }
 
@@ -977,10 +1034,77 @@ public static class ManagedTortureProgram
             var eeRes = env.DoString("return probe:CheckEmptyEnum(empty_enum_val)");
             Require(Convert.ToInt32(eeRes[0]) == 7, "P1-3 REGRESSION: EmptyEnum Push after Get failed: " + eeRes[0]);
             summary["m10_review_0219"] = "143,110,20,1122,34,7";
+
+            // M11: Code-Review 25-issue runtime regressions (#05, #09, #25)
+            // #05: Numerical overload range checking (256 -> float:256, not truncated byte:0!)
+            var ov25 = env.DoString(@"
+                local P = CS.Torture.OverloadAndDefaultProbe
+                return P.ByteOrFloatA(0), P.ByteOrFloatA(255), P.ByteOrFloatA(256), P.ByteOrFloatA(-1), P.ByteOrFloatA(256.0),
+                       P.ByteOrFloatB(255), P.ByteOrFloatB(256),
+                       P.SByteOrFloat(-128), P.SByteOrFloat(127), P.SByteOrFloat(-129), P.SByteOrFloat(128),
+                       P.ShortOrFloat(32767), P.ShortOrFloat(32768), P.ShortOrFloat(-32769),
+                       P.UShortOrFloat(65535), P.UShortOrFloat(65536), P.UShortOrFloat(-1),
+                       P.UIntOrDouble(4294967295), P.UIntOrDouble(4294967296), P.UIntOrDouble(-1),
+                       P.IntOrLong(2147483647), P.IntOrLong(2147483648),
+                       P.OnlyByte(256)
+            ");
+            Require((string)ov25[0] == "byte:0" && (string)ov25[1] == "byte:255" &&
+                    (string)ov25[2] == "float:256" && (string)ov25[3] == "float:-1" && (string)ov25[4] == "float:256",
+                $"#05 REGRESSION ByteOrFloatA: {ov25[0]}, {ov25[1]}, {ov25[2]}, {ov25[3]}, {ov25[4]}");
+            Require((string)ov25[5] == "byte:255" && (string)ov25[6] == "float:256",
+                $"#05 REGRESSION ByteOrFloatB: {ov25[5]}, {ov25[6]}");
+            Require((string)ov25[7] == "sbyte:-128" && (string)ov25[8] == "sbyte:127" &&
+                    (string)ov25[9] == "float:-129" && (string)ov25[10] == "float:128",
+                $"#05 REGRESSION SByteOrFloat: {ov25[7]}, {ov25[8]}, {ov25[9]}, {ov25[10]}");
+            Require((string)ov25[11] == "short:32767" && (string)ov25[12] == "float:32768" && (string)ov25[13] == "float:-32769",
+                $"#05 REGRESSION ShortOrFloat: {ov25[11]}, {ov25[12]}, {ov25[13]}");
+            Require((string)ov25[14] == "ushort:65535" && (string)ov25[15] == "float:65536" && (string)ov25[16] == "float:-1",
+                $"#05 REGRESSION UShortOrFloat: {ov25[14]}, {ov25[15]}, {ov25[16]}");
+            Require((string)ov25[17] == "uint:4294967295" && (string)ov25[18] == "double:4294967296" && (string)ov25[19] == "double:-1",
+                $"#05 REGRESSION UIntOrDouble: {ov25[17]}, {ov25[18]}, {ov25[19]}");
+            Require((string)ov25[20] == "int:2147483647" && (string)ov25[21] == "long:2147483648",
+                $"#05 REGRESSION IntOrLong: {ov25[20]}, {ov25[21]}");
+            Require(Convert.ToInt32(ov25[22]) == 0, $"#05 REGRESSION OnlyByte compat wrap: {ov25[22]}");
+
+            // #09: Type loaded BEFORE xlua.private_accessible must rebind private & mixed indexers (and idempotent repeat)
+            var idxRes = env.DoString(@"
+                local P = CS.Torture.PrivateIndexerTarget
+                local x = P()
+                -- Force class/instance metatable registration BEFORE private_accessible
+                local pubBefore = x[1]
+                xlua.private_accessible(P)
+                local s1 = x:getSecret()
+                local g1 = x[1]
+                x[1] = 7
+                local g2 = x[1]
+                local s2 = x:getSecret()
+                -- Repeated open must stay idempotent
+                xlua.private_accessible(P)
+                x[2] = 19
+                local g3 = x[2]
+                return pubBefore, s1, g1, g2, s2, g3
+            ");
+            Require(Convert.ToInt32(idxRes[0]) == 11 &&
+                    Convert.ToInt32(idxRes[1]) == 4 &&
+                    Convert.ToInt32(idxRes[2]) == 5 &&
+                    Convert.ToInt32(idxRes[3]) == 8 &&
+                    Convert.ToInt32(idxRes[4]) == 7 &&
+                    Convert.ToInt32(idxRes[5]) == 21,
+                $"#09 REGRESSION PrivateIndexer: {string.Join(",", idxRes)}");
+
+            // #25: OP_SHR & constant-folded LUA_OPSHR with math.mininteger
+            var shrRes = env.DoString(@"
+                local n = math.mininteger
+                return (1 >> n), (1 >> 0x8000000000000000), (-1 >> n), (16 >> 2)
+            ");
+            Require(Convert.ToInt64(shrRes[0]) == 0 && Convert.ToInt64(shrRes[1]) == 0 &&
+                    Convert.ToInt64(shrRes[2]) == 0 && Convert.ToInt64(shrRes[3]) == 4,
+                $"#25 REGRESSION OP_SHR mininteger: {string.Join(",", shrRes)}");
+            summary["m11_review_25"] = "ov25_ok,priv_idx_ok,shr_ok";
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static void AttachAndTestHeldReject(LuaEnv env, Torture.OverloadAndDefaultProbe probe)
+    static void AttachAndTestHeldReject(LuaEnv env, Torture.OverloadAndDefaultProbe probe, bool useParamlessDispose)
     {
         env.DoString(@"
             evt_sum = 0
@@ -992,14 +1116,43 @@ public static class ManagedTortureProgram
         probe.FireHit(10);
         Require(env.Global.Get<int>("evt_sum") == 10, "Event fire before Dispose failed");
         bool disposeRejected = false;
-        try { env.Dispose(true); }
+        try
+        {
+            if (useParamlessDispose) env.Dispose();
+            else env.Dispose(true);
+        }
         catch (InvalidOperationException) { disposeRejected = true; }
-        Require(disposeRejected, "Dispose(true) did not reject while delegate bridge held!");
-        // CRITICAL (0.2.18 P2-3): Dispose(true) must NOT DetachEvents BEFORE AllDelegateBridgeReleased!
-        Require(probe.HasHitListeners, "P2-3 REGRESSION: Dispose(true) ran DetachEvents BEFORE AllDelegateBridgeReleased!");
+        Require(disposeRejected, $"Dispose(paramless={useParamlessDispose}) did not reject while delegate bridge held!");
+        // CRITICAL (#22 / P2-3): NEITHER Dispose() NOR Dispose(true) may prematurely detach events when rejecting!
+        Require(probe.HasHitListeners, $"#22 REGRESSION: Dispose(paramless={useParamlessDispose}) detached events before rejecting!");
         probe.FireHit(5);
-        Require(env.Global.Get<int>("evt_sum") == 15, "Event stopped firing after rejected Dispose(true)!");
+        Require(env.Global.Get<int>("evt_sum") == 15, $"Event stopped firing after rejected Dispose(paramless={useParamlessDispose})!");
         GC.KeepAlive(held);
+    }
+
+    static void TestReentrantEventRemoval(bool initialDuplicate)
+    {
+        var pub = new Torture.ReentrantEventPublisher();
+        using (var env = new LuaEnv())
+        {
+            env.Global.Set("pub", pub);
+            env.DoString(@"
+                reent_cb = function(v) end
+                reent_add = function() pub:E('+', reent_cb) end
+            ");
+            if (initialDuplicate)
+            {
+                env.DoString("pub:E('+', reent_cb); pub:E('+', reent_cb)");
+                Require(pub.ListenerCount == 2, "#08 setup expected 2 duplicate listeners");
+            }
+            pub.OnRemoveHook = () => env.DoString("reent_add()");
+            env.DoString("pub:E('-', reent_cb)");
+            int expectedAfter = initialDuplicate ? 2 : 1;
+            Require(pub.ListenerCount == expectedAfter, $"#08 expected {expectedAfter} listener(s) after reentrant remove, got {pub.ListenerCount}");
+            env.DetachEvents();
+            Require(pub.ListenerCount == 0, $"#08 REGRESSION: DetachEvents left {pub.ListenerCount} listener(s) (initialDup={initialDuplicate})!");
+        }
+        Require(pub.ListenerCount == 0, "#08 REGRESSION: Dispose left listeners attached!");
     }
 
     public static int Main(string[] args)
@@ -1022,20 +1175,24 @@ public static class ManagedTortureProgram
             env.Dispose();
         }
 
-        // M8: Event subscribe + Dispose ordering (AllDelegateBridgeReleased MUST reject BEFORE DetachEvents!)
+        // M8: Event subscribe + Dispose ordering (BOTH Dispose() and Dispose(true) reject BEFORE DetachEvents! #22)
+        //     + Reentrant remove subscribing in custom remove accessor (#08)
+        foreach (bool useParamless in new[] { false, true })
         {
             var env = new LuaEnv();
             var probe = new Torture.OverloadAndDefaultProbe();
             env.Global.Set("probe", probe);
-            AttachAndTestHeldReject(env, probe);
+            AttachAndTestHeldReject(env, probe, useParamless);
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
             env.Tick();
             env.Dispose();
-            Require(!probe.HasHitListeners, "Dispose() failed to detach event after full release!");
-            summary["m8_event_dispose"] = "15,detached";
+            Require(!probe.HasHitListeners, $"Dispose() failed to detach event after full release (paramless={useParamless})!");
         }
+        TestReentrantEventRemoval(initialDuplicate: false);
+        TestReentrantEventRemoval(initialDuplicate: true);
+        summary["m8_event_dispose"] = "15,detached,paramless_consistent,reentrant_ok";
 
         // M9: 16 sequential + 4 simultaneous LuaEnv churn & isolation
         for (int i = 0; i < 16; i++)
@@ -1090,12 +1247,16 @@ def run_managed_torture(pkg_dir=None, plugins_dir=None, work=None):
     if ed is None:
         return {'skipped': True, 'reason': 'Unity 2022.3 Editor Roslyn/dotnet not found'}
 
-    pkg = Path(pkg_dir) if pkg_dir else (ROOT / 'dist' / funplus_upm.VERSION / 'com.funplus.xzlua')
-    plug = Path(plugins_dir) if plugins_dir else (ROOT / 'test' / f'build-{funplus_upm.VERSION}' / 'win64')
     work_dir = Path(work) if work else (TEST_ROOT / 'managed-torture')
     if work_dir.exists():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True)
+
+    if pkg_dir:
+        pkg = Path(pkg_dir)
+    else:
+        pkg = funplus_upm.stage_managed_tree(work_dir / 'live-managed-pkg')
+    dll_map = funplus_upm.resolve_win64_dlls(pkg_dir=pkg_dir, plugins_dir=plugins_dir)
 
     net6_dir = ed / 'NetCoreRuntime/shared/Microsoft.NETCore.App/6.0.21'
     check(net6_dir.is_dir(), f'Unity NetCoreRuntime 6.0.21 missing: {net6_dir}')
@@ -1133,11 +1294,9 @@ def run_managed_torture(pkg_dir=None, plugins_dir=None, work=None):
     dotnet = ed / 'NetCoreRuntime/dotnet.exe'
     summaries = {}
     # Default builds enforce STRICT OFFICIAL xLua boxed Vector2/Vector3 semantics across D+, E1, and E2!
-    for eng_id, tag, expect_inline in (('DPlus', 'bridge', 0), ('E1', 'aot', 0), ('E2', 'jit', 0)):
-        src_dll = plug / tag / 'xlua.dll'
-        if not src_dll.is_file():
-            src_dll = pkg / 'Engines' / eng_id / 'x86_64' / 'xlua.dll'
-        check(src_dll.is_file(), f'missing Win64 xlua.dll for {tag}: {src_dll}')
+    for eng_id, tag, expect_inline in (('D+', 'bridge', 0), ('E1', 'aot', 0), ('E2', 'jit', 0)):
+        src_dll = dll_map[tag]
+        check(src_dll.is_file(), f'missing Win64 xlua.dll for {eng_id} ({tag}): {src_dll}')
         run_dir = work_dir / f'run-{tag}'
         run_dir.mkdir()
         for f in (shim_dll, rt_dll, app_dll, work_dir / 'ManagedTortureApp.runtimeconfig.json'):
@@ -1174,9 +1333,7 @@ def run_managed_torture(pkg_dir=None, plugins_dir=None, work=None):
     check(rc == 0, f'ManagedTortureApp (HOTFIX_ENABLE) compile failed:\n{out}')
     shutil.copy2(shim_dll, hf_dir / shim_dll.name)
     (hf_dir / 'ManagedTortureApp.runtimeconfig.json').write_text(RUNTIMECONFIG_NET6, encoding='utf-8')
-    aot_dll = plug / 'aot' / 'xlua.dll'
-    if not aot_dll.is_file():
-        aot_dll = pkg / 'Engines/E1/x86_64/xlua.dll'
+    aot_dll = dll_map['aot']
     shutil.copy2(aot_dll, hf_dir / 'xlua.dll')
     hf_json = hf_dir / 'summary.json'
     # Under HOTFIX_ENABLE, AllowFastVm=0 so vectors are boxed (expectInline=0).

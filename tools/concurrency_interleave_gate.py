@@ -146,12 +146,16 @@ def run_concurrency_gate(pkg_dir=None, plugins_dir=None, work=None):
     if ed is None or not (ed / 'NetCoreRuntime/dotnet.exe').is_file():
         return {'skipped': True, 'reason': 'Unity 2022.3 NetCoreRuntime not found'}
 
-    pkg = Path(pkg_dir) if pkg_dir else (ROOT / 'dist' / funplus_upm.VERSION / 'com.funplus.xzlua')
-    plug = Path(plugins_dir) if plugins_dir else (ROOT / 'test' / f'build-{funplus_upm.VERSION}' / 'win64')
     work_dir = Path(work) if work else (TEST_ROOT / 'concurrency-gate')
     if work_dir.exists():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True)
+
+    if pkg_dir:
+        pkg = Path(pkg_dir)
+    else:
+        pkg = funplus_upm.stage_managed_tree(work_dir / 'live-managed-pkg')
+    dll_map = funplus_upm.resolve_win64_dlls(pkg_dir=pkg_dir, plugins_dir=plugins_dir)
 
     net6_dir = ed / 'NetCoreRuntime/shared/Microsoft.NETCore.App/6.0.21'
     net6_refs = sorted(
@@ -181,9 +185,7 @@ def run_concurrency_gate(pkg_dir=None, plugins_dir=None, work=None):
     check(rc == 0, f'ConcurrencyApp compile failed:\n{out}')
     (work_dir / 'ConcurrencyApp.runtimeconfig.json').write_text(managed_runtime_torture.RUNTIMECONFIG_NET6, encoding='utf8')
 
-    aot_dll = plug / 'aot/xlua.dll'
-    if not aot_dll.is_file():
-        aot_dll = pkg / 'Plugins~/aot/x86_64/xlua.dll'
+    aot_dll = dll_map['aot']
     shutil.copy2(aot_dll, work_dir / 'xlua.dll')
 
     dotnet = ed / 'NetCoreRuntime/dotnet.exe'

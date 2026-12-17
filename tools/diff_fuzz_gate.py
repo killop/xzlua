@@ -25,18 +25,14 @@ def run_diff_fuzz(iterations=1000, seed=20261217, work=None):
     work_dir.mkdir(parents=True)
 
     pkg = ROOT / 'dist' / funplus_upm.VERSION / 'com.funplus.xzlua'
-    plug = ROOT / 'test' / f'build-{funplus_upm.VERSION}' / 'win64'
-
-    libs = {}
-    for tag in ('bridge', 'aot', 'jit'):
-        if os.name == 'nt':
-            p = plug / tag / 'xlua.dll'
-            if not p.is_file():
-                p = pkg / 'Plugins~' / tag / 'x86_64/xlua.dll'
-        else:
+    if os.name == 'nt':
+        libs = funplus_upm.resolve_win64_dlls()
+    else:
+        libs = {}
+        for tag in ('bridge', 'aot', 'jit'):
             p = pkg / 'Plugins~' / tag / 'Linux/x86_64/libxlua.so'
-        check(p.is_file(), f'missing xlua library for {tag}: {p}')
-        libs[tag] = p
+            check(p.is_file(), f'missing xlua library for {tag}: {p}')
+            libs[tag] = p
 
     if os.name == 'nt':
         native.setup_compiler()
@@ -63,6 +59,11 @@ def run_diff_fuzz(iterations=1000, seed=20261217, work=None):
     )
     print(run.stdout, end='', flush=True)
     check(run.returncode == 0, f'Differential fuzzing detected a divergence (rc={run.returncode}):\n{run.stdout}')
+    jit_entries_total = 0
+    for token in run.stdout.strip().split('|'):
+        if token.startswith('jit_entries_total='):
+            jit_entries_total = int(token.split('=', 1)[1])
+    check(jit_entries_total > 0, f'Differential fuzzer did not execute E2 JIT loops: {run.stdout}')
 
     report = {
         'ok': True,
@@ -70,6 +71,7 @@ def run_diff_fuzz(iterations=1000, seed=20261217, work=None):
         'seed': seed,
         'engines': ['D+', 'E1', 'E2'],
         'divergences': 0,
+        'jitEntriesTotal': jit_entries_total,
         'output': run.stdout.strip(),
     }
     (work_dir / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf8')

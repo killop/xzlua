@@ -49,6 +49,8 @@ struct LuaApi {
     int (*toboolean)(lua_State *, int) = nullptr;
     const char *(*tolstring)(lua_State *, int, size_t *) = nullptr;
     int (*gc)(lua_State *, int, int) = nullptr;
+    int (*jitEnabled)() = nullptr;
+    int (*jitEntries)(lua_State *) = nullptr;
 };
 
 static bool loadApi(LuaApi &api, const char *name, const char *path) {
@@ -72,6 +74,8 @@ static bool loadApi(LuaApi &api, const char *name, const char *path) {
     api.toboolean = (int (*)(lua_State *, int))getSym(api.mod, "lua_toboolean");
     api.tolstring = (const char *(*)(lua_State *, int, size_t *))getSym(api.mod, "lua_tolstring");
     api.gc = (int (*)(lua_State *, int, int))getSym(api.mod, "lua_gc");
+    api.jitEnabled = (int (*)())getSym(api.mod, "xzlua_jit_enabled");
+    api.jitEntries = (int (*)(lua_State *))getSym(api.mod, "xzlua_jit_entries");
     return api.newstate && api.close && api.openlibs && api.loadbufferx && api.pcallk && api.gettop && api.settop;
 }
 
@@ -107,12 +111,14 @@ static std::string describeValue(const LuaApi &api, lua_State *L, int idx) {
 struct EvalResult {
     int status = 0;
     std::string summary;
+    int jitEntriesDelta = 0;
 };
 
 static EvalResult runScript(const LuaApi &api, const std::string &script) {
     EvalResult res;
     lua_State *L = api.newstate();
     api.openlibs(L);
+    int jitBefore = api.jitEntries ? api.jitEntries(L) : 0;
     int loadRc = api.loadbufferx(L, script.data(), script.size(), "=fuzz", "t");
     if (loadRc != 0) {
         res.status = -1;
@@ -128,6 +134,8 @@ static EvalResult runScript(const LuaApi &api, const std::string &script) {
         // Normalize error class (runtime error occurred vs ok).
         res.summary = "runtime_err";
     }
+    int jitAfter = api.jitEntries ? api.jitEntries(L) : 0;
+    res.jitEntriesDelta = jitAfter - jitBefore;
     api.settop(L, 0);
     // Force full GC cycle to catch missing write barriers / JIT GC corruption.
     if (api.gc) api.gc(L, 2 /* LUA_GCCOLLECT */, 0);
@@ -164,17 +172,28 @@ static std::string synthesizeLua(const uint8_t *data, size_t size) {
 
     int stmts = nextInt(4, 14);
     for (int i = 0; i < stmts; ++i) {
-        int kind = nextByte() % 7;
+        int kind = nextByte() % 8;
         switch (kind) {
-        case 0: { // Hot numeric loop (triggers E2 JIT compilation + OSR / trace)
+        case 0: { // Bitwise XOR loop (exercises JIT bailout / interpreter fallback parity)
             int iters = nextInt(20, 140);
             int step = nextInt(1, 5);
-            os << "local function hot" << i << "(n)\n"
+            os << "local function hotxor" << i << "(n)\n"
                << "  local s = 0\n"
                << "  for k = 1, n, " << step << " do s = s + (k ~ " << nextInt(1, 31) << ") end\n"
                << "  return s\n"
                << "end\n"
-               << "acc = acc + hot" << i << "(" << iters << ")\n";
+               << "acc = acc + hotxor" << i << "(" << iters << ")\n";
+            break;
+        }
+        case 7: { // Pure arithmetic hot loop (triggers E2 native JIT compilation >= 64 iterations!)
+            int iters = nextInt(128, 320);
+            int mult = nextInt(1, 7);
+            os << "local function hotjit" << i << "(n)\n"
+               << "  local s = 0\n"
+               << "  for k = 1, n do s = s + k * " << mult << " end\n"
+               << "  return s\n"
+               << "end\n"
+               << "acc = acc + hotjit" << i << "(" << iters << ")\n";
             break;
         }
         case 1: { // Metatable + table + IC churn
@@ -246,11 +265,13 @@ static std::string synthesizeLua(const uint8_t *data, size_t size) {
 
 static LuaApi gBridge, gAot, gJit;
 
-static void checkDifferential(const uint8_t *data, size_t size) {
-    std::string script = synthesizeLua(data, size);
+static int64_t gTotalJitEntries = 0;
+
+static void checkDifferentialScript(const std::string &script, const char *expectedSummary = nullptr, bool requireJitGrowth = false) {
     EvalResult rD = runScript(gBridge, script);
     EvalResult rE1 = runScript(gAot, script);
     EvalResult rE2 = runScript(gJit, script);
+    gTotalJitEntries += rE2.jitEntriesDelta;
 
     if (rD.status != rE1.status || rD.summary != rE1.summary ||
         rD.status != rE2.status || rD.summary != rE2.summary) {
@@ -266,6 +287,22 @@ static void checkDifferential(const uint8_t *data, size_t size) {
             script.c_str());
         std::abort();
     }
+    if (expectedSummary && (rD.status != 0 || rD.summary != expectedSummary)) {
+        std::fprintf(stderr, "CANARY MISMATCH: expected %s got status=%d summary=%s\n",
+                     expectedSummary, rD.status, rD.summary.c_str());
+        std::abort();
+    }
+    if (requireJitGrowth) {
+        if (!gJit.jitEnabled || gJit.jitEnabled() != 1 || !gJit.jitEntries || rE2.jitEntriesDelta <= 0) {
+            std::fprintf(stderr, "E2 JIT CANARY FAILED: jitEnabled=%d delta=%d\n",
+                         gJit.jitEnabled ? gJit.jitEnabled() : -1, rE2.jitEntriesDelta);
+            std::abort();
+        }
+    }
+}
+
+static void checkDifferential(const uint8_t *data, size_t size) {
+    checkDifferentialScript(synthesizeLua(data, size));
 }
 
 #ifdef XZLUA_LIBFUZZER
@@ -301,12 +338,31 @@ int main(int argc, char **argv) {
         rng ^= rng << 17;
         return rng;
     };
+    // Deterministic JIT compilation canary (#23) + right-shift mininteger UB canary (#25)
+    checkDifferentialScript(
+        "local function sum256() local s = 0; for k = 1, 256 do s = s + k end; return s end\n"
+        "return sum256()\n",
+        "int:32896",
+        /*requireJitGrowth=*/true);
+    checkDifferentialScript(
+        "local n = math.mininteger\n"
+        "local a = 1 >> n\n"
+        "local b = 1 >> 0x8000000000000000\n"
+        "return a + b\n",
+        "int:0",
+        /*requireJitGrowth=*/false);
+
     std::vector<uint8_t> buf(64);
     for (int i = 0; i < iters; ++i) {
         for (size_t k = 0; k < buf.size(); ++k) buf[k] = static_cast<uint8_t>(next64() & 0xFF);
         checkDifferential(buf.data(), buf.size());
     }
-    std::printf("DIFF_FUZZ_PASSED|iterations=%d|engines=D+,E1,E2|divergences=0\n", iters);
+    if (gTotalJitEntries <= 0) {
+        std::fprintf(stderr, "DIFF_FUZZ_FAILED: E2 JIT never compiled any loops (jit_entries_total=0)\n");
+        return 3;
+    }
+    std::printf("DIFF_FUZZ_PASSED|iterations=%d|engines=D+,E1,E2|divergences=0|jit_entries_total=%lld\n",
+                iters, (long long)gTotalJitEntries);
     return 0;
 }
 #endif

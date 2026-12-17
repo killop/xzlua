@@ -40,7 +40,6 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         self.assertEqual(cfg['version'], funplus_upm.VERSION)
         xz = cfg['xzlua']
         self.assertEqual(xz['defaultEngine'], 'E1')
-        self.assertEqual(xz['nativeInputs'], sources.fingerprint())
         self.assertEqual(list(xz['engines'].keys()), ['D+', 'E1', 'E2'])
         self.assertNotIn('D', xz['engines'])
         self.assertFalse((PKG_DIR / 'Plugins~/standard').exists())
@@ -51,12 +50,15 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         val = json.loads((DIST_DIR / 'validation.json').read_text('utf8'))
         self.assertEqual(val['name'], 'com.funplus.xzlua')
         self.assertEqual(val['version'], funplus_upm.VERSION)
-        self.assertEqual(val['native']['inputs'], sources.fingerprint())
+        self.assertEqual(xz['nativeInputs'], val['native']['inputs'])
         self.assertEqual(val['content'], upm.digest(upm.manifest(PKG_DIR)))
 
     def test_prebuilt_five_platform_binary_compliance_gates(self):
-        # Verify real prebuilt binaries across Win64, Android ARM64/x86_64 (16 KB!),
-        # iOS ARM64, macOS Universal2 (arm64 + x86_64 + CFBundleVersion), and Linux x86_64 (GLIBC <= 2.28!).
+        # Tier-2 release gate: candidate package MUST match live HEAD native fingerprint & managed sources,
+        # and pass real binary compliance across Win64, Android 16KB, iOS, macOS Universal2, and Linux GLIBC<=2.28.
+        val = json.loads((DIST_DIR / 'validation.json').read_text('utf8'))
+        self.assertEqual(val['native']['inputs'], sources.fingerprint())
+        self.assertTrue(funplus_upm.verify_managed_sources_match_head(PKG_DIR)['ok'])
         for eng_id, tag in funplus_upm.ENGINES:
             base = PKG_DIR / 'Plugins~' / tag
             binary_gates.verify_win64_dll(base / 'x86_64/xlua.dll')
@@ -357,8 +359,8 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
             self.assertNotIn('CPU: ARM64', gmeta)
             self.assertTrue((t / 'assets_pkg/Assets/XLua/Src/XZLua/Native.meta').is_file())
 
-        # Root Cause 4 & 5: UPM Editor Switcher, SettingsProvider & Lua Link Scanner invariants
-        ui_dir = PKG_DIR / 'Editor/XZLua'
+        # Root Cause 4 & 5: UPM Editor Switcher, SettingsProvider & Lua Link Scanner invariants (live HEAD)
+        ui_dir = ROOT / 'upm/Editor'
         settings_cs = (ui_dir / 'XZLuaSettings.cs').read_text('utf8')
         switcher_cs = (ui_dir / 'XZLuaEngineSwitcher.cs').read_text('utf8')
         provider_cs = (ui_dir / 'XZLuaSettingsProvider.cs').read_text('utf8')
@@ -372,8 +374,11 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         self.assertNotIn('IPreprocessBuildWithReport', switcher_cs)
         self.assertIn('CopyEntryTransactional', switcher_cs)
         # P2-8: RestoreCachedMetaIfMissing must run BEFORE CopyEntryTransactional in ApplyEngine
-        self.assertLess(switcher_cs.find('RestoreCachedMetaIfMissing(root, item.pf.path, item.dst, backups);'),
-                        switcher_cs.find('backups.Add(CopyEntryTransactional(item.src, item.dst, txToken));'))
+        restore_idx = switcher_cs.find('RestoreCachedMetaIfMissing(root, item.pf.path, item.dst, backups);')
+        copy_idx = switcher_cs.find('CopyEntryTransactional(item.src, item.dst, txToken, backups);')
+        self.assertGreaterEqual(restore_idx, 0)
+        self.assertGreaterEqual(copy_idx, 0)
+        self.assertLess(restore_idx, copy_idx)
         # P1-8 & P3-4: XZLuaLinkScanner checks compiledEditorOnlyNames BEFORE hasTargetSet + handles ExtraData
         self.assertLess(scanner_cs.find('if (compiledEditorOnlyNames != null && compiledEditorOnlyNames.Contains(asmName))'),
                         scanner_cs.find('if (parsedPlayerAssemblies.Contains(asmName))'))
@@ -386,7 +391,7 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         self.assertIn('PermissionError', switcher_cs)
         self.assertIn('ResolveSafeSubPath', switcher_cs)
         self.assertIn('PlayerBindings.ConfigureIl2CppGuardPluginDelegate()', switcher_cs)
-        player_bindings_cs = (PKG_DIR / 'Editor/XZLua/PlayerBindings.cs').read_text('utf8')
+        player_bindings_cs = (ROOT / 'runtime/Editor/PlayerBindings.cs').read_text('utf8')
         self.assertIn('SetIncludeInBuildDelegate', player_bindings_cs)
         self.assertIn('IPostprocessBuildWithReport', player_bindings_cs)
         self.assertIn('parsedPlayerAssemblies', scanner_cs)
@@ -618,6 +623,8 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
     def test_live_unity_three_engine_switch_and_hardening_verification(self):
         proof = json.loads(PROOF.read_text('utf8'))
         val = json.loads((DIST_DIR / 'validation.json').read_text('utf8'))
+        self.assertEqual(proof.get('verificationMode', 'full_three_engine'), 'full_three_engine')
+        self.assertEqual(set(proof['engines'].keys()), {'D+', 'E1', 'E2'})
         self.assertEqual(proof['package']['name'], 'com.funplus.xzlua')
         self.assertEqual(proof['package']['version'], funplus_upm.VERSION)
         self.assertEqual(proof['package']['content'], val['content'])

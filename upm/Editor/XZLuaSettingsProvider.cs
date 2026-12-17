@@ -10,6 +10,7 @@ namespace CSObjectWrapEditor
     {
         static XZLuaEngineManifest cachedManifest;
         static XZLuaProjectSettings cachedSettings;
+        static XZLuaSettingsLoadResult cachedSettingsLoad;
         static string cachedInstalled = "Unknown";
         static bool cachedHostLoaded;
         static bool stateLoaded;
@@ -51,7 +52,8 @@ namespace CSObjectWrapEditor
         static void RefreshState(bool forceManifestReload, bool resetSelection = false)
         {
             cachedManifest = XZLuaEngineSwitcher.LoadManifest(forceManifestReload);
-            cachedSettings = XZLuaProjectSettings.Load();
+            cachedSettingsLoad = XZLuaProjectSettings.LoadWithStatus();
+            cachedSettings = cachedSettingsLoad.Settings;
             cachedInstalled = cachedManifest != null ? XZLuaEngineSwitcher.DetectInstalledEngine(cachedManifest) : "Unknown";
             cachedHostLoaded = XZLuaEngineSwitcher.IsHostNativePluginLoadedInProcess();
             if (cachedManifest != null && (resetSelection || string.IsNullOrEmpty(selectedEngineId)))
@@ -68,14 +70,24 @@ namespace CSObjectWrapEditor
         }
 
         // Reload-merge-save atomically so toggling one UI control never clobbers concurrent
-        // external/CLI edits and read-only VCS files surface a HelpBox instead of crashing OnGUI.
+        // external/CLI edits and read-only/corrupted VCS files surface a HelpBox instead of overwriting.
         static bool TrySaveSettings(Action<XZLuaProjectSettings> mutate)
         {
-            var latest = XZLuaProjectSettings.Load();
+            var load = XZLuaProjectSettings.LoadWithStatus();
+            if (load.IsCorrupted)
+            {
+                cachedSettingsLoad = load;
+                cachedSettings = load.Settings;
+                statusMessage = "Refusing to overwrite corrupted " + XZLuaProjectSettings.RelativePath + " (" + load.FilePath + "): " + load.Error;
+                statusType = MessageType.Error;
+                return false;
+            }
+            var latest = load.Settings;
             mutate(latest);
             try
             {
                 latest.Save();
+                cachedSettingsLoad = new XZLuaSettingsLoadResult(XZLuaSettingsLoadStatus.Ok, latest, load.FilePath);
                 cachedSettings = latest;
                 SyncDraftsFromSettings(cachedSettings);
                 return true;
@@ -84,7 +96,8 @@ namespace CSObjectWrapEditor
             {
                 statusMessage = "Failed to save " + XZLuaProjectSettings.RelativePath + ": " + ex.Message;
                 statusType = MessageType.Error;
-                cachedSettings = XZLuaProjectSettings.Load();
+                cachedSettingsLoad = XZLuaProjectSettings.LoadWithStatus();
+                cachedSettings = cachedSettingsLoad.Settings;
                 SyncDraftsFromSettings(cachedSettings);
                 return false;
             }
@@ -116,6 +129,13 @@ namespace CSObjectWrapEditor
                 GUILayout.FlexibleSpace();
                 if (GUILayout.Button("Refresh Status", GUILayout.Width(110)))
                     RefreshState(forceManifestReload: true, resetSelection: true);
+            }
+            if (cachedSettingsLoad.IsCorrupted)
+            {
+                EditorGUILayout.HelpBox(
+                    "Corrupted settings file detected (" + cachedSettingsLoad.FilePath + "):\n" +
+                    cachedSettingsLoad.Error + "\nAuto-sync and saving are paused so original bytes are preserved.",
+                    MessageType.Error);
             }
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {

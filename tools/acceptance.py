@@ -29,6 +29,25 @@ def current_build():
     return read(Path(__file__).resolve().parents[1]/'reports'/RELEASES[-1])
 
 
+LEDGER_RELEASE_VERSION = '0.2.20'
+
+
+def ledger_native_inputs():
+    """Return the native fingerprint of the immutable release anchored by RELEASES[-1] (hardened3 -> 0.2.20)."""
+    val = Path(__file__).resolve().parents[1] / 'dist' / LEDGER_RELEASE_VERSION / 'validation.json'
+    return read(val)['native']['inputs']
+
+
+def ledger_runtime_sha(rel_under_xzlua: str):
+    """Return SHA-256 of a Runtime/XZLua or Editor/XZLua file inside the anchored ledger release (0.2.20)."""
+    pkg = Path(__file__).resolve().parents[1] / 'dist' / LEDGER_RELEASE_VERSION / 'com.funplus.xzlua'
+    if rel_under_xzlua.startswith('Editor/'):
+        p = pkg / 'Editor/XZLua' / rel_under_xzlua[len('Editor/'):]
+    else:
+        p = pkg / 'Runtime/XZLua' / rel_under_xzlua
+    return sha(p.read_bytes())
+
+
 def source_stamps(through=None):
     """Replay managed source digests in release order, preserving timed packages."""
     root = Path(__file__).resolve().parents[1]/'reports'

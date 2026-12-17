@@ -71,6 +71,33 @@ namespace CSObjectWrapEditor
         AutoPreserve = 2
     }
 
+    public enum XZLuaSettingsLoadStatus
+    {
+        Missing = 0,
+        Ok = 1,
+        Corrupted = 2
+    }
+
+    public readonly struct XZLuaSettingsLoadResult
+    {
+        public readonly XZLuaSettingsLoadStatus Status;
+        public readonly XZLuaProjectSettings Settings;
+        public readonly string FilePath;
+        public readonly string Error;
+
+        public bool IsMissing => Status == XZLuaSettingsLoadStatus.Missing;
+        public bool IsOk => Status == XZLuaSettingsLoadStatus.Ok;
+        public bool IsCorrupted => Status == XZLuaSettingsLoadStatus.Corrupted;
+
+        public XZLuaSettingsLoadResult(XZLuaSettingsLoadStatus status, XZLuaProjectSettings settings, string filePath, string error = null)
+        {
+            Status = status;
+            Settings = settings ?? new XZLuaProjectSettings();
+            FilePath = filePath ?? "";
+            Error = error ?? "";
+        }
+    }
+
     [Serializable]
     public sealed class XZLuaProjectSettings
     {
@@ -122,15 +149,74 @@ namespace CSObjectWrapEditor
             catch { return false; }
         }
 
-        public static XZLuaProjectSettings Load()
+        static bool HasVcsConflictMarker(string raw)
         {
-            string path = FullPath;
-            if (!File.Exists(path))
-                return new XZLuaProjectSettings();
+            if (string.IsNullOrEmpty(raw)) return false;
+            int idx = 0;
+            while (idx < raw.Length)
+            {
+                int nl = raw.IndexOf('\n', idx);
+                int len = (nl < 0 ? raw.Length : nl) - idx;
+                if (len >= 7)
+                {
+                    if ((raw[idx] == '<' && string.CompareOrdinal(raw, idx, "<<<<<<<", 0, 7) == 0) ||
+                        (raw[idx] == '=' && string.CompareOrdinal(raw, idx, "=======", 0, 7) == 0) ||
+                        (raw[idx] == '>' && string.CompareOrdinal(raw, idx, ">>>>>>>", 0, 7) == 0))
+                    {
+                        return true;
+                    }
+                }
+                if (nl < 0) break;
+                idx = nl + 1;
+            }
+            return false;
+        }
+
+        public static XZLuaSettingsLoadResult LoadWithStatus()
+        {
+            return LoadWithStatusFromPath(FullPath);
+        }
+
+        internal static XZLuaSettingsLoadResult LoadWithStatusFromPath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                return new XZLuaSettingsLoadResult(XZLuaSettingsLoadStatus.Missing, new XZLuaProjectSettings(), path);
+
+            string raw;
             try
             {
-                var loaded = JsonUtility.FromJson<XZLuaProjectSettings>(File.ReadAllText(path, Encoding.UTF8));
-                if (loaded == null) return new XZLuaProjectSettings();
+                raw = File.ReadAllText(path, Encoding.UTF8);
+            }
+            catch (Exception ex)
+            {
+                string msg = "Failed to read " + RelativePath + " (" + path + "): " + ex.Message;
+                Debug.LogError("[XZLua] " + msg);
+                return new XZLuaSettingsLoadResult(XZLuaSettingsLoadStatus.Corrupted, new XZLuaProjectSettings(), path, msg);
+            }
+
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                string msg = RelativePath + " (" + path + ") is empty; refusing to overwrite with defaults.";
+                Debug.LogError("[XZLua] " + msg);
+                return new XZLuaSettingsLoadResult(XZLuaSettingsLoadStatus.Corrupted, new XZLuaProjectSettings(), path, msg);
+            }
+
+            if (HasVcsConflictMarker(raw))
+            {
+                string msg = RelativePath + " (" + path + ") contains VCS merge conflict markers; refusing to overwrite or auto-sync.";
+                Debug.LogError("[XZLua] " + msg);
+                return new XZLuaSettingsLoadResult(XZLuaSettingsLoadStatus.Corrupted, new XZLuaProjectSettings(), path, msg);
+            }
+
+            try
+            {
+                var loaded = JsonUtility.FromJson<XZLuaProjectSettings>(raw);
+                if (loaded == null)
+                {
+                    string msg = RelativePath + " (" + path + ") deserialized to null; refusing to overwrite with defaults.";
+                    Debug.LogError("[XZLua] " + msg);
+                    return new XZLuaSettingsLoadResult(XZLuaSettingsLoadStatus.Corrupted, new XZLuaProjectSettings(), path, msg);
+                }
                 if (string.IsNullOrEmpty(loaded.engine)) loaded.engine = "E1";
                 if (string.IsNullOrEmpty(loaded.linkScanMode))
                 {
@@ -148,13 +234,19 @@ namespace CSObjectWrapEditor
                 // Preserve intentionally empty exclude list ([]) while defaulting null.
                 if (loaded.linkScanExcludePrefixes == null)
                     loaded.linkScanExcludePrefixes = Array.Empty<string>();
-                return loaded;
+                return new XZLuaSettingsLoadResult(XZLuaSettingsLoadStatus.Ok, loaded, path);
             }
             catch (Exception ex)
             {
-                Debug.LogWarning("[XZLua] Failed to read " + RelativePath + ", using defaults: " + ex.Message);
-                return new XZLuaProjectSettings();
+                string msg = "Failed to parse " + RelativePath + " (" + path + "): " + ex.Message;
+                Debug.LogError("[XZLua] " + msg);
+                return new XZLuaSettingsLoadResult(XZLuaSettingsLoadStatus.Corrupted, new XZLuaProjectSettings(), path, msg);
             }
+        }
+
+        public static XZLuaProjectSettings Load()
+        {
+            return LoadWithStatus().Settings;
         }
 
         public void Save()

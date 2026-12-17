@@ -214,11 +214,15 @@ def run_hotfix_gate(pkg_dir=None, work=None):
     cecil_dlls = sorted(cecil_dir.glob('Mono.Cecil*.dll'))
     check(bool(cecil_dlls), f'Mono.Cecil*.dll not found under {cecil_dir}')
 
-    pkg = Path(pkg_dir) if pkg_dir else (ROOT / 'dist' / funplus_upm.VERSION / 'com.funplus.xzlua')
     work_dir = Path(work) if work else (TEST_ROOT / 'hotfix-cecil-gate')
     if work_dir.exists():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True)
+
+    if pkg_dir:
+        pkg = Path(pkg_dir)
+    else:
+        pkg = funplus_upm.stage_managed_tree(work_dir / 'live-managed-pkg')
 
     bcl = csc_matrix._bcl_refs(ed, 'netstandard21')
     ue = csc_matrix._unity_refs(ed, include_editor=False)
@@ -263,7 +267,7 @@ def run_hotfix_gate(pkg_dir=None, work=None):
         ed, runner_dir, 'HotfixRunner',
         [hotfix_cs, runner_cs],
         [*net6_refs, *cecil_dlls],
-        ['HOTFIX_ENABLE', 'XLUA_GENERAL'],
+        ['HOTFIX_ENABLE', 'XLUA_GENERAL', 'XLUA_HOTFIX_NO_MAIN'],
         target='exe',
     )
     check(rc == 0, f'HotfixRunner compile failed:\n{out}')
@@ -298,7 +302,59 @@ def run_hotfix_gate(pkg_dir=None, work=None):
     )
     check(fail_proc.returncode != 0, f'P2-4 REGRESSION: HotfixInject swallowed failure with ExitCode=0! stderr={fail_proc.stderr!r}')
     check('Error:' in fail_proc.stderr, f'P2-4 REGRESSION: HotfixInject did not write Error: to stderr! stderr={fail_proc.stderr!r}')
-    return {'skipped': False, 'ok': True, 'output': proc.stdout}
+
+    # 3. Real standalone XLuaHotfixInject CLI execution (#12): compile Editor/Hotfix.cs ALONE as exe
+    #    and invoke it with Unity Editor's EXACT positional arguments:
+    #      <injectAssemblyPath> <xluaAssemblyPath> <idMapFilePath> <hotfixCfgPath> [searchDirs...]
+    cli_dir = work_dir / 'standalone-cli'
+    cli_dir.mkdir()
+    for dll in cecil_dlls:
+        shutil.copy2(dll, cli_dir / dll.name)
+    rc, out, cli_dll = csc_matrix._run_csc(
+        ed, cli_dir, 'XLuaHotfixInject',
+        [hotfix_cs],
+        [*net6_refs, *cecil_dlls],
+        ['HOTFIX_ENABLE', 'XLUA_GENERAL'],
+        target='exe',
+    )
+    check(rc == 0, f'Standalone XLuaHotfixInject CLI compile failed:\n{out}')
+    (cli_dir / 'XLuaHotfixInject.runtimeconfig.json').write_text(RUNTIMECONFIG_NET6, encoding='utf-8')
+
+    # Re-compile a fresh un-injected Game.GenericOnly.dll containing ONLY a generic [Hotfix] class (#11 + #12)!
+    gen_cs = cli_dir / 'GameGenericOnly.cs'
+    gen_cs.write_text(
+        'using XLua;\nnamespace GenTest {\n'
+        '  [Hotfix]\n  public class Box<T> { public T Echo(T x) => x; }\n'
+        '}\n',
+        encoding='utf-8',
+    )
+    rc, out, gen_dll = csc_matrix._run_csc(ed, cli_dir, 'Game.GenericOnly', [gen_cs], [*bcl, *ue, rt_dll], defines)
+    check(rc == 0, f'Game.GenericOnly compile failed:\n{out}')
+    shutil.copy2(ed / 'NetStandard/ref/2.1.0/netstandard.dll', cli_dir / 'netstandard.dll')
+
+    cfg_bin = cli_dir / 'hotfix_cfg_in_editor.data'
+    cfg_bin.write_bytes(b'\x00\x00\x00\x00')  # BinaryWriter int32 count = 0
+    id_map = cli_dir / 'out/hotfix_id_map.lua.txt'
+    cli_proc = subprocess.run(
+        [
+            str(dotnet), str(cli_dll),
+            str(gen_dll), str(rt_dll), str(id_map), str(cfg_bin),
+            str(cli_dir), str(work_dir), str(ed / 'Managed/UnityEngine'),
+        ],
+        cwd=cli_dir,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
+    )
+    check(cli_proc.returncode == 0, f'Standalone XLuaHotfixInject CLI failed (rc={cli_proc.returncode}):\nstdout={cli_proc.stdout}\nstderr={cli_proc.stderr}')
+    check('inject finish!' in cli_proc.stdout, f'Expected inject finish! in CLI stdout:\n{cli_proc.stdout}')
+    check(id_map.is_file(), 'Standalone CLI did not generate hotfix_id_map.lua.txt')
+    # Verify invalid arg count returns non-zero exit code
+    bad_cli = subprocess.run(
+        [str(dotnet), str(cli_dll)],
+        cwd=cli_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
+    )
+    check(bad_cli.returncode != 0 and 'Usage:' in bad_cli.stderr, f'Expected non-zero usage error: rc={bad_cli.returncode} stderr={bad_cli.stderr!r}')
+
+    return {'skipped': False, 'ok': True, 'output': proc.stdout + '\n' + cli_proc.stdout}
 
 
 def main():

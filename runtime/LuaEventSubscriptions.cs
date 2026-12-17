@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using LuaAPI = XLua.LuaDLL.Lua;
 
 namespace XLua
 {
@@ -114,17 +115,24 @@ namespace XLua
             }
         }
 
+        internal struct RemovalScope
+        {
+            internal Removal Multicast;
+            internal long CutoffGeneration;
+        }
+
 #if ENABLE_IL2CPP
         [UnityEngine.Scripting.Preserve]
 #endif
-        internal Removal PrepareRemoval(object owner, EventPlan remove,
+        internal RemovalScope PrepareRemoval(object owner, EventPlan remove,
             ref Delegate argument, bool mayBeMulticast)
         {
-            if (argument == null) return null;
+            var scope = new RemovalScope { CutoffGeneration = nextGeneration };
+            if (argument == null) return scope;
             var parts = mayBeMulticast ? argument.GetInvocationList() : null;
             if (parts == null || parts.Length < 2)
             {
-                if (!hasSingletons) return null;
+                if (!hasSingletons) return scope;
                 bool any = false;
                 for (int i = activeCount - 1; i >= 0; --i)
                 {
@@ -136,19 +144,20 @@ namespace XLua
                     break;
                 }
                 if (!any) hasSingletons = false;
-                return null;
+                return scope;
             }
             try
             {
                 var removal = new Removal(owner, remove.DeclaringType, argument, parts);
                 bool supplied = remove.TryReadSource(owner, argument.GetType(), out var reported);
                 argument = removal.Argument(argument, reported, supplied);
-                return removal;
+                scope.Multicast = removal;
+                return scope;
             }
             catch (Exception)
             {
                 // Missing metadata cannot prevent the actual accessor call.
-                return null;
+                return scope;
             }
         }
 
@@ -159,6 +168,7 @@ namespace XLua
             private bool shared;
             private readonly EventPlan _remove;
             internal int Count = 1;
+            internal long Generation;
             // A token, never a delegate or publisher. Only multicast adds need one.
             internal object Batch;
             internal bool Singleton;
@@ -183,9 +193,10 @@ namespace XLua
                 return handler;
             }
 
-            internal Entry(object owner, EventPlan remove, Delegate handler, object batch, WeakReference publisher, WeakReference listener)
+            internal Entry(object owner, EventPlan remove, Delegate handler, object batch, WeakReference publisher, WeakReference listener, long generation)
             {
                 Batch = batch;
+                Generation = generation;
                 SetTargets(owner,handler,publisher,listener);
                 _remove = remove;
             }
@@ -226,7 +237,7 @@ namespace XLua
 
             // Only detached entries may be retargeted. Preserve the weak handles
             // even when different publishers or callbacks alternate at this event.
-            internal bool TryReuse(object owner, EventPlan remove, Delegate handler, WeakReference publisher, WeakReference listener)
+            internal bool TryReuse(object owner, EventPlan remove, Delegate handler, WeakReference publisher, WeakReference listener, long generation)
             {
                 if (!_remove.Matches(remove) ||
                     (_owner == null) != (owner == null))
@@ -235,6 +246,7 @@ namespace XLua
                 Singleton = false;
                 SingletonField = null;
                 Count = 1;
+                Generation = generation;
                 return true;
             }
 
@@ -277,18 +289,20 @@ namespace XLua
         private int activeCount;
         private int untilSweep = 256;
         private bool hasSingletons;
+        private long nextGeneration;
 
         // Called only after a successful accessor, including native fast paths.
 #if ENABLE_IL2CPP
         [UnityEngine.Scripting.Preserve]
 #endif
         internal void Record(object owner, EventPlan remove,
-            Delegate handler, bool add, bool mayBeMulticast, Removal removal,
+            Delegate handler, bool add, bool mayBeMulticast, RemovalScope scope,
             WeakReference publisher, WeakReference listener)
         {
             if (handler == null || remove.DeclaringType == null)
                 return;
 
+            Removal removal = scope.Multicast;
             Delegate[] parts = removal?.Parts ?? (mayBeMulticast ? handler.GetInvocationList() : null);
             if (parts != null && parts.Length > 1)
             {
@@ -299,7 +313,7 @@ namespace XLua
                         Append(owner, remove, part, batch);
                 }
                 else
-                    RemoveSequence(owner, remove, parts, removal);
+                    RemoveSequence(owner, remove, parts, removal, scope.CutoffGeneration);
                 return;
             }
 
@@ -307,9 +321,11 @@ namespace XLua
                 Append(owner, remove, handler, null, publisher, listener);
             else
             {
+                long cutoff = scope.CutoffGeneration;
                 for (int i = activeCount - 1; i >= 0; --i)
                 {
                     Entry entry = Entries[i];
+                    if (entry.Generation > cutoff) continue;
                     if (!entry.Identifies(remove,publisher,listener) &&
                         (!entry.SameEvent(owner, remove) || !entry.Matches(handler))) continue;
                     RemoveEntries(i);
@@ -340,7 +356,7 @@ namespace XLua
 
         // A void remove accessor also succeeds when the requested chain was
         // absent. Reconcile multiplicities with the real, post-remove chain.
-        private void RemoveSequence(object owner, EventPlan remove, Delegate[] parts, Removal removal)
+        private void RemoveSequence(object owner, EventPlan remove, Delegate[] parts, Removal removal, long cutoff)
         {
             FieldInfo field = null;
             if (remove.TryReadSource(owner, parts[0].GetType(), out var chain) ||
@@ -379,6 +395,7 @@ namespace XLua
             for (int i = 0; i < activeCount; ++i)
             {
                 Entry entry = Entries[i];
+                if (entry.Generation > cutoff) continue;
                 if (entry.SameEvent(owner, remove))
                     for (int j = 0; j < entry.Count; ++j)
                         indices.Add(i);
@@ -418,10 +435,11 @@ namespace XLua
                 untilSweep = Math.Max(256, activeCount);
             }
 
+            long gen = ++nextGeneration;
             for (int i = activeCount; i < Entries.Count; ++i)
             {
                 Entry spare = Entries[i];
-                if (!spare.TryReuse(owner, remove, handler, publisher, listener)) continue;
+                if (!spare.TryReuse(owner, remove, handler, publisher, listener, gen)) continue;
                 spare.Batch = batch;
                 if (i != activeCount)
                 {
@@ -431,8 +449,20 @@ namespace XLua
                 ++activeCount;
                 return;
             }
-            Entries.Insert(activeCount, new Entry(owner, remove, handler, batch, publisher, listener));
+            Entries.Insert(activeCount, new Entry(owner, remove, handler, batch, publisher, listener, gen));
             ++activeCount;
+        }
+
+        internal bool TracksBridge(object bridge)
+        {
+            if (bridge == null) return false;
+            for (int i = 0; i < activeCount; ++i)
+            {
+                var h = Entries[i].Handler;
+                if (h != null && ReferenceEquals(h.Target, bridge))
+                    return true;
+            }
+            return false;
         }
 
         internal bool Closing { get; private set; }
@@ -449,6 +479,53 @@ namespace XLua
                 hasSingletons = false;
             }
             finally { Closing = false; }
+        }
+    }
+
+    public partial class ObjectTranslator
+    {
+        internal bool HasUntrackedLiveDelegateBridge()
+        {
+            foreach (var kv in delegate_bridges)
+            {
+                object target = kv.Value.Target;
+                if (target != null && !Events.TracksBridge(target))
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    public partial class LuaEnv
+    {
+        private void ThrowIfUntrackedDelegatesAlive()
+        {
+#if THREAD_SAFE || HOTFIX_ENABLE
+            lock (luaEnvLock)
+            {
+                if (disposed || translator == null) return;
+                LuaAPI.lua_gc(L, LuaGCOptions.LUA_GCCOLLECT, 0);
+            }
+#else
+            if (disposed || translator == null) return;
+            FullGc();
+#endif
+            System.GC.Collect();
+            System.GC.WaitForPendingFinalizers();
+#if THREAD_SAFE || HOTFIX_ENABLE
+            lock (luaEnvLock)
+            {
+                if (disposed || translator == null) return;
+                TickCore(false);
+                if (translator.HasUntrackedLiveDelegateBridge())
+                    throw new InvalidOperationException("try to dispose a LuaEnv with C# callback!");
+            }
+#else
+            if (disposed || translator == null) return;
+            TickCore(false);
+            if (translator.HasUntrackedLiveDelegateBridge())
+                throw new InvalidOperationException("try to dispose a LuaEnv with C# callback!");
+#endif
         }
     }
 }

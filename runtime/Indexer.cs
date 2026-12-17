@@ -14,21 +14,87 @@ namespace XLua
             List<PropertyInfo> properties, bool writing, BindingFlags access)
         {
             bool nonPublic = (access & BindingFlags.NonPublic) != 0;
+            bool nonPublicOnly = nonPublic && (access & BindingFlags.Public) == 0;
+            IEnumerable<PropertyInfo> source = nonPublicOnly
+                ? (IEnumerable<PropertyInfo>)owner.GetProperties(
+                    BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                : properties;
             var candidates = new List<MemberInfo>();
-            foreach (var property in properties)
+            bool hasNonPublic = false;
+            foreach (var property in source)
             {
                 var keys = property.GetIndexParameters();
                 if (keys.Length != 1 || keys[0].ParameterType.IsAssignableFrom(typeof(string))) continue;
                 var accessor = writing ? property.GetSetMethod(nonPublic) : property.GetGetMethod(nonPublic);
-                if (accessor != null && !accessor.IsStatic) candidates.Add(accessor);
+                if (accessor != null && !accessor.IsStatic)
+                {
+                    candidates.Add(accessor);
+                    if (!accessor.IsPublic) hasNonPublic = true;
+                }
             }
-            if (candidates.Count == 0) return null;
+            if (candidates.Count == 0 || (nonPublicOnly && !hasNonPublic)) return null;
             var plan = translator.methodWrapsCache._GenMethodWrap(owner, writing ? "set_Item" : "get_Item", candidates);
             plan.IsIndexer = true;
             return plan.Call;
         }
 
+        internal static void UpdatePrivateIndexers(IntPtr L, Type type, LuaCSFunction itemGetter, LuaCSFunction itemSetter)
+        {
+            if (itemGetter == null && itemSetter == null) return;
+            var translator = ObjectTranslatorPool.Instance.Find(L);
+            if (itemGetter != null)
+                SetIndexerUpvalue(L, translator, type, Utils.LuaIndexsFieldName, 3, itemGetter);
+            if (itemSetter != null)
+                SetIndexerUpvalue(L, translator, type, Utils.LuaNewIndexsFieldName, 2, itemSetter);
+        }
+
+        static void SetIndexerUpvalue(IntPtr L, ObjectTranslator translator, Type type,
+            string registryField, int upvalueIndex, LuaCSFunction fn)
+        {
+            int saved = Lua.lua_gettop(L);
+            Lua.xlua_pushasciistring(L, registryField);
+            Lua.lua_rawget(L, LuaIndexes.LUA_REGISTRYINDEX);
+            if (Lua.lua_istable(L, -1))
+            {
+                translator.Push(L, type);
+                Lua.lua_rawget(L, -2);
+                if (Lua.lua_isfunction(L, -1))
+                {
+                    translator.PushFixCSFunction(L, fn);
+                    Lua.lua_setupvalue(L, -2, upvalueIndex);
+                }
+            }
+            Lua.lua_settop(L, saved);
+        }
+
         internal bool IsIndexer { get; private set; }
+    }
+
+    internal static class StaticCallbackCache
+    {
+        static readonly Dictionary<MethodInfo, KeyValuePair<LuaCSFunction, IntPtr>> Cache =
+            new Dictionary<MethodInfo, KeyValuePair<LuaCSFunction, IntPtr>>(16);
+
+        internal static IntPtr PointerFor(LuaCSFunction fn)
+        {
+            if (fn != null && fn.Target == null)
+            {
+                var method = fn.Method;
+                lock (Cache)
+                {
+                    if (Cache.TryGetValue(method, out var existing))
+                        return existing.Value;
+                    IntPtr ptr = System.Runtime.InteropServices.Marshal.GetFunctionPointerForDelegate(fn);
+                    Cache[method] = new KeyValuePair<LuaCSFunction, IntPtr>(fn, ptr);
+                    return ptr;
+                }
+            }
+            return System.Runtime.InteropServices.Marshal.GetFunctionPointerForDelegate(fn);
+        }
+    }
+
+    public partial class MethodWrap
+    {
 
         static int FinishIndex(IntPtr state, OverloadMethodWrap selected, in SignatureCalls.Inputs values)
         {

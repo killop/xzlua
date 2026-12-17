@@ -618,11 +618,22 @@ namespace UnifiedSmokeEditor
             if (string.IsNullOrEmpty(outDir)) throw new Exception("Missing XZ_OUT_BIN");
             Directory.CreateDirectory(outDir);
 
-            string stripEnv = Environment.GetEnvironmentVariable("XZ_STRIP");
-            if (stripEnv == "High")
-                PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.Standalone, ManagedStrippingLevel.High);
-            else
+            string backendEnv = Environment.GetEnvironmentVariable("XZ_BACKEND");
+            if (string.Equals(backendEnv, "Mono", StringComparison.OrdinalIgnoreCase))
+            {
+                PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, ScriptingImplementation.Mono2x);
                 PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.Standalone, ManagedStrippingLevel.Minimal);
+            }
+            else
+            {
+                PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, ScriptingImplementation.IL2CPP);
+                PlayerSettings.SetIl2CppCompilerConfiguration(BuildTargetGroup.Standalone, Il2CppCompilerConfiguration.Release);
+                string stripEnv = Environment.GetEnvironmentVariable("XZ_STRIP");
+                if (stripEnv == "High")
+                    PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.Standalone, ManagedStrippingLevel.High);
+                else
+                    PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.Standalone, ManagedStrippingLevel.Minimal);
+            }
 
             string scenePath = "Assets/Smoke.unity";
             var opts = new BuildPlayerOptions
@@ -948,6 +959,8 @@ def verify_live(pkg_dir, work, unity, *, reuse_work=False, fast_e1_only=False):
     print('  High-strip (AutoPreserve) PASSED:', on_line, flush=True)
 
     proof = dict(
+        verificationMode='fast_e1_only' if fast_e1_only else 'full_three_engine',
+        coveredEngines=sorted(results.keys()),
         unity=report.UNITY,
         package=dict(
             name=cfg['name'],
@@ -980,14 +993,84 @@ def verify_live(pkg_dir, work, unity, *, reuse_work=False, fast_e1_only=False):
     return proof
 
 
+def verify_mono_live(pkg_dir, work, unity):
+    """Build and execute a real Standalone Win64 Mono Player against com.funplus.xzlua."""
+    pkg_dir = Path(pkg_dir).resolve()
+    cfg = funplus_upm.verify(pkg_dir)
+    work = work_directory(work)
+    check(work.is_relative_to(TEST_ROOT.resolve()), 'work must be inside test/')
+    check(not work.exists(), 'use a fresh work directory')
+    work.mkdir(parents=True)
+
+    temp = work / 'tmp'
+    temp.mkdir()
+    base_env = dict(TMP=str(temp), TEMP=str(temp), TMPDIR=str(temp))
+
+    project = work / 'project'
+    (project / 'Assets/Editor').mkdir(parents=True)
+    (project / 'ProjectSettings').mkdir(parents=True)
+    (project / 'Packages').mkdir(parents=True)
+    shutil.copytree(pkg_dir, project / 'XZLua')
+    upm.put(project / 'Packages/manifest.json', dict(dependencies={
+        funplus_upm.NAME: 'file:../XZLua',
+        'com.unity.modules.jsonserialize': '1.0.0',
+    }))
+    upm.put(project / 'Assets/SmokeRunner.cs', SMOKE_RUNTIME)
+    upm.put(project / 'Assets/RetireProbeComp.cs', RETIRE_PROBE_CS)
+    upm.put(project / 'Assets/UnexportedTypes.cs', UNEXPORTED_CS)
+    upm.put(project / 'Assets/Resources/scan_probe.lua.txt', SCAN_PROBE_LUA)
+    upm.put(project / 'Assets/Editor/SmokeHarness.cs', SMOKE_EDITOR)
+
+    ui_log = work / 'mono-ui.log'
+    run_unity(unity, project, 'UnifiedSmokeEditor.Harness.CheckManifestAndUi', ui_log, base_env)
+    out_bin = work / 'bin-mono'
+    bld_log = work / 'build-mono.log'
+    t0 = time.monotonic()
+    run_unity(unity, project, 'UnifiedSmokeEditor.Harness.BuildPlayer',
+              bld_log, dict(base_env, XZ_OUT_BIN=str(out_bin), XZ_BACKEND='Mono'))
+    build_s = round(time.monotonic() - t0, 2)
+    bld_line = next((l for l in bld_log.read_text('utf8', errors='replace').splitlines() if l.startswith('XZBUILD_OK|')), None)
+    check(bld_line is not None, f'XZBUILD_OK missing in {bld_log}')
+
+    player_log = work / 'player-mono.log'
+    subprocess.run(
+        [str(out_bin / 'Control.exe'), '-batchmode', '-nographics', '-logFile', str(player_log)],
+        cwd=str(out_bin), env=dict(os.environ, **base_env), timeout=120, check=True,
+    )
+    smoke_line = next((l for l in player_log.read_text('utf8', errors='replace').splitlines() if l.startswith('XZSMOKE|')), None)
+    check(smoke_line is not None, f'XZSMOKE missing for Mono Player in {player_log}')
+    kv = parse_kv(smoke_line, 'XZSMOKE')
+    check(kv.get('fast') == 'False' and kv.get('abi') == '0', f'Mono Player unexpectedly enabled IL2CPP fast path: {kv}')
+    proof = dict(
+        verificationMode='standalone_mono',
+        backend='Mono2x',
+        package=dict(
+            name=cfg['name'],
+            version=cfg['version'],
+            content=upm.digest(upm.manifest(pkg_dir)),
+        ),
+        buildSeconds=build_s,
+        playerOutput=smoke_line,
+        metrics=kv,
+    )
+    upm.put(work / 'mono_verification.json', proof)
+    print(f'STANDALONE MONO VERIFICATION PASSED ({build_s}s): {smoke_line}', flush=True)
+    return proof
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pkg', type=Path, default=ROOT / 'dist' / funplus_upm.VERSION / funplus_upm.NAME)
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--unity', type=Path, required=True)
+    parser.add_argument('--backend', choices=('il2cpp', 'mono'), default='il2cpp',
+                        help='Standalone Win64 scripting backend to verify (il2cpp or mono)')
     parser.add_argument('--reuse-work', action='store_true',
                         help='Preserve project/Library Bee/IL2CPP incremental cache while refreshing XZLua package')
     parser.add_argument('--fast-e1-only', action='store_true',
                         help='Fast managed-only smoke: run default E1 IL2CPP + Kill-Switch + High-Strip A/B (skip D+/E2 rebuilds)')
     args = parser.parse_args()
-    verify_live(args.pkg, args.work, args.unity, reuse_work=args.reuse_work, fast_e1_only=args.fast_e1_only)
+    if args.backend == 'mono':
+        verify_mono_live(args.pkg, args.work, args.unity)
+    else:
+        verify_live(args.pkg, args.work, args.unity, reuse_work=args.reuse_work, fast_e1_only=args.fast_e1_only)

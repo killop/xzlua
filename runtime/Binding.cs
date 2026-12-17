@@ -287,37 +287,67 @@ namespace XLua
             return n >= int.MinValue && n <= int.MaxValue;
         }
 
+        static bool FitsRange(long n, long min, long max) => n >= min && n <= max;
+
+        static bool FitsDoubleRange(double d, double min, double max) => !double.IsNaN(d) && d >= min && d <= max;
+
         static int Cost(IntPtr L, int index, Type type)
         {
             type = Nullable.GetUnderlyingType(type) ?? type;
             if (type == typeof(object)) return 8;
             if (Lua.lua_isnil(L, index)) return 0;
-            if (type == typeof(int) || type == typeof(double) || type == typeof(float))
-            {
-                if (type == typeof(int)) return IsInt32(L, index) ? 0 : 3;
-                bool isInt = Lua.lua_isinteger(L, index);
+            bool isInt = Lua.lua_isinteger(L, index);
+            if (type == typeof(double) || type == typeof(float))
                 return (isInt ? 1 : 0) + (type == typeof(float) ? 1 : 0);
+            if (type == typeof(decimal))
+                return Lua.lua_isnumber(L, index) ? 3 : 0;
+            if (type == typeof(int))
+            {
+                if (isInt) return FitsRange(Lua.lua_toint64(L, index), int.MinValue, int.MaxValue) ? 0 : 6;
+                return FitsDoubleRange(Lua.lua_tonumber(L, index), int.MinValue, int.MaxValue) ? 4 : 6;
             }
             if (type == typeof(long))
             {
-                if (!Lua.lua_isinteger(L, index)) return 4;
-                return IsInt32(L, index) ? 1 : 0;
+                if (isInt) return FitsRange(Lua.lua_toint64(L, index), int.MinValue, int.MaxValue) ? 1 : 0;
+                double d = Lua.lua_tonumber(L, index);
+                return (!double.IsNaN(d) && d >= -9223372036854775808.0 && d < 9223372036854775808.0) ? 4 : 6;
             }
             if (type == typeof(ulong))
             {
-                if (!Lua.lua_isinteger(L, index)) return 4;
-                if (Lua.lua_toint64(L, index) < 0) return 5;
-                return IsInt32(L, index) ? 1 : 0;
+                if (isInt)
+                {
+                    long n = Lua.lua_toint64(L, index);
+                    if (n < 0) return 6;
+                    return n <= int.MaxValue ? 1 : 0;
+                }
+                double d = Lua.lua_tonumber(L, index);
+                return (!double.IsNaN(d) && d >= 0.0 && d < 18446744073709551616.0) ? 4 : 6;
             }
-            if (type == typeof(uint) || type == typeof(ushort) || type == typeof(byte) || type == typeof(char))
+            if (type == typeof(uint))
             {
-                if (!Lua.lua_isinteger(L, index)) return 4;
-                return Lua.lua_toint64(L, index) < 0 ? 5 : 1;
+                if (isInt) return FitsRange(Lua.lua_toint64(L, index), 0, uint.MaxValue) ? 1 : 6;
+                return FitsDoubleRange(Lua.lua_tonumber(L, index), 0.0, uint.MaxValue) ? 4 : 6;
             }
-            if (type == typeof(short) || type == typeof(sbyte))
-                return Lua.lua_isinteger(L, index) ? 1 : 4;
-            if (type == typeof(decimal))
-                return Lua.lua_isnumber(L, index) ? 3 : 0;
+            if (type == typeof(ushort) || type == typeof(char))
+            {
+                if (isInt) return FitsRange(Lua.lua_toint64(L, index), 0, ushort.MaxValue) ? 1 : 6;
+                return FitsDoubleRange(Lua.lua_tonumber(L, index), 0.0, ushort.MaxValue) ? 4 : 6;
+            }
+            if (type == typeof(byte))
+            {
+                if (isInt) return FitsRange(Lua.lua_toint64(L, index), 0, byte.MaxValue) ? 1 : 6;
+                return FitsDoubleRange(Lua.lua_tonumber(L, index), 0.0, byte.MaxValue) ? 4 : 6;
+            }
+            if (type == typeof(short))
+            {
+                if (isInt) return FitsRange(Lua.lua_toint64(L, index), short.MinValue, short.MaxValue) ? 1 : 6;
+                return FitsDoubleRange(Lua.lua_tonumber(L, index), short.MinValue, short.MaxValue) ? 4 : 6;
+            }
+            if (type == typeof(sbyte))
+            {
+                if (isInt) return FitsRange(Lua.lua_toint64(L, index), sbyte.MinValue, sbyte.MaxValue) ? 1 : 6;
+                return FitsDoubleRange(Lua.lua_tonumber(L, index), sbyte.MinValue, sbyte.MaxValue) ? 4 : 6;
+            }
             return 0;
         }
 

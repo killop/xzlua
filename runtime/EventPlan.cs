@@ -79,7 +79,7 @@ namespace XLua
             WeakReference publisher = null, WeakReference listener = null)
         {
             if (events.Closing) throw new InvalidOperationException("Lua environment is closing");
-            var snapshot = attaching ? null : events.PrepareRemoval(owner, this, ref callback, composite);
+            var snapshot = attaching ? default(LuaEventSubscriptions.RemovalScope) : events.PrepareRemoval(owner, this, ref callback, composite);
             if (attaching) (add ?? (add = Bind(attach)))(owner,callback);
             else Remove(owner,callback);
             events.Record(owner, this, callback, attaching, composite, snapshot, publisher, listener);

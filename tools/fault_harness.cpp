@@ -2201,6 +2201,54 @@ static void suite12_review_0219_regressions() {
         env.destroy();
     }
 
+    // 12e (#24): Native lazy method/event/UnderlyingSystemType lookup MUST reject embedded NUL keys!
+    {
+        TestEnv env;
+        env.create();
+        MockClass *cls = G_MOCK.addNativeClass("NulNs", "NulProbe");
+        void *plan = nullptr;
+        int tid = G_API.find_native_type(env.L, &cls->selfType, 1, &plan);
+        REQUIRE(tid > 0 && plan != nullptr, "12e find_native_type failed");
+        const char *nulTest =
+            "local C = CS.NulNs.NulProbe\n"
+            "local o = C()\n"
+            "-- Normal method & field work\n"
+            "o:AddHp(5)\n"
+            "assert(o.Hp == 105, 'normal AddHp failed')\n"
+            "-- Embedded NUL suffix MUST NOT match AddHp or UnderlyingSystemType or pollute cache!\n"
+            "local badKey = 'AddHp' .. string.char(0) .. 'x'\n"
+            "local ok1, v1 = pcall(function() return o[badKey] end)\n"
+            "assert(not ok1 or v1 == nil, '#24 REGRESSION: embedded NUL method key matched AddHp!')\n"
+            "-- Repeat query to confirm nothing bogus was cached\n"
+            "local ok2, v2 = pcall(function() return o[badKey] end)\n"
+            "assert(not ok2 or v2 == nil, '#24 REGRESSION: repeated embedded NUL method key matched!')\n"
+            "-- UnderlyingSystemType with embedded NUL must NOT hit UnderlyingSystemType fast path or cache into cls\n"
+            "local badUnder = 'UnderlyingSystemType' .. string.char(0) .. 'x'\n"
+            "assert(rawget(C, badUnder) == nil, 'unexpected pre-existing badUnder')\n"
+            "local _ = C[badUnder]\n"
+            "assert(rawget(C, badUnder) == nil, '#24 REGRESSION: embedded NUL cached into cls table!')\n";
+        G_LAST_MAT_OP = -1;
+        REQUIRE(runLua(env.L, nulTest) == 0, "#24 REGRESSION: embedded NUL native lookup check failed!");
+        REQUIRE(G_LAST_MAT_OP != 0, "#24 REGRESSION: embedded NUL triggered MatOp::UnderlyingType!");
+        env.destroy();
+    }
+
+    // 12f (#25): OP_SHR & constant-folded LUA_OPSHR with LUA_MININTEGER must be UB-free under UBSan!
+    {
+        TestEnv env;
+        env.create();
+        const char *shrTest =
+            "local n = math.mininteger\n"
+            "assert((1 >> n) == 0, 'runtime 1 >> mininteger != 0')\n"
+            "assert((-1 >> n) == 0, 'runtime -1 >> mininteger != 0')\n"
+            "assert((1 >> 0x8000000000000000) == 0, 'const-fold 1 >> mininteger != 0')\n"
+            "assert((-1 >> 0x8000000000000000) == 0, 'const-fold -1 >> mininteger != 0')\n"
+            "assert((16 >> 2) == 4, 'normal right shift broken')\n"
+            "assert((1 >> -4) == 16, 'negative right shift broken')\n";
+        REQUIRE(runLua(env.L, shrTest) == 0, "#25 REGRESSION: OP_SHR mininteger check failed!");
+        env.destroy();
+    }
+
     REQUIRE(G_MOCK.activeRoots.empty(), "Suite 12 leaked mono_gc_register_root!");
     REQUIRE(G_MOCK.activeFixed.empty(), "Suite 12 leaked il2cpp_gc_alloc_fixed!");
 }

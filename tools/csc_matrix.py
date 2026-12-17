@@ -581,12 +581,17 @@ def run_matrix(pkg_dir=None, work=None):
     if ed is None:
         return {'skipped': True, 'reason': 'Unity 2022.3 Editor Roslyn csc.dll not found'}
 
-    pkg = Path(pkg_dir) if pkg_dir else (ROOT / 'dist' / funplus_upm.VERSION / 'com.funplus.xzlua')
-    check(pkg.is_dir(), f'missing UPM package directory: {pkg}')
     work_dir = Path(work) if work else (TEST_ROOT / 'csc-matrix')
     if work_dir.exists():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True)
+
+    if pkg_dir:
+        pkg = Path(pkg_dir)
+    else:
+        # Stage live HEAD managed sources so Tier-1 always compiles current edited runtime/patches/upm.
+        pkg = funplus_upm.stage_managed_tree(work_dir / 'live-managed-pkg')
+    check(pkg.is_dir(), f'missing UPM package directory: {pkg}')
 
     runtime_cs = sorted((pkg / 'Runtime').rglob('*.cs'))
     editor_cs = sorted((pkg / 'Editor').rglob('*.cs'))
@@ -736,6 +741,7 @@ def run_matrix(pkg_dir=None, work=None):
             ed, hdir, 'XLuaHotfixInject', [hotfix_cs],
             [*bcl_cache['net48'], *cecil_dlls],
             ['HOTFIX_ENABLE', 'XLUA_GENERAL'],
+            target='exe',
         )
         ok = (rc == 0)
         results['hotfix_cli_xlua_general'] = {'ok': ok, 'detail': 'OK' if ok else f'rc={rc}\n{out}'}

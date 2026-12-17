@@ -66,11 +66,14 @@ class P0EliminationGatesTest(unittest.TestCase):
         s = report['summaries']
         self.assertEqual(s['bridge']['m5_mode'], 'boxed_xlua')
         self.assertEqual(s['bridge']['m10_review_0219'], '143,110,20,1122,34,7')
+        self.assertEqual(s['bridge']['m11_review_25'], 'ov25_ok,priv_idx_ok,shr_ok')
+        self.assertEqual(s['bridge']['m8_event_dispose'], '15,detached,paramless_consistent,reentrant_ok')
         self.assertEqual(s['bridge'], s['aot'])
         self.assertEqual(s['aot'], s['jit'])
         self.assertEqual(s['aot_hotfix_8threads'], s['bridge'])
         self.assertEqual(s['aot_inline_optin']['m5_mode'], 'inline')
         self.assertEqual(s['aot_inline_optin']['m10_review_0219'], '143,110,20,1122,34,7')
+        self.assertEqual(s['aot_inline_optin']['m11_review_25'], 'ov25_ok,priv_idx_ok,shr_ok')
 
     def test_native_asan_hell_fault_injection_and_fuzz(self):
         if os.name != 'nt':

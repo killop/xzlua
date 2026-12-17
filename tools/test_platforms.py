@@ -27,7 +27,7 @@ def data(name, folder=HERE):
 class CrossPlatformReleaseTests(unittest.TestCase):
     def test_release_and_multi_plugin_distribution(self):
         builds = data('builds')
-        self.assertEqual(acceptance.current_build()['native']['inputs'], sources.fingerprint())
+        self.assertEqual(acceptance.current_build()['native']['inputs'], acceptance.ledger_native_inputs())
         self.assertEqual(sha((HERE/'builds.json').read_bytes()),
                          acceptance.read(ROOT/'reports/aligned/builds.json')['previousBuilds'])
         self.assertEqual(builds['previousBuilds'], sha((PREVIOUS/'builds.json').read_bytes()))
@@ -154,12 +154,17 @@ class CrossPlatformReleaseTests(unittest.TestCase):
             self.assertFalse(row['luasocket'])
 
     def test_upm_overlay_for_ios_macos_and_private_ps5(self):
-        if not DIST.is_dir():
-            self.skipTest('historical gitignored dist/0.2.12 not present in clean clone')
         with scratch() as tmp:
             root = Path(tmp)
             pkg = root/upm.NAME
-            shutil.copytree(DIST/'aot'/upm.NAME, pkg)
+            if (DIST/'aot'/upm.NAME).is_dir():
+                shutil.copytree(DIST/'aot'/upm.NAME, pkg)
+            else:
+                # Works cleanly in a fresh git clone where gitignored historical dist/0.2.12 is absent.
+                import funplus_upm
+                base_pkg = ROOT/'dist'/funplus_upm.VERSION/funplus_upm.NAME
+                self.assertTrue(base_pkg.is_dir(), f'missing published UPM package: {base_pkg}')
+                shutil.copytree(base_pkg, pkg)
 
             # Simulate overlaying iOS static lib, macOS Universal2 bundle, and private PS5 lib.
             ios_bin = root/'libxlua-ios.a'

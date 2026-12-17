@@ -91,7 +91,14 @@ namespace CSObjectWrapEditor
         static void SyncOnEditorLoad()
         {
             if (Application.isPlaying) return;
-            var settings = XZLuaProjectSettings.Load();
+            var load = XZLuaProjectSettings.LoadWithStatus();
+            if (load.IsCorrupted)
+            {
+                Debug.LogError("[XZLua] Skipping automatic engine sync because " + XZLuaProjectSettings.RelativePath +
+                    " could not be parsed (" + load.FilePath + "): " + load.Error);
+                return;
+            }
+            var settings = load.Settings;
             if (!settings.autoSyncOnLoad && !settings.pendingEditorRestart) return;
             var manifest = LoadManifest();
             if (manifest == null) return;
@@ -101,6 +108,8 @@ namespace CSObjectWrapEditor
             string installed = DetectInstalledEngine(manifest);
             if (string.Equals(installed, desired, StringComparison.OrdinalIgnoreCase))
             {
+                // On fresh install (Missing settings file), do not dirty ProjectSettings/ when active engine already matches default.
+                if (load.IsMissing) return;
                 // Clear ONLY disk-deferred flag (never clear SessionState in-process restart warning on Domain Reload).
                 if (settings.pendingEditorRestart || !string.Equals(settings.lastAppliedEngine, desired, StringComparison.OrdinalIgnoreCase))
                 {
@@ -118,7 +127,7 @@ namespace CSObjectWrapEditor
                     ". Embed com.funplus.xzlua into Packages/ to switch engines.");
                 return;
             }
-            var result = ApplyEngine(desired, saveSettings: true, allowRefresh: true);
+            var result = ApplyEngine(desired, saveSettings: load.IsOk, allowRefresh: true);
             if (result.Status == XZLuaSwitchStatus.Applied)
                 Debug.Log("[XZLua] Auto-synced native engine to " + desired + " from " + XZLuaProjectSettings.RelativePath);
             else if (result.Status == XZLuaSwitchStatus.AppliedRestartEditor ||
@@ -407,7 +416,8 @@ namespace CSObjectWrapEditor
 
         // Atomic swap using '~'-suffixed staging/backup names so Unity NEVER imports crash leftovers.
         // Always strips ReadOnly attributes copied from VCS-controlled Plugins~/ sources.
-        static BackupRecord CopyEntryTransactional(string src, string dst, string token)
+        // Registers BackupRecord into `backups` BEFORE the first filesystem move so partial failures always roll back.
+        static BackupRecord CopyEntryTransactional(string src, string dst, string token, List<BackupRecord> backups = null)
         {
             string parent = Path.GetDirectoryName(dst);
             if (!string.IsNullOrEmpty(parent))
@@ -441,6 +451,7 @@ namespace CSObjectWrapEditor
                         ClearReadOnlyFlag(targetFile);
                     }
 
+                    backups?.Add(rec);
                     rec.WasDirectory = true;
                     rec.HadOriginal = Directory.Exists(dst);
                     if (rec.HadOriginal)
@@ -462,7 +473,7 @@ namespace CSObjectWrapEditor
                     }
                     catch
                     {
-                        RestoreBackup(rec);
+                        if (backups == null) RestoreBackup(rec);
                         throw;
                     }
                     return rec;
@@ -481,6 +492,7 @@ namespace CSObjectWrapEditor
                 File.Copy(src, stagedFile, overwrite: true);
                 ClearReadOnlyFlag(stagedFile);
 
+                backups?.Add(rec);
                 if (File.Exists(dst))
                 {
                     // Move old file out (unlinks inode cleanly on POSIX without O_TRUNC, and allows full rollback).
@@ -503,7 +515,7 @@ namespace CSObjectWrapEditor
                 }
                 catch
                 {
-                    RestoreBackup(rec);
+                    if (backups == null) RestoreBackup(rec);
                     throw;
                 }
                 return rec;
@@ -515,32 +527,43 @@ namespace CSObjectWrapEditor
             }
         }
 
-        static BackupRecord RemoveEntryTransactional(string activeRoot, string dst, string token)
+        static BackupRecord RemoveEntryTransactional(string activeRoot, string dst, string token, List<BackupRecord> backups = null)
         {
             var rec = new BackupRecord { Dst = dst, MetaDst = dst + ".meta" };
             string backup = dst + ".xzold." + token + "~";
             string metaBackup = dst + ".meta.xzold." + token + "~";
 
-            if (Directory.Exists(dst))
+            backups?.Add(rec);
+            try
             {
-                Directory.Move(dst, backup);
-                rec.HadOriginal = true;
-                rec.WasDirectory = true;
-                rec.BackupPath = backup;
-            }
-            else if (File.Exists(dst))
-            {
-                File.Move(dst, backup);
-                rec.HadOriginal = true;
-                rec.WasDirectory = false;
-                rec.BackupPath = backup;
-            }
+                if (Directory.Exists(dst))
+                {
+                    Directory.Move(dst, backup);
+                    rec.HadOriginal = true;
+                    rec.WasDirectory = true;
+                    rec.BackupPath = backup;
+                }
+                else if (File.Exists(dst))
+                {
+                    File.Move(dst, backup);
+                    rec.HadOriginal = true;
+                    rec.WasDirectory = false;
+                    rec.BackupPath = backup;
+                }
 
-            if (File.Exists(rec.MetaDst))
+                if (File.Exists(rec.MetaDst))
+                {
+                    File.Move(rec.MetaDst, metaBackup);
+                    rec.HadMeta = true;
+                    rec.MetaBackupPath = metaBackup;
+                }
+            }
+            catch
             {
-                File.Move(rec.MetaDst, metaBackup);
-                rec.HadMeta = true;
-                rec.MetaBackupPath = metaBackup;
+                // When called standalone without an external backup log, immediately roll back any completed first move.
+                if (backups == null)
+                    RestoreBackup(rec);
+                throw;
             }
 
             return rec;
@@ -863,7 +886,15 @@ namespace CSObjectWrapEditor
             if (entry.files == null || entry.files.Length == 0)
                 return new XZLuaSwitchResult(XZLuaSwitchStatus.IntegrityError, entry.id, "Manifest contains no plugin entries for " + entry.id + ".");
 
-            var settings = XZLuaProjectSettings.Load();
+            var load = XZLuaProjectSettings.LoadWithStatus();
+            if (load.IsCorrupted && saveSettings)
+            {
+                return new XZLuaSwitchResult(
+                    XZLuaSwitchStatus.PermissionError,
+                    entry.id,
+                    "Refusing to overwrite corrupted " + XZLuaProjectSettings.RelativePath + " (" + load.FilePath + "): " + load.Error);
+            }
+            var settings = load.Settings;
             string installed = DetectInstalledEngine(manifest);
             if (string.Equals(installed, entry.id, StringComparison.OrdinalIgnoreCase))
             {
@@ -989,7 +1020,8 @@ namespace CSObjectWrapEditor
                 bool isHost = !string.IsNullOrEmpty(hostRel) &&
                     string.Equals(removePlan[i].rel, hostRel, StringComparison.OrdinalIgnoreCase);
                 if (isHost) hostWillChange = true;
-                if (IsWindowsFileLocked(removePlan[i].dst, isHost))
+                if (IsWindowsFileLocked(removePlan[i].dst, isHost) ||
+                    IsWindowsFileLocked(removePlan[i].dst + ".meta", false))
                 {
                     if (saveSettings)
                     {
@@ -1026,7 +1058,7 @@ namespace CSObjectWrapEditor
                     RestoreCachedMetaIfMissing(root, item.pf.path, item.dst, backups);
                     if (item.needsCopy)
                     {
-                        backups.Add(CopyEntryTransactional(item.src, item.dst, txToken));
+                        CopyEntryTransactional(item.src, item.dst, txToken, backups);
                         ++changed;
                     }
                 }
@@ -1035,7 +1067,7 @@ namespace CSObjectWrapEditor
                 {
                     var item = removePlan[i];
                     failurePath = item.rel;
-                    backups.Add(RemoveEntryTransactional(activeRoot, item.dst, txToken));
+                    RemoveEntryTransactional(activeRoot, item.dst, txToken, backups);
                     ++changed;
                 }
             }
@@ -1162,7 +1194,11 @@ namespace CSObjectWrapEditor
 
         public override void PrepareForBuild(BuildPlayerContext context)
         {
-            var settings = XZLuaProjectSettings.Load();
+            var load = XZLuaProjectSettings.LoadWithStatus();
+            if (load.IsCorrupted)
+                throw new BuildFailedException("[XZLua] Corrupted settings file " + XZLuaProjectSettings.RelativePath +
+                    " (" + load.FilePath + "): " + load.Error + " Fix or restore the file before building.");
+            var settings = load.Settings;
             var manifest = XZLuaEngineSwitcher.LoadManifest(forceReload: true);
             string desired = string.IsNullOrEmpty(settings.engine)
                 ? (manifest != null ? manifest.defaultEngine : "E1")
