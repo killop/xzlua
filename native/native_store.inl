@@ -52,13 +52,25 @@ struct RootPagePool {
         return nullptr;
     }
 
+    static constexpr size_t kMaxCachedPages = 8;
+
     void release(const Metadata &api, void **page, bool gcHeap) {
         if (!page) return;
         std::memset(page, 0, kObjPageSize * sizeof(void *));
         std::lock_guard<std::mutex> lock(mu);
         if (!gcHeap && useRegisterRoot) {
+            if (freePages.size() >= kMaxCachedPages && api.deregisterRoot) {
+                api.deregisterRoot(reinterpret_cast<char *>(page));
+                std::free(page);
+                return;
+            }
             try { freePages.push_back(page); }
-            catch (...) { /* page stays zeroed and registered; never free a registered root */ }
+            catch (...) {
+                if (api.deregisterRoot) {
+                    api.deregisterRoot(reinterpret_cast<char *>(page));
+                    std::free(page);
+                }
+            }
         } else if (gcHeap && api.freeFixed) {
             api.freeFixed(page);
         }
@@ -376,9 +388,9 @@ struct NativeObjectStore {
     void writeBox(void *obj) const {
         if (!boxPtr) return;
         const auto &api = runtime();
+        if (!api.store) return;
         auto **slot = reinterpret_cast<void **>(static_cast<char *>(boxPtr) + arrayHeader);
-        if (api.store) api.store(boxPtr, slot, obj);
-        else *slot = obj;
+        api.store(boxPtr, slot, obj);
     }
 
     bool isUnityObject(void *obj) const {
@@ -432,7 +444,12 @@ struct NativeObjectStore {
         }
         const int index = (id << kObjPageShift) | s;
         if (index >= count) count = index + 1;
-        if (trackReverse && obj) reverse.set(obj, index);
+        if (trackReverse && obj && !reverse.set(obj, index)) {
+            void *discard = nullptr;
+            bool discardCleanup = false;
+            remove(index, discard, discardCleanup);
+            return -1;
+        }
         return index;
     }
 

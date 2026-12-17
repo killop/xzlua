@@ -43,18 +43,18 @@ namespace CSObjectWrapEditor
             {
                 label = "XZLua",
                 keywords = new HashSet<string>(new[] { "XZLua", "xLua", "ZLua", "Lua", "Engine", "JIT", "AOT", "Bridge", "FunPlus", "Link" }),
-                activateHandler = (_, __) => RefreshState(forceManifestReload: true),
+                activateHandler = (_, __) => RefreshState(forceManifestReload: true, resetSelection: true),
                 guiHandler = DrawGui
             };
         }
 
-        static void RefreshState(bool forceManifestReload)
+        static void RefreshState(bool forceManifestReload, bool resetSelection = false)
         {
             cachedManifest = XZLuaEngineSwitcher.LoadManifest(forceManifestReload);
             cachedSettings = XZLuaProjectSettings.Load();
             cachedInstalled = cachedManifest != null ? XZLuaEngineSwitcher.DetectInstalledEngine(cachedManifest) : "Unknown";
             cachedHostLoaded = XZLuaEngineSwitcher.IsHostNativePluginLoadedInProcess();
-            if (cachedManifest != null && string.IsNullOrEmpty(selectedEngineId))
+            if (cachedManifest != null && (resetSelection || string.IsNullOrEmpty(selectedEngineId)))
                 selectedEngineId = string.IsNullOrEmpty(cachedSettings.engine) ? cachedManifest.defaultEngine : cachedSettings.engine;
             SyncDraftsFromSettings(cachedSettings);
             stateLoaded = true;
@@ -67,10 +67,33 @@ namespace CSObjectWrapEditor
             exclDraft = string.Join(", ", s.linkScanExcludePrefixes ?? Array.Empty<string>());
         }
 
+        // Reload-merge-save atomically so toggling one UI control never clobbers concurrent
+        // external/CLI edits and read-only VCS files surface a HelpBox instead of crashing OnGUI.
+        static bool TrySaveSettings(Action<XZLuaProjectSettings> mutate)
+        {
+            var latest = XZLuaProjectSettings.Load();
+            mutate(latest);
+            try
+            {
+                latest.Save();
+                cachedSettings = latest;
+                SyncDraftsFromSettings(cachedSettings);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                statusMessage = "Failed to save " + XZLuaProjectSettings.RelativePath + ": " + ex.Message;
+                statusType = MessageType.Error;
+                cachedSettings = XZLuaProjectSettings.Load();
+                SyncDraftsFromSettings(cachedSettings);
+                return false;
+            }
+        }
+
         static void DrawGui(string searchContext)
         {
             if (!stateLoaded || cachedSettings == null)
-                RefreshState(forceManifestReload: false);
+                RefreshState(forceManifestReload: false, resetSelection: true);
 
             var manifest = cachedManifest;
             var settings = cachedSettings;
@@ -78,7 +101,7 @@ namespace CSObjectWrapEditor
             {
                 EditorGUILayout.HelpBox("Unable to load Plugins~/manifest.json from com.funplus.xzlua.", MessageType.Error);
                 if (GUILayout.Button("Retry Loading Manifest", GUILayout.Width(180)))
-                    RefreshState(forceManifestReload: true);
+                    RefreshState(forceManifestReload: true, resetSelection: true);
                 return;
             }
 
@@ -92,7 +115,7 @@ namespace CSObjectWrapEditor
                 EditorGUILayout.LabelField("XZLua Runtime & Engine Settings", EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
                 if (GUILayout.Button("Refresh Status", GUILayout.Width(110)))
-                    RefreshState(forceManifestReload: true);
+                    RefreshState(forceManifestReload: true, resetSelection: true);
             }
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
@@ -115,11 +138,15 @@ namespace CSObjectWrapEditor
                     XZLuaEngineSwitcher.EmbedPackage();
             }
 
-            if (settings.pendingEditorRestart)
+            bool restartNeeded = settings.pendingEditorRestart || XZLuaEngineSwitcher.IsEditorRestartRequired();
+            if (restartNeeded)
             {
                 EditorGUILayout.Space(4);
+                string reason = XZLuaEngineSwitcher.GetEditorRestartReason();
                 EditorGUILayout.HelpBox(
-                    "Target engine '" + settings.engine + "' requires restarting Unity Editor so the active session loads the new native plugin cleanly.",
+                    !string.IsNullOrEmpty(reason)
+                        ? reason + " Restart Unity Editor so Editor Play Mode uses the active native plugin."
+                        : "Target engine '" + settings.engine + "' requires restarting Unity Editor so the active session loads the new native plugin cleanly.",
                     MessageType.Warning);
             }
 
@@ -171,12 +198,15 @@ namespace CSObjectWrapEditor
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 bool autoSync = EditorGUILayout.ToggleLeft("Auto-sync native plugins on Editor launch (from ProjectSettings/XZLuaSettings.json)", settings.autoSyncOnLoad);
-                bool wxGuard = EditorGUILayout.ToggleLeft("Block E2 (JIT) builds on W^X platforms (iOS / PS5 / Switch / Xbox / WebGL)", settings.enforceWxGuard);
+                bool wxGuard = EditorGUILayout.ToggleLeft("Block E2 (JIT) builds on W^X platforms (allow-list: Win64 / macOS / Linux / Android)", settings.enforceWxGuard);
                 if (autoSync != settings.autoSyncOnLoad || wxGuard != settings.enforceWxGuard)
                 {
-                    settings.autoSyncOnLoad = autoSync;
-                    settings.enforceWxGuard = wxGuard;
-                    settings.Save();
+                    TrySaveSettings(s =>
+                    {
+                        s.autoSyncOnLoad = autoSync;
+                        s.enforceWxGuard = wxGuard;
+                    });
+                    settings = cachedSettings;
                 }
             }
 
@@ -193,8 +223,10 @@ namespace CSObjectWrapEditor
                         statusMessage = res.Message;
                         statusType = (res.Status == XZLuaSwitchStatus.Applied || res.Status == XZLuaSwitchStatus.AlreadyActive)
                             ? MessageType.Info
-                            : (res.Status == XZLuaSwitchStatus.PendingEditorRestart ? MessageType.Warning : MessageType.Error);
-                        RefreshState(forceManifestReload: false);
+                            : ((res.Status == XZLuaSwitchStatus.PendingEditorRestart || res.Status == XZLuaSwitchStatus.AppliedRestartEditor)
+                                ? MessageType.Warning
+                                : MessageType.Error);
+                        RefreshState(forceManifestReload: false, resetSelection: false);
                     }
                 }
                 if (GUILayout.Button("Verify Checksums", GUILayout.Height(28), GUILayout.Width(140)))
@@ -210,7 +242,7 @@ namespace CSObjectWrapEditor
                         statusMessage = string.Join("\n", issues);
                         statusType = MessageType.Error;
                     }
-                    RefreshState(forceManifestReload: false);
+                    RefreshState(forceManifestReload: false, resetSelection: false);
                 }
             }
 
@@ -255,7 +287,7 @@ namespace CSObjectWrapEditor
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 EditorGUILayout.LabelField(
-                    "Scans Lua scripts for static CS.* references (including scoped local aliases, _G.CS, nested +, and generic CS[\"...\"]), " +
+                    "Scans Lua scripts for static CS.* references (including block-scoped local aliases, table closures, _G/_ENV.CS, nested +, and generic CS[\"...\"]), " +
                     "resolves Player C# types not already in [LuaCallCSharp]/[ReflectionUse], and feeds an incremental ignoreIfMissing=\"1\" link.xml to UnityLinker.",
                     EditorStyles.wordWrappedMiniLabel);
                 EditorGUILayout.Space(4);
@@ -263,27 +295,55 @@ namespace CSObjectWrapEditor
                 var currentMode = settings.GetLinkScanMode();
                 var newMode = (XZLuaLinkScanMode)EditorGUILayout.EnumPopup("Build Scan Mode", currentMode);
 
-                string newRoots = EditorGUILayout.DelayedTextField("Lua Source Folders", rootsDraft ?? "Assets");
-                string newExts = EditorGUILayout.DelayedTextField("Lua File Extensions", extsDraft ?? ".lua, .lua.txt");
-                string newExcl = EditorGUILayout.DelayedTextField("Exclude Type Prefixes", exclDraft ?? "");
+                string newRoots = EditorGUILayout.TextField("Lua Source Folders", rootsDraft ?? "Assets");
+                string newExts = EditorGUILayout.TextField("Lua File Extensions", extsDraft ?? ".lua, .lua.txt");
+                string newExcl = EditorGUILayout.TextField("Exclude Type Prefixes", exclDraft ?? "");
 
                 bool failUnresolved = EditorGUILayout.ToggleLeft("Fail IL2CPP build when unresolved CS.* references are found", settings.linkScanFailOnUnresolved);
                 bool exportToAssets = EditorGUILayout.ToggleLeft("Also export owned link.xml to Assets/XZLuaGenerated/LuaScan/link.xml (manual scan only)", settings.linkScanExportToAssets);
 
-                if (newMode != currentMode || newRoots != rootsDraft || newExts != extsDraft ||
-                    newExcl != exclDraft || failUnresolved != settings.linkScanFailOnUnresolved ||
-                    exportToAssets != settings.linkScanExportToAssets)
+                bool draftChanged = newRoots != rootsDraft || newExts != extsDraft || newExcl != exclDraft;
+                if (draftChanged)
                 {
-                    settings.SetLinkScanMode(newMode);
-                    settings.luaSourceRoots = SplitCsv(newRoots, new[] { "Assets" });
-                    settings.luaFileExtensions = SplitCsv(newExts, new[] { ".lua", ".lua.txt" });
-                    settings.linkScanExcludePrefixes = SplitCsv(newExcl, Array.Empty<string>());
-                    settings.linkScanFailOnUnresolved = failUnresolved;
-                    settings.linkScanExportToAssets = exportToAssets;
-                    settings.Save();
-                    SyncDraftsFromSettings(settings);
-                    if (newMode == XZLuaLinkScanMode.Off || !exportToAssets)
-                        XZLuaLinkScanner.CleanOwnedAssetsXmlIfPresent();
+                    rootsDraft = newRoots;
+                    extsDraft = newExts;
+                    exclDraft = newExcl;
+                }
+
+                if (newMode != currentMode || failUnresolved != settings.linkScanFailOnUnresolved ||
+                    exportToAssets != settings.linkScanExportToAssets || draftChanged)
+                {
+                    // Commit parsed values only when effective settings change; preserve raw draft text while user types commas.
+                    string[] parsedRoots = SplitCsv(rootsDraft, new[] { "Assets" });
+                    string[] parsedExts = SplitCsv(extsDraft, new[] { ".lua", ".lua.txt" });
+                    string[] parsedExcl = SplitCsv(exclDraft, Array.Empty<string>());
+                    bool effectiveChanged = newMode != currentMode ||
+                        failUnresolved != settings.linkScanFailOnUnresolved ||
+                        exportToAssets != settings.linkScanExportToAssets ||
+                        !StringArraysEqual(parsedRoots, settings.luaSourceRoots) ||
+                        !StringArraysEqual(parsedExts, settings.luaFileExtensions) ||
+                        !StringArraysEqual(parsedExcl, settings.linkScanExcludePrefixes);
+                    if (effectiveChanged)
+                    {
+                        string savedRoots = rootsDraft, savedExts = extsDraft, savedExcl = exclDraft;
+                        if (TrySaveSettings(s =>
+                        {
+                            s.SetLinkScanMode(newMode);
+                            s.luaSourceRoots = parsedRoots;
+                            s.luaFileExtensions = parsedExts;
+                            s.linkScanExcludePrefixes = parsedExcl;
+                            s.linkScanFailOnUnresolved = failUnresolved;
+                            s.linkScanExportToAssets = exportToAssets;
+                        }))
+                        {
+                            rootsDraft = savedRoots;
+                            extsDraft = savedExts;
+                            exclDraft = savedExcl;
+                            if (newMode != XZLuaLinkScanMode.AutoPreserve || !exportToAssets)
+                                XZLuaLinkScanner.CleanOwnedAssetsXmlIfPresent();
+                        }
+                        settings = cachedSettings;
+                    }
                 }
 
                 EditorGUILayout.Space(4);
@@ -291,6 +351,8 @@ namespace CSObjectWrapEditor
                 {
                     if (GUILayout.Button("Scan Lua CS.* Now", GUILayout.Height(24), GUILayout.Width(160)))
                     {
+                        GUI.FocusControl(null);
+                        SyncDraftsFromSettings(settings);
                         lastScanReport = XZLuaLinkScanner.RunScan(settings, writeOutputs: true, allowAssetsMutation: true);
                         showScanTypes = lastScanReport.additionalPreservedTypes > 0;
                         showScanUnresolved = lastScanReport.unresolvedCount > 0;
@@ -352,6 +414,15 @@ namespace CSObjectWrapEditor
                     }
                 }
             }
+        }
+
+        static bool StringArraysEqual(string[] a, string[] b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; ++i)
+                if (!string.Equals(a[i], b[i], StringComparison.Ordinal)) return false;
+            return true;
         }
 
         static string[] SplitCsv(string text, string[] fallback)

@@ -35,6 +35,7 @@ namespace XLua
         partial void NativeTryGet(int index, ref object obj, ref bool found, ref bool handled);
         partial void NativeReplace(int index, object obj, ref object old, ref bool handled);
         partial void NativeRemove(int index, ref object old, ref bool handled);
+        partial void RetireNativeSlot(int index);
 
         public void Clear()
         {
@@ -105,6 +106,7 @@ namespace XLua
             NativeReplace(index, obj, ref old, ref handled);
             if (handled) return old;
             if (!TryGetValue(index,out old)) return null;
+            if (!ReferenceEquals(old, null) && !ReferenceEquals(old, obj)) RetireNativeSlot(index);
             var page = pages[index / Size];
             int slot = index % Size;
             page.Roots.Replace((uint)slot,obj);
@@ -119,6 +121,7 @@ namespace XLua
             NativeRemove(index, ref old, ref handled);
             if (handled) return old;
             if (!TryGetValue(index,out old)) return null;
+            if (!ReferenceEquals(old, null)) RetireNativeSlot(index);
             int id = index / Size;
             var page = pages[id];
             int slot = index % Size;

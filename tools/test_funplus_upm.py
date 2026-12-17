@@ -1,10 +1,14 @@
-"""Verify the unified single-package FunPlus UPM release (dist/0.2.15/com.funplus.xzlua)
-and all 0.2.15 architectural hardening gates (16 KB Android, GLIBC <= 2.28, +x, LF-only,
-BuildPlayerProcessor, scoped Lua link scanner, lazy kill-switch, .cctor, mixed 12B ABI).
+"""Verify the unified single-package FunPlus UPM release (dist/0.2.16/com.funplus.xzlua)
+and all 0.2.16 architectural hardening gates (16 KB Android + congruence, GLIBC <= 2.28 /
+CXXABI <= 1.3.11 / no GLIBC_PRIVATE, +x, LF-only, deterministic POSIX tarball, transactional
+engine switcher + SessionState + allow-list W^X guard, nested-block Lua scanner + PE reader,
+cross-DSO C++ exception probe 0x3FF, single-point slot retirement, atomic 4-table adoption).
 """
 import json
 from pathlib import Path
 import shutil
+import struct
+import tarfile
 import unittest
 
 import binary_gates
@@ -129,24 +133,44 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
 
         self.assertIn('GameAssembly.so', platform_h)
         self.assertIn('ensurePrx()', platform_h)
+        self.assertIn('std::call_once', platform_h)
         self.assertIn('xzlua_il2cpp_class_init', host_cpp)
         self.assertIn('xzlua_il2cpp_object_new', host_cpp)
+        self.assertIn('xzlua_il2cpp_type_object', host_cpp)
+        self.assertIn('XZLUA_PROBE_EXC', host_cpp)
         self.assertIn('struct WatchedTableGuard', layout_cpp)
         self.assertIn('rawsetWatched(L,1);', layout_cpp)
+        self.assertIn('retireCachedSlot', layout_cpp)
+        self.assertIn('xzlua_retire_slot', layout_cpp)
+        self.assertIn('xzlua_pool_clear', layout_cpp)
+        self.assertIn('deregisterRoot', layout_cpp)
+        self.assertIn('(mask & 0x27Fu) == 0x27Fu', layout_cpp)
         self.assertIn('static void writeSlot', store_inl)
         self.assertIn('findFreeBit', store_inl)
         self.assertIn('!api.registerRoot(', store_inl)
+        self.assertIn('kMaxCachedPages', store_inl)
         self.assertIn('findPublicDeclaredMethod', types_inl)
+        self.assertIn('analyzeNativeType', types_inl)
+        self.assertIn('publishNativeTypeLua', types_inl)
+        self.assertIn('tryRegisterNativeTypeProtected', types_inl)
+        self.assertIn('xzlua_native_action_fallback', types_inl)
         self.assertIn('if (!luaL_newmetatable(', types_inl)
         self.assertNotIn('p->objectStore.writeBox(typeObj);', types_inl)
         self.assertIn('!UNITY_2023_1_OR_NEWER', scalar_cs)
         self.assertIn('UNITY_STANDALONE_LINUX', scalar_cs)
         self.assertIn('TryGCHandleToUInt32', scalar_cs)
         self.assertIn('EnsureNativeAbiVerified', scalar_cs)
+        self.assertIn('ThrowSentinel', scalar_cs)
+        self.assertIn('abiProbeLock', scalar_cs)
         self.assertNotIn('static readonly bool nativeAbiVerified', scalar_cs)
         self.assertIn('if (!allFloat && !allInt) return IntPtr.Zero;', layout_cs)
         self.assertIn('TryNativeTypeById(state, typeId)', layout_cs)
+        self.assertIn('RetireNativeSlot', layout_cs)
+        self.assertIn('xzlua_retire_slot', layout_cs)
         self.assertIn('translator.NativeBindingActive', catalog_cs)
+        cb_cs = (ROOT / 'runtime/CallbackSlots.cs').read_text('utf8')
+        rel_idx = cb_cs.index('internal void ReleaseBindings()')
+        self.assertLess(cb_cs.index('ShutdownNativeStorage();', rel_idx), cb_cs.index('objects.Clear();', rel_idx))
 
         # ZLuaVM staging fixes (lgc.cpp marking & OP_GETTABLE needAnchor) without touching frozen files
         frozen_gc = (ROOT / 'native/zluavm/lgc.cpp').read_bytes()
@@ -156,7 +180,7 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         patched_vm = native.zluavm_dispatch((ROOT / 'native/zluavm/lvm.cpp').read_text('utf8'))
         self.assertIn('const int needAnchor = icCandidate && (GETARG_A(i) == GETARG_B(i));', patched_vm)
 
-        # Root Cause 3 & 4: UPM Editor Switcher & Lua Link Scanner invariants
+        # Root Cause 4 & 5: UPM Editor Switcher, SettingsProvider & Lua Link Scanner invariants
         ui_dir = PKG_DIR / 'Editor/XZLua'
         settings_cs = (ui_dir / 'XZLuaSettings.cs').read_text('utf8')
         switcher_cs = (ui_dir / 'XZLuaEngineSwitcher.cs').read_text('utf8')
@@ -165,20 +189,151 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
 
         self.assertIn('ProjectSettings/XZLuaSettings.json', settings_cs)
         self.assertIn('public string nativeInputs;', settings_cs)
+        self.assertIn('TryParseLinkScanMode', settings_cs)
+        self.assertIn('IsReadOnly()', settings_cs)
         self.assertIn('class XZLuaEngineBuildGuard : BuildPlayerProcessor', switcher_cs)
         self.assertNotIn('IPreprocessBuildWithReport', switcher_cs)
-        self.assertIn('CopyEntryAtomic', switcher_cs)
+        self.assertIn('CopyEntryTransactional', switcher_cs)
+        self.assertIn('PruneEmptyPluginAncestorDirs', switcher_cs)
         self.assertIn('IsHostNativePluginLoadedInProcess', switcher_cs)
+        self.assertIn('_dyld_image_count', switcher_cs)
+        self.assertIn('SessionState', switcher_cs)
+        self.assertIn('AppliedRestartEditor', switcher_cs)
         self.assertIn('PermissionError', switcher_cs)
         self.assertIn('ResolveSafeSubPath', switcher_cs)
-        self.assertIn('DelayedTextField', provider_cs)
-        self.assertIn('RefreshStatus'.replace('Status', ' Status'), provider_cs)
+        self.assertIn('TrySaveSettings', provider_cs)
+        self.assertIn('StringArraysEqual', provider_cs)
+        self.assertIn('Refresh Status', provider_cs)
         self.assertIn('ignoreIfMissing=\\"1\\"', scanner_cs)
         self.assertIn('AppendBracketSegments', scanner_cs)
+        self.assertIn('StripTopLevelAssemblyQualification', scanner_cs)
+        self.assertIn('PeTypeDefReader', scanner_cs)
         self.assertIn('ResolveScopedAlias', scanner_cs)
-        self.assertNotIn('Generator.GetGenConfig', scanner_cs)
+        self.assertIn('ContainerKind.Table', scanner_cs)
+        scanner_code = '\n'.join(l for l in scanner_cs.splitlines() if not l.lstrip().startswith('//'))
+        self.assertNotIn('Generator.GetGenConfig', scanner_code)
         self.assertIn('t.IsVisible', scanner_cs)
         self.assertIn('IUnityLinkerProcessor', scanner_cs)
+
+    def test_binary_gates_fail_closed_synthetic(self):
+        def make_elf64(*, e_type=binary_gates.ET_DYN, machine=binary_gates.EM_X86_64,
+                       load_segs=None, verneed_names=None, verneed_sh_info=1, strip_sections=False):
+            if load_segs is None:
+                load_segs = [(0x0, 0x0, 0x4000)]
+            buf = bytearray(64)
+            buf[0:4] = b'\x7fELF'
+            buf[4] = 2
+            buf[5] = 1
+            buf[6] = 1
+            struct.pack_into('<HH', buf, 16, e_type, machine)
+            phoff = len(buf)
+            for p_offset, p_vaddr, p_align in load_segs:
+                buf += struct.pack('<IIQQQQQQ', binary_gates.PT_LOAD, 5, p_offset, p_vaddr, p_vaddr, 0x100, 0x100, p_align)
+            sections = []
+            if not strip_sections:
+                sections.append((0, 0, 0, 0, 0))  # SHT_NULL
+                if verneed_names:
+                    strtab_off = len(buf)
+                    strtab = bytearray(b'\x00')
+                    offsets = []
+                    for name in verneed_names:
+                        offsets.append(len(strtab))
+                        strtab += name.encode('ascii') + b'\x00'
+                    buf += strtab
+                    sections.append((3, strtab_off, len(strtab), 0, 0))  # SHT_STRTAB = idx 1
+                    vn_off = len(buf)
+                    # Elf64_Verneed header (16B) followed by N Elf64_Vernaux entries (16B each)
+                    buf += struct.pack('<HHIII', 1, len(offsets), 0, 16, 0)
+                    for idx, name_off in enumerate(offsets):
+                        vna_next = 16 if idx + 1 < len(offsets) else 0
+                        buf += struct.pack('<IHHII', 0, 0, idx + 2, name_off, vna_next)
+                    vn_size = len(buf) - vn_off
+                    sections.append((binary_gates.SHT_GNU_VERNEED, vn_off, vn_size, 1, verneed_sh_info))
+            shoff = len(buf) if sections else 0
+            for sh_type, sh_offset, sh_size, sh_link, sh_info in sections:
+                buf += struct.pack('<IIQQQQIIQQ', 0, sh_type, 0, 0, sh_offset, sh_size, sh_link, sh_info, 8, 0)
+            struct.pack_into('<Q', buf, 32, phoff)
+            struct.pack_into('<Q', buf, 40, shoff)
+            struct.pack_into('<HHHH', buf, 54, 56, len(load_segs), 64, len(sections))
+            return bytes(buf)
+
+        def make_ar(members):
+            out = bytearray(b'!<arch>\n')
+            for name, payload in members:
+                hdr = f'{name:<16}{0:<12}{0:<6}{0:<6}{100644:<8}{len(payload):<10}`\n'.encode('ascii')
+                out += hdr + payload
+                if len(payload) % 2 == 1:
+                    out += b'\n'
+            return bytes(out)
+
+        with scratch() as tmp:
+            root = Path(tmp)
+            # 1. Linux ELF64: sh_info == 0 MUST still walk vn_next and catch GLIBC_2.38!
+            p = root / 'shinfo0.so'
+            p.write_bytes(make_elf64(verneed_names=['GLIBC_2.38'], verneed_sh_info=0))
+            with self.assertRaisesRegex(ValueError, 'GLIBC'):
+                binary_gates.verify_linux_so(p)
+
+            # 2. Linux ELF64: GLIBC_PRIVATE and CXXABI_1.3.13 must be rejected; GLIBC_2.28 + CXXABI_1.3.11 passes.
+            p.write_bytes(make_elf64(verneed_names=['GLIBC_2.28', 'GLIBC_PRIVATE']))
+            with self.assertRaisesRegex(ValueError, 'GLIBC_PRIVATE'):
+                binary_gates.verify_linux_so(p)
+            p.write_bytes(make_elf64(verneed_names=['GLIBC_2.28', 'CXXABI_1.3.13']))
+            with self.assertRaisesRegex(ValueError, 'CXXABI'):
+                binary_gates.verify_linux_so(p)
+            p.write_bytes(make_elf64(verneed_names=['GLIBC_2.28', 'GLIBCXX_3.4.25', 'CXXABI_1.3.11']))
+            binary_gates.verify_linux_so(p)
+
+            # 3. Linux ELF64: stripped section headers and ET_REL must fail closed.
+            p.write_bytes(make_elf64(strip_sections=True))
+            with self.assertRaisesRegex(ValueError, 'SHT_GNU_VERNEED'):
+                binary_gates.verify_linux_so(p)
+            p.write_bytes(make_elf64(e_type=1, verneed_names=['GLIBC_2.28']))
+            with self.assertRaisesRegex(ValueError, 'ET_DYN'):
+                binary_gates.verify_linux_so(p)
+
+            # 4. Android ELF64: 16 KB congruence mismatch, non-power-of-2 align, bad arch must fail.
+            pa = root / 'android.so'
+            pa.write_bytes(make_elf64(machine=binary_gates.EM_AARCH64, load_segs=[(0x1000, 0x2000, 0x4000)]))
+            with self.assertRaisesRegex(ValueError, 'congruence'):
+                binary_gates.verify_android_so(pa, 'arm64')
+            pa.write_bytes(make_elf64(machine=binary_gates.EM_AARCH64, load_segs=[(0x0, 0x0, 0x5000)]))
+            with self.assertRaisesRegex(ValueError, '16 KB'):
+                binary_gates.verify_android_so(pa, 'arm64')
+            with self.assertRaisesRegex(ValueError, 'unsupported Android arch'):
+                binary_gates.verify_android_so(pa, 'mips')
+
+            # 5. Win64 PE: .exe (missing IMAGE_FILE_DLL) and PE32 (0x10B) must fail.
+            pe = bytearray(0x100)
+            pe[0:2] = b'MZ'
+            struct.pack_into('<I', pe, 0x3C, 0x80)
+            pe[0x80:0x84] = b'PE\x00\x00'
+            struct.pack_into('<H', pe, 0x84, binary_gates.IMAGE_FILE_MACHINE_AMD64)
+            struct.pack_into('<HH', pe, 0x94, 0x20, 0x0002)  # EXE, not DLL
+            struct.pack_into('<H', pe, 0x98, binary_gates.PE32_PLUS_MAGIC)
+            pw = root / 'notdll.dll'
+            pw.write_bytes(bytes(pe))
+            with self.assertRaisesRegex(ValueError, 'IMAGE_FILE_DLL'):
+                binary_gates.verify_win64_dll(pw)
+            struct.pack_into('<HH', pe, 0x94, 0x20, binary_gates.IMAGE_FILE_DLL)
+            struct.pack_into('<H', pe, 0x98, 0x10B)  # PE32 instead of PE32+
+            pw.write_bytes(bytes(pe))
+            with self.assertRaisesRegex(ValueError, 'PE32\\+'):
+                binary_gates.verify_win64_dll(pw)
+
+            # 6. iOS & PS5 archives: verify Mach-O ARM64 vs ELF64 x86_64 member enforcement.
+            macho_arm64 = struct.pack('<IIII', binary_gates.MH_MAGIC_64, binary_gates.CPU_TYPE_ARM64, 0, 1) + b'\x00' * 16
+            elf_x64_obj = make_elf64(e_type=1, machine=binary_gates.EM_X86_64, load_segs=[], strip_sections=True)
+            ios_ok = root / 'ios_ok.a'
+            ios_ok.write_bytes(make_ar([('a.o/', macho_arm64)]))
+            binary_gates.verify_ios_archive(ios_ok)
+            ps5_ok = root / 'ps5_ok.a'
+            ps5_ok.write_bytes(make_ar([('a.o/', elf_x64_obj)]))
+            binary_gates.verify_ps5_archive(ps5_ok)
+            with self.assertRaisesRegex(ValueError, 'Mach-O'):
+                binary_gates.verify_ios_archive(ps5_ok)
+            with self.assertRaisesRegex(ValueError, 'ELF'):
+                binary_gates.verify_ps5_archive(ios_ok)
 
     def test_overlay_supports_non_default_meta_tpl_and_blocks_e2_wx(self):
         with scratch() as tmp:
@@ -195,20 +350,26 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
             (mac_bundle / 'Contents/MacOS/xlua').write_bytes(b'fake-macho')
             (mac_bundle / 'Contents/Info.plist').write_text('<plist/>', encoding='utf8')
 
+            # Default check_binaries=True MUST reject invalid binaries BEFORE mutating pkg!
+            before_digest = upm.digest(upm.manifest(pkg))
+            with self.assertRaises(ValueError):
+                funplus_upm.overlay(pkg, 'E1', 'ios-arm64', ios_bin)
+            self.assertEqual(upm.digest(upm.manifest(pkg)), before_digest)
+
             # E2 on W^X platforms must be rejected deterministically.
             for target, path in [('ios-arm64', ios_bin), ('ps5', ps5_bin)]:
                 with self.assertRaisesRegex(ValueError, 'W\\^X'):
-                    funplus_upm.overlay(pkg, 'E2', target, path)
+                    funplus_upm.overlay(pkg, 'E2', target, path, check_binaries=False)
 
             # Overlaying a NON-default engine (D+ ps5) MUST still populate Plugins~/meta/PS5/libxlua.a.meta.tpl!
-            funplus_upm.overlay(pkg, 'D+', 'ps5', ps5_bin)
+            funplus_upm.overlay(pkg, 'D+', 'ps5', ps5_bin, check_binaries=False)
             self.assertTrue((pkg / 'Plugins~/meta/PS5/libxlua.a.meta.tpl').is_file())
             self.assertTrue((pkg / 'Plugins~/meta/PS5.meta.tpl').is_file())
 
             # E1 overlay updates both Plugins~/aot and active Runtime/Plugins + .meta + tarball modes.
-            funplus_upm.overlay(pkg, 'E1', 'ios-arm64', ios_bin)
-            funplus_upm.overlay(pkg, 'E1', 'macos-universal', mac_bundle)
-            funplus_upm.overlay(pkg, 'E1', 'ps5', ps5_bin)
+            funplus_upm.overlay(pkg, 'E1', 'ios-arm64', ios_bin, check_binaries=False)
+            funplus_upm.overlay(pkg, 'E1', 'macos-universal', mac_bundle, check_binaries=False)
+            funplus_upm.overlay(pkg, 'E1', 'ps5', ps5_bin, check_binaries=False)
 
             self.assertTrue((pkg / 'Runtime/Plugins/iOS/libxlua.a.meta').is_file())
             self.assertTrue((pkg / 'Runtime/Plugins/macOS/xlua.bundle.meta').is_file())
@@ -216,6 +377,10 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
             self.assertFalse(list((pkg / 'Plugins~').rglob('*.meta')))
             tarball = root / 'check.tgz'
             upm.archive(pkg, tarball)
+            # Tarball members must be strictly POSIX-sorted for cross-OS determinism.
+            with tarfile.open(tarball, 'r:gz') as tf:
+                names = [m.name for m in tf.getmembers()]
+            self.assertEqual(names, sorted(names))
             funplus_upm.verify(pkg, tarball=tarball, check_binaries=False)
 
     def test_live_unity_three_engine_switch_and_hardening_verification(self):
@@ -257,10 +422,13 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
 
         for row in (e1, dp, e2):
             self.assertTrue(row['nativeFastPathActive'])
-            self.assertEqual(row['abiMask'], 0x1FF)
+            self.assertEqual(row['abiMask'], 0x3FF)
             self.assertEqual((row['sum'], row['hp'], row['vec']), (500500, 123, 15))
             self.assertEqual(row['mixed12Check'], 85)
             self.assertEqual(row['cctorMarker'], 777)
+            self.assertEqual(row['privateAccessibleSecret'], 42)
+            self.assertEqual(row['installCsTableCheck'], 107)
+            self.assertTrue(row['slotRetirementSafe'])
 
     def test_live_unity_high_stripping_lua_link_scanner_ab(self):
         proof = json.loads(PROOF.read_text('utf8'))
@@ -270,7 +438,10 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         self.assertTrue(ls['ignoreIfMissingPresent'])
         self.assertEqual(ls['unresolvedCount'], 0)
         self.assertEqual(ls['ghostFalsePositives'], 0)
-        self.assertEqual(ls['playerOutput'], 'XZLINK_PLAYER|status=ok|a=45|b=22|c=99|d=7|e=8')
+        self.assertEqual(
+            ls['playerOutput'],
+            'XZLINK_PLAYER|status=ok|a=45|b=22|c=99|d=7|e=8|mv=12|tc=14|dict=True|arr=True',
+        )
         for expected in (
             'UnexportedGame.DirectUtil',
             'UnexportedGame.OuterBox/NestedCalc',
@@ -278,6 +449,10 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
             'UnexportedGame.AliasRootTool',
             'UnexportedGame.GlobalRootTool',
             'UnexportedGame.GenericArgItem',
+            'UnexportedGame.MultiVarTool',
+            'UnexportedGame.TableClosureTool',
+            'UnexportedGame.DictValueItem',
+            'UnexportedGame.ArrayElemTool',
         ):
             self.assertIn(expected, ls['additionalPreserved'])
 

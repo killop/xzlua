@@ -249,7 +249,7 @@ namespace XLua
                 var record=env.translator.VectorRecord;
                 if (record==IntPtr.Zero) { result=default; return false; }
                 status=xzlua_call_record(env.L,err,func,record,ref input,out result);
-                if (status==-2) return false;
+                if (status==-2) { result=default; return false; }
             }
             if (status!=0) result=Finish<Vector3>(env,status);
             return true;

@@ -77,6 +77,8 @@ namespace CSObjectWrapEditor
         public string engine = "E1";
         public bool autoSyncOnLoad = true;
         public bool enforceWxGuard = true;
+        // Persisted ONLY for deferred disk writes (e.g. Windows xlua.dll locked).
+        // Transient in-process macOS/Linux restart state lives in SessionState, never VCS JSON.
         public bool pendingEditorRestart;
         public string lastAppliedEngine = "";
 
@@ -92,11 +94,7 @@ namespace CSObjectWrapEditor
 
         public XZLuaLinkScanMode GetLinkScanMode()
         {
-            if (string.Equals(linkScanMode, "AutoPreserve", StringComparison.OrdinalIgnoreCase))
-                return XZLuaLinkScanMode.AutoPreserve;
-            if (string.Equals(linkScanMode, "WarnOnly", StringComparison.OrdinalIgnoreCase))
-                return XZLuaLinkScanMode.WarnOnly;
-            return XZLuaLinkScanMode.Off;
+            return TryParseLinkScanMode(linkScanMode, out var mode) ? mode : XZLuaLinkScanMode.Off;
         }
 
         public static bool TryParseLinkScanMode(string raw, out XZLuaLinkScanMode mode)
@@ -116,6 +114,14 @@ namespace CSObjectWrapEditor
         public static string FullPath =>
             Path.GetFullPath(Path.Combine(Application.dataPath, "..", RelativePath));
 
+        public static bool IsReadOnly()
+        {
+            string path = FullPath;
+            if (!File.Exists(path)) return false;
+            try { return (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0; }
+            catch { return false; }
+        }
+
         public static XZLuaProjectSettings Load()
         {
             string path = FullPath;
@@ -126,7 +132,15 @@ namespace CSObjectWrapEditor
                 var loaded = JsonUtility.FromJson<XZLuaProjectSettings>(File.ReadAllText(path, Encoding.UTF8));
                 if (loaded == null) return new XZLuaProjectSettings();
                 if (string.IsNullOrEmpty(loaded.engine)) loaded.engine = "E1";
-                if (string.IsNullOrEmpty(loaded.linkScanMode)) loaded.linkScanMode = "Off";
+                if (string.IsNullOrEmpty(loaded.linkScanMode))
+                {
+                    loaded.linkScanMode = "Off";
+                }
+                else if (!TryParseLinkScanMode(loaded.linkScanMode, out _))
+                {
+                    Debug.LogWarning("[XZLua] Invalid linkScanMode '" + loaded.linkScanMode + "' in " + RelativePath + "; falling back to Off.");
+                    loaded.linkScanMode = "Off";
+                }
                 if (loaded.luaSourceRoots == null || loaded.luaSourceRoots.Length == 0)
                     loaded.luaSourceRoots = new[] { "Assets" };
                 if (loaded.luaFileExtensions == null || loaded.luaFileExtensions.Length == 0)
@@ -146,9 +160,24 @@ namespace CSObjectWrapEditor
         public void Save()
         {
             string path = FullPath;
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+            if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0)
+                throw new UnauthorizedAccessException(RelativePath + " is marked read-only.");
             string json = (JsonUtility.ToJson(this, true) + "\n").Replace("\r\n", "\n");
-            File.WriteAllText(path, json, new UTF8Encoding(false));
+            string tmp = path + ".tmp." + Guid.NewGuid().ToString("N").Substring(0, 8);
+            try
+            {
+                File.WriteAllText(tmp, json, new UTF8Encoding(false));
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(tmp, path);
+            }
+            finally
+            {
+                if (File.Exists(tmp))
+                    try { File.Delete(tmp); } catch { }
+            }
         }
     }
 }

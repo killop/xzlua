@@ -1,9 +1,16 @@
 /* POSIX BSD socket transport for LuaSocket on Android / iOS / Unix builds. */
 #ifndef _WIN32
 
+#include <limits.h>
 #include <string.h>
 #include <poll.h>
 #include "socket.h"
+
+#ifdef EWOULDBLOCK
+#define XZ_IS_AGAIN(e) ((e) == EAGAIN || (e) == EWOULDBLOCK)
+#else
+#define XZ_IS_AGAIN(e) ((e) == EAGAIN)
+#endif
 
 #define WAITFD_R 1
 #define WAITFD_W 2
@@ -43,12 +50,18 @@ int socket_waitfd(p_socket ps, int sw, p_timeout tm) {
     if (timeout_iszero(tm)) return IO_TIMEOUT;
     do {
         double t = timeout_getretry(tm);
-        int ms = (t < 0.0) ? -1 : (int)(t * 1000.0);
+        int ms;
+        if (t < 0.0) {
+            ms = -1;
+        } else {
+            double scaled = t * 1000.0;
+            ms = (scaled >= (double)INT_MAX) ? INT_MAX : (int)scaled;
+        }
         ret = poll(&pfd, 1, ms);
     } while (ret == -1 && errno == EINTR);
     if (ret == -1) return errno;
     if (ret == 0) return IO_TIMEOUT;
-    if (sw == WAITFD_C && (pfd.revents & (POLLIN | POLLERR))) return IO_CLOSED;
+    if (sw == WAITFD_C && (pfd.revents & (POLLIN | POLLERR | POLLHUP))) return IO_CLOSED;
     return IO_DONE;
 }
 
@@ -57,8 +70,15 @@ int socket_select(t_socket n, fd_set *rfds, fd_set *wfds, fd_set *efds, p_timeou
     do {
         struct timeval tv;
         double t = timeout_getretry(tm);
-        tv.tv_sec = (int)t;
-        tv.tv_usec = (int)((t - tv.tv_sec) * 1.0e6);
+        if (t >= 0.0) {
+            if (t >= (double)INT_MAX) {
+                tv.tv_sec = INT_MAX;
+                tv.tv_usec = 0;
+            } else {
+                tv.tv_sec = (int)t;
+                tv.tv_usec = (int)((t - tv.tv_sec) * 1.0e6);
+            }
+        }
         ret = select(n, rfds, wfds, efds, t >= 0.0 ? &tv : NULL);
     } while (ret < 0 && errno == EINTR);
     return ret;
@@ -109,15 +129,16 @@ int socket_connect(p_socket ps, SA *addr, socklen_t len, p_timeout tm) {
     do {
         if (connect(*ps, addr, len) == 0) return IO_DONE;
     } while ((err = errno) == EINTR);
-    if (err != EINPROGRESS && err != EAGAIN) return err;
+    if (err != EINPROGRESS && !XZ_IS_AGAIN(err)) return err;
     if (timeout_iszero(tm)) return IO_TIMEOUT;
     err = socket_waitfd(ps, WAITFD_C, tm);
     if (err == IO_CLOSED) {
-        if (recv(*ps, (char *)&err, 0, 0) == 0) return IO_DONE;
-        socklen_t optlen = sizeof(err);
-        if (getsockopt(*ps, SOL_SOCKET, SO_ERROR, &err, &optlen) == 0 && err != 0)
-            return err;
-        return errno;
+        int so_err = 0;
+        socklen_t optlen = sizeof(so_err);
+        if (getsockopt(*ps, SOL_SOCKET, SO_ERROR, &so_err, &optlen) == 0 && so_err != 0)
+            return so_err;
+        if (recv(*ps, (char *)&so_err, 0, 0) == 0) return IO_DONE;
+        return errno ? errno : IO_CLOSED;
     }
     return err;
 }
@@ -129,7 +150,7 @@ int socket_accept(p_socket ps, p_socket pa, SA *addr, socklen_t *len, p_timeout 
         if ((*pa = accept(*ps, addr, len)) != SOCKET_INVALID) return IO_DONE;
         err = errno;
         if (err == EINTR) continue;
-        if (err != EAGAIN && err != ECONNABORTED) return err;
+        if (!XZ_IS_AGAIN(err) && err != ECONNABORTED) return err;
         if ((err = socket_waitfd(ps, WAITFD_R, tm)) != IO_DONE) return err;
     }
 }
@@ -144,14 +165,14 @@ int socket_send(p_socket ps, const char *data, size_t count, size_t *sent, p_tim
 #else
         ssize_t put = send(*ps, data, count, 0);
 #endif
-        if (put > 0) {
+        if (put >= 0) {
             *sent = (size_t)put;
             return IO_DONE;
         }
         err = errno;
-        if (put == 0 || err == EPIPE) return IO_CLOSED;
+        if (err == EPIPE) return IO_CLOSED;
         if (err == EINTR) continue;
-        if (err != EAGAIN) return err;
+        if (!XZ_IS_AGAIN(err)) return err;
         if ((err = socket_waitfd(ps, WAITFD_W, tm)) != IO_DONE) return err;
     }
 }
@@ -167,14 +188,14 @@ int socket_sendto(p_socket ps, const char *data, size_t count, size_t *sent,
 #else
         ssize_t put = sendto(*ps, data, count, 0, addr, len);
 #endif
-        if (put > 0) {
+        if (put >= 0) {
             *sent = (size_t)put;
             return IO_DONE;
         }
         err = errno;
-        if (put == 0 || err == EPIPE) return IO_CLOSED;
+        if (err == EPIPE) return IO_CLOSED;
         if (err == EINTR) continue;
-        if (err != EAGAIN) return err;
+        if (!XZ_IS_AGAIN(err)) return err;
         if ((err = socket_waitfd(ps, WAITFD_W, tm)) != IO_DONE) return err;
     }
 }
@@ -192,7 +213,7 @@ int socket_recv(p_socket ps, char *data, size_t count, size_t *got, p_timeout tm
         err = errno;
         if (taken == 0) return IO_CLOSED;
         if (err == EINTR) continue;
-        if (err != EAGAIN) return err;
+        if (!XZ_IS_AGAIN(err)) return err;
         if ((err = socket_waitfd(ps, WAITFD_R, tm)) != IO_DONE) return err;
     }
 }
@@ -211,7 +232,7 @@ int socket_recvfrom(p_socket ps, char *data, size_t count, size_t *got,
         err = errno;
         if (taken == 0) return IO_CLOSED;
         if (err == EINTR) continue;
-        if (err != EAGAIN) return err;
+        if (!XZ_IS_AGAIN(err)) return err;
         if ((err = socket_waitfd(ps, WAITFD_R, tm)) != IO_DONE) return err;
     }
 }

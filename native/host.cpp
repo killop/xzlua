@@ -128,8 +128,8 @@ static inline int invokeCombineRecord(const XZRecord *record, const void *m,
 }
 
 extern "C" int xzlua_probe_invoke(const void *addMethod, const void *vecMethod,
-                                  const void *pod12Method, void *sentinelObj,
-                                  uint32_t *outMask) {
+                                  const void *pod12Method, const void *throwMethod,
+                                  void *sentinelObj, uint32_t *outMask) {
     uint32_t mask = 0;
     void *err = nullptr;
     if (addMethod) {
@@ -159,8 +159,18 @@ extern "C" int xzlua_probe_invoke(const void *addMethod, const void *vecMethod,
             outP.a == 4 && outP.b == 7 && outP.c == 10)
             mask |= 0x40u;
     }
+    // Verify cross-DSO C++ exception unwinding, Il2CppExceptionWrapper RTTI match,
+    // and il2cpp_format_exception formatting before enabling any native fast path.
+    if (throwMethod) {
+        const void *entry = nullptr;
+        memcpy(&entry, throwMethod, sizeof(entry));
+        err = nullptr;
+        if (entry && invokeNative<void>(throwMethod, nullptr, &err) == ZLUA_TRAMP_EXCEPTION &&
+            err && std::strstr(static_cast<const char *>(err), "XZLUA_PROBE_EXC") != nullptr)
+            mask |= 0x200u;
+    }
     if (outMask) *outMask |= mask;
-    return (mask == 0x70u) ? 1 : 0;
+    return ((mask & 0x270u) == 0x270u) ? 1 : 0;
 }
 
 void zlua_rt_call_inst_v3_rv3(lua_State *L,const void *m,void *self,const Vec3 *arg,Vec3 *out) {
@@ -418,6 +428,19 @@ extern "C" void *xzlua_il2cpp_object_new(void *(*objectNew)(void *), void *klass
         xz_copy_str(message, sizeof(message), "IL2CPP object allocation failed");
     }
     *error = message;
+    return nullptr;
+}
+
+extern "C" void *xzlua_il2cpp_type_object(void *(*typeObject)(const void *), const void *il2cppType, void **error) {
+    if (!typeObject || !il2cppType) return nullptr;
+    try {
+        return typeObject(il2cppType);
+    } catch (const Il2CppExceptionWrapper &e) {
+        formatFailure(e.ex);
+    } catch (...) {
+        xz_copy_str(message, sizeof(message), "IL2CPP type materialization failed");
+    }
+    if (error) *error = message;
     return nullptr;
 }
 

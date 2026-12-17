@@ -27,6 +27,7 @@
 #elif defined(__PROSPERO__)
 #if defined(XZLUA_PS5_USE_PRX) && XZLUA_PS5_USE_PRX
 #include <kernel.h>
+#include <mutex>
 #endif
 #else
 #include <dlfcn.h>
@@ -213,16 +214,15 @@ struct XZRuntimeModule {
 #elif defined(__PROSPERO__)
 #if defined(XZLUA_PS5_USE_PRX) && XZLUA_PS5_USE_PRX
     mutable SceKernelModule handle = -1;
-    mutable bool prxAttempted = false;
+    mutable std::once_flag prxOnce;
     SceKernelModule ensurePrx() const {
-        if (!prxAttempted) {
-            prxAttempted = true;
+        std::call_once(prxOnce, [this]() {
 #ifndef XZLUA_PS5_IL2CPP_PRX
 #define XZLUA_PS5_IL2CPP_PRX "GameAssembly.prx"
 #endif
             SceKernelModule mod = sceKernelLoadStartModule(XZLUA_PS5_IL2CPP_PRX, 0, nullptr, 0, nullptr, nullptr);
             handle = mod >= 0 ? mod : -1;
-        }
+        });
         return handle;
     }
 #endif

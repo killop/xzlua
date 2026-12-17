@@ -21,7 +21,7 @@ import upm
 from workdirs import scratch
 
 NAME = 'com.funplus.xzlua'
-VERSION = '0.2.15'
+VERSION = '0.2.16'
 DEFAULT_ENGINE = 'E1'
 UI_EDITOR_DIR = ROOT / 'upm' / 'Editor'
 
@@ -57,15 +57,20 @@ def _normalize_lf(data):
     return data.replace(b'\r\n', b'\n')
 
 
+def _is_binary_payload(data):
+    return data.startswith((b'bplist', b'\x1bLua')) or b'\x00' in data
+
+
 def _put_lf(path, value):
-    """Write text/JSON strictly with LF line endings so Git HEAD and Windows worktrees match byte-for-byte."""
+    """Write text/JSON strictly with LF line endings while never corrupting binary plists/bytecode."""
     path = Path(path)
     if isinstance(value, (dict, list)):
         value = json.dumps(value, ensure_ascii=False, indent=2) + '\n'
     if isinstance(value, str):
         value = value.replace('\r\n', '\n').encode('utf8')
     elif isinstance(value, (bytes, bytearray)) and _is_text_path(path):
-        value = _normalize_lf(bytes(value))
+        raw = bytes(value)
+        value = raw if _is_binary_payload(raw) else _normalize_lf(raw)
     upm.put(path, value)
 
 
@@ -183,11 +188,32 @@ def engine_metadata(prov):
 
 
 def resolve_binaries_from_dist(source_dist):
-    """Load verified Win64 + Android ARM64/x86_64 binaries for D+/E1/E2 from a verified release dist."""
+    """Load verified Win64 + Android ARM64/x86_64 binaries for D+/E1/E2 from a unified or legacy dist."""
     source_dist = Path(source_dist)
+    fp = sources.fingerprint()
+    unified_val = source_dist / 'validation.json'
+    unified_pkg = source_dist / NAME
+    if unified_val.is_file() and (unified_pkg / 'Plugins~/manifest.json').is_file():
+        val = json.loads(unified_val.read_text('utf8'))
+        check(val.get('native', {}).get('inputs') == fp, 'unified dist native inputs drift')
+        binaries = {}
+        for eng_id, tag in ENGINES:
+            win = unified_pkg / 'Plugins~' / tag / 'x86_64/xlua.dll'
+            arm64 = unified_pkg / 'Plugins~' / tag / 'Android/libs/arm64-v8a/libxlua.so'
+            x86_64 = unified_pkg / 'Plugins~' / tag / 'Android/libs/x86_64/libxlua.so'
+            plugins_map = val['engines'][eng_id]['plugins']
+            check(sha(win.read_bytes()) == plugins_map['x86_64/xlua.dll'], f'Win64 DLL mismatch for {eng_id}')
+            check(sha(arm64.read_bytes()) == plugins_map['Android/libs/arm64-v8a/libxlua.so'], f'ARM64 .so mismatch for {eng_id}')
+            check(sha(x86_64.read_bytes()) == plugins_map['Android/libs/x86_64/libxlua.so'], f'x86_64 .so mismatch for {eng_id}')
+            binary_gates.verify_win64_dll(win)
+            binary_gates.verify_android_so(arm64, 'arm64')
+            binary_gates.verify_android_so(x86_64, 'x86_64')
+            binaries[eng_id] = {'win64': win, 'android-arm64': arm64, 'android-x86_64': x86_64}
+        return binaries, val['native']
+
     upm_val = json.loads((source_dist / 'upm/validation.json').read_text('utf8'))
     cross = json.loads((source_dist / 'cross_abi.json').read_text('utf8'))
-    check(upm_val['native']['inputs'] == sources.fingerprint(), 'source dist native inputs drift')
+    check(upm_val['native']['inputs'] == fp, 'source dist native inputs drift')
 
     binaries = {}
     for eng_id, tag in ENGINES:
@@ -210,7 +236,12 @@ def resolve_binaries_from_plugins_dir(plugins_dir):
     root = Path(plugins_dir)
     fp = sources.fingerprint()
     win_stamp = json.loads((root / 'win64/build.json').read_text('utf8'))
-    check(win_stamp['inputs'] == fp, 'plugins_dir native inputs drift')
+    check(win_stamp['inputs'] == fp, 'plugins_dir Win64 native inputs drift')
+    for sub in ('android-arm64', 'android-x86_64'):
+        stamp_path = root / sub / 'build.json'
+        if stamp_path.is_file():
+            astamp = json.loads(stamp_path.read_text('utf8'))
+            check(astamp.get('inputs') == fp, f'plugins_dir {sub} native inputs drift')
     binaries = {}
     for eng_id, tag in ENGINES:
         win = root / 'win64' / tag / 'xlua.dll'
@@ -509,6 +540,22 @@ def refresh_validation(pkg_dir, *, write_tarball=True, check_binaries=True):
             tarball.unlink()
         upm.archive(pkg, tarball)
         verify(pkg, tarball=tarball, check_binaries=check_binaries)
+        tarball_sha = sha(tarball.read_bytes())
+    else:
+        tarball_sha = ''
+        if tarball.is_file():
+            verify(pkg, tarball=tarball, check_binaries=check_binaries)
+            tarball_sha = sha(tarball.read_bytes())
+
+    # Authoritatively derive native metadata from verified package.json (never leave empty or stale).
+    native_meta = dict(
+        inputs=cfg['xzlua']['nativeInputs'],
+        dlls={tag: cfg['xzlua']['engines'][eng_id]['plugins']['x86_64/xlua.dll'] for eng_id, tag in ENGINES},
+    )
+    if prev.get('native') and prev['native'].get('inputs'):
+        check(prev['native']['inputs'] == native_meta['inputs'],
+              f'validation.json native.inputs drift: {prev["native"]["inputs"]} != {native_meta["inputs"]}')
+
     val = dict(
         format='upm-unified',
         name=cfg['name'],
@@ -517,9 +564,9 @@ def refresh_validation(pkg_dir, *, write_tarball=True, check_binaries=True):
         defaultEngine=cfg['xzlua']['defaultEngine'],
         folder=cfg['name'],
         archive=tarball.name,
-        sha256=sha(tarball.read_bytes()) if tarball.is_file() else prev.get('sha256', ''),
+        sha256=tarball_sha,
         content=upm.digest(upm.manifest(pkg)),
-        native=prev.get('native', {}),
+        native=native_meta,
         upstream=cfg['xzlua']['upstream'],
         engines={
             eng_id: dict(
@@ -550,6 +597,9 @@ def sync_editor(pkg_dir):
                 meta = Path(str(existing) + '.meta')
                 if meta.is_file():
                     meta.unlink()
+        for orphan_meta in list(editor_dir.glob('*.cs.meta')):
+            if not orphan_meta.with_suffix('').is_file():
+                orphan_meta.unlink()
     for cs in ui_files:
         _put_lf(editor_dir / cs.name, cs.read_bytes())
     _write_package_meta(pkg)
@@ -557,7 +607,7 @@ def sync_editor(pkg_dir):
     return refresh_validation(pkg, write_tarball=True)
 
 
-def overlay(pkg_dir, engine_id, target, binary_path, *, update_validation=False):
+def overlay(pkg_dir, engine_id, target, binary_path, *, update_validation=False, check_binaries=True):
     """Overlay an extra platform binary (ios-arm64 / macos-universal / linux-x86_64 / ps5) into one engine."""
     pkg = Path(pkg_dir)
     check(target in EXTRA_TARGET_REL, 'unsupported overlay target: ' + target)
@@ -567,15 +617,25 @@ def overlay(pkg_dir, engine_id, target, binary_path, *, update_validation=False)
     manifest = json.loads(manifest_path.read_text('utf8'))
     entry = next((e for e in manifest['engines'] if e['id'] == engine_id), None)
     check(entry is not None, 'unknown engine: ' + engine_id)
+    pkg_json_path = pkg / 'package.json'
+    pkg_cfg = json.loads(pkg_json_path.read_text('utf8'))
 
     plat_label, rel_path = EXTRA_TARGET_REL[target]
     src = Path(binary_path)
+    if target == 'macos-universal':
+        check(src.is_dir() and src.name.endswith('.bundle'), 'macos-universal overlay requires a .bundle directory')
+    else:
+        check(src.is_file(), 'missing overlay binary file: ' + str(src))
+
+    # Gate BEFORE mutating anything on disk (fail-closed!).
+    if check_binaries:
+        _check_binary_compliance(src, rel_path, pkg_cfg['version'])
+
     dst = pkg / 'Plugins~' / entry['tag'] / rel_path
     if src.is_dir():
-        check(target == 'macos-universal' and src.name.endswith('.bundle'), 'expected .bundle directory')
         if dst.exists():
             shutil.rmtree(dst)
-        shutil.copytree(src, dst)
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns('.DS_Store', 'Thumbs.db', '*.meta'))
         for text_child in dst.rglob('*'):
             if text_child.is_file() and _is_text_path(text_child):
                 _put_lf(text_child, text_child.read_bytes())
@@ -583,7 +643,6 @@ def overlay(pkg_dir, engine_id, target, binary_path, *, update_validation=False)
         digest = upm.digest(upm.manifest(dst))
         size = sum(p.stat().st_size for p in dst.rglob('*') if p.is_file())
     else:
-        check(src.is_file(), 'missing binary: ' + str(src))
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst)
         _apply_posix_exec_mode(dst)
@@ -595,8 +654,6 @@ def overlay(pkg_dir, engine_id, target, binary_path, *, update_validation=False)
     _put_lf(manifest_path, manifest)
 
     # Keep package.json plugin fingerprints synchronized with Plugins~/manifest.json
-    pkg_json_path = pkg / 'package.json'
-    pkg_cfg = json.loads(pkg_json_path.read_text('utf8'))
     pkg_cfg['xzlua']['engines'][engine_id]['plugins'][rel_path] = digest
     _put_lf(pkg_json_path, pkg_cfg)
 
@@ -606,7 +663,7 @@ def overlay(pkg_dir, engine_id, target, binary_path, *, update_validation=False)
         if src.is_dir():
             if active_dst.exists():
                 shutil.rmtree(active_dst)
-            shutil.copytree(dst, active_dst)
+            shutil.copytree(dst, active_dst, ignore=shutil.ignore_patterns('.DS_Store', 'Thumbs.db', '*.meta'))
         else:
             active_dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(dst, active_dst)
@@ -619,7 +676,7 @@ def overlay(pkg_dir, engine_id, target, binary_path, *, update_validation=False)
         _cache_plugin_metas(pkg)
 
     if update_validation:
-        refresh_validation(pkg, write_tarball=True)
+        refresh_validation(pkg, write_tarball=True, check_binaries=check_binaries)
     return dict(engine=engine_id, target=target, path=rel_path, sha256=digest, bytes=size)
 
 
@@ -631,11 +688,31 @@ def _check_binary_compliance(path, rel_path, expected_version):
     elif rel_path == 'Android/libs/x86_64/libxlua.so':
         binary_gates.verify_android_so(path, 'x86_64')
     elif rel_path == 'Linux/x86_64/libxlua.so':
-        binary_gates.verify_linux_so(path, max_glibc=(2, 28))
+        binary_gates.verify_linux_so(path, max_glibc=(2, 28), max_glibcxx=(3, 4, 25), max_cxxabi=(1, 3, 11))
     elif rel_path == 'iOS/libxlua.a':
         binary_gates.verify_ios_archive(path)
+    elif rel_path == 'PS5/libxlua.a':
+        binary_gates.verify_ps5_archive(path)
     elif rel_path == 'macOS/xlua.bundle':
         binary_gates.verify_macos_bundle(path, expected_version=expected_version)
+
+
+def _discover_plugin_entries(root):
+    """Discover actual plugin entries under a plugins tree (treating *.bundle dirs as atomic entries)."""
+    root = Path(root)
+    entries = set()
+    if not root.is_dir():
+        return entries
+    bundle_dirs = [p for p in root.rglob('*.bundle') if p.is_dir()]
+    for b in bundle_dirs:
+        entries.add(b.relative_to(root).as_posix())
+    for p in root.rglob('*'):
+        if not p.is_file() or p.suffix == '.meta':
+            continue
+        if any(b in p.parents for b in bundle_dirs):
+            continue
+        entries.add(p.relative_to(root).as_posix())
+    return entries
 
 
 def verify(pkg_dir, *, tarball=None, check_binaries=True):
@@ -647,11 +724,25 @@ def verify(pkg_dir, *, tarball=None, check_binaries=True):
     check(xz['protocol'] == upm.PROTOCOL, 'unexpected protocol')
     check(xz['defaultEngine'] == DEFAULT_ENGINE, 'unexpected defaultEngine')
     check(list(xz['engines'].keys()) == ['D+', 'E1', 'E2'], 'expected exact 3 engines D+, E1, E2')
+    check(bool(re.fullmatch(r'[0-9a-f]{64}', xz.get('nativeInputs') or '')),
+          'missing or invalid 64-hex nativeInputs in package.json')
 
-    # Verify LF-only line endings on all text assets (prevents CRLF/LF drift on fresh git clones).
+    # Verify LF-only line endings on all text assets (skipping binary plists/bytecode).
     for p in sorted(pkg.rglob('*')):
         if p.is_file() and _is_text_path(p):
-            check(b'\r\n' not in p.read_bytes(), f'CRLF found in package text file: {p.relative_to(pkg).as_posix()}')
+            raw = p.read_bytes()
+            if not _is_binary_payload(raw):
+                check(b'\r\n' not in raw, f'CRLF found in package text file: {p.relative_to(pkg).as_posix()}')
+
+    # Verify non-orphan .meta files and GUID uniqueness across package.
+    guids = set()
+    for m in pkg.rglob('*.meta'):
+        check(not any(part.endswith('~') for part in m.relative_to(pkg).parts),
+              'unexpected .meta inside ~ folder: ' + str(m))
+        check(m.with_suffix('').exists(), 'orphaned .meta file: ' + str(m))
+        match = re.search(r'^guid: ([0-9a-f]{32})$', m.read_text('utf-8-sig'), re.M)
+        check(match and match[1] not in guids, 'duplicate or invalid GUID: ' + str(m))
+        guids.add(match[1])
 
     # Verify upstream version + commit IDs exist on every engine
     for eng_id, tag in ENGINES:
@@ -689,17 +780,34 @@ def verify(pkg_dir, *, tarball=None, check_binaries=True):
         check(e['jit'] == pkg_eng['jit'], f'jit flag mismatch for {eng_id}')
         manifest_map = {pf['path']: pf['sha256'] for pf in e['files']}
         check(manifest_map == pkg_eng['plugins'], f'plugins sha256 mismatch between manifest and package.json for {eng_id}')
+
+        # Exact disk-vs-manifest parity prevents untracked binaries (including W^X bypass on disk!).
+        engine_dir = pkg / 'Plugins~' / e['tag']
+        disk_entries = _discover_plugin_entries(engine_dir)
+        check(disk_entries == set(manifest_map.keys()),
+              f'Plugins~/{e["tag"]} disk entries {sorted(disk_entries)} != manifest {sorted(manifest_map.keys())}')
+
         if e['jit']:
-            for rel_path in manifest_map:
+            for rel_path in disk_entries:
                 check(not rel_path.startswith(('iOS/', 'PS5/')),
                       f'W^X violation: JIT engine {eng_id} must not bundle {rel_path}')
 
         for pf in e['files']:
             rel_path = pf['path']
-            cached = pkg / 'Plugins~' / e['tag'] / rel_path
+            cached = engine_dir / rel_path
             check(entry_hash(cached) == pf['sha256'], f'hash mismatch {cached}')
             check((meta_cache / (rel_path + '.meta.tpl')).is_file(),
                   f'missing cached meta template for {rel_path}')
+            parts = rel_path.split('/')
+            for i in range(1, len(parts)):
+                parent_tpl = meta_cache / ('/'.join(parts[:i]) + '.meta.tpl')
+                check(parent_tpl.is_file(), f'missing parent folder meta template: {parent_tpl}')
+            if os.name != 'nt':
+                if cached.is_dir():
+                    macho = cached / 'Contents/MacOS/xlua'
+                    check(bool(macho.stat().st_mode & 0o111), f'missing +x mode on {macho}')
+                elif upm.is_executable_member(rel_path):
+                    check(bool(cached.stat().st_mode & 0o111), f'missing +x mode on {cached}')
             if check_binaries:
                 _check_binary_compliance(cached, rel_path, cfg['version'])
             if eng_id == DEFAULT_ENGINE:
@@ -707,6 +815,13 @@ def verify(pkg_dir, *, tarball=None, check_binaries=True):
                 check(entry_hash(active) == pf['sha256'],
                       f'active plugin does not match default {DEFAULT_ENGINE}: {active}')
                 check(Path(str(active) + '.meta').is_file(), f'missing .meta for {active}')
+                check(Path(str(active) + '.meta').read_bytes() == (meta_cache / (rel_path + '.meta.tpl')).read_bytes(),
+                      f'active .meta drifted from cached template: {active}.meta')
+
+        if eng_id == DEFAULT_ENGINE:
+            active_entries = _discover_plugin_entries(pkg / 'Runtime/Plugins')
+            check(active_entries == set(manifest_map.keys()),
+                  f'Runtime/Plugins entries {sorted(active_entries)} != default {DEFAULT_ENGINE} {sorted(manifest_map.keys())}')
 
     # Verify Editor UI scripts exist
     for name in ('XZLuaSettings.cs', 'XZLuaEngineSwitcher.cs', 'XZLuaSettingsProvider.cs', 'XZLuaLinkScanner.cs'):
@@ -738,19 +853,22 @@ def main():
     parser.add_argument('--source-dist', type=Path, default=None)
     parser.add_argument('--plugins-dir', type=Path, default=None,
                         help='build directly from local win64/ + android-arm64/ + android-x86_64/ directory')
-    parser.add_argument('--verify', type=Path, default=None, help='verify an existing com.funplus.xzlua directory')
-    parser.add_argument('--overlay', nargs=4, metavar=('PKG_DIR', 'ENGINE', 'TARGET', 'BINARY'),
-                        help='overlay extra platform plugin into an engine inside com.funplus.xzlua')
-    parser.add_argument('--refresh-validation', type=Path, default=None,
-                        help='verify and refresh validation.json + tarball for an existing com.funplus.xzlua')
-    parser.add_argument('--sync-editor', type=Path, default=None,
-                        help='sync upm/Editor/*.cs into an existing multi-platform com.funplus.xzlua')
+    parser.add_argument('--update-validation', action='store_true',
+                        help='refresh validation.json and .tgz immediately after --overlay')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--verify', type=Path, default=None, help='verify an existing com.funplus.xzlua directory')
+    mode.add_argument('--overlay', nargs=4, metavar=('PKG_DIR', 'ENGINE', 'TARGET', 'BINARY'),
+                      help='overlay extra platform plugin into an engine inside com.funplus.xzlua')
+    mode.add_argument('--refresh-validation', type=Path, default=None,
+                      help='verify and refresh validation.json + tarball for an existing com.funplus.xzlua')
+    mode.add_argument('--sync-editor', type=Path, default=None,
+                      help='sync upm/Editor/*.cs into an existing multi-platform com.funplus.xzlua')
     args = parser.parse_args()
     if args.verify:
         cfg = verify(args.verify)
         print('Verified', cfg['name'], cfg['version'], 'engines=', list(cfg['xzlua']['engines']))
     elif args.overlay:
-        res = overlay(*args.overlay)
+        res = overlay(*args.overlay, update_validation=args.update_validation)
         print(json.dumps(res, indent=2))
     elif args.sync_editor:
         val = sync_editor(args.sync_editor)

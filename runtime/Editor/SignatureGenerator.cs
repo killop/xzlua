@@ -56,11 +56,14 @@ namespace CSObjectWrapEditor
                 var members = new SortedSet<string>(StringComparer.Ordinal);
                 var layouts = new SortedSet<string>(StringComparer.Ordinal);
                 var directFields = new List<string>();
+                const BindingFlags allDeclared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly | BindingFlags.Static | BindingFlags.Instance;
+                var declaredCtors = type.GetConstructors(BindingFlags.Public | BindingFlags.DeclaredOnly | BindingFlags.Instance);
+                bool ctorsNative = declaredCtors.Length == 0 || (declaredCtors.Length == 1 && declaredCtors[0].GetParameters().Length == 0);
                 bool nativeCapable = type.IsClass && !type.IsAbstract && !type.IsGenericType && !type.IsNested &&
                     type.BaseType == typeof(object) && !typeof(UnityEngine.Object).IsAssignableFrom(type) &&
-                    !typeof(Delegate).IsAssignableFrom(type) &&
-                    type.GetInterfaces().Length == 0 && type.GetProperties(flags).Length == 0 &&
-                    type.GetNestedTypes(BindingFlags.Public).Length == 0;
+                    !typeof(Delegate).IsAssignableFrom(type) && ctorsNative &&
+                    type.GetInterfaces().Length == 0 && type.GetProperties(allDeclared).Length == 0 &&
+                    type.GetNestedTypes(allDeclared).Length == 0;
                 bool allNativeLayouts = nativeCapable;
                 if (!type.IsAbstract || !type.IsSealed)
                 {
@@ -109,6 +112,9 @@ namespace CSObjectWrapEditor
                         if (e.GetRemoveMethod() != null && !e.GetRemoveMethod().IsStatic &&
                             System.Text.RegularExpressions.Regex.IsMatch(e.Name, @"^[a-zA-Z_]\w*$"))
                             layouts.Add($"if (q.Kind == Operation.EventName && q.Name == \"{e.Name}\") {{ q.Found = true; return; }}");
+                        // Native types always materialize events to C# EventPlan, so never
+                        // strip Operation.Event layouts (including Action) under NativeOnly.
+                        allNativeLayouts = false;
                         var handler = e.EventHandlerType;
                         string argument = null;
                         if (handler == typeof(Action)) argument = "global::System.Action";
@@ -116,7 +122,6 @@ namespace CSObjectWrapEditor
                             Name(handler.GetGenericArguments()[0]) != null)
                         {
                             argument = "global::System.Action<" + Name(handler.GetGenericArguments()[0]) + ">";
-                            allNativeLayouts = false;
                         }
                         if (argument != null)
                             layouts.Add($"if (q.Kind == Operation.Event && q.A == typeof({argument}))\n" +
@@ -138,7 +143,9 @@ namespace CSObjectWrapEditor
                 var seenMethodNames = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var m in type.GetMethods(flags))
                 {
-                    if (!m.IsSpecialName && !seenMethodNames.Add(m.Name)) allNativeLayouts = false;
+                    if (m.IsStatic || m.IsVirtual || m.IsGenericMethod ||
+                        (!m.IsSpecialName && !seenMethodNames.Add(m.Name)))
+                        allNativeLayouts = false;
                     if ((!m.IsStatic && type.IsValueType) || m.IsGenericMethod || m.IsDefined(typeof(ObsoleteAttribute), false) || excluded(m)) continue;
                     var args = m.GetParameters();
                     if (args.Length + (m.IsStatic ? 0 : 1) > 4) continue;
@@ -205,7 +212,7 @@ namespace CSObjectWrapEditor
             // Conditional calls and their CLR field lambdas are removed by
             // the C# compiler only for a Player with the matching native ABI.
             bool native = typeof(XLua.SignatureCalls).Assembly.GetType("XLua.NativeSignature") != null;
-            if (native) code.WriteLine("#if !ENABLE_IL2CPP || !(UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) || UNITY_2023_1_OR_NEWER || UNITY_EDITOR || HOTFIX_ENABLE");
+            if (native) code.WriteLine("#if !ENABLE_IL2CPP || !(UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) || !UNITY_2022_3_OR_NEWER || UNITY_2023_1_OR_NEWER || UNITY_EDITOR || HOTFIX_ENABLE");
             code.WriteLine("#define XZLUA_MANAGED_FIELDS");
             if (native) code.WriteLine("#endif");
             code.WriteLine("using System;");

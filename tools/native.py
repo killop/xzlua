@@ -8,6 +8,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
+import binary_gates
+
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT/'native'
 TARGETS = ('win64', 'macos-universal', 'android-arm64', 'android-x86_64', 'ios-arm64', 'ps5')
@@ -300,7 +302,10 @@ def _collect_sources(out, *, standard, posix, luasocket=True):
         if leak.count('LUA_API void') != 4:
             raise RuntimeError('unexpected xLua diagnostic exports')
         memory = out/'memory.cpp'
-        memory.write_text(leak.replace('LUA_API void', 'extern "C" LUA_API void'), encoding='utf8', newline='\n')
+        # On POSIX/ELF/Mach-O, luaconf.h defines LUA_API as `extern`, which GCC rejects
+        # inside `extern "C" extern void`. Emit explicit default visibility on POSIX.
+        replacement = 'extern "C" __attribute__((visibility("default"))) void' if posix else 'extern "C" LUA_API void'
+        memory.write_text(leak.replace('LUA_API void', replacement), encoding='utf8', newline='\n')
     xlua_c = []
     for p in sorted(xlua.rglob('*.c')):
         if p.name == 'memory_leak_checker.c':
@@ -420,6 +425,9 @@ def _compile_android(out, jit, *, arch='arm64', standard=False, ndk=None, luasoc
     strip = bin_dir/('llvm-strip'+exe)
     if strip.is_file():
         subprocess.run([str(strip), '--strip-unneeded', str(target)], cwd=out, check=True)
+    if os.name != 'nt':
+        os.chmod(target, 0o755)
+    binary_gates.verify_android_so(target, arch)
     return target
 
 
@@ -448,17 +456,22 @@ def _compile_ios_arm64(out, jit, *, standard=False, luasocket=True):
     objs, logs = _run_clang_jobs(out, cc, cxx, src, common, restricted=True, manifest_name='compile-ios.json')
     (out/'compile.log').write_text('\n'.join(logs), encoding='utf8')
     target = out/'libxlua.a'
+    if target.exists():
+        target.unlink()
     subprocess.run([ar, 'rcs', str(target), *[str(o) for o in objs]], cwd=out, check=True)
+    binary_gates.verify_ios_archive(target)
     return target
 
 
-def _compile_macos_universal(out, jit, *, standard=False, luasocket=True):
+def _compile_macos_universal(out, jit, *, standard=False, luasocket=True, bundle_version=None):
     if not shutil.which('xcrun'):
         raise RuntimeError('macOS Universal2 bundle build requires macOS Xcode (xcrun + lipo)')
     sdk = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
     cc = subprocess.check_output(['xcrun', '--sdk', 'macosx', '-f', 'clang'], text=True).strip()
     cxx = subprocess.check_output(['xcrun', '--sdk', 'macosx', '-f', 'clang++'], text=True).strip()
     lipo = subprocess.check_output(['xcrun', '--sdk', 'macosx', '-f', 'lipo'], text=True).strip()
+    strip = subprocess.check_output(['xcrun', '--sdk', 'macosx', '-f', 'strip'], text=True).strip()
+    ver = bundle_version or os.environ.get('XZLUA_VERSION') or '0.2.16'
     slices = []
     for arch, min_ver in (('arm64', '11.0'), ('x86_64', '10.15')):
         sub = out/arch
@@ -466,7 +479,7 @@ def _compile_macos_universal(out, jit, *, standard=False, luasocket=True):
         vm, xlua, src = _collect_sources(sub, standard=standard, posix=True, luasocket=luasocket)
         common = [
             '-arch', arch, '-isysroot', sdk, f'-mmacosx-version-min={min_ver}',
-            '-fPIC', '-fvisibility=default',
+            '-fPIC', '-fvisibility=default', '-fvisibility-inlines-hidden',
             '-DLUA_COMPAT_APIINTCASTS', '-DLUA_LIB', '-DLUA_USE_MACOSX',
             *(['-DXLUA_NO_LUASOCKET'] if not luasocket else []),
             '-DZLUA_FAST_METATABLE=1',
@@ -489,24 +502,30 @@ def _compile_macos_universal(out, jit, *, standard=False, luasocket=True):
         (sub/'compile.log').write_text('\n'.join(logs), encoding='utf8')
         if proc.returncode != 0:
             raise RuntimeError(f'macos-{arch} link failed:\n' + proc.stdout)
+        if strip:
+            subprocess.run([strip, '-x', str(slice_bin)], cwd=sub, check=True)
         slices.append(slice_bin)
 
     bundle = out/'xlua.bundle'
     macos_dir = bundle/'Contents/MacOS'
     macos_dir.mkdir(parents=True, exist_ok=True)
-    subprocess.run([lipo, '-create', *[str(s) for s in slices], '-output', str(macos_dir/'xlua')], check=True)
+    macho = macos_dir/'xlua'
+    subprocess.run([lipo, '-create', *[str(s) for s in slices], '-output', str(macho)], check=True)
+    if os.name != 'nt':
+        os.chmod(macho, 0o755)
     plist = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
         '<plist version="1.0"><dict>\n'
         '  <key>CFBundleExecutable</key><string>xlua</string>\n'
-        '  <key>CFBundleIdentifier</key><string>com.xzlua.runtime.plugin</string>\n'
+        '  <key>CFBundleIdentifier</key><string>com.funplus.xzlua.plugin</string>\n'
         '  <key>CFBundlePackageType</key><string>BNDL</string>\n'
-        '  <key>CFBundleShortVersionString</key><string>0.2.15</string>\n'
-        '  <key>CFBundleVersion</key><string>0.2.15</string>\n'
+        f'  <key>CFBundleShortVersionString</key><string>{ver}</string>\n'
+        f'  <key>CFBundleVersion</key><string>{ver}</string>\n'
         '</dict></plist>\n'
     )
     (bundle/'Contents/Info.plist').write_text(plist, encoding='utf8', newline='\n')
+    binary_gates.verify_macos_bundle(bundle, expected_version=ver)
     return bundle
 
 
@@ -529,24 +548,34 @@ def _compile_ps5(out, jit, *, standard=False, sdk=None, luasocket=False, static_
         *(['-DXZLUA_STATIC_IL2CPP=1'] if (static_il2cpp and not prx) else []),
         '-DZLUA_FAST_METATABLE=1', '-DZLUA_VM_NATIVE_JIT=0',
         '-DZLUA_VM_INLINE_VEC='+str(int(not standard)),
-        '-I'+str(vm), '-I'+str(xlua), '-I'+str(NATIVE),
+        '-I'+str(vm), '-I'+str(xlua),
+        *(['-I'+str(xlua/'luasocket')] if luasocket else []),
+        '-I'+str(NATIVE),
     ]
     if standard:
         common.extend(['-DXZ_STANDARD', '-include', str(NATIVE/'standard_hooks.h'), '-I'+str(out)])
     objs, logs = _run_clang_jobs(out, cc, cxx, src, common, restricted=True, manifest_name='compile-ps5.json')
-    (out/'compile.log').write_text('\n'.join(logs), encoding='utf8')
     if prx:
         target = out/'libxlua.prx'
-        subprocess.run([cxx, '-shared', '-Wl,--gc-sections', '-o', str(target), *[str(o) for o in objs]],
-                       cwd=out, check=True)
+        proc = subprocess.run([cxx, '-shared', '-Wl,--gc-sections', '-o', str(target), *[str(o) for o in objs]],
+                              cwd=out, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if proc.stdout:
+            logs.append('=== link ===\n' + proc.stdout)
+        (out/'compile.log').write_text('\n'.join(logs), encoding='utf8')
+        if proc.returncode != 0:
+            raise RuntimeError('ps5 prx link failed:\n' + proc.stdout)
         return target
+    (out/'compile.log').write_text('\n'.join(logs), encoding='utf8')
     target = out/'libxlua.a'
+    if target.exists():
+        target.unlink()
     subprocess.run([ar, 'rcs', str(target), *[str(o) for o in objs]], cwd=out, check=True)
+    binary_gates.verify_ps5_archive(target)
     return target
 
 
 def compile_vm(out, jit, *, standard=False, target='win64', ndk=None, sdk=None,
-               luasocket=None, restricted=False, prx=False):
+               luasocket=None, restricted=False, prx=False, bundle_version=None):
     if standard and jit:
         raise ValueError('standard Lua has no JIT')
     if target not in TARGETS:
@@ -556,7 +585,9 @@ def compile_vm(out, jit, *, standard=False, target='win64', ndk=None, sdk=None,
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     if target == 'win64':
-        return _compile_win64(out, jit, standard=standard, luasocket=luasocket)
+        dll = _compile_win64(out, jit, standard=standard, luasocket=luasocket)
+        binary_gates.verify_win64_dll(dll)
+        return dll
     if target == 'android-arm64':
         return _compile_android(out, jit, arch='arm64', standard=standard, ndk=ndk,
                                 luasocket=luasocket, restricted=restricted)
@@ -566,7 +597,7 @@ def compile_vm(out, jit, *, standard=False, target='win64', ndk=None, sdk=None,
     if target == 'ios-arm64':
         return _compile_ios_arm64(out, jit, standard=standard, luasocket=luasocket)
     if target == 'macos-universal':
-        return _compile_macos_universal(out, jit, standard=standard, luasocket=luasocket)
+        return _compile_macos_universal(out, jit, standard=standard, luasocket=luasocket, bundle_version=bundle_version)
     return _compile_ps5(out, jit, standard=standard, sdk=sdk, luasocket=luasocket, prx=prx)
 
 
@@ -581,7 +612,9 @@ if __name__ == '__main__':
     parser.add_argument('--no-luasocket', action='store_true', help='omit LuaSocket native sources (default on ps5)')
     parser.add_argument('--restricted', action='store_true', help='enforce iOS/PS5 forbidden-API compliance header')
     parser.add_argument('--prx', action='store_true', help='build PS5 PRX dynamic library instead of static libxlua.a')
+    parser.add_argument('--version', default=None, help='optional macOS Info.plist bundle version (defaults to XZLUA_VERSION)')
     args = parser.parse_args()
     ls = False if args.no_luasocket else None
     print(compile_vm(args.out, args.jit, standard=args.standard, target=args.target,
-                     ndk=args.ndk, sdk=args.sdk, luasocket=ls, restricted=args.restricted, prx=args.prx))
+                     ndk=args.ndk, sdk=args.sdk, luasocket=ls, restricted=args.restricted,
+                     prx=args.prx, bundle_version=args.version))

@@ -62,6 +62,8 @@ struct Metadata {
     // Root / GC and Il2CppClass* discovery APIs (all exported by Unity 2022.3 GameAssembly.dll)
     int (*registerRoot)(char *, size_t, void *, int32_t, void *, const char *) =
         resolve<decltype(registerRoot)>("mono_gc_register_root");
+    void (*deregisterRoot)(char *) =
+        resolve<decltype(deregisterRoot)>("mono_gc_deregister_root");
     void *(*allocFixed)(size_t) = resolve<decltype(allocFixed)>("il2cpp_gc_alloc_fixed");
     void (*freeFixed)(void *) = resolve<decltype(freeFixed)>("il2cpp_gc_free_fixed");
     void *(*domainGet)() = resolve<decltype(domainGet)>("il2cpp_domain_get");
@@ -125,7 +127,7 @@ struct Metadata {
                length && header && elementSize && length() + sizeof(uintptr_t) <= header();
     }
     bool nativePoolReady() const {
-        return available() && (registerRoot || (allocFixed && freeFixed && store));
+        return available() && store && (registerRoot || (allocFixed && freeFixed));
     }
     bool nativeTypesReady() const {
         return nativePoolReady() && domainGet && domainAssemblies && assemblyImage && imageName &&
@@ -307,6 +309,9 @@ void xzlua_state_close(lua_State *L) { xzlua_close_layouts(G(L)); }
 #endif
 // RAII guard for populating a watched private binding table without revoking
 // its owning metatable IC, even if lua_rawset raises LUA_ERRMEM.
+#if !defined(XZ_STANDARD) && defined(LUA_USE_LONGJMP)
+#error "ZLuaVM builds require C++ exceptions for WatchedTableGuard RAII safety (do not define LUA_USE_LONGJMP)"
+#endif
 struct WatchedTableGuard {
 #ifndef XZ_STANDARD
     Table *h;
@@ -379,9 +384,17 @@ LUA_API void xzlua_defer_names(lua_State *L,int methods,int count) {
 }
 
 void xzlua_sweep_text(global_State *g) {
-    if (auto *p = xzlua_store(g))
-        for (auto &slot : p->strings.entries)
-            if (slot.key && iswhite(slot.key)) slot.key = nullptr;
+    if (auto *p = xzlua_store(g)) {
+        const auto &api = runtime();
+        for (auto &slot : p->strings.entries) {
+            if (slot.key && iswhite(slot.key)) {
+                slot.key = nullptr;
+                slot.value = nullptr;
+                if (slot.root && api.release) api.release(slot.root);
+                slot.root = 0;
+            }
+        }
+    }
 }
 
 bool xzlua_store_text(lua_State *L, uint8_t *self, uint8_t *address, const TValue *input) {
@@ -1310,12 +1323,40 @@ LUA_API int xzlua_pool_get(lua_State *L, int index) {
     return 1;
 }
 
+// Single-point retirement invariant: whenever a pool slot's rooted Il2CppObject*
+// is cleared or replaced (via ObjectPool.Check, Replace, Remove, or Clear), immediately
+// invalidate any borrowed XZObject::receiver cached under registry[cacheRef][slot]
+// without touching the Lua stack or allocating memory.
+static void retireCachedSlot(lua_State *L, int cacheRef, int slot) {
+    if (!L || cacheRef <= 0 || slot < 0) return;
+    const TValue *regVal = &G(L)->l_registry;
+    if (!ttistable(regVal)) return;
+    const TValue *cacheVal = luaH_getint(hvalue(regVal), cacheRef);
+    if (!ttistable(cacheVal)) return;
+    const TValue *udVal = luaH_getint(hvalue(cacheVal), slot);
+    if (!ttisfulluserdata(udVal)) return;
+    Udata *u = uvalue(udVal);
+    if (u->len != sizeof(XZObject)) return;
+    auto *o = reinterpret_cast<XZObject *>(getudatamem(u));
+    if (o->magic != XZ_OBJECT_MAGIC) return;
+#ifndef XZ_STANDARD
+    if (o->receiver) zlua_ic_invalidate_if_in_jit(L);
+#endif
+    o->receiver = nullptr;
+    o->layout = nullptr;
+}
+
+LUA_API void xzlua_retire_slot(lua_State *L, int cacheRef, int slot) {
+    retireCachedSlot(L, cacheRef, slot);
+}
+
 LUA_API int xzlua_pool_replace(lua_State *L, int index, int clearReverse) {
     auto *p = xzlua_store(G(L));
     if (!p || !p->objectStore.active) return 0;
     void *newObj = p->objectStore.readBox();
     void *oldObj = nullptr;
     if (!p->objectStore.replace(index, newObj, oldObj)) return 0;
+    if (oldObj && oldObj != newObj) retireCachedSlot(L, p->objectStore.cacheRef, index);
     if (clearReverse && oldObj) p->objectStore.reverse.remove(oldObj);
     p->objectStore.writeBox(oldObj);
     return 1;
@@ -1327,9 +1368,31 @@ LUA_API int xzlua_pool_remove(lua_State *L, int index, int collectReverse) {
     void *oldObj = nullptr;
     bool hadCleanup = false;
     if (!p->objectStore.remove(index, oldObj, hadCleanup)) return 0;
+    if (oldObj) retireCachedSlot(L, p->objectStore.cacheRef, index);
     if (collectReverse && oldObj) p->objectStore.reverse.removeIf(oldObj, index);
     p->objectStore.writeBox(oldObj);
     return 1;
+}
+
+LUA_API void xzlua_pool_clear(lua_State *L) {
+    auto *p = xzlua_store(G(L));
+    if (!p || !p->objectStore.active) return;
+    auto &store = p->objectStore;
+    const int total = store.count;
+    for (int i = 0; i < total; ++i) {
+        void *obj = nullptr;
+        if (store.tryGet(i, obj) && obj) retireCachedSlot(L, store.cacheRef, i);
+    }
+    void *savedBox = store.boxPtr;
+    uint32_t savedHdr = store.arrayHeader;
+    void *savedUnity = store.unityObjClass;
+    int savedCache = store.cacheRef;
+    store.clear();
+    store.boxPtr = savedBox;
+    store.arrayHeader = savedHdr;
+    store.unityObjClass = savedUnity;
+    store.cacheRef = savedCache;
+    store.active = true;
 }
 
 LUA_API void xzlua_pool_remove_reverse(lua_State *L, int expectedSlot) {
@@ -1351,34 +1414,43 @@ LUA_API void xzlua_pool_trim(lua_State *L) {
     if (p && p->objectStore.active) p->objectStore.reverse.trim();
 }
 
-LUA_API int xzlua_pool_check_next(lua_State *L, int checkPos, int maxCheck, int *outNextPos) {
+LUA_API int xzlua_pool_check_next(lua_State *L, int checkPos, int maxCheck, int *outNextPos, int *outScanned) {
     auto *p = xzlua_store(G(L));
-    if (!p || !p->objectStore.active || p->objectStore.count == 0 || p->objectStore.unityLive == 0) {
+    if (!p || !p->objectStore.active || p->objectStore.count == 0 || p->objectStore.unityLive == 0 || maxCheck <= 0) {
         if (outNextPos) *outNextPos = 0;
+        if (outScanned) *outScanned = 0;
         return -1;
     }
     auto &store = p->objectStore;
     const int n = store.count;
     const int limit = maxCheck < n ? maxCheck : n;
-    int pos = checkPos;
-    for (int i = 0; i < limit; ++i) {
-        pos %= n;
+    int pos = ((checkPos % n) + n) % n;
+    int scanned = 0;
+    while (scanned < limit) {
         const int id = pos >> kObjPageShift;
         const auto *page = store.pages[id];
         if (!page->slots) {
-            pos += kObjPageSize - (pos & kObjPageMask);
+            int skip = kObjPageSize - (pos & kObjPageMask);
+            if (pos + skip > n) skip = n - pos;
+            if (scanned + skip > limit) skip = limit - scanned;
+            scanned += skip;
+            pos = (pos + skip) % n;
             continue;
         }
         const int s = pos & kObjPageMask;
+        ++scanned;
+        const int nextPos = (pos + 1) % n;
         if (NativeObjectStore::testBit(page->liveBits, s) &&
             NativeObjectStore::testBit(page->unityBits, s) && page->slots[s]) {
             store.writeBox(page->slots[s]);
-            if (outNextPos) *outNextPos = (pos + 1) % n;
+            if (outNextPos) *outNextPos = nextPos;
+            if (outScanned) *outScanned = scanned;
             return pos;
         }
-        ++pos;
+        pos = nextPos;
     }
-    if (outNextPos) *outNextPos = pos % n;
+    if (outNextPos) *outNextPos = pos;
+    if (outScanned) *outScanned = scanned;
     return -1;
 }
 
@@ -1429,8 +1501,11 @@ LUA_API void xzlua_types_exclude(lua_State *L, void *runtimeTypeHandle) {
     if (klass) p->excludedClasses.set(reinterpret_cast<uintptr_t>(klass), reinterpret_cast<void *>(1));
 }
 
+extern "C" void *xzlua_il2cpp_type_object(void *(*typeObject)(const void *), const void *il2cppType, void **error);
+
 // Check if a CLR Type (by RuntimeTypeHandle) was already natively registered,
 // or optionally register it natively if eligible and not excluded.
+// Uses lua_pcall protection so no Lua error/longjmp can ever escape across P/Invoke.
 LUA_API int xzlua_find_native_type(lua_State *L, void *runtimeTypeHandle, int allowCreate, Layout **outLayout) {
     if (outLayout) *outLayout = nullptr;
     auto *p = xzlua_store(G(L));
@@ -1443,13 +1518,18 @@ LUA_API int xzlua_find_native_type(lua_State *L, void *runtimeTypeHandle, int al
         const char *name = api.className(klass);
         const char *ns = api.classNamespace ? api.classNamespace(klass) : nullptr;
         if (name && *name) {
-            std::string fqn;
-            if (ns && *ns) { fqn = ns; fqn.push_back('.'); fqn += name; }
-            else fqn = name;
-            if (!hasSpecialTypeChar(fqn.c_str(), fqn.size()) &&
-                tryRegisterNativeType(L, p, klass, fqn.c_str(), fqn.size())) {
-                plan = static_cast<Layout *>(p->classToLayout.find(reinterpret_cast<uintptr_t>(klass)));
+            bool created = false;
+            try {
+                std::string fqn;
+                if (ns && *ns) { fqn = ns; fqn.push_back('.'); fqn += name; }
+                else fqn = name;
+                if (!hasSpecialTypeChar(fqn.c_str(), fqn.size()))
+                    created = tryRegisterNativeTypeProtected(L, p, klass, fqn.c_str(), fqn.size());
+            } catch (...) {
+                created = false;
             }
+            if (created)
+                plan = static_cast<Layout *>(p->classToLayout.find(reinterpret_cast<uintptr_t>(klass)));
         }
     }
     if (!plan || !plan->nativeType) return 0;
@@ -1457,16 +1537,23 @@ LUA_API int xzlua_find_native_type(lua_State *L, void *runtimeTypeHandle, int al
     return plan->typeId;
 }
 
-// Register LuaIndexs/LuaNewIndexs for a newly materialized native type
-// (type userdata must be at stack index -1, not popped).
+// Atomically adopt a natively registered type into xLua's full 4-table contract:
+// LuaIndexs, LuaNewIndexs, LuaClassIndexs, LuaClassNewIndexs, cls.UnderlyingSystemType,
+// and clsMeta.__index/__newindex.
+// Stack on entry (not popped): [..., type, cls, cls_index, cls_newindex]
 LUA_API void xzlua_adopt_native_type(lua_State *L, int typeId) {
     auto *p = xzlua_store(G(L));
     if (!p) return;
     auto *plan = static_cast<Layout *>(p->typeIdToLayout.find(static_cast<uintptr_t>(typeId) + 1));
     if (!plan) return;
+    const int top = lua_gettop(L);
+    if (top < 4 || !lua_checkstack(L, 8)) return;
+    const int typeIdx = top - 3;
+    const int clsIdx = top - 2;
+    const int clsIndexIdx = top - 1;
+    const int clsNewIndexIdx = top;
+
     plan->materialized = true;
-    const int typeIdx = lua_gettop(L);
-    lua_checkstack(L, 6);
     lua_rawgeti(L, LUA_REGISTRYINDEX, typeId);
     const int mtIdx = lua_gettop(L);
     if (lua_istable(L, mtIdx)) {
@@ -1490,10 +1577,44 @@ LUA_API void xzlua_adopt_native_type(lua_State *L, int typeId) {
         }
         lua_pop(L, 1);
     }
+
+    lua_pushlstring(L, "LuaClassIndexs", 14);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    if (lua_istable(L, -1)) {
+        lua_pushvalue(L, typeIdx);
+        lua_pushvalue(L, clsIndexIdx);
+        lua_rawset(L, -3);
+    }
     lua_pop(L, 1);
+
+    lua_pushlstring(L, "LuaClassNewIndexs", 17);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    if (lua_istable(L, -1)) {
+        lua_pushvalue(L, typeIdx);
+        lua_pushvalue(L, clsNewIndexIdx);
+        lua_rawset(L, -3);
+    }
+    lua_pop(L, 1);
+
+    if (lua_istable(L, clsIdx)) {
+        lua_pushlstring(L, "UnderlyingSystemType", 20);
+        lua_pushvalue(L, typeIdx);
+        lua_rawset(L, clsIdx);
+        if (lua_getmetatable(L, clsIdx)) {
+            lua_pushlstring(L, "__index", 7);
+            lua_pushvalue(L, clsIndexIdx);
+            lua_rawset(L, -3);
+            lua_pushlstring(L, "__newindex", 10);
+            lua_pushvalue(L, clsNewIndexIdx);
+            lua_rawset(L, -3);
+            lua_pop(L, 1);
+        }
+    }
+
+    lua_settop(L, top);
 }
 
-// Materialize a native type by typeId into bridgeBox[0] (for GetTypeOf).
+// Materialize a native type by typeId into bridgeBox[0] (for GetTypeOf / HandleMaterialize).
 LUA_API int xzlua_type_by_id(lua_State *L, int typeId) {
     auto *p = xzlua_store(G(L));
     const auto &api = runtime();
@@ -1501,20 +1622,23 @@ LUA_API int xzlua_type_by_id(lua_State *L, int typeId) {
     auto *plan = static_cast<Layout *>(p->typeIdToLayout.find(static_cast<uintptr_t>(typeId) + 1));
     if (!plan) return 0;
     const void *il2cppType = api.classType(plan->klass);
-    void *typeObj = il2cppType ? api.typeObject(il2cppType) : nullptr;
+    void *error = nullptr;
+    void *typeObj = il2cppType ? xzlua_il2cpp_type_object(api.typeObject, il2cppType, &error) : nullptr;
     if (!typeObj) return 0;
     p->objectStore.writeBox(typeObj);
     return 1;
 }
 // Runtime IL2CPP ABI self-probe fuse (called once per process before enabling
 // native fast paths). Protects against Unity / IL2CPP version drift (e.g. Unity 6 /
-// IL2CPP v31+) and verifies target calling conventions (Win64 sret vs ARM64 HFA/POD12).
+// IL2CPP v31+), calling conventions (Win64 sret vs ARM64 HFA/POD12), and cross-DSO
+// C++ exception unwinding/RTTI matching (Il2CppExceptionWrapper).
 LUA_API int xzlua_probe_abi(uint32_t sentinelObjHandle,
                             uint32_t sentinelTypeHandle,
                             uint32_t sentinelArrayHandle,
                             uint32_t addMethodHandle,
                             uint32_t vecMethodHandle,
                             uint32_t pod12MethodHandle,
+                            uint32_t throwMethodHandle,
                             uint32_t *outMask) {
     uint32_t mask = 0;
     const auto &api = runtime();
@@ -1551,13 +1675,14 @@ LUA_API int xzlua_probe_abi(uint32_t sentinelObjHandle,
         };
         if ((mask & 0x02u) != 0) {
             xzlua_probe_invoke(resolveM(addMethodHandle), resolveM(vecMethodHandle),
-                               resolveM(pod12MethodHandle), obj, &mask);
+                               resolveM(pod12MethodHandle), resolveM(throwMethodHandle),
+                               obj, &mask);
         }
         if (api.nativePoolReady()) mask |= 0x80u;
         if (api.nativeTypesReady()) mask |= 0x100u;
     }
     if (outMask) *outMask = mask;
-    return ((mask & 0x7Fu) == 0x7Fu) ? 1 : 0;
+    return ((mask & 0x27Fu) == 0x27Fu) ? 1 : 0;
 }
 }
 

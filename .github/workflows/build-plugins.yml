@@ -1,5 +1,8 @@
 name: Build Multi-Platform Native Plugins
 
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
   push:
@@ -7,17 +10,22 @@ on:
     paths:
       - '.github/workflows/build-plugins.yml'
       - 'native/**'
+      - 'baselines/native.json'
+      - 'baselines/lua53.json'
+      - 'vendor/lua-5.3.5/**'
       - 'tools/native.py'
       - 'tools/build_linux.py'
       - 'tools/binary_gates.py'
       - 'tools/funplus_upm.py'
+      - 'tools/upm.py'
+      - 'tools/sources.py'
 
 concurrency:
-  group: build-plugins-${{ github.ref }}
+  group: build-plugins-${{ env.XZLUA_VERSION }}
   cancel-in-progress: false
 
 env:
-  XZLUA_VERSION: '0.2.15'
+  XZLUA_VERSION: '0.2.16'
 
 jobs:
   apple-ios-macos:
@@ -25,6 +33,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Check Xcode toolchain
         run: |
@@ -37,7 +47,7 @@ jobs:
           python3 -B tools/native.py build/ios/bridge --standard --target ios-arm64
           python3 -B tools/native.py build/ios/aot --target ios-arm64
 
-      - name: Verify iOS ARM64 architectures & App Store TRC compliance
+      - name: Verify iOS ARM64 architectures, exports & App Store TRC compliance
         run: |
           python3 - <<'PY'
           import subprocess, sys
@@ -45,6 +55,13 @@ jobs:
           import binary_gates
           forbidden = {'_popen', '_pclose', '_system', '_tmpnam', '_mkstemp', '_tmpfile', '_dlopen',
                        'popen', 'pclose', 'system', 'tmpnam', 'mkstemp', 'tmpfile', 'dlopen'}
+          required = {
+              '_lua_newstate', '_xlua_pushstruct', '_xlua_is_eq_str', '_luaopen_socket_core',
+              '_xlua_report_table_size', '_xlua_report_object_relationship',
+              '_xlua_registry_pointer', '_xlua_global_pointer',
+              '_xzlua_probe_abi', '_xzlua_probe_invoke', '_xzlua_set_symbol_resolver',
+              '_xzlua_jit_enabled', '_xzlua_inline_vectors', '_xzlua_retire_slot', '_xzlua_pool_clear',
+          }
           for tag in ('bridge', 'aot'):
               lib = f'build/ios/{tag}/libxlua.a'
               binary_gates.verify_ios_archive(lib)
@@ -54,17 +71,18 @@ jobs:
               undef = subprocess.check_output(['nm', '-u', lib], text=True)
               found = {tok for line in undef.splitlines() for tok in line.split() if tok in forbidden}
               assert not found, f'Forbidden TRC symbols in iOS {tag}: {found}'
-              defined = subprocess.check_output(['nm', '-g', '--defined-only', lib], text=True)
-              for sym in ('_lua_newstate', '_xzlua_probe_abi', '_xzlua_probe_invoke', '_xzlua_set_symbol_resolver'):
-                  assert sym in defined, f'Missing {sym} in iOS {tag}'
-              print(f'iOS {tag} TRC & exports OK')
+              raw_def = subprocess.check_output(['nm', '-g', '--defined-only', lib], text=True)
+              defined = {line.split()[-1] for line in raw_def.splitlines() if len(line.split()) >= 3}
+              missing = sorted(required - defined)
+              assert not missing, f'Missing iOS {tag} exports: {missing}'
+              print(f'iOS {tag} TRC & {len(required)} exports OK')
           PY
 
       - name: Build macOS Universal2 bundles (D+ bridge, E1 aot, E2 jit)
         run: |
-          python3 -B tools/native.py build/macos/bridge --standard --target macos-universal
-          python3 -B tools/native.py build/macos/aot --target macos-universal
-          python3 -B tools/native.py build/macos/jit --jit --target macos-universal
+          python3 -B tools/native.py build/macos/bridge --standard --target macos-universal --version "$XZLUA_VERSION"
+          python3 -B tools/native.py build/macos/aot --target macos-universal --version "$XZLUA_VERSION"
+          python3 -B tools/native.py build/macos/jit --jit --target macos-universal --version "$XZLUA_VERSION"
 
       - name: Verify macOS Universal2 per-arch slices, exports & Info.plist
         run: |
@@ -73,6 +91,13 @@ jobs:
           sys.path.insert(0, 'tools')
           import binary_gates
           ver = os.environ['XZLUA_VERSION']
+          required = {
+              '_lua_newstate', '_xlua_pushstruct', '_xlua_is_eq_str', '_luaopen_socket_core',
+              '_xlua_report_table_size', '_xlua_report_object_relationship',
+              '_xlua_registry_pointer', '_xlua_global_pointer',
+              '_xzlua_probe_abi', '_xzlua_probe_invoke', '_xzlua_set_symbol_resolver',
+              '_xzlua_jit_enabled', '_xzlua_inline_vectors', '_xzlua_retire_slot', '_xzlua_pool_clear',
+          }
           for tag in ('bridge', 'aot', 'jit'):
               bundle = f'build/macos/{tag}/xlua.bundle'
               macho = f'{bundle}/Contents/MacOS/xlua'
@@ -82,9 +107,10 @@ jobs:
               print(f'macOS {tag} lipo:', info.strip())
               assert 'arm64' in info and 'x86_64' in info, info
               for arch in ('arm64', 'x86_64'):
-                  syms = subprocess.check_output(['nm', '-arch', arch, '-gU', macho], text=True)
-                  for sym in ('_lua_newstate', '_xzlua_probe_abi', '_xzlua_probe_invoke', '_xzlua_set_symbol_resolver'):
-                      assert sym in syms, f'Missing {sym} in macOS {tag} ({arch})'
+                  raw_syms = subprocess.check_output(['nm', '-arch', arch, '-gU', macho], text=True)
+                  defined = {line.split()[-1] for line in raw_syms.splitlines() if len(line.split()) >= 3}
+                  missing = sorted(required - defined)
+                  assert not missing, f'Missing macOS {tag} ({arch}) exports: {missing}'
               print(f'macOS {tag} Universal2 (arm64 + x86_64) & Info.plist {ver} OK')
           PY
 
@@ -110,6 +136,8 @@ jobs:
       image: quay.io/pypa/manylinux_2_28_x86_64
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Build Linux x86_64 shared libraries (GLIBC <= 2.28)
         run: |
@@ -117,7 +145,12 @@ jobs:
           gcc --version || true
           g++ --version || true
           g++ -print-file-name=libstdc++.a || true
-          PY=$(command -v /opt/python/cp311-cp311/bin/python3 || command -v python3)
+          PY=""
+          for cand in /opt/python/cp312-cp312/bin/python3 /opt/python/cp311-cp311/bin/python3 /opt/python/cp310-cp310/bin/python3 /opt/python/cp39-cp39/bin/python3; do
+            if [ -x "$cand" ]; then PY="$cand"; break; fi
+          done
+          if [ -z "$PY" ]; then PY=$(command -v python3); fi
+          "$PY" -c "import sys; assert sys.version_info >= (3, 9), sys.version"
           "$PY" -B tools/build_linux.py build/linux --stage out/linux
           ls -la out/linux/*/libxlua.so
 
@@ -174,16 +207,18 @@ jobs:
           python3 -B tools/funplus_upm.py --overlay "$PKG" E1 linux-x86_64    prebuilt/linux/aot/libxlua.so
           python3 -B tools/funplus_upm.py --overlay "$PKG" E2 linux-x86_64    prebuilt/linux/jit/libxlua.so
           python3 -B tools/funplus_upm.py --refresh-validation "$PKG"
+          python3 -B tools/funplus_upm.py --verify "$PKG"
           ls -la "$PKG/Runtime/Plugins"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: com.funplus.xzlua-0.2.15-all-platforms
+          name: com.funplus.xzlua-${{ env.XZLUA_VERSION }}-all-platforms
           path: |
-            dist/0.2.15/com.funplus.xzlua-0.2.15.tgz
-            dist/0.2.15/validation.json
+            dist/${{ env.XZLUA_VERSION }}/com.funplus.xzlua-${{ env.XZLUA_VERSION }}.tgz
+            dist/${{ env.XZLUA_VERSION }}/validation.json
 
-      - name: Push prebuilt multi-platform package to branch ci/prebuilt-0.2.15
+      - name: Push prebuilt multi-platform package to branch ci/prebuilt-${{ env.XZLUA_VERSION }}
+        if: github.ref == 'refs/heads/main'
         run: |
           VER="$XZLUA_VERSION"
           PKG="dist/$VER/com.funplus.xzlua"
@@ -193,8 +228,8 @@ jobs:
           git add "$PKG" "dist/$VER/validation.json"
           find "$PKG" -type f \( -name '*.so' -o -path '*/Contents/MacOS/xlua' \) -exec git update-index --chmod=+x {} +
           if git diff --cached --quiet; then
-            echo "No changes to commit on ci/prebuilt-$VER"
+            echo "No changes to commit on ci/prebuilt-$VER; skipping push"
           else
             git commit -m "ci: bundle verified 5-platform prebuilt plugins into com.funplus.xzlua $VER"
+            git push --force origin "ci/prebuilt-$VER"
           fi
-          git push --force origin "ci/prebuilt-$VER"

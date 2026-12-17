@@ -197,17 +197,27 @@ namespace XLua
         internal static IntPtr CatalogAction(Type type,string name,int top,out Type argument)
         {
             argument = null;
-            if (IntPtr.Size != 8 || !XZRuntimeOptions.EnableNativeFastPath) return IntPtr.Zero;
+            if (IntPtr.Size != 8) return IntPtr.Zero;
             var owner = il2cpp_class_from_type(type.TypeHandle.Value);
             if (owner == IntPtr.Zero) return IntPtr.Zero;
-            var method = il2cpp_class_get_method_from_name(owner,name,-1);
-            if (method == IntPtr.Zero || il2cpp_method_get_declaring_type(method) != owner ||
-                il2cpp_method_is_generic(method)) return IntPtr.Zero;
-            var flags = il2cpp_method_get_flags(method,out _);
             const MethodAttributes mask = MethodAttributes.MemberAccessMask | MethodAttributes.Static |
                 MethodAttributes.SpecialName | MethodAttributes.Virtual;
-            if ((flags & mask) != MethodAttributes.Public || il2cpp_method_get_param_count(method) != top-1 ||
-                il2cpp_type_is_byref(il2cpp_method_get_return_type(method)) ||
+            IntPtr iter = IntPtr.Zero;
+            IntPtr method = IntPtr.Zero;
+            while (true)
+            {
+                var candidate = il2cpp_class_get_methods(owner, ref iter);
+                if (candidate == IntPtr.Zero) break;
+                if (il2cpp_method_get_declaring_type(candidate) != owner || il2cpp_method_is_generic(candidate)) continue;
+                var flags = il2cpp_method_get_flags(candidate, out _);
+                if ((flags & mask) != MethodAttributes.Public) continue;
+                if (Marshal.PtrToStringAnsi(il2cpp_method_get_name(candidate)) != name) continue;
+                if (il2cpp_method_get_param_count(candidate) != top - 1) continue;
+                if (method != IntPtr.Zero) return IntPtr.Zero; // overloaded same arity
+                method = candidate;
+            }
+            if (method == IntPtr.Zero) return IntPtr.Zero;
+            if (il2cpp_type_is_byref(il2cpp_method_get_return_type(method)) ||
                 !il2cpp_type_equals(il2cpp_method_get_return_type(method),typeof(void).TypeHandle.Value)) return IntPtr.Zero;
             if (top == 1) return method;
             var param = il2cpp_method_get_param(method,0);

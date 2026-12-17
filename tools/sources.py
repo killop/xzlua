@@ -71,7 +71,7 @@ def build_inputs():
     # The native commands, standard Lua adapter and VM implementations are
     # versioned together. C# files have their own assembled-source manifest.
     files=[p for p in sorted((ROOT/'native').rglob('*')) if p.is_file() and p.suffix!='.cs']
-    files.extend([LOCK, ROOT/'tools/native.py'])
+    files.extend([LOCK, ROOT/'tools/native.py', ROOT/'tools/build_linux.py'])
     return {p.relative_to(ROOT).as_posix():sha(p.read_bytes()) for p in files}
 
 

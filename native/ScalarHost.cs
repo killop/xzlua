@@ -57,7 +57,7 @@ namespace XLua
         [DllImport(XZNativeLib.Name, CallingConvention = CallingConvention.Cdecl)]
         static extern int xzlua_probe_abi(uint sentinelObjHandle, uint sentinelTypeHandle,
             uint sentinelArrayHandle, uint addMethodHandle, uint vecMethodHandle,
-            uint pod12MethodHandle, out uint mask);
+            uint pod12MethodHandle, uint throwMethodHandle, out uint mask);
 
         [UnityEngine.Scripting.Preserve]
         [StructLayout(LayoutKind.Sequential)]
@@ -79,27 +79,36 @@ namespace XLua
 
             [UnityEngine.Scripting.Preserve]
             public AbiPod12 StepPod(AbiPod12 v) => new AbiPod12 { A = v.A + 1, B = v.B + 2, C = v.C + 3 };
+
+            [UnityEngine.Scripting.Preserve]
+            public static void ThrowSentinel() => throw new InvalidOperationException("XZLUA_PROBE_EXC");
         }
 
         // Lazily verify IL2CPP runtime symbols, struct/array layouts, MethodInfo
-        // offset-0 entry and target calling conventions once per process ONLY when
-        // XZRuntimeOptions.EnableNativeFastPath is true. Setting EnableNativeFastPath
-        // to false before creating a LuaEnv guarantees xzlua_probe_abi never runs.
+        // offset-0 entry, target calling conventions, and cross-DSO C++ exception
+        // unwinding once per process ONLY when XZRuntimeOptions.EnableNativeFastPath
+        // is true. Double-checked lock guarantees single probe under concurrent LuaEnv creation.
         static int nativeAbiState; // 0 = unprobed, 1 = verified, -1 = failed
+        static readonly object abiProbeLock = new object();
 
         static bool EnsureNativeAbiVerified()
         {
             int state = Volatile.Read(ref nativeAbiState);
             if (state != 0) return state > 0;
-            bool ok = ProbeNativeAbi();
-            Volatile.Write(ref nativeAbiState, ok ? 1 : -1);
-            return ok;
+            lock (abiProbeLock)
+            {
+                state = Volatile.Read(ref nativeAbiState);
+                if (state != 0) return state > 0;
+                bool ok = ProbeNativeAbi();
+                Volatile.Write(ref nativeAbiState, ok ? 1 : -1);
+                return ok;
+            }
         }
 
         static bool ProbeNativeAbi()
         {
             if (IntPtr.Size != 8) return false;
-            GCHandle hObj = default, hType = default, hArr = default, hAdd = default, hVec = default, hPod = default;
+            GCHandle hObj = default, hType = default, hArr = default, hAdd = default, hVec = default, hPod = default, hThrow = default;
             try
             {
                 var probe = new AbiProbeTarget();
@@ -108,12 +117,17 @@ namespace XLua
                 var keepVec = probe.StepVec(new Vector3(1f, 2f, 3f));
                 var keepPod = probe.StepPod(new AbiPod12 { A = 1, B = 2, C = 3 });
                 if (keepAdd != 3 || keepVec.x != 2f || keepPod.A != 2) return false;
+                bool keptThrow = false;
+                try { AbiProbeTarget.ThrowSentinel(); }
+                catch (InvalidOperationException) { keptThrow = true; }
+                if (!keptThrow) return false;
 
                 var flags = BindingFlags.DeclaredOnly | BindingFlags.Public;
                 var addM = typeof(AbiProbeTarget).GetMethod(nameof(AbiProbeTarget.Add), flags | BindingFlags.Static);
                 var vecM = typeof(AbiProbeTarget).GetMethod(nameof(AbiProbeTarget.StepVec), flags | BindingFlags.Instance);
                 var podM = typeof(AbiProbeTarget).GetMethod(nameof(AbiProbeTarget.StepPod), flags | BindingFlags.Instance);
-                if (addM == null || vecM == null || podM == null) return false;
+                var throwM = typeof(AbiProbeTarget).GetMethod(nameof(AbiProbeTarget.ThrowSentinel), flags | BindingFlags.Static);
+                if (addM == null || vecM == null || podM == null || throwM == null) return false;
 
                 var arr = new int[] { 11, 22, 33 };
                 hObj = GCHandle.Alloc(probe);
@@ -122,21 +136,24 @@ namespace XLua
                 hAdd = GCHandle.Alloc(addM);
                 hVec = GCHandle.Alloc(vecM);
                 hPod = GCHandle.Alloc(podM);
+                hThrow = GCHandle.Alloc(throwM);
                 if (!TryGCHandleToUInt32(hObj, out uint rawObj) ||
                     !TryGCHandleToUInt32(hType, out uint rawType) ||
                     !TryGCHandleToUInt32(hArr, out uint rawArr) ||
                     !TryGCHandleToUInt32(hAdd, out uint rawAdd) ||
                     !TryGCHandleToUInt32(hVec, out uint rawVec) ||
-                    !TryGCHandleToUInt32(hPod, out uint rawPod))
+                    !TryGCHandleToUInt32(hPod, out uint rawPod) ||
+                    !TryGCHandleToUInt32(hThrow, out uint rawThrow))
                     return false;
 
-                int ok = xzlua_probe_abi(rawObj, rawType, rawArr, rawAdd, rawVec, rawPod, out uint mask);
+                int ok = xzlua_probe_abi(rawObj, rawType, rawArr, rawAdd, rawVec, rawPod, rawThrow, out uint mask);
                 XZDiagnostics.NativeAbiMask = mask;
                 return ok != 0;
             }
             catch (Exception) { return false; }
             finally
             {
+                if (hThrow.IsAllocated) hThrow.Free();
                 if (hPod.IsAllocated) hPod.Free();
                 if (hVec.IsAllocated) hVec.Free();
                 if (hAdd.IsAllocated) hAdd.Free();

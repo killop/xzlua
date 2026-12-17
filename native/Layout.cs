@@ -710,6 +710,7 @@ namespace XLua
         internal void InitNativeStorage(IntPtr state)
         {
             if (!allowNativeCalls) return;
+            objects.AttachRetireHook(state, cacheRef);
             bridgeBox = new object[1];
             bridgeBoxHandle = GCHandle.Alloc(bridgeBox);
             var unityHandle = GCHandle.Alloc(typeof(UnityEngine.Object));
@@ -842,9 +843,27 @@ namespace XLua
             row.Id = typeId;
             row.Loaded = true;
             row.Layout = plan;
+            typeMap[typeId] = type;
+            int top = LuaDLL.Lua.lua_gettop(state);
+            LuaDLL.Lua.lua_checkstack(state, 10);
+            // Push [type, cls, cls_index, cls_newindex] so xzlua_adopt_native_type
+            // atomically populates LuaIndexs, LuaNewIndexs, LuaClassIndexs, LuaClassNewIndexs,
+            // cls.UnderlyingSystemType, and clsMeta.__index/__newindex.
             Push(state, type);
+            Utils.LoadCSTable(state, type);
+            LuaDLL.Lua.lua_newtable(state); // cls_getter (upvalue 1 of cls_indexer)
+            LuaDLL.Lua.lua_pushnil(state);
+            Push(state, type.BaseType);
+            LuaDLL.Lua.xlua_pushasciistring(state, Utils.LuaClassIndexsFieldName);
+            LuaDLL.Lua.lua_rawget(state, LuaIndexes.LUA_REGISTRYINDEX);
+            LuaDLL.Lua.gen_cls_indexer(state);
+            LuaDLL.Lua.lua_newtable(state); // cls_setter (upvalue 1 of cls_newindexer)
+            Push(state, type.BaseType);
+            LuaDLL.Lua.xlua_pushasciistring(state, Utils.LuaClassNewIndexsFieldName);
+            LuaDLL.Lua.lua_rawget(state, LuaIndexes.LUA_REGISTRYINDEX);
+            LuaDLL.Lua.gen_cls_newindexer(state);
             xzlua_adopt_native_type(state, typeId);
-            LuaDLL.Lua.lua_pop(state, 1);
+            LuaDLL.Lua.lua_settop(state, top);
         }
 
         [MonoPInvokeCallback(typeof(LuaDLL.lua_CSFunction))]
@@ -877,20 +896,19 @@ namespace XLua
                 case 0: // UnderlyingSystemType
                     Push(state, type);
                     return 1;
-                case 1: // ClsIndex
-                    LuaDLL.Lua.lua_pushnil(state);
-                    LuaDLL.Lua.lua_pushnil(state);
-                    Push(state, type.BaseType);
+                case 1: // ClsIndex — installed atomically by AdoptNativeRegistration
                     LuaDLL.Lua.xlua_pushasciistring(state, Utils.LuaClassIndexsFieldName);
                     LuaDLL.Lua.lua_rawget(state, LuaIndexes.LUA_REGISTRYINDEX);
-                    LuaDLL.Lua.gen_cls_indexer(state);
+                    Push(state, type);
+                    LuaDLL.Lua.lua_rawget(state, -2);
+                    LuaDLL.Lua.lua_remove(state, -2);
                     return 1;
-                case 2: // ClsNewIndex
-                    LuaDLL.Lua.lua_pushnil(state);
-                    Push(state, type.BaseType);
+                case 2: // ClsNewIndex — installed atomically by AdoptNativeRegistration
                     LuaDLL.Lua.xlua_pushasciistring(state, Utils.LuaClassNewIndexsFieldName);
                     LuaDLL.Lua.lua_rawget(state, LuaIndexes.LUA_REGISTRYINDEX);
-                    LuaDLL.Lua.gen_cls_newindexer(state);
+                    Push(state, type);
+                    LuaDLL.Lua.lua_rawget(state, -2);
+                    LuaDLL.Lua.lua_remove(state, -2);
                     return 1;
                 case 3: // Constructor
                     PushConstructor(state, type, false);
@@ -972,12 +990,21 @@ namespace XLua
         [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_replace(IntPtr state, int index, int clearReverse);
         [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_remove(IntPtr state, int index, int collectReverse);
         [DllImport(XZNativeLib.Name)] static extern void xzlua_pool_mark_cleanup(IntPtr state, int index);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_pool_shutdown(IntPtr state);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_check_next(IntPtr state, int checkPos, int maxCheck, out int nextPos);
+        [DllImport(XZNativeLib.Name)] static extern void xzlua_pool_clear(IntPtr state);
+        [DllImport(XZNativeLib.Name)] static extern void xzlua_retire_slot(IntPtr state, int cacheRef, int slot);
+        [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_check_next(IntPtr state, int checkPos, int maxCheck, out int nextPos, out int scanned);
 
         IntPtr nativeState;
+        IntPtr retireState;
+        int retireCacheRef;
         object[] nativeBox;
         Dictionary<int, WeakReference> nativePublishers;
+
+        internal void AttachRetireHook(IntPtr state, int cacheRef)
+        {
+            retireState = state;
+            retireCacheRef = cacheRef;
+        }
 
         internal void AttachNative(IntPtr state, object[] box)
         {
@@ -988,8 +1015,16 @@ namespace XLua
         internal void DetachNative()
         {
             nativeState = IntPtr.Zero;
+            retireState = IntPtr.Zero;
+            retireCacheRef = 0;
             nativeBox = null;
             nativePublishers = null;
+        }
+
+        partial void RetireNativeSlot(int index)
+        {
+            if (retireState != IntPtr.Zero && retireCacheRef > 0)
+                xzlua_retire_slot(retireState, retireCacheRef, index);
         }
 
         internal void ClearNativePublisher(int index)
@@ -1000,8 +1035,11 @@ namespace XLua
         internal int AddNativeWithReverse(object obj, bool trackReverse, bool managedCleanup)
         {
             nativeBox[0] = obj;
-            try { return xzlua_pool_add(nativeState, trackReverse ? 1 : 0, managedCleanup ? 1 : 0); }
+            int idx;
+            try { idx = xzlua_pool_add(nativeState, trackReverse ? 1 : 0, managedCleanup ? 1 : 0); }
             finally { nativeBox[0] = null; }
+            if (idx < 0) throw new OutOfMemoryException("XZLua native object pool allocation failed.");
+            return idx;
         }
 
         internal bool TryNativePublisher(int index, out WeakReference publisher)
@@ -1024,7 +1062,7 @@ namespace XLua
             int pos = checkPos;
             while (remaining > 0)
             {
-                int slot = xzlua_pool_check_next(nativeState, pos, remaining, out int next);
+                int slot = xzlua_pool_check_next(nativeState, pos, remaining, out int next, out int scanned);
                 if (slot < 0) { nextPos = next; return true; }
                 object current = nativeBox[0];
                 nativeBox[0] = null;
@@ -1035,8 +1073,7 @@ namespace XLua
                     nativeBox[0] = null;
                     nativePublishers?.Remove(slot);
                 }
-                int stepped = next > pos ? next - pos : 1;
-                remaining -= stepped;
+                remaining -= scanned > 0 ? scanned : 1;
                 pos = next;
             }
             nextPos = pos;
@@ -1047,6 +1084,7 @@ namespace XLua
         {
             if (nativeState == IntPtr.Zero) return;
             handled = true;
+            xzlua_pool_clear(nativeState);
             nativePublishers = null;
         }
 
@@ -1057,6 +1095,7 @@ namespace XLua
             nativeBox[0] = obj;
             try { result = xzlua_pool_add(nativeState, 0, 0); }
             finally { nativeBox[0] = null; }
+            if (result < 0) throw new OutOfMemoryException("XZLua native object pool allocation failed.");
         }
 
         partial void NativeGet(int index, ref object result, ref bool handled)

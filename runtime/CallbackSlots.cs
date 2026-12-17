@@ -378,6 +378,9 @@ namespace XLua
         // leave the live state's callbacks, object handles and aliases intact.
         internal void ReleaseBindings()
         {
+            // Detach native Lua state handles FIRST because lua_close(L) has
+            // already freed the native lua_State* and its XZLayouts store.
+            ShutdownNativeStorage();
             fix_cs_functions = null;
             aliasSlots = null;
             metadataNameKeys = null;
@@ -397,7 +400,6 @@ namespace XLua
             objects.Clear();
             reverseMap.Clear();
             enumMap.Clear();
-            ShutdownNativeStorage();
         }
     }
 }

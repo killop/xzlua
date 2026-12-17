@@ -1,14 +1,18 @@
-"""Live Unity 2022.3 verification of com.funplus.xzlua unified package (0.2.15).
+"""Live Unity 2022.3 verification of com.funplus.xzlua unified package (0.2.16).
 
 Proves in real Unity 2022.3.62f2 IL2CPP:
-  1. Manifest, upstream commits, SettingsProvider, W^X guard (including tag 'jit' & Xbox/WSA),
+  1. Manifest, upstream commits, SettingsProvider, W^X allow-list guard (iOS/PS5/WSA/Switch/tvOS/WebGL),
      and non-locking pure-reflection Lua scanner (!IsHostNativePluginLoadedInProcess).
-  2. Engine switching E1 -> D+ -> E2 (auto-synced by BuildPlayerProcessor -200 before PlayerBindings!) -> E1.
+  2. Engine switching E1 -> D+ -> E2 (auto-synced by BuildPlayerProcessor -200 before PlayerBindings,
+     with empty iOS/ folder + iOS.meta pruning!) -> E1 (clean restore).
   3. Native runtime hardening: lazy kill-switch (EnableNativeFastPath=false keeps abiMask==0),
-     native type .cctor execution, and mixed 12B {float, int} struct safe fallback.
-  4. High-stripping A/B Lua CS.* Auto-Link Scanner covering direct, scoped aliases, local cs=CS,
-     _G.CS.*, nested '+', closed generic CS["List`1[T]"], table-key isolation, excluded prefixes,
-     and ignoreIfMissing="1".
+     cross-DSO C++ exception unwinding probe (abiMask==0x3FF / 1023), native type .cctor execution,
+     mixed 12B {float, int} struct safe fallback, UnityEngine.Object DestroyImmediate + Tick slot
+     retirement (no UAF on raw field fast path), xlua.private_accessible atomic 4-table adoption
+     on natively registered type, and installCSTable namespace metatable preservation.
+  4. High-stripping A/B Lua CS.* Auto-Link Scanner covering local CS = CS self-init, multi-var
+     aliases, table-constructor closures, assembly-qualified closed generics & multi-dim arrays,
+     for/repeat scope isolation, bare excluded namespaces, and ignoreIfMissing="1".
 """
 import argparse
 import json
@@ -61,19 +65,44 @@ UNEXPORTED_CS = r'''namespace UnexportedGame
         public int Code = 13;
     }
 
+    public static class MultiVarTool
+    {
+        public static int Ping() => 12;
+    }
+
+    public static class TableClosureTool
+    {
+        public static int Ping() => 14;
+    }
+
+    public sealed class DictValueItem
+    {
+        public int Tag = 21;
+    }
+
+    public sealed class ArrayElemTool
+    {
+        public int Tag = 34;
+    }
+
     public static class CommentGhost { public static int Nope() => -1; }
     public static class BlockGhost { public static int Nope() => -2; }
     public static class StringGhost { public static int Nope() => -3; }
 }
 '''
 
-SCAN_PROBE_LUA = r'''-- CS.UnexportedGame.CommentGhost.Nope()
+SCAN_PROBE_LUA = r'''-- Self-initializing local CS = CS & multi-var self-init must NOT blind the scanner:
+local CS = CS
+local CS, pairs = CS, pairs
+-- CS.UnexportedGame.CommentGhost.Nope()
 --[[
   CS.UnexportedGame.BlockGhost.Nope()
 ]]
 local decoy = "CS.UnexportedGame.StringGhost.Nope()"
--- Excluded prefix must NOT show up as unresolved:
+-- Excluded prefix & bare excluded namespace alias must NOT show up as unresolved:
 local _ed = CS.UnityEditor.EditorApplication
+local ED = CS.UnityEditor
+local _ed2 = ED.EditorApplication
 -- Table field assignment must NOT pollute global `type` alias:
 local cfg = { type = CS.UnexportedGame.DirectUtil }
 local a = cfg.type.Compute(6)
@@ -85,10 +114,23 @@ local c = CS["UnexportedGame"]["BracketTool"].Tag()
 local cs = CS
 local d = cs.UnexportedGame.AliasRootTool.Ping()
 local e = _G.CS.UnexportedGame.GlobalRootTool.Ping()
--- Nested '+' and closed generic syntax inside CS["..."]:
+-- Multi-variable alias declaration:
+local U1, U2 = CS.UnexportedGame, CS.System
+local mv = U1.MultiVarTool.Ping()
+-- Closure nested inside table constructor must scan local aliases normally:
+local runner = {
+    Run = function(self)
+        local UE = CS.UnexportedGame
+        return UE.TableClosureTool.Ping()
+    end
+}
+local tc = runner:Run()
+-- Nested '+', assembly-qualified closed generic & multi-dim array syntax inside CS["..."]:
 local _plus = CS["UnexportedGame.OuterBox+NestedCalc"]
 local _list = CS["System.Collections.Generic.List`1[UnexportedGame.GenericArgItem]"]
--- Scoped shadowing must NOT leak UG into unresolved UnexportedGame.FakeField:
+local _dict = CS["System.Collections.Generic.Dictionary`2[[System.String, mscorlib],[UnexportedGame.DictValueItem, Assembly-CSharp]], mscorlib"]
+local _arr = CS["UnexportedGame.ArrayElemTool[,], Assembly-CSharp"]
+-- Scoped shadowing (params, local, for induction var, repeat..until) must NOT leak UG:
 local function scopedShadow(UG)
     local x = UG.FakeParam
     return x
@@ -97,13 +139,45 @@ local function localShadow()
     local UG = {}
     return UG.FakeLocal
 end
-return a, b, c, d, e
+for UG = 1, 2 do
+    local _n = UG + 1
+end
+repeat
+    local UG = { done = true }
+until UG.done
+return a, b, c, d, e, mv, tc
+'''
+
+RETIRE_PROBE_CS = r'''using UnityEngine;
+
+namespace UnifiedSmoke
+{
+    public sealed class RetireProbeComp : MonoBehaviour
+    {
+        public int Marker = 55;
+    }
+}
 '''
 
 SMOKE_RUNTIME = r'''using System;
 using System.Runtime.InteropServices;
 using UnityEngine;
 using XLua;
+
+namespace FreshNs.Sub
+{
+    // Native-eligible class pushed from C# BEFORE Lua touches CS.FreshNs
+    // to verify installCSTable preserves namespace metatables and [.fqn].
+    public sealed class FirstNative
+    {
+        public int Value = 19;
+    }
+
+    public static class SecondSibling
+    {
+        public static int Ping() => 88;
+    }
+}
 
 namespace UnifiedSmoke
 {
@@ -115,6 +189,9 @@ namespace UnifiedSmoke
             typeof(Vector3),
             typeof(Mixed12),
             typeof(StaticInitProbe),
+            typeof(RetireProbeComp),
+            typeof(FreshNs.Sub.FirstNative),
+            typeof(FreshNs.Sub.SecondSibling),
         };
     }
 
@@ -127,10 +204,13 @@ namespace UnifiedSmoke
         public int Tag;
     }
 
-    // Native-eligible class with a private static constructor (.cctor) to verify P0-5.
+    // Native-eligible class (no public static fields!) with private .cctor and private field
+    // so it ACTUALLY goes through native type registration (analyzeNativeType + publishNativeTypeLua),
+    // proving both .cctor execution in xzlua_native_ctor AND xlua.private_accessible 4-table adoption.
     public sealed class StaticInitProbe
     {
-        public static int BootMarker;
+        internal static int BootMarker;
+        private int secretCode = 42;
         public int Seed = 10;
         static StaticInitProbe() { BootMarker = 777; }
         public StaticInitProbe() {}
@@ -186,7 +266,13 @@ namespace UnifiedSmoke
                     int c = Convert.ToInt32(res[2]);
                     int d = Convert.ToInt32(res[3]);
                     int e = Convert.ToInt32(res[4]);
-                    Debug.Log($"XZLINK_PLAYER|status=ok|a={a}|b={b}|c={c}|d={d}|e={e}");
+                    int mv = Convert.ToInt32(res[5]);
+                    int tc = Convert.ToInt32(res[6]);
+                    bool dictOk = Type.GetType("UnexportedGame.DictValueItem, Assembly-CSharp") != null;
+                    bool arrOk = Type.GetType("UnexportedGame.ArrayElemTool, Assembly-CSharp") != null;
+                    if (!dictOk || !arrOk)
+                        throw new Exception($"Assembly-qualified bracket types stripped: dict={dictOk} arr={arrOk}");
+                    Debug.Log($"XZLINK_PLAYER|status=ok|a={a}|b={b}|c={c}|d={d}|e={e}|mv={mv}|tc={tc}|dict={dictOk}|arr={arrOk}");
                 }
                 catch (Exception ex)
                 {
@@ -223,6 +309,11 @@ namespace UnifiedSmoke
             {
                 var hero = new Hero();
                 env.Global.Set("hero", hero);
+                // Push FreshNs.Sub.FirstNative from C# BEFORE Lua ever touches CS.FreshNs!
+                env.Global.Set("firstNative", new FreshNs.Sub.FirstNative());
+                var go = new GameObject("RetireProbe");
+                var comp = go.AddComponent<RetireProbeComp>();
+                env.Global.Set("probeComp", comp);
                 var res = env.DoString(@"
                     local function hot(h)
                         local s = 0
@@ -242,23 +333,47 @@ namespace UnifiedSmoke
                     local m1 = hero:StepMixed(m0)
                     local mcheck = math.floor(m1.X * 10 + 0.5) + math.floor(m1.Y * 10 + 0.5) + m1.Tag
                     local p = CS.UnifiedSmoke.StaticInitProbe()
-                    return s, hero.Hp, math.floor(v.x + v.y + v.z + 0.5), mcheck, p.Seed
+                    xlua.private_accessible(CS.UnifiedSmoke.StaticInitProbe)
+                    local secret = p.secretCode
+                    -- Sibling lookup in namespace created natively by installCSTable:
+                    local sib = CS.FreshNs.Sub.SecondSibling.Ping()
+                    -- Warm up direct field read on UnityEngine.Object before DestroyImmediate:
+                    local msum = 0
+                    for i = 1, 64 do msum = msum + probeComp.Marker end
+                    return s, hero.Hp, math.floor(v.x + v.y + v.z + 0.5), mcheck, p.Seed, secret, firstNative.Value + sib, msum
                 ");
                 long sum = Convert.ToInt64(res[0]);
                 int hp = Convert.ToInt32(res[1]);
                 int vec = Convert.ToInt32(res[2]);
                 int mcheck = Convert.ToInt32(res[3]);
                 int seed = Convert.ToInt32(res[4]);
+                int secret = Convert.ToInt32(res[5]);
+                int nsCheck = Convert.ToInt32(res[6]);
+                int msum = Convert.ToInt32(res[7]);
                 int cctor = StaticInitProbe.BootMarker;
-                if (sum != 500500 || hp != 123 || vec != 15 || mcheck != 85 || seed != 10 || cctor != 777)
-                    throw new Exception($"Unexpected Lua result: sum={sum} hp={hp} vec={vec} mcheck={mcheck} seed={seed} cctor={cctor}");
+
+                // Destroy UnityEngine.Object and run Tick + GC so native pool slot retires atomically!
+                UnityEngine.Object.DestroyImmediate(go);
+                for (int t = 0; t < 16; t++) env.Tick();
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                var staleRes = env.DoString(@"
+                    local ok, err = pcall(function() return probeComp.Marker end)
+                    return ok
+                ");
+                bool retireSafe = !Convert.ToBoolean(staleRes[0]);
+
+                if (sum != 500500 || hp != 123 || vec != 15 || mcheck != 85 || seed != 10 ||
+                    cctor != 777 || secret != 42 || nsCheck != 107 || msum != 3520 || !retireSafe)
+                    throw new Exception($"Unexpected Lua result: sum={sum} hp={hp} vec={vec} mcheck={mcheck} seed={seed} cctor={cctor} secret={secret} ns={nsCheck} msum={msum} retireSafe={retireSafe}");
 
                 bool inlineVec = xzlua_inline_vectors() != 0;
                 int jit = XZDiagnostics.xzlua_jit_enabled();
                 ulong jitEntries = XZDiagnostics.xzlua_jit_entries();
                 bool fast = env.NativeFastPathActive;
                 uint abi = XZDiagnostics.NativeAbiMask;
-                Debug.Log($"XZSMOKE|inline={inlineVec}|jit={jit}|jitEntries={jitEntries}|fast={fast}|abi={abi}|sum={sum}|hp={hp}|vec={vec}|mixed={mcheck}|cctor={cctor}");
+                Debug.Log($"XZSMOKE|inline={inlineVec}|jit={jit}|jitEntries={jitEntries}|fast={fast}|abi={abi}|sum={sum}|hp={hp}|vec={vec}|mixed={mcheck}|cctor={cctor}|secret={secret}|ns={nsCheck}|retire={retireSafe}");
             }
         }
     }
@@ -302,7 +417,7 @@ namespace UnifiedSmokeEditor
                     throw new Exception("Missing Linux platform on " + e.id);
             }
 
-            // Verify W^X guard rules (including tag 'jit' bypass prevention and console/WSA targets).
+            // Verify W^X allow-list guard rules (including tag 'jit' bypass prevention and console/WSA/Switch/WebGL targets).
             if (string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("E2", BuildTarget.iOS)))
                 throw new Exception("E2 on iOS must be blocked");
             if (string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("jit", BuildTarget.iOS)))
@@ -311,6 +426,14 @@ namespace UnifiedSmokeEditor
                 throw new Exception("E2 on PS5 must be blocked");
             if (string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("E2", BuildTarget.WSAPlayer)))
                 throw new Exception("E2 on WSAPlayer must be blocked");
+            if (string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("E2", BuildTarget.WebGL)))
+                throw new Exception("E2 on WebGL must be blocked");
+            if (string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("E2", BuildTarget.tvOS)))
+                throw new Exception("E2 on tvOS must be blocked");
+            if (!string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("E2", BuildTarget.StandaloneWindows64)))
+                throw new Exception("E2 on Win64 must be allowed");
+            if (!string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("E2", BuildTarget.Android)))
+                throw new Exception("E2 on Android must be allowed");
             if (!string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("E1", BuildTarget.iOS)))
                 throw new Exception("E1 on iOS must be allowed");
             if (!string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("D+", BuildTarget.PS5)))
@@ -446,6 +569,7 @@ def verify_live(pkg_dir, work, unity):
         'com.unity.modules.jsonserialize': '1.0.0',
     }))
     upm.put(project / 'Assets/SmokeRunner.cs', SMOKE_RUNTIME)
+    upm.put(project / 'Assets/RetireProbeComp.cs', RETIRE_PROBE_CS)
     upm.put(project / 'Assets/UnexportedTypes.cs', UNEXPORTED_CS)
     upm.put(project / 'Assets/Resources/scan_probe.lua.txt', SCAN_PROBE_LUA)
     upm.put(project / 'Assets/Editor/SmokeHarness.cs', SMOKE_EDITOR)
@@ -509,9 +633,11 @@ def verify_live(pkg_dir, work, unity):
         if switch_mode == 'build_guard':
             build_guard_autosync = True
             if has_ios:
-                ios_active = project / 'XZLua/Runtime/Plugins/iOS/libxlua.a'
-                check(not ios_active.exists() and not Path(str(ios_active) + '.meta').exists(),
-                      'E2 must remove iOS/libxlua.a and its .meta')
+                ios_dir_check = project / 'XZLua/Runtime/Plugins/iOS'
+                ios_active = ios_dir_check / 'libxlua.a'
+                check(not ios_active.exists() and not Path(str(ios_active) + '.meta').exists() and
+                      not ios_dir_check.exists() and not Path(str(ios_dir_check) + '.meta').exists(),
+                      'E2 must remove iOS/libxlua.a AND prune empty iOS/ folder + iOS.meta')
 
         player_log = work / f'player-{tag}.log'
         subprocess.run(
@@ -523,8 +649,10 @@ def verify_live(pkg_dir, work, unity):
         kv = parse_kv(smoke_line, 'XZSMOKE')
         check(kv['inline'] == expect['inline'], f'{eng} inline mismatch: {kv}')
         check(kv['jit'] == expect['jit'], f'{eng} jit mismatch: {kv}')
-        check(kv['fast'] == 'True' and kv['abi'] == '511', f'{eng} fast/abi mismatch: {kv}')
+        check(kv['fast'] == 'True' and kv['abi'] == '1023', f'{eng} fast/abi mismatch (expected 0x3FF=1023): {kv}')
         check(kv['mixed'] == '85' and kv['cctor'] == '777', f'{eng} mixed12/cctor mismatch: {kv}')
+        check(kv['secret'] == '42' and kv['ns'] == '107' and kv['retire'] == 'True',
+              f'{eng} 0.2.16 runtime invariants mismatch: {kv}')
         if expect['need_jit_entries']:
             check(int(kv['jitEntries']) > 0, f'{eng} expected jitEntries > 0: {kv}')
         built_dll_sha = sha((out_bin / 'Control_Data/Plugins/x86_64/xlua.dll').read_bytes())
@@ -560,6 +688,9 @@ def verify_live(pkg_dir, work, unity):
             vec=int(kv['vec']),
             mixed12Check=int(kv['mixed']),
             cctorMarker=int(kv['cctor']),
+            privateAccessibleSecret=int(kv['secret']),
+            installCsTableCheck=int(kv['ns']),
+            slotRetirementSafe=kv['retire'] == 'True',
         )
         print(f'  Player {eng} PASSED ({build_s}s): {kv}', flush=True)
 
@@ -620,6 +751,10 @@ def verify_live(pkg_dir, work, unity):
         'UnexportedGame.AliasRootTool',
         'UnexportedGame.GlobalRootTool',
         'UnexportedGame.GenericArgItem',
+        'UnexportedGame.MultiVarTool',
+        'UnexportedGame.TableClosureTool',
+        'UnexportedGame.DictValueItem',
+        'UnexportedGame.ArrayElemTool',
     ):
         check(expected_type in preserved_names, f'Scanner missed {expected_type}: {preserved_names}')
     check(scan_rep['unresolvedCount'] == 0, f'Expected 0 unresolved (scoped shadows & excludes handled): {scan_rep["unresolved"]}')
@@ -636,7 +771,7 @@ def verify_live(pkg_dir, work, unity):
         cwd=str(out_on), env=dict(os.environ, **base_env, XZ_LINK_TEST='1'), timeout=120, check=True,
     )
     on_line = next((l for l in log_on.read_text('utf8', errors='replace').splitlines() if l.startswith('XZLINK_PLAYER|')), None)
-    check(on_line is not None and 'status=ok|a=45|b=22|c=99|d=7|e=8' in on_line,
+    check(on_line is not None and 'status=ok|a=45|b=22|c=99|d=7|e=8|mv=12|tc=14|dict=True|arr=True' in on_line,
           f'AutoPreserve failed to preserve unexported Lua CS.* types under High stripping: {on_line}')
     print('  High-strip (AutoPreserve) PASSED:', on_line, flush=True)
 
@@ -669,7 +804,7 @@ def verify_live(pkg_dir, work, unity):
     )
     out_json = work / 'switch_verification.json'
     upm.put(out_json, proof)
-    print('ALL 0.2.15 HARDENING PROOFS PASSED IN REAL UNITY IL2CPP!', flush=True)
+    print('ALL 0.2.16 ARCHITECTURAL HARDENING PROOFS PASSED IN REAL UNITY IL2CPP!', flush=True)
     return proof
 
 

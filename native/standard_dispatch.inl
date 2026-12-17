@@ -175,7 +175,7 @@ int xzlua_read_record(lua_State *, const void *, const void *);
 // Direct native field access for lazy native-registered types without
 // allocating getters/setters closures in Lua tables.
 static XZ_NOINLINE bool tryNativeTypeField(lua_State *L, const Layout *plan, const TValue *arg,
-                               const TString *key, const TValue *input, TValue *dest) {
+                               const TString *key, const TValue *input, TValue *dest, bool allowText) {
     if (!plan || !plan->nativeType) return false;
     const bool write = input != nullptr;
     for (const Member &m : plan->fields) {
@@ -190,7 +190,7 @@ static XZ_NOINLINE bool tryNativeTypeField(lua_State *L, const Layout *plan, con
         auto *p = xzlua_store(G(L));
         if (write) {
             if (elem == ZLUA_ELEM_NONE) {
-                if (!xzlua_store_text(L, self, address, input)) return false;
+                if (!allowText || !xzlua_store_text(L, self, address, input)) return false;
             } else if (!zlua_store_element(address, elem, 0, input)) return false;
         } else {
             if (elem == ZLUA_ELEM_NONE) return false;
@@ -204,12 +204,15 @@ static XZ_NOINLINE bool tryNativeTypeField(lua_State *L, const Layout *plan, con
     return false;
 }
 
-static XZ_NOINLINE int tryMethodMeta(lua_State *L, Table *meta, const TValue *arg,
-                                              TString *key, TValue *dest) {
+static XZ_NOINLINE int tryMethodMeta(lua_State *L, Table *meta, const TValue *gettersUp,
+                                     const TValue *arg, TString *key, TValue *dest) {
     const auto *v = luaH_getshortstr(meta, G(L)->tmname[TM_INDEX]);
     if (ttisCclosure(v) && clCvalue(v)->f == xzlua_native_method_index) {
+        // Respect custom/hotfixed getters[key] overrides before direct native field read.
+        if (gettersUp && ttistable(gettersUp) && !ttisnil(luaH_getshortstr(hvalue(gettersUp), key)))
+            return -1;
         auto *plan = static_cast<const Layout *>(pvalue(clCvalue(v)->upvalue));
-        return tryNativeTypeField(L, plan, arg, key, nullptr, dest) ? 1 : -1;
+        return tryNativeTypeField(L, plan, arg, key, nullptr, dest, false) ? 1 : -1;
     }
     if (!ttisCclosure(v) || clCvalue(v)->f != delayedMethod) return -1;
     auto *keys = clCvalue(v)->upvalue;
@@ -218,11 +221,11 @@ static XZ_NOINLINE int tryMethodMeta(lua_State *L, Table *meta, const TValue *ar
 }
 
 static XZ_NOINLINE int tryWriteMeta(lua_State *L, Table *accMeta, const TValue *arg,
-                                             TString *key, const TValue *input, TValue *dest) {
+                                    TString *key, const TValue *input, TValue *dest, bool allowText) {
     const auto *v = luaH_getshortstr(accMeta, G(L)->tmname[TM_INDEX]);
     if (ttisCclosure(v) && clCvalue(v)->f == xzlua_native_field_index) {
         auto *plan = static_cast<const Layout *>(pvalue(clCvalue(v)->upvalue));
-        return tryNativeTypeField(L, plan, arg, key, input, dest) ? 1 : 0;
+        return tryNativeTypeField(L, plan, arg, key, input, dest, allowText) ? 1 : 0;
     }
     return 0;
 }
@@ -324,7 +327,7 @@ static XZ_FORCEINLINE int tryMemberFast(lua_State *L, const CClosure *index, con
         // Preserve table semantics for foreign metamethods. A declared
         // name needs an allocating Lua frame on the very first lookup.
         if (methods->metatable) {
-            int r = tryMethodMeta(L, methods->metatable, arg, key, DirectDest ? dest : nullptr);
+            int r = tryMethodMeta(L, methods->metatable, up + 1, arg, key, DirectDest ? dest : nullptr);
             if (r != 0) return r > 0 ? 1 : 0;
         }
     }
@@ -332,7 +335,7 @@ static XZ_FORCEINLINE int tryMemberFast(lua_State *L, const CClosure *index, con
     if (!ttistable(accessors)) return 0;
     Table *accTable = hvalue(accessors);
     if (accTable->metatable) {
-        return Write ? tryWriteMeta(L, accTable->metatable, arg, key, input, DirectDest ? dest : nullptr) : 0;
+        return Write ? tryWriteMeta(L, accTable->metatable, arg, key, input, DirectDest ? dest : nullptr, !DirectDest) : 0;
     }
     const auto *entry = luaH_getshortstr(accTable, key);
     if (!ttisCclosure(entry)) return 0;

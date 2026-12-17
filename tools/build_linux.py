@@ -17,15 +17,30 @@ REQUIRED_EXPORTS = (
     'lua_newstate',
     'xlua_pushstruct',
     'xlua_is_eq_str',
+    'xlua_report_table_size',
+    'xlua_report_object_relationship',
+    'xlua_registry_pointer',
+    'xlua_global_pointer',
+    'luaopen_socket_core',
     'xzlua_probe_abi',
     'xzlua_probe_invoke',
     'xzlua_set_symbol_resolver',
     'xzlua_jit_enabled',
+    'xzlua_inline_vectors',
+    'xzlua_jit_entries',
+    'xzlua_learn_route',
+    'xzlua_retire_slot',
+    'xzlua_pool_clear',
 )
 
 
 def _find_toolchain():
-    """Select a matched C/C++ compiler pair (never mix clang with g++)."""
+    """Select a matched C/C++ compiler pair (honoring explicit CC/CXX if matched)."""
+    env_cc, env_cxx = os.environ.get('CC'), os.environ.get('CXX')
+    if env_cc and env_cxx:
+        cc, cxx = shutil.which(env_cc), shutil.which(env_cxx)
+        if cc and cxx:
+            return cc, cxx
     clang, clangxx = shutil.which('clang'), shutil.which('clang++')
     if clang and clangxx:
         return clang, clangxx
@@ -35,15 +50,12 @@ def _find_toolchain():
     raise RuntimeError('Linux x86_64 build requires matched clang/clang++ or gcc/g++')
 
 
-def _compile_linux_jobs(out, cc, cxx, src, common, *, is_gcc):
+def _compile_linux_jobs(out, cc, cxx, src, common):
     jobs = []
     objs = []
-    c_compat = (
-        ['-std=gnu99', '-Wno-error=implicit-function-declaration',
-         '-Wno-error=incompatible-pointer-types', '-Wno-error=int-conversion']
-        if is_gcc else []
-    )
-    cpp_compat = ['-include', 'cstdint'] if is_gcc else []
+    # Apply C/C++ compat flags uniformly across both GCC 14 and Clang 16+ with libstdc++ 13+.
+    c_compat = ['-std=gnu99', '-Wno-error=incompatible-pointer-types', '-Wno-error=int-conversion']
+    cpp_compat = ['-fvisibility-inlines-hidden', '-include', 'cstdint']
     for p in src:
         obj = out / (p.stem + '.o')
         objs.append(obj)
@@ -80,21 +92,17 @@ def _has_static_libstdcxx(cxx):
         return False
 
 
+def _is_pic_or_missing_static_stdcxx_error(output):
+    low = (output or '').lower()
+    return any(tok in low for tok in ('recompile with -fpic', 'cannot find -lstdc++', 'r_x86_64_'))
+
+
 def compile_linux(out, jit, *, standard=False, luasocket=True, max_glibc=(2, 28)):
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     cc, cxx = _find_toolchain()
-    is_gcc = 'clang' not in Path(cc).name.lower()
 
     vm, xlua, src = native._collect_sources(out, standard=standard, posix=True, luasocket=luasocket)
-    # On ELF/Linux, luaconf.h defines LUA_API as `extern`. GCC rejects `extern "C" extern void`
-    # ("invalid use of 'extern' in linkage specification"), whereas explicit default visibility
-    # inside `extern "C"` works identically on GCC and Clang without altering frozen sources.
-    staged_mem = out / 'memory.cpp'
-    if not standard and staged_mem.is_file():
-        mem_txt = staged_mem.read_text('utf8')
-        fixed_mem = mem_txt.replace('extern "C" LUA_API void', 'extern "C" __attribute__((visibility("default"))) void')
-        staged_mem.write_text(fixed_mem, encoding='utf8', newline='\n')
     common = [
         '-fPIC', '-ffunction-sections', '-fdata-sections',
         '-D_GNU_SOURCE', '-D_DEFAULT_SOURCE=1', '-D_LARGEFILE_SOURCE=1', '-D_FILE_OFFSET_BITS=64',
@@ -108,7 +116,7 @@ def compile_linux(out, jit, *, standard=False, luasocket=True, max_glibc=(2, 28)
     if standard:
         common.extend(['-DXZ_STANDARD', '-include', str(native.NATIVE / 'standard_hooks.h'), '-I' + str(out)])
 
-    objs, logs = _compile_linux_jobs(out, cc, cxx, src, common, is_gcc=is_gcc)
+    objs, logs = _compile_linux_jobs(out, cc, cxx, src, common)
     target = out / 'libxlua.so'
 
     def run_link(static_stdcxx):
@@ -121,16 +129,16 @@ def compile_linux(out, jit, *, standard=False, luasocket=True, max_glibc=(2, 28)
         ]
         return subprocess.run(cmd, cwd=out, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
-    proc = None
+    linked_static_stdcxx = False
     if _has_static_libstdcxx(cxx):
         proc = run_link(static_stdcxx=True)
         if proc.stdout:
             logs.append('=== link (static-libstdc++) ===\n' + proc.stdout)
-        if proc.returncode != 0:
-            # In manylinux_2_28 (gcc-toolset-14), libstdc++.a may be non-PIC whereas the default
-            # libstdc++.so linker script combines baseline RHEL 8 libstdc++.so.6 (<= GLIBCXX_3.4.25)
-            # with PIC libstdc++_nonshared.a.
-            print('  Note: -static-libstdc++ unavailable for shared link; falling back to manylinux libstdc++_nonshared.a',
+        if proc.returncode == 0:
+            linked_static_stdcxx = True
+        elif _is_pic_or_missing_static_stdcxx_error(proc.stdout):
+            # Only fall back when libstdc++.a is non-PIC or absent (never mask undefined symbols).
+            print('  Note: -static-libstdc++ non-PIC/unavailable; falling back to manylinux libstdc++_nonshared.a',
                   flush=True)
             proc = run_link(static_stdcxx=False)
             if proc.stdout:
@@ -145,22 +153,31 @@ def compile_linux(out, jit, *, standard=False, luasocket=True, max_glibc=(2, 28)
         raise RuntimeError('linux-x86_64 link failed:\n' + proc.stdout)
 
     strip = shutil.which('strip')
-    if strip:
-        subprocess.run([strip, '--strip-unneeded', str(target)], cwd=out, check=True)
+    check(strip is not None, 'Linux build requires strip on PATH')
+    subprocess.run([strip, '--strip-unneeded', str(target)], cwd=out, check=True)
     os.chmod(target, 0o755)
 
-    # Mandatory export verification (never silently skip if nm is missing).
+    # Mandatory exact export verification via nm -D --defined-only.
     nm = shutil.which('nm')
     check(nm is not None, 'Linux build verification requires nm on PATH')
-    syms = subprocess.check_output([nm, '-D', '--defined-only', str(target)], text=True)
-    for sym in REQUIRED_EXPORTS:
-        check(f' {sym}\n' in syms or f' {sym}@' in syms, f'missing Linux export {sym}')
+    raw_syms = subprocess.check_output([nm, '-D', '--defined-only', str(target)], text=True)
+    exported = set()
+    for line in raw_syms.splitlines():
+        parts = line.split()
+        if len(parts) >= 3:
+            exported.add(parts[-1].split('@', 1)[0])
+    required = list(REQUIRED_EXPORTS)
+    if not luasocket:
+        required.remove('luaopen_socket_core')
+    missing = [sym for sym in required if sym not in exported]
+    check(not missing, f'missing Linux exports: {missing}')
 
-    # Mandatory GLIBC (<= 2.28) + GLIBCXX (<= 3.4.25) compatibility gate.
-    info = binary_gates.verify_linux_so(target, max_glibc=max_glibc, max_glibcxx=(3, 4, 25))
+    # Mandatory fail-closed GLIBC (<= 2.28), GLIBCXX (<= 3.4.25), and CXXABI (<= 1.3.11) gate.
+    info = binary_gates.verify_linux_so(target, max_glibc=max_glibc, max_glibcxx=(3, 4, 25), max_cxxabi=(1, 3, 11))
     max_found = max(info['glibc_versions']) if info['glibc_versions'] else (0, 0, 0)
     max_cxx = max(info['glibcxx_versions']) if info.get('glibcxx_versions') else None
-    print(f'  GLIBC gate OK (max required: {max_found[:2]}, limit: {max_glibc[:2]}, max GLIBCXX: {max_cxx or "static"})',
+    stdcxx_label = 'static' if linked_static_stdcxx else (f'shared({max_cxx})' if max_cxx else 'shared(unversioned)')
+    print(f'  GLIBC gate OK (max required: {max_found[:2]}, limit: {max_glibc[:2]}, libstdc++: {stdcxx_label})',
           flush=True)
     return target
 
@@ -196,7 +213,6 @@ if __name__ == '__main__':
         print(msg, file=sys.stderr, flush=True)
         if os.environ.get('GITHUB_ACTIONS') == 'true':
             lines = [line.strip() for line in msg.splitlines() if line.strip()]
-            # Surface key diagnostic lines directly in GitHub Actions annotations.
             summary = ' | '.join(lines[:10])[:1800].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
             print(f'::error::{summary}', flush=True)
         sys.exit(1)

@@ -5,6 +5,8 @@
 *.so binary
 *.a binary
 *.dylib binary
+*.prx binary
+*.zip binary
 *.tgz binary
 **/Contents/MacOS/* binary
 *.patch -text whitespace=cr-at-eol,-blank-at-eol,-space-before-tab

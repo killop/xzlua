@@ -214,12 +214,13 @@ def attach_plugins(folder, extra_plugins):
                   'directory plugin only supported for macOS .bundle')
             if dest.exists():
                 shutil.rmtree(dest)
-            shutil.copytree(src, dest)
+            shutil.copytree(src, dest, ignore=shutil.ignore_patterns('.DS_Store', 'Thumbs.db', '*.meta'))
             attached[target] = dict(
                 path=EXTRA_PLUGINS[target],
                 sha256=digest(manifest(dest)),
             )
         else:
+            check(target != 'macos-universal', 'macos-universal requires a .bundle directory')
             check(src.is_file(), 'missing plugin binary: '+str(src))
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dest)
@@ -279,8 +280,11 @@ def export(assets, folder, profile, version, *, extra_plugins=None):
 
 
 def manifest(folder):
-    return {p.relative_to(folder).as_posix():sha(p.read_bytes())
-            for p in sorted(folder.rglob('*')) if p.is_file()}
+    # Sort explicitly by POSIX relative string so Windows (case-insensitive WindowsPath)
+    # and Linux/macOS (case-sensitive PosixPath) always produce identical archive ordering.
+    entries = [(p.relative_to(folder).as_posix(), p) for p in folder.rglob('*') if p.is_file()]
+    entries.sort(key=lambda item: item[0])
+    return {rel: sha(p.read_bytes()) for rel, p in entries}
 
 
 def digest(files):
@@ -296,7 +300,7 @@ def is_executable_member(rel_posix):
 def archive(folder, target):
     with target.open('xb') as raw, gzip.GzipFile(filename='', mode='wb',fileobj=raw,mtime=0) as compressed:
         with tarfile.open(fileobj=compressed,mode='w',format=tarfile.PAX_FORMAT) as tar:
-            for name in manifest(folder):
+            for name in sorted(manifest(folder)):
                 data=(folder/name).read_bytes()
                 member=tarfile.TarInfo('package/'+name)
                 member.size=len(data)
@@ -336,7 +340,12 @@ def bundle(work, version=VERSION, *, plugins=None, vendor=None, patches=patchset
     put(output/'validation.json',dict(profiles=profiles,native=binaries))
 
 
-def verify(dist,info,*,retiring=False):
+def _parse_semver_prefix(version):
+    m = re.match(r'^(\d+)\.(\d+)\.(\d+)', str(version or ''))
+    return tuple(int(g) for g in m.groups()) if m else (0, 0, 0)
+
+
+def verify(dist,info,*,retiring=False,check_modes=None):
     folder=dist/info['folder']
     config=json.loads((folder/'package.json').read_text('utf-8-sig'))
     tag=Path(info['folder']).parent.name
@@ -363,12 +372,17 @@ def verify(dist,info,*,retiring=False):
         check(actual == extra['sha256'], 'UPM extra plugin drift: '+target)
     tarball=dist/info['archive']
     check(sha(tarball.read_bytes())==info['sha256'], 'UPM archive drift')
+    enforce_modes = (_parse_semver_prefix(info.get('version')) >= (0, 2, 15)) if check_modes is None else bool(check_modes)
     with tarfile.open(tarball,'r:gz') as tar:
         expected=manifest(folder)
         for entry in tar:
             name=entry.name.removeprefix('package/')
             check(entry.name=='package/'+name and entry.isfile() and name in expected,
                   'unexpected file in UPM archive')
+            if enforce_modes:
+                expected_mode = 0o755 if is_executable_member(name) else 0o644
+                check((entry.mode & 0o777) == expected_mode,
+                      f'UPM archive permission drift on {name}: {oct(entry.mode & 0o777)}')
             check(sha(tar.extractfile(entry).read())==expected.pop(name),'UPM archive content drift')
         check(not expected,'incomplete UPM archive')
     return folder
@@ -457,7 +471,7 @@ def installed(project, dist, info):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--work',type=Path,required=True)
+    parser.add_argument('--work',type=Path,default=None)
     parser.add_argument('--version',default=VERSION)
     parser.add_argument('--overlay',nargs=3,metavar=('PKG_DIR','TARGET','BINARY'),
                         help='overlay an extra platform binary into an unpacked UPM package directory')
@@ -466,4 +480,5 @@ if __name__=='__main__':
         pkg_dir, target, binary = args.overlay
         print(json.dumps(overlay_plugin(Path(pkg_dir), target, Path(binary)), indent=2))
     else:
+        check(args.work is not None, '--work is required when building a UPM bundle')
         bundle(work_directory(args.work),args.version)

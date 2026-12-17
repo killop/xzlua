@@ -11,7 +11,10 @@ def _local(path):
     folder = Path(path).resolve()
     allow_c = os.environ.get('XZLUA_ALLOW_C_DRIVE') == '1' or os.environ.get('GITHUB_ACTIONS') == 'true'
     if (not allow_c and folder.drive.upper() == 'C:') or not folder.is_relative_to(TEST_ROOT):
-        raise ValueError(f'test output must stay physically under {TEST_ROOT} on a non-C: volume, got {folder}')
+        raise ValueError(
+            f'test output must stay physically under {TEST_ROOT} on a non-C: volume '
+            f'(set XZLUA_ALLOW_C_DRIVE=1 on single-drive Windows hosts), got {folder}'
+        )
     return folder
 
 
