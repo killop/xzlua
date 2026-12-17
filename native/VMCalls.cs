@@ -134,6 +134,7 @@ namespace XLua
 
     internal static class VmTable<TKey,T>
     {
+        internal static readonly bool ExactStringKey = typeof(TKey) == typeof(string);
         internal static readonly VmRead<T> Read;
         internal static readonly VmWrite<T> Write;
 

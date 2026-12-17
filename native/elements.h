@@ -49,7 +49,7 @@ static ZLUA_VM_FORCEINLINE int zlua_store_element (uint8_t *p, ZLuaElementKind k
     }
     case ZLUA_ELEM_F32: {
       if (!ttisnumber(val)) return 0;
-      float v = ttisfloat(val) ? (float)fltvalue(val) : (float)ivalue(val);
+      float v = ttisfloat(val) ? (float)fltvalue(val) : (float)(double)ivalue(val);
       memcpy(p, &v, sizeof(v)); return 1;
     }
     case ZLUA_ELEM_F64: {

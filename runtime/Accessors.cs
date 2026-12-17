@@ -21,6 +21,8 @@ namespace XLua
         internal Func<IntPtr, int, T> Reader<T>(bool receiver, out bool ordinary)
         {
             ordinary = false;
+            if (!receiver && HasCustomCaster(typeof(T)))
+                return (s, i) => (T)GetObject(s, i, typeof(T));
 #if !XZLUA_FRESH_STRINGS
             if (!receiver && typeof(T) == typeof(string))
                 return (Func<IntPtr,int,T>)(object)new Func<IntPtr,int,string>(ReadShortText);

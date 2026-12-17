@@ -80,12 +80,13 @@ namespace XLua
             foreach (var p in args)
             {
                 bool pureOut = !p.IsIn && p.IsOut;
+                bool readOnlyIn = p.ParameterType.IsByRef && p.IsIn && !p.IsOut;
                 if (!pureOut)
                 {
                     ++input;
                     optional |= p.IsOptional;
                 }
-                if (pureOut || p.ParameterType.IsByRef) ++output;
+                if (pureOut || (p.ParameterType.IsByRef && !readOnlyIn)) ++output;
             }
             Parameters = Slots<Type>(args.Length);
             bool plain = output == 0;
@@ -109,13 +110,19 @@ namespace XLua
                 var p = args[i];
                 var type = Parameters[i] = p.ParameterType;
                 bool pureOut = !p.IsIn && p.IsOut;
-                if (pureOut || type.IsByRef)
+                bool readOnlyIn = type.IsByRef && p.IsIn && !p.IsOut;
+                if (pureOut || (type.IsByRef && !readOnlyIn))
                 {
                     Out[output++] = i;
                     Ref[i] = -1;
                     if (pureOut) continue;
                     type = type.GetElementType();
-                    if (CopyByValue.IsStruct(type) && type != typeof(decimal)) Ref[i] = input;
+                    if (CopyByValue.IsStruct(type) && type != typeof(decimal) && Nullable.GetUnderlyingType(type) == null)
+                        Ref[i] = input;
+                }
+                else if (readOnlyIn)
+                {
+                    type = type.GetElementType();
                 }
                 if (Rest != null && i == args.Length-1) type = Rest;
                 if (!sharedOrder) In[input] = i;

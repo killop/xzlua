@@ -407,7 +407,31 @@ def zluavm_dispatch(vm):
         '          setivalue(ra, luaV_shiftl(ib, -ic));',
         '          setivalue(ra, luaV_shiftl(ib, intop(-, 0, ic)));',
     )
+    # R19: align int64 -> double -> float rounding order with xLua cold path (lua_tonumber -> float).
+    vm = replace_once(
+        vm,
+        '      return ttisfloat(v) ? (float)fltvalue(v) : (float)ivalue(v);',
+        '      return ttisfloat(v) ? (float)fltvalue(v) : (float)(double)ivalue(v);',
+    )
+    vm = replace_once(
+        vm,
+        '    float fv = ttisfloat(val) ? (float)fltvalue(val) : (float)ivalue(val);',
+        '    float fv = ttisfloat(val) ? (float)fltvalue(val) : (float)(double)ivalue(val);',
+    )
     return vm
+
+
+def zluavm_jit(src):
+    """Stage zlua_jit.cpp with int64 -> double -> float rounding parity for JOP_MAKE_ZVEC3_IMM (R19)."""
+    old = 'auto immFloat = [](const RegAbs &ra) { return ra.kind == RS_IMM_F64 ? (float)ra.immF64 : (float)ra.immI64; };'
+    new = 'auto immFloat = [](const RegAbs &ra) { return ra.kind == RS_IMM_F64 ? (float)ra.immF64 : (float)(double)ra.immI64; };'
+    if src.count(old) != 1:
+        raise ValueError('unexpected zlua_jit.cpp immFloat lambda')
+    src = src.replace(old, new)
+    src = src.replace('#include "../', '#include "')
+    src = src.replace('#include "zlua_jit.h"', '#include "jit/zlua_jit.h"')
+    src = src.replace('#include "zlua_jit_ir.h"', '#include "jit/zlua_jit_ir.h"')
+    return src
 
 
 def zluavm_gc(gc):
@@ -538,9 +562,11 @@ def _collect_sources(out, *, standard, posix, luasocket=True):
         staged_lgc.write_text(zluavm_gc((vm/'lgc.cpp').read_text('utf8')), encoding='utf8', newline='\n')
         staged_lobj = out/'lobject.cpp'
         staged_lobj.write_text(patch_safe_shr_object((vm/'lobject.cpp').read_text('utf8')), encoding='utf8', newline='\n')
+        staged_jit = out/'zlua_jit.cpp'
+        staged_jit.write_text(zluavm_jit((vm/'jit/zlua_jit.cpp').read_text('utf8')), encoding='utf8', newline='\n')
         sources = [staged_lvm if p.name == 'lvm.cpp' else (staged_lgc if p.name == 'lgc.cpp' else (staged_lobj if p.name == 'lobject.cpp' else p))
                    for p in sorted(vm.glob('*.cpp'))]
-        sources.extend(sorted((vm/'jit').glob('*.cpp')))
+        sources.extend(staged_jit if p.name == 'zlua_jit.cpp' else p for p in sorted((vm/'jit').glob('*.cpp')))
     xlua = NATIVE/'xlua'
     # The leak checker reads internal VM tables, whose implementation is
     # C++ in ZLuaVM. Only its four public xLua exports need C linkage.

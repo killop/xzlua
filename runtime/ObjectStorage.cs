@@ -165,10 +165,17 @@ namespace XLua
         // native layout for a type. They become available independently.
         // Reserve the loader before calling user code and merge later writes
         // with the current entry, including those produced by reentry.
+        internal enum LoadStatus : byte
+        {
+            Unloaded = 0,
+            Loading = 1,
+            Ready = 2,
+        }
+
         sealed class Registration
         {
             internal int Id;
-            internal bool Loaded;
+            internal LoadStatus Status;
             internal bool Adopting;
             internal IntPtr Layout;
             internal IntPtr Record;
@@ -186,9 +193,34 @@ namespace XLua
         bool BeginRegistration(Type type)
         {
             var row = GetOrAddRegistration(type);
-            if (row.Loaded) return false;
-            row.Loaded = true;
+            if (row.Status != LoadStatus.Unloaded) return false;
+            row.Status = LoadStatus.Loading;
             return true;
+        }
+
+        void CompleteRegistration(Type type)
+        {
+            var row = GetOrAddRegistration(type);
+            row.Status = LoadStatus.Ready;
+        }
+
+        void AbortRegistration(IntPtr L, Type type, string typeKey, bool createdMeta, int prevId)
+        {
+            if (registrations.TryGetValue(type, out var row))
+            {
+                row.Status = LoadStatus.Unloaded;
+                if (prevId == 0 && row.Id != 0)
+                {
+                    typeMap.Remove(row.Id);
+                    row.Id = 0;
+                }
+            }
+            if (createdMeta && L != IntPtr.Zero && !string.IsNullOrEmpty(typeKey))
+            {
+                LuaDLL.Lua.xlua_pushasciistring(L, typeKey);
+                LuaDLL.Lua.lua_pushnil(L);
+                LuaDLL.Lua.lua_rawset(L, LuaIndexes.LUA_REGISTRYINDEX);
+            }
         }
 
         bool TryTypeId(Type type,out int id)

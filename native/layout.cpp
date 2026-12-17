@@ -282,6 +282,8 @@ struct XZLayouts {
 #endif
     Table *vectorClass[2]{};
     Table *vectorMeta[2]{};
+    int vectorMetaRef[2]{};
+    uint8_t vectorReplaced[2]{};
     const CClosure *ctor[2]{};
     int tags[2]{};
     uint64_t fields = 0, indices = 0, vectorOps = 0, constructors = 0, methods = 0;
@@ -924,12 +926,41 @@ LUA_API void xzlua_vector_class(lua_State *L, int cls, int dims) {
 LUA_API int xzlua_vector_tag(lua_State *L, int ref, int dims) {
     runtime();
     XZLayouts *p = layouts(L);
+    if (dims == 0) {
+        // xlua.setmetatable replaced registry[ref]: update existing inline vector vtype mt,
+        // clear fast field/arithmetic flags, disable future inline writes/ctors for that dim,
+        // and bump zlua_ic_epoch so all cached vector ICs & JIT traces invalidate immediately.
+        global_State *g = G(L);
+        const TValue *mtv = luaH_getint(hvalue(&g->l_registry), ref);
+        Table *newMt = ttistable(mtv) ? hvalue(mtv) : nullptr;
+        int matched = 0;
+        for (int id = 1; id < g->zlua_vtype_count; ++id) {
+            if (g->zlua_vtypes[id].mtRef == ref) {
+                g->zlua_vtypes[id].mt = newMt;
+                g->zlua_vtypes[id].flags = 0;
+                std::memset(g->zlua_vtypes[id].fieldChar, 0, sizeof(g->zlua_vtypes[id].fieldChar));
+                matched = 1;
+            }
+        }
+        if (p) {
+            for (int i = 0; i < 2; ++i) {
+                if (p->vectorMetaRef[i] == ref) {
+                    p->vectorReplaced[i] = 1;
+                    p->vectorMeta[i] = newMt;
+                    matched = 1;
+                }
+            }
+        }
+        if (matched) ++g->zlua_ic_epoch;
+        return 0;
+    }
     if (!p || dims < 2 || dims > 3) return 0;
     int i = dims - 2;
-    if (!p->vectorClass[i]) return 0;
+    if (p->vectorReplaced[i] || !p->vectorClass[i]) return 0;
     const TValue *mt = luaH_getint(hvalue(&G(L)->l_registry),ref);
     if (!ttistable(mt) || !watch(hvalue(mt))) return 0;
     p->vectorMeta[i] = hvalue(mt);
+    p->vectorMetaRef[i] = ref;
 #ifndef XZ_STANDARD
     dependency(L, hvalue(mt), TM_INDEX, 0);
     dependency(L, hvalue(mt), TM_INDEX, 1);
@@ -954,15 +985,17 @@ LUA_API int xzlua_read_vector(lua_State *L, int index, int dims, float *x, float
 LUA_API int xzlua_write_vector(lua_State *L, int index, int tag, float x, float y, float z) {
     XZLayouts *p = xzlua_store(G(L));
     if (!p || !tag || (tag != p->tags[0] && tag != p->tags[1])) return 0;
+    int i = (tag == p->tags[1]) ? 1 : 0;
+    if (p->vectorReplaced[i]) return 0;
     if (!index) {
-        if (tag == p->tags[1]) zlua_push_zvec3(L,tag,x,y,z);
+        if (i == 1) zlua_push_zvec3(L,tag,x,y,z);
         else zlua_push_zvec2(L,tag,x,y);
     } else {
         TValue *v = zlua_index2value(L,index);
         if (rttype(v) != tag) return 0;
         v->value_.v2.x = x;
         v->value_.v2.y = y;
-        if (tag == p->tags[1]) v->z_ = z;
+        if (i == 1) v->z_ = z;
     }
     ++p->vectorOps;
     return 1;
@@ -971,7 +1004,7 @@ LUA_API int xzlua_write_vector(lua_State *L, int index, int tag, float x, float 
 int xzlua_constructor_ic(lua_State *L, const void *fn, int n, const void *raw, ZLuaICSlot *slot) {
     XZLayouts *p = xzlua_store(G(L));
     const auto *args = static_cast<const TValue *>(raw);
-    if (!p || !p->tags[1] || p->ctor[1] != fn || !raw || n != 4 ||
+    if (!p || p->vectorReplaced[1] || !p->tags[1] || p->ctor[1] != fn || !raw || n != 4 ||
         !ttistable(args) || hvalue(args) != p->vectorClass[1] ||
         !(zlua_vtype_get_flags(L,p->tags[1]) & ZLUA_VTYPE_TRIVIAL_CTOR)) return 0;
     slot->kind = ZLUA_IC_CALL_CTOR_F3;

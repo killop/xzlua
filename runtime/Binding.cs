@@ -291,62 +291,143 @@ namespace XLua
 
         static bool FitsDoubleRange(double d, double min, double max) => !double.IsNaN(d) && d >= min && d <= max;
 
-        static int Cost(IntPtr L, int index, Type type)
+        static int Cost(IntPtr L, int index, Type type, out bool lossy)
         {
+            lossy = false;
             type = Nullable.GetUnderlyingType(type) ?? type;
             if (type == typeof(object)) return 8;
             if (Lua.lua_isnil(L, index)) return 0;
             bool isInt = Lua.lua_isinteger(L, index);
-            if (type == typeof(double) || type == typeof(float))
-                return (isInt ? 1 : 0) + (type == typeof(float) ? 1 : 0);
+            if (type == typeof(double))
+                return isInt ? 1 : 0;
+            if (type == typeof(float))
+            {
+                if (!isInt)
+                {
+                    double d = Lua.lua_tonumber(L, index);
+                    if (!double.IsNaN(d) && !double.IsInfinity(d) && (d < -float.MaxValue || d > float.MaxValue))
+                    {
+                        lossy = true;
+                        return 6;
+                    }
+                }
+                return isInt ? 2 : 1;
+            }
             if (type == typeof(decimal))
+            {
+                if (!isInt && Lua.lua_isnumber(L, index))
+                {
+                    double d = Lua.lua_tonumber(L, index);
+                    if (double.IsNaN(d) || double.IsInfinity(d))
+                    {
+                        lossy = true;
+                        return 6;
+                    }
+                }
                 return Lua.lua_isnumber(L, index) ? 3 : 0;
+            }
             if (type == typeof(int))
             {
-                if (isInt) return FitsRange(Lua.lua_toint64(L, index), int.MinValue, int.MaxValue) ? 0 : 6;
-                return FitsDoubleRange(Lua.lua_tonumber(L, index), int.MinValue, int.MaxValue) ? 4 : 6;
+                if (isInt)
+                {
+                    if (FitsRange(Lua.lua_toint64(L, index), int.MinValue, int.MaxValue)) return 0;
+                    lossy = true;
+                    return 6;
+                }
+                double d = Lua.lua_tonumber(L, index);
+                if (FitsDoubleRange(d, int.MinValue, int.MaxValue) && Math.Truncate(d) == d) return 4;
+                lossy = true;
+                return 6;
             }
             if (type == typeof(long))
             {
                 if (isInt) return FitsRange(Lua.lua_toint64(L, index), int.MinValue, int.MaxValue) ? 1 : 0;
                 double d = Lua.lua_tonumber(L, index);
-                return (!double.IsNaN(d) && d >= -9223372036854775808.0 && d < 9223372036854775808.0) ? 4 : 6;
+                if (!double.IsNaN(d) && d >= -9223372036854775808.0 && d < 9223372036854775808.0 && Math.Truncate(d) == d) return 4;
+                lossy = true;
+                return 6;
             }
             if (type == typeof(ulong))
             {
                 if (isInt)
                 {
                     long n = Lua.lua_toint64(L, index);
-                    if (n < 0) return 6;
+                    if (n < 0)
+                    {
+                        lossy = true;
+                        return 6;
+                    }
                     return n <= int.MaxValue ? 1 : 0;
                 }
                 double d = Lua.lua_tonumber(L, index);
-                return (!double.IsNaN(d) && d >= 0.0 && d < 18446744073709551616.0) ? 4 : 6;
+                if (!double.IsNaN(d) && d >= 0.0 && d < 18446744073709551616.0 && Math.Truncate(d) == d) return 4;
+                lossy = true;
+                return 6;
             }
             if (type == typeof(uint))
             {
-                if (isInt) return FitsRange(Lua.lua_toint64(L, index), 0, uint.MaxValue) ? 1 : 6;
-                return FitsDoubleRange(Lua.lua_tonumber(L, index), 0.0, uint.MaxValue) ? 4 : 6;
+                if (isInt)
+                {
+                    if (FitsRange(Lua.lua_toint64(L, index), 0, uint.MaxValue)) return 1;
+                    lossy = true;
+                    return 6;
+                }
+                double d = Lua.lua_tonumber(L, index);
+                if (FitsDoubleRange(d, 0.0, uint.MaxValue) && Math.Truncate(d) == d) return 4;
+                lossy = true;
+                return 6;
             }
             if (type == typeof(ushort) || type == typeof(char))
             {
-                if (isInt) return FitsRange(Lua.lua_toint64(L, index), 0, ushort.MaxValue) ? 1 : 6;
-                return FitsDoubleRange(Lua.lua_tonumber(L, index), 0.0, ushort.MaxValue) ? 4 : 6;
+                if (isInt)
+                {
+                    if (FitsRange(Lua.lua_toint64(L, index), 0, ushort.MaxValue)) return 1;
+                    lossy = true;
+                    return 6;
+                }
+                double d = Lua.lua_tonumber(L, index);
+                if (FitsDoubleRange(d, 0.0, ushort.MaxValue) && Math.Truncate(d) == d) return 4;
+                lossy = true;
+                return 6;
             }
             if (type == typeof(byte))
             {
-                if (isInt) return FitsRange(Lua.lua_toint64(L, index), 0, byte.MaxValue) ? 1 : 6;
-                return FitsDoubleRange(Lua.lua_tonumber(L, index), 0.0, byte.MaxValue) ? 4 : 6;
+                if (isInt)
+                {
+                    if (FitsRange(Lua.lua_toint64(L, index), 0, byte.MaxValue)) return 1;
+                    lossy = true;
+                    return 6;
+                }
+                double d = Lua.lua_tonumber(L, index);
+                if (FitsDoubleRange(d, 0.0, byte.MaxValue) && Math.Truncate(d) == d) return 4;
+                lossy = true;
+                return 6;
             }
             if (type == typeof(short))
             {
-                if (isInt) return FitsRange(Lua.lua_toint64(L, index), short.MinValue, short.MaxValue) ? 1 : 6;
-                return FitsDoubleRange(Lua.lua_tonumber(L, index), short.MinValue, short.MaxValue) ? 4 : 6;
+                if (isInt)
+                {
+                    if (FitsRange(Lua.lua_toint64(L, index), short.MinValue, short.MaxValue)) return 1;
+                    lossy = true;
+                    return 6;
+                }
+                double d = Lua.lua_tonumber(L, index);
+                if (FitsDoubleRange(d, short.MinValue, short.MaxValue) && Math.Truncate(d) == d) return 4;
+                lossy = true;
+                return 6;
             }
             if (type == typeof(sbyte))
             {
-                if (isInt) return FitsRange(Lua.lua_toint64(L, index), sbyte.MinValue, sbyte.MaxValue) ? 1 : 6;
-                return FitsDoubleRange(Lua.lua_tonumber(L, index), sbyte.MinValue, sbyte.MaxValue) ? 4 : 6;
+                if (isInt)
+                {
+                    if (FitsRange(Lua.lua_toint64(L, index), sbyte.MinValue, sbyte.MaxValue)) return 1;
+                    lossy = true;
+                    return 6;
+                }
+                double d = Lua.lua_tonumber(L, index);
+                if (FitsDoubleRange(d, sbyte.MinValue, sbyte.MaxValue) && Math.Truncate(d) == d) return 4;
+                lossy = true;
+                return 6;
             }
             return 0;
         }
@@ -382,7 +463,11 @@ namespace XLua
         }
 
         internal int Match(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values, bool single = false)
+            => Match(L, top, rank, ref values, out _, single);
+
+        internal int Match(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values, out int lossyCount, bool single = false)
         {
+            lossyCount = 0;
             int pos = luaStackPosStart, cost = paramsType == null ? 0 : 2;
             if (top < pos - 1) return -1;
             // Only fold a fixed plan whose actual checkers are all the built-in
@@ -430,7 +515,11 @@ namespace XLua
                         if (!rest || (pos == first && (!single || HasDefalutValue)) || !CanCoerceElement(L, pos, i)) return -1;
                         cost += 16;
                     }
-                    if (rank) cost += Cost(L, pos, inputTypes[i]);
+                    if (rank)
+                    {
+                        cost += Cost(L, pos, inputTypes[i], out bool argLossy);
+                        if (argLossy) ++lossyCount;
+                    }
                     ++pos;
                 } while (rest && pos <= top);
             }
@@ -640,6 +729,7 @@ namespace XLua
 
         OverloadMethodWrap BestMatch(IntPtr L, int top, bool rank, bool trailing, ref SignatureCalls.Inputs values)
         {
+            int bestLossy = int.MaxValue;
             int best = int.MaxValue;
             OverloadMethodWrap selected = null;
             SignatureCalls.Inputs matched = default;
@@ -653,16 +743,17 @@ namespace XLua
                     inputs = candidate.FixedTop;
                 }
                 else if (candidate.FixedTop >= 0 && candidate.FixedTop != top) continue;
-                int score = candidate.Match(L, inputs, rank, ref matched);
-                if (score >= 0 && score < best)
+                int score = candidate.Match(L, inputs, rank, ref matched, out int lossy);
+                if (score >= 0 && (lossy < bestLossy || (lossy == bestLossy && score < best)))
                 {
                     // A better candidate can also replace a saved object with
                     // a conversion. Do not carry a value across candidates.
                     if (candidate.ReusesInputs || (selected != null && selected.ReusesInputs))
                         values = matched;
                     selected = candidate;
+                    bestLossy = lossy;
                     best = score;
-                    if (score == 0) break;
+                    if (lossy == 0 && score == 0) break;
                 }
                 if (candidate.ReusesInputs) matched = default;
             }

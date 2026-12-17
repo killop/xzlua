@@ -258,27 +258,104 @@ namespace XLua
                 return ReferenceEquals(handler, target) || handler.Equals(target);
             }
 
-            internal void Detach()
+            internal enum DetachOutcome : byte
             {
+                Detached = 0,
+                RetainForRetry = 1,
+                Indeterminate = 2,
+            }
+
+            enum AttachmentProbe : byte
+            {
+                ConfirmedAttached = 0,
+                ConfirmedDetached = 1,
+                Indeterminate = 2,
+            }
+
+            static bool InvocationContains(Delegate chain, Delegate needle)
+            {
+                if (chain == null) return false;
+                if (ReferenceEquals(chain, needle) || chain.Equals(needle)) return true;
+                var list = chain.GetInvocationList();
+                for (int i = 0; i < list.Length; ++i)
+                {
+                    if (ReferenceEquals(list[i], needle) || list[i].Equals(needle))
+                        return true;
+                }
+                return false;
+            }
+
+            static AttachmentProbe ProbeAttachment(object owner, EventPlan remove, Delegate handler)
+            {
+                Type decl = remove.DeclaringType;
+                if (decl == null || handler == null) return AttachmentProbe.Indeterminate;
+                Type handlerType = handler.GetType();
+                if (remove.TryReadSource(owner, handlerType, out var sourceChain))
+                    return InvocationContains(sourceChain, handler)
+                        ? AttachmentProbe.ConfirmedAttached
+                        : AttachmentProbe.ConfirmedDetached;
+                bool isStatic = owner == null;
+                var flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
+                            (isStatic ? BindingFlags.Static : BindingFlags.Instance);
+                bool sawCompatibleField = false;
+                for (Type cur = isStatic ? decl : owner.GetType(); cur != null && cur != typeof(object); cur = cur.BaseType)
+                {
+                    var fields = cur.GetFields(flags);
+                    for (int i = 0; i < fields.Length; ++i)
+                    {
+                        var f = fields[i];
+                        if (!typeof(Delegate).IsAssignableFrom(f.FieldType)) continue;
+                        if (f.FieldType != handlerType && !f.FieldType.IsAssignableFrom(handlerType) && !handlerType.IsAssignableFrom(f.FieldType))
+                            continue;
+                        sawCompatibleField = true;
+                        object val = f.GetValue(isStatic ? null : owner);
+                        if (val is Delegate del && InvocationContains(del, handler))
+                            return AttachmentProbe.ConfirmedAttached;
+                    }
+                    if (isStatic) break;
+                }
+                return sawCompatibleField ? AttachmentProbe.ConfirmedDetached : AttachmentProbe.Indeterminate;
+            }
+
+            internal DetachOutcome Detach(out Exception error)
+            {
+                error = null;
                 object owner = _owner?.Target;
                 var handler = (Delegate)_handler.Target;
                 if ((_owner != null && owner == null) || handler == null)
-                    return;
+                    return DetachOutcome.Detached;
                 // CLR handlers delimit sequences for Delegate.Remove but stay
                 // subscribed when the domain goes away.
                 if (!(handler.Target is DelegateBridgeBase))
-                    return;
+                    return DetachOutcome.Detached;
 
                 var argument = RemovalArgument(owner,handler);
-                for (int i = 0; i < Count; ++i)
+                while (Count > 0)
                 {
-                    try { _remove.Remove(owner,argument); }
+                    try
+                    {
+                        _remove.Remove(owner, argument);
+                        --Count;
+                    }
                     catch (Exception ex)
                     {
-                        // Never replay a throwing accessor or skip unrelated events.
+                        error = ex;
+                        var probe = ProbeAttachment(owner, _remove, handler);
                         UnityEngine.Debug.LogException(ex.InnerException ?? ex);
+                        if (probe == AttachmentProbe.ConfirmedAttached)
+                            return DetachOutcome.RetainForRetry;
+                        if (probe == AttachmentProbe.ConfirmedDetached)
+                        {
+                            // Removal already succeeded before the accessor threw; do not replay it.
+                            --Count;
+                            if (Count > 0)
+                                return DetachOutcome.RetainForRetry;
+                            return DetachOutcome.Detached;
+                        }
+                        return DetachOutcome.Indeterminate;
                     }
                 }
+                return DetachOutcome.Detached;
             }
         }
 
@@ -471,14 +548,45 @@ namespace XLua
         {
             if (Closing) throw new InvalidOperationException("Recursive event shutdown");
             Closing = true;
+            List<Entry> retained = null;
+            List<Exception> indeterminate = null;
             try
             {
-                while (activeCount > 0)
-                    Entries[--activeCount].Detach();
+                int count = activeCount;
+                activeCount = 0;
+                for (int i = count - 1; i >= 0; --i)
+                {
+                    var entry = Entries[i];
+                    var outcome = entry.Detach(out var err);
+                    if (outcome == Entry.DetachOutcome.RetainForRetry)
+                    {
+                        if (retained == null) retained = new List<Entry>();
+                        retained.Add(entry);
+                    }
+                    else if (outcome == Entry.DetachOutcome.Indeterminate && err != null)
+                    {
+                        if (indeterminate == null) indeterminate = new List<Exception>();
+                        indeterminate.Add(err);
+                    }
+                }
                 Entries.Clear();
                 hasSingletons = false;
+                if (retained != null)
+                {
+                    for (int i = retained.Count - 1; i >= 0; --i)
+                        Entries.Add(retained[i]);
+                    activeCount = Entries.Count;
+                }
             }
             finally { Closing = false; }
+
+            if (indeterminate != null)
+            {
+                var first = indeterminate[0].InnerException ?? indeterminate[0];
+                throw new InvalidOperationException(
+                    "Event detachment failed in an indeterminate state (" + indeterminate.Count + " error(s)): " + first.Message,
+                    first);
+            }
         }
     }
 

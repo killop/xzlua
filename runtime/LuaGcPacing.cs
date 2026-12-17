@@ -23,7 +23,9 @@ namespace XLua
         static readonly byte[] StepChunk = System.Text.Encoding.ASCII.GetBytes(@"
 local gc = collectgarbage
 return function(kb)
-    if gc and gc('isrunning') and not gc('step', 0) then gc('step', kb) end
+    if not gc or not gc('isrunning') then return false end
+    if not gc('step', 0) then gc('step', kb) end
+    return true
 end");
 
         void InitializePacing()
@@ -47,9 +49,9 @@ end");
             if (growth < 0) gcAnchor = current;
             if (growth < GrowthKiB) return;
 
-            // A bounded work request, not a time limit. Observe any shrinkage
-            // on the next Tick. Idle frames never repay the same growth twice.
-            gcAnchor = current;
+            // A bounded work request, not a time limit. Only settle gcAnchor if
+            // the collector was actually running; paused periods preserve growth
+            // so the first Tick after RestartGc() performs the deferred work.
             int work = Math.Min(growth, MaxStepKiB / WorkPerKiB) * WorkPerKiB;
             int top = LuaAPI.lua_gettop(rawL);
             stepping = true;
@@ -58,8 +60,10 @@ end");
                 LuaAPI.lua_getref(rawL, gcStepRef);
                 LuaAPI.xlua_pushinteger(rawL, work);
                 // User __gc may call back into Tick or raise a Lua error.
-                if (LuaAPI.lua_pcall(rawL, 1, 0, 0) != 0)
+                if (LuaAPI.lua_pcall(rawL, 1, 1, 0) != 0)
                     ThrowExceptionFromError(top);
+                if (LuaAPI.lua_toboolean(rawL, -1))
+                    gcAnchor = current;
             }
             finally
             {

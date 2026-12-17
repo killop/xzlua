@@ -9,7 +9,7 @@
  
          public DelegateBridge(int reference, LuaEnv luaenv) : base(reference, luaenv)
          {
-@@ -142,16 +142,30 @@
+@@ -142,54 +142,104 @@
  #if HOTFIX_ENABLE
  
          private int _oldTop = 0;
@@ -44,16 +44,41 @@
 +                if (lockTaken) System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
 +                throw;
 +            }
++        }
++
++        private void EndSessionSilent()
++        {
++            int prevTop = _oldTop;
++            try
++            {
++                if (luaEnv.rawL != RealStatePtr.Zero)
++                    LuaAPI.lua_settop(luaEnv.rawL, prevTop);
++            }
++            finally
++            {
++                if (_stackTop > 0) _oldTop = _stack[--_stackTop];
++                System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
++            }
          }
  
          public void Invoke(int nRet)
-@@ -160,16 +174,28 @@
+         {
+-            int error = LuaAPI.lua_pcall(luaEnv.L, LuaAPI.lua_gettop(luaEnv.L) - _oldTop - 2, nRet, _oldTop + 1);
++            int error;
++            try
++            {
++                var L = luaEnv.L;
++                error = LuaAPI.lua_pcall(L, LuaAPI.lua_gettop(L) - _oldTop - 2, nRet, _oldTop + 1);
++            }
++            catch
++            {
++                EndSessionSilent();
++                throw;
++            }
              if (error != 0)
              {
                  var lastOldTop = _oldTop;
 -                _oldTop = _stack.Pop();
--                System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
--                luaEnv.ThrowExceptionFromError(lastOldTop);
 +                _oldTop = _stack[--_stackTop];
 +                try
 +                {
@@ -63,25 +88,132 @@
 +                {
 +                    System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
 +                }
-             }
-         }
- 
-         public void InvokeSessionEnd()
-         {
--            LuaAPI.lua_settop(luaEnv.L, _oldTop);
--            _oldTop = _stack.Pop();
--            System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
++            }
++        }
++
++        public void InvokeSessionEnd()
++        {
 +            try
 +            {
 +                LuaAPI.lua_settop(luaEnv.L, _oldTop);
 +            }
 +            finally
 +            {
-+                _oldTop = _stack[--_stackTop];
-+                System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
++                if (_stackTop > 0) _oldTop = _stack[--_stackTop];
+                 System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
+-                luaEnv.ThrowExceptionFromError(lastOldTop);
+-            }
+-        }
+-
+-        public void InvokeSessionEnd()
+-        {
+-            LuaAPI.lua_settop(luaEnv.L, _oldTop);
+-            _oldTop = _stack.Pop();
+-            System.Threading.Monitor.Exit(luaEnv.luaEnvLock);
 +            }
          }
  
+         public TResult InvokeSessionEndWithResult<TResult>()
+         {
+-            if (LuaAPI.lua_gettop(luaEnv.L) < _oldTop + 2)
+-            {
+-                InvokeSessionEnd();
+-                throw new InvalidOperationException("no result!");
+-            }
+-
+-            try
+-            {
++            try
++            {
++                var L = luaEnv.L;
++                if (LuaAPI.lua_gettop(L) < _oldTop + 2)
++                {
++                    throw new InvalidOperationException("no result!");
++                }
+                 TResult ret;
+-                luaEnv.translator.Get(luaEnv.L, _oldTop + 2, out ret);
++                luaEnv.translator.Get(L, _oldTop + 2, out ret);
+                 return ret;
+             }
+             finally
+             {
+-                InvokeSessionEnd();
++                EndSessionSilent();
+             }
+         }
+ 
+@@ -199,10 +249,10 @@
+             {
+                 luaEnv.translator.PushByType(luaEnv.L, p);
+             }
+-            catch (Exception e)
+-            {
+-                InvokeSessionEnd();
+-                throw e;
++            catch
++            {
++                EndSessionSilent();
++                throw;
+             }
+         }
+ 
+@@ -210,35 +260,35 @@
+         {
+             try
+             {
++                var L = luaEnv.L;
+                 for (int i = 0; i < ps.Length; i++)
+                 {
+-                    luaEnv.translator.PushByType<T>(luaEnv.L, ps[i]);
+-                }
+-            }
+-            catch (Exception e)
+-            {
+-                InvokeSessionEnd();
+-                throw e;
++                    luaEnv.translator.PushByType<T>(L, ps[i]);
++                }
++            }
++            catch
++            {
++                EndSessionSilent();
++                throw;
+             }
+         }
+ 
+         //pos start from 0
+         public void OutParam<TResult>(int pos, out TResult ret)
+         {
+-            if (LuaAPI.lua_gettop(luaEnv.L) < _oldTop + 2 + pos)
+-            {
+-                InvokeSessionEnd();
+-                throw new InvalidOperationException("no result in " + pos);
+-            }
+-
+-            try
+-            {
+-                luaEnv.translator.Get(luaEnv.L, _oldTop + 2 + pos, out ret);
+-            }
+-            catch (Exception e)
+-            {
+-                InvokeSessionEnd();
+-                throw e;
++            try
++            {
++                var L = luaEnv.L;
++                if (LuaAPI.lua_gettop(L) < _oldTop + 2 + pos)
++                {
++                    throw new InvalidOperationException("no result in " + pos);
++                }
++                luaEnv.translator.Get(L, _oldTop + 2 + pos, out ret);
++            }
++            catch
++            {
++                EndSessionSilent();
++                throw;
+             }
+         }
+ #endif
 --- a/Assets/XLua/Src/Editor/Hotfix.cs
 +++ b/Assets/XLua/Src/Editor/Hotfix.cs
 @@ -103,10 +103,24 @@
@@ -1383,3 +1515,66 @@
  #endif
  
          public LuaBase(int reference, LuaEnv luaenv)
+@@ -55,22 +56,27 @@
+             {
+                 if (luaReference != 0)
+                 {
++                    bool is_delegate = this is DelegateBridgeBase;
++                    if (disposeManagedResources)
++                    {
+ #if THREAD_SAFE || HOTFIX_ENABLE
+-                    lock (luaEnv.luaEnvLock)
++                        lock (luaEnv.luaEnvLock)
++                        {
++#endif
++                            if (!disposed)
++                            {
++                                luaEnv.translator.ReleaseLuaBase(luaEnv.L, luaReference, is_delegate);
++                                disposed = true;
++                            }
++#if THREAD_SAFE || HOTFIX_ENABLE
++                        }
++#endif
++                        return;
++                    }
++                    else // Finalizer thread: NEVER acquire luaEnv.luaEnvLock (prevents lock inversion with GC.WaitForPendingFinalizers)
+                     {
+-#endif
+-                        bool is_delegate = this is DelegateBridgeBase;
+-                        if (disposeManagedResources)
+-                        {
+-                            luaEnv.translator.ReleaseLuaBase(luaEnv.L, luaReference, is_delegate);
+-                        }
+-                        else //will dispse by LuaEnv.GC
+-                        {
+-                            luaEnv.equeueGCAction(new LuaEnv.GCAction { Reference = luaReference, IsDelegate = is_delegate });
+-                        }
+-#if THREAD_SAFE || HOTFIX_ENABLE
++                        luaEnv.equeueGCAction(new LuaEnv.GCAction { Reference = luaReference, IsDelegate = is_delegate });
+                     }
+-#endif
+                 }
+                 disposed = true;
+             }
+@@ -109,8 +115,21 @@
+             return pointer.ToInt32();
+         }
+ 
++        internal void CheckState(RealStatePtr L)
++        {
++            if (disposed)
++                throw new ObjectDisposedException(GetType().Name);
++            if (luaEnv == null || luaEnv.rawL == RealStatePtr.Zero)
++                throw new InvalidOperationException("LuaEnv has been disposed");
++            if (L == luaEnv.rawL) return;
++            var targetTranslator = ObjectTranslatorPool.Instance.Find(L);
++            if (!ReferenceEquals(targetTranslator, luaEnv.translator))
++                throw new InvalidOperationException("Cannot use a " + GetType().Name + " from a different LuaEnv!");
++        }
++
+         internal virtual void push(RealStatePtr L)
+         {
++            CheckState(L);
+             LuaAPI.lua_getref(L, luaReference);
+         }
+     }

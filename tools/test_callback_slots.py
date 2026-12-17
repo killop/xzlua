@@ -42,7 +42,7 @@ class CallbackSlots(unittest.TestCase):
             self.assertEqual(profile['plugin'],previous['plugin'])
             for source in ('CallbackSlots.cs','MethodDescription.cs','Accessors.cs'):
                 self.assertEqual(scripts[group]['XLua/Src/XZLua/'+source],
-                                 sha((ROOT/'runtime'/source).read_bytes()))
+                                 acceptance.ledger_runtime_sha(source))
             for host in parity.HOSTS:
                 self.assertEqual(profile[host]['observations'],previous[host]['observations'])
                 self.assertEqual(profile[host]['reusedInputs'],32)

@@ -528,12 +528,30 @@ namespace XLua
 
         // Vector tags and metatable references are local to the owning LuaEnv.
         int vector2Tag, vector3Tag;
+        bool vector2Replaced, vector3Replaced;
         int VectorTag(IntPtr state, int reference, int dimensions)
         {
+            ref bool replaced = ref (dimensions == 3 ? ref vector3Replaced : ref vector2Replaced);
             ref int tag = ref (dimensions == 3 ? ref vector3Tag : ref vector2Tag);
-            if (!UseInlineVectors) return 0;
+            if (!UseInlineVectors || replaced) return 0;
             if (tag == 0) tag = xzlua_vector_tag(state,reference,dimensions);
             return tag;
+        }
+
+        partial void OnMetatableReplaced(IntPtr state, Type type, int typeId)
+        {
+            if (type == typeof(Vector2))
+            {
+                vector2Replaced = true;
+                vector2Tag = 0;
+            }
+            else if (type == typeof(Vector3))
+            {
+                vector3Replaced = true;
+                vector3Tag = 0;
+            }
+            if (typeId > 0)
+                xzlua_vector_tag(state, typeId, 0);
         }
 
         bool WriteVector(IntPtr state, int index, int reference, Vector3 value, int dimensions)
@@ -623,6 +641,7 @@ namespace XLua
             var element = ElementOf(field.FieldType);
             if (element == Element.None || (element == Element.Text && (!field.IsPublic || field.IsStatic) ||
                 (element == Element.Vector2 || element == Element.Vector3) && !HasCustomOp(field.FieldType))) return;
+            if (HasCustomCaster(field.FieldType)) writable = false;
 #if XZLUA_FRESH_STRINGS
             if (element == Element.Text) writable = false;
 #endif
@@ -832,11 +851,8 @@ namespace XLua
             object o = bridgeBox[0];
             bridgeBox[0] = null;
             objects.ClearNativePublisher(index);
-            if (found != 0 && o != null && o.GetType().IsEnum)
-            {
-                if (enumMap.TryGetValue(o, out int objIndex) && objIndex == index)
-                    enumMap.Remove(o);
-            }
+            if (found != 0 && o != null)
+                ClearCachedObjectMapping(o, index);
             return true;
         }
 
@@ -844,9 +860,12 @@ namespace XLua
         {
             if (!NativePoolActive) return false;
             bridgeBox[0] = null;
-            xzlua_pool_replace(luaEnv.rawL, index, 1);
+            int replaced = xzlua_pool_replace(luaEnv.rawL, index, 1);
+            object o = bridgeBox[0];
             bridgeBox[0] = null;
             objects.ClearNativePublisher(index);
+            if (replaced != 0 && o != null)
+                ClearCachedObjectMapping(o, index);
             return true;
         }
 
@@ -855,7 +874,7 @@ namespace XLua
             typeId = 0;
             if (!nativeTypesActive || type == null) return false;
             int allowCreate = (!delayWrap.ContainsKey(type) && !aliasCfg.ContainsKey(type) &&
-                !privateAccessibleFlags.ContainsKey(type) &&
+                !privateAccessibleFlags.ContainsKey(type) && !HasAnyCustomCaster &&
                 !custom_push_funcs.ContainsKey(type) && !custom_get_funcs.ContainsKey(type) &&
                 (InternalGlobals.extensionMethodMap == null || !InternalGlobals.extensionMethodMap.ContainsKey(type))) ? 1 : 0;
             typeId = xzlua_find_native_type(state, type.TypeHandle.Value, allowCreate, out var plan);
@@ -906,7 +925,7 @@ namespace XLua
                 if (xzlua_adopt_native_type(state, typeId) != 0)
                 {
                     row.Id = typeId;
-                    row.Loaded = true;
+                    row.Status = LoadStatus.Ready;
                     row.Layout = plan;
                     typeMap[typeId] = type;
                 }

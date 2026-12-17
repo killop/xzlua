@@ -45,7 +45,7 @@ class SharedStorageTests(unittest.TestCase):
             self.assertEqual(stamps[group]['XLua/Src/XZLua/'+upstream.ZOBJECTS],sha(projected.encode()))
             for source in ('ObjectStorage.cs','LuaGcPacing.cs'):
                 self.assertEqual(stamps[group]['XLua/Src/XZLua/'+source],
-                                 sha((ROOT/'runtime'/source).read_bytes()))
+                                 acceptance.ledger_runtime_sha(source))
 
     def test_release_chain(self):
         builds = read('builds.json')
