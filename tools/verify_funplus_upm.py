@@ -14,6 +14,46 @@ import report
 import upm
 from workdirs import TEST_ROOT, work_directory
 
+UNEXPORTED_CS = r'''namespace UnexportedGame
+{
+    // Deliberately NO [LuaCallCSharp], NO [ReflectionUse], NO [Preserve], and NO C# callers.
+    public static class DirectUtil
+    {
+        public static int Compute(int x) => x * 7 + 3;
+    }
+
+    public sealed class OuterBox
+    {
+        public static class NestedCalc
+        {
+            public static int Double(int v) => v * 2;
+        }
+    }
+
+    public static class BracketTool
+    {
+        public static int Tag() => 99;
+    }
+
+    public static class CommentGhost { public static int Nope() => -1; }
+    public static class BlockGhost { public static int Nope() => -2; }
+    public static class StringGhost { public static int Nope() => -3; }
+}
+'''
+
+SCAN_PROBE_LUA = r'''-- CS.UnexportedGame.CommentGhost.Nope()
+--[[
+  CS.UnexportedGame.BlockGhost.Nope()
+]]
+local decoy = "CS.UnexportedGame.StringGhost.Nope()"
+local a = CS.UnexportedGame.DirectUtil.Compute(6)
+local UG = CS.UnexportedGame
+local NC = UG.OuterBox.NestedCalc
+local b = NC.Double(11)
+local c = CS["UnexportedGame"]["BracketTool"].Tag()
+return a, b, c
+'''
+
 SMOKE_RUNTIME = r'''using System;
 using System.Runtime.InteropServices;
 using UnityEngine;
@@ -49,7 +89,10 @@ namespace UnifiedSmoke
 #if !UNITY_EDITOR
             try
             {
-                Run();
+                if (Environment.GetEnvironmentVariable("XZ_LINK_TEST") == "1")
+                    RunLinkScanProbe();
+                else
+                    Run();
                 Application.Quit(0);
             }
             catch (Exception ex)
@@ -58,6 +101,27 @@ namespace UnifiedSmoke
                 Application.Quit(1);
             }
 #endif
+        }
+
+        public static void RunLinkScanProbe()
+        {
+            var ta = Resources.Load<TextAsset>("scan_probe.lua");
+            if (ta == null) throw new Exception("Missing Resources/scan_probe.lua.txt");
+            using (var env = new LuaEnv())
+            {
+                try
+                {
+                    var res = env.DoString(ta.text, "scan_probe");
+                    int a = Convert.ToInt32(res[0]);
+                    int b = Convert.ToInt32(res[1]);
+                    int c = Convert.ToInt32(res[2]);
+                    Debug.Log($"XZLINK_PLAYER|status=ok|a={a}|b={b}|c={c}");
+                }
+                catch (Exception ex)
+                {
+                    Debug.Log($"XZLINK_PLAYER|status=stripped|msg={ex.Message.Replace('\n', ' ').Replace('\r', ' ')}");
+                }
+            }
         }
 
         public static void Run()
@@ -174,6 +238,12 @@ namespace UnifiedSmokeEditor
             if (string.IsNullOrEmpty(outDir)) throw new Exception("Missing XZ_OUT_BIN");
             Directory.CreateDirectory(outDir);
 
+            string stripEnv = Environment.GetEnvironmentVariable("XZ_STRIP");
+            if (stripEnv == "High")
+                PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.Standalone, ManagedStrippingLevel.High);
+            else
+                PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.Standalone, ManagedStrippingLevel.Minimal);
+
             string scenePath = "Assets/Smoke.unity";
             var opts = new BuildPlayerOptions
             {
@@ -253,6 +323,8 @@ def verify_live(pkg_dir, work, unity):
         'com.unity.modules.jsonserialize': '1.0.0',
     }))
     upm.put(project / 'Assets/SmokeRunner.cs', SMOKE_RUNTIME)
+    upm.put(project / 'Assets/UnexportedTypes.cs', UNEXPORTED_CS)
+    upm.put(project / 'Assets/Resources/scan_probe.lua.txt', SCAN_PROBE_LUA)
     upm.put(project / 'Assets/Editor/SmokeHarness.cs', SMOKE_EDITOR)
 
     # Step 1: Verify manifest, upstream commit IDs, W^X guard, SettingsProvider, and default E1
@@ -341,7 +413,7 @@ def verify_live(pkg_dir, work, unity):
         print(f'  Player {eng} PASSED ({build_s}s): {kv}', flush=True)
 
     # Step 5: Switch back to default E1 and confirm clean restore
-    print('[5/5] Restoring engine back to default E1...', flush=True)
+    print('[5/6] Restoring engine back to default E1...', flush=True)
     sw_back = work / 'switch-back-aot.log'
     run_unity(unity, project, 'CSObjectWrapEditor.XZLuaEngineSwitcher.SwitchEngineFromCommandLine',
               sw_back, dict(base_env, XZ_ENGINE='E1'))
@@ -352,6 +424,52 @@ def verify_live(pkg_dir, work, unity):
           'restore to E1 iOS/libxlua.a mismatch')
     check(Path(str(ios_restored) + '.meta').read_bytes() == (pkg_dir / 'Runtime/Plugins/iOS/libxlua.a.meta').read_bytes(),
           'restore to E1 iOS/libxlua.a.meta GUID drift')
+
+    # Step 6: High-stripping A/B verification of Lua CS.* Auto-Link Scanner!
+    print('[6/6] Running High-stripping A/B test for Lua CS.* Link Scanner (Off vs AutoPreserve)...', flush=True)
+    # 6a. Control (Off + High stripping) -> unexported C# classes MUST be stripped!
+    ps_path = project / 'ProjectSettings/XZLuaSettings.json'
+    ps = json.loads(ps_path.read_text('utf8'))
+    ps['linkScanMode'] = 'Off'
+    ps['luaSourceRoots'] = ['Assets/Resources']
+    ps['luaFileExtensions'] = ['.lua', '.lua.txt']
+    upm.put(ps_path, ps)
+    out_off = work / 'bin-strip-off'
+    run_unity(unity, project, 'UnifiedSmokeEditor.Harness.BuildPlayer',
+              work / 'build-strip-off.log', dict(base_env, XZ_OUT_BIN=str(out_off), XZ_STRIP='High'))
+    log_off = work / 'player-strip-off.log'
+    subprocess.run(
+        [str(out_off / 'Control.exe'), '-batchmode', '-nographics', '-logFile', str(log_off)],
+        cwd=str(out_off), env=dict(os.environ, **base_env, XZ_LINK_TEST='1'), timeout=120, check=True,
+    )
+    off_line = next((l for l in log_off.read_text('utf8', errors='replace').splitlines() if l.startswith('XZLINK_PLAYER|')), None)
+    check(off_line is not None and 'status=stripped' in off_line, f'Expected High stripping to strip unexported types when Off: {off_line}')
+    print('  High-strip (Off) confirmed stripped:', off_line, flush=True)
+
+    # 6b. Treatment (AutoPreserve + High stripping) -> scanner discovers direct, alias+nested, and bracket CS.* types!
+    scan_log = work / 'scan-auto.log'
+    run_unity(unity, project, 'CSObjectWrapEditor.XZLuaLinkScanner.ScanFromCommandLine',
+              scan_log, dict(base_env, XZ_LINK_SCAN_MODE='AutoPreserve'))
+    scan_rep = json.loads((project / 'Library/XZLua/lua-scan-report.json').read_text('utf8'))
+    preserved_names = {h['linkFullName'] for h in scan_rep['hits'] if not h['alreadyConfigured']}
+    for expected_type in ('UnexportedGame.DirectUtil', 'UnexportedGame.OuterBox/NestedCalc', 'UnexportedGame.BracketTool'):
+        check(expected_type in preserved_names, f'Scanner missed {expected_type}: {preserved_names}')
+    for ghost in ('CommentGhost', 'BlockGhost', 'StringGhost'):
+        check(all(ghost not in h['fullName'] for h in scan_rep['hits']), f'False positive from comment/string: {ghost}')
+        check(all(ghost not in u['chain'] for u in scan_rep['unresolved']), f'Unresolved false positive: {ghost}')
+
+    out_on = work / 'bin-strip-auto'
+    run_unity(unity, project, 'UnifiedSmokeEditor.Harness.BuildPlayer',
+              work / 'build-strip-auto.log', dict(base_env, XZ_OUT_BIN=str(out_on), XZ_STRIP='High'))
+    log_on = work / 'player-strip-auto.log'
+    subprocess.run(
+        [str(out_on / 'Control.exe'), '-batchmode', '-nographics', '-logFile', str(log_on)],
+        cwd=str(out_on), env=dict(os.environ, **base_env, XZ_LINK_TEST='1'), timeout=120, check=True,
+    )
+    on_line = next((l for l in log_on.read_text('utf8', errors='replace').splitlines() if l.startswith('XZLINK_PLAYER|')), None)
+    check(on_line is not None and 'status=ok|a=45|b=22|c=99' in on_line,
+          f'AutoPreserve failed to preserve unexported Lua CS.* types under High stripping: {on_line}')
+    print('  High-strip (AutoPreserve) PASSED:', on_line, flush=True)
 
     proof = dict(
         unity=report.UNITY,
@@ -366,6 +484,15 @@ def verify_live(pkg_dir, work, unity):
         wxGuardVerified=True,
         engines=results,
         restoredToDefault=True,
+        linkScannerHighStrip=dict(
+            controlStripped=True,
+            autoPreserveSucceeded=True,
+            scannedFiles=scan_rep['scannedFiles'],
+            resolvedTypes=scan_rep['resolvedTypes'],
+            additionalPreserved=sorted(preserved_names),
+            ghostFalsePositives=0,
+            playerOutput=on_line,
+        ),
     )
     out_json = work / 'switch_verification.json'
     upm.put(out_json, proof)

@@ -49,6 +49,16 @@
   python -B tools/funplus_upm.py --overlay dist/0.2.14/com.funplus.xzlua E1 ios-arm64 path/to/libxlua.a
   ```
 
+### Lua `CS.*` 自动防裁剪 `link.xml` 扫描器（可选增量层）
+
+在 `Project Settings → XZLua` 中提供 **Lua `CS.*` Auto-Link Scanner**（配置持久化在 `ProjectSettings/XZLuaSettings.json`）：
+
+- **三种模式**：
+  - `Off`（默认）：沿用原有 `[LuaCallCSharp]` + `[ReflectionUse]` 自动生成 `Assets/XZLuaGenerated/link.xml`。
+  - `WarnOnly`：构建前跑 Lua 5.3 词法扫描（自动剔除 `--` / `--[[...]]` 注释与字符串字面量，识别 `CS.A.B`、单文件别名 `local X = CS.A; X.B` 及 `CS["A"]["B"]` 下标访问，支持嵌套类 `Outer/Inner`），打印未加入显式白名单的漏配类型与未解析引用警告，不修改裁剪规则。
+  - `AutoPreserve`：只把尚未被 `[LuaCallCSharp]`/`[ReflectionUse]` 覆盖的增量类型输出至 `Library/XZLua/link.lua-scan.xml`，并通过 Unity 官方 `IUnityLinkerProcessor.GenerateAdditionalLinkXmlFile` 在 IL2CPP 构建期自动注入 `UnityLinker`（不污染 `Assets/`，也支持勾选同步导出至 `Assets/XZLuaGenerated/LuaScan/link.xml`）。
+- 界面内提供 **`Scan Lua CS.* Now`** 实时预览（新增防裁剪清单、未解析引用 `file:line` 警告与完整 XML 预览），CLI 入口为 `-executeMethod CSObjectWrapEditor.XZLuaLinkScanner.ScanFromCommandLine`。热更脚本未来可能调用的底层通用类仍建议保留显式 `[ReflectionUse]` / 手写 `link.xml` 白名单。
+
 ---
 
 ## 历史分档组装与绑定规则（`0.2.1` – `0.2.13`）

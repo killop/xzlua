@@ -95,9 +95,11 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         settings_cs = (ui_dir / 'XZLuaSettings.cs').read_text('utf8')
         switcher_cs = (ui_dir / 'XZLuaEngineSwitcher.cs').read_text('utf8')
         provider_cs = (ui_dir / 'XZLuaSettingsProvider.cs').read_text('utf8')
+        scanner_cs = (ui_dir / 'XZLuaLinkScanner.cs').read_text('utf8')
 
         self.assertIn('ProjectSettings/XZLuaSettings.json', settings_cs)
         self.assertIn('public string engine = "E1";', settings_cs)
+        self.assertIn('enum XZLuaLinkScanMode', settings_cs)
         self.assertIn('com.funplus.xzlua', switcher_cs)
         self.assertIn('IPreprocessBuildWithReport', switcher_cs)
         self.assertIn('ValidateBuildTarget', switcher_cs)
@@ -107,6 +109,11 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         self.assertIn('Project/XZLua', provider_cs)
         self.assertIn('XLua/XZLua Settings...', provider_cs)
         self.assertIn('Copy SHA', provider_cs)
+        self.assertIn('DrawLinkScannerSection', provider_cs)
+        self.assertIn('IUnityLinkerProcessor', scanner_cs)
+        self.assertIn('GenerateAdditionalLinkXmlFile', scanner_cs)
+        self.assertIn('ExtractChainsFromLua', scanner_cs)
+        self.assertIn('ScanFromCommandLine', scanner_cs)
 
     def test_overlay_supports_ios_macos_ps5_and_blocks_e2_wx(self):
         with scratch() as tmp:
@@ -171,6 +178,20 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
             self.assertTrue(row['nativeFastPathActive'])
             self.assertEqual(row['abiMask'], 0x1FF)
             self.assertEqual((row['sum'], row['hp'], row['vec']), (500500, 123, 15))
+
+    def test_live_unity_high_stripping_lua_link_scanner_ab(self):
+        proof = json.loads(PROOF.read_text('utf8'))
+        ls = proof['linkScannerHighStrip']
+        self.assertTrue(ls['controlStripped'])
+        self.assertTrue(ls['autoPreserveSucceeded'])
+        self.assertEqual(ls['ghostFalsePositives'], 0)
+        self.assertEqual(ls['playerOutput'], 'XZLINK_PLAYER|status=ok|a=45|b=22|c=99')
+        for expected in (
+            'UnexportedGame.DirectUtil',
+            'UnexportedGame.OuterBox/NestedCalc',
+            'UnexportedGame.BracketTool',
+        ):
+            self.assertIn(expected, ls['additionalPreserved'])
 
 
 if __name__ == '__main__':

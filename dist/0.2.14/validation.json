@@ -6,8 +6,8 @@
   "defaultEngine": "E1",
   "folder": "com.funplus.xzlua",
   "archive": "com.funplus.xzlua-0.2.14.tgz",
-  "sha256": "422e4294adbc41cd8b2402e17f7dc1f5cdedc391d28abe62ba2f3e4a77440c42",
-  "content": "a5da1708c3b5eaa866b8974d5de627f6a7a3aed9003d803499c5c09326a8f184",
+  "sha256": "f8404668e7db54ed4ada29c4efe5de2de8c70bde4fdc1488691595727918bba3",
+  "content": "905b8767f7553910005d237b9bca1e25a52b19d5964144dce113ff9f6ca2474d",
   "native": {
     "inputs": "0677f207084dcbf3d9cdae35aeeb90fe2ac11c4a2e0e73e9ef407cd4725dbec0",
     "dlls": {

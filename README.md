@@ -123,7 +123,7 @@ XZLua 保留腾讯 [xLua v2.1.16](vendor/Tencent-xLua)（`e961a93675468fb402acbe
 
 ### 2. 在 Unity UI / CI 中切换引擎
 
-- **Editor UI**：打开 **`Project Settings → XZLua`**（或菜单 **`XLua → XZLua Settings...`**），在 `D+` / `E1` / `E2` 间单选并点击 **`Apply Engine`**；界面同时展示各档位兼容的 xLua / 参考 ZLua / ZLuaVM Commit ID、插件 SHA-256 与 iOS/PS5 W^X 守卫状态。
+- **Editor UI**：打开 **`Project Settings → XZLua`**（或菜单 **`XLua → XZLua Settings...`**），在 `D+` / `E1` / `E2` 间单选并点击 **`Apply Engine`**；界面同时展示各档位兼容的 xLua / 参考 ZLua / ZLuaVM Commit ID、插件 SHA-256、iOS/PS5 W^X 守卫状态，以及可选的 **Lua `CS.*` 防裁剪自动 `link.xml` 扫描器**（`Off` / `WarnOnly` / `AutoPreserve`，支持实时预览并经 `IUnityLinkerProcessor` 在 IL2CPP 构建期自动注入）。
 - **CI / 批处理**：设置环境变量 `XZ_ENGINE=D+|E1|E2` 并执行 `-executeMethod CSObjectWrapEditor.XZLuaEngineSwitcher.SwitchEngineFromCommandLine`。
 - **源码重建统一包与离线回归**：
 
@@ -134,7 +134,7 @@ python -B tools/funplus_upm.py
 # 按引擎合入 iOS / macOS / 私有 PS5 原生二进制（自动拒绝 E2 合入 iOS/PS5）
 python -B tools/funplus_upm.py --overlay dist/0.2.14/com.funplus.xzlua E1 ios-arm64 path\to\libxlua.a
 
-# 运行全部 186 项离线回归测试（无需 Unity，约 5 秒）
+# 运行全部 187 项离线回归测试（无需 Unity，约 6 秒）
 python -B -m unittest discover -s tools -t tools
 ```
 
@@ -189,11 +189,11 @@ using (var env = new LuaEnv())
 
 ```text
 dist/0.2.14/com.funplus.xzlua/  统一单包 Unity Package（含 D+/E1/E2 三档插件、切换器与 Project Settings UI）
-upm/Editor/                     统一单包 Editor 源码（XZLuaSettings、XZLuaEngineSwitcher、XZLuaSettingsProvider）
+upm/Editor/                     统一单包 Editor 源码（XZLuaSettings、XZLuaEngineSwitcher、XZLuaSettingsProvider、XZLuaLinkScanner）
 runtime/                        共享 C# 绑定运行时、按需签名执行器与自动代码生成器（Editor Mono & IL2CPP 共用）
 native/                         跨平台 C/C++ 原生桥接、对象池、ABI 自检与五端适配层（冻结上游置于 native/xlua、native/zluavm）
 patches/                        对锁定 xLua v2.1.16 源码的最小可重放补丁集
-tools/                          构建、UPM 打包、跨平台交叉编译验证、全套基准探针与 186 项自动化测试
+tools/                          构建、UPM 打包、跨平台交叉编译验证、全套基准探针与 187 项自动化测试
 reports/                        各版本（0.2.1 – 0.2.14）已核验实测报告与原始 JSON/CSV 证据
 docs/                           安装、绑定语义与五端跨平台指南
 baselines/                      锁定上游依赖校验清单（xLua / ZLua / Lua 5.3.5）

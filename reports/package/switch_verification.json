@@ -5,7 +5,7 @@
     "version": "0.2.14",
     "protocol": 2,
     "defaultEngine": "E1",
-    "content": "a5da1708c3b5eaa866b8974d5de627f6a7a3aed9003d803499c5c09326a8f184"
+    "content": "905b8767f7553910005d237b9bca1e25a52b19d5964144dce113ff9f6ca2474d"
   },
   "uiCheck": {
     "pkg": "com.funplus.xzlua",
@@ -17,7 +17,7 @@
   "engines": {
     "E1": {
       "tag": "aot",
-      "buildSeconds": 34.47,
+      "buildSeconds": 42.97,
       "pluginSha256": "3a6b597f8f908e5f68fad6014b81a579b30cdd918f7649db065e5d0f0a5a6cb5",
       "inlineVectors": true,
       "jitEnabled": 0,
@@ -30,7 +30,7 @@
     },
     "D+": {
       "tag": "bridge",
-      "buildSeconds": 10.14,
+      "buildSeconds": 17.19,
       "pluginSha256": "6b6a1c4561028ad10a0e4004e2f217619ce0bb21e1497ef9a4076c7bcb09c7d1",
       "inlineVectors": false,
       "jitEnabled": 0,
@@ -43,7 +43,7 @@
     },
     "E2": {
       "tag": "jit",
-      "buildSeconds": 7.03,
+      "buildSeconds": 16.91,
       "pluginSha256": "9f5f468e353a892919674d428b4066e16fac83ee3a9a3a22d1c178d486a215ab",
       "inlineVectors": true,
       "jitEnabled": 1,
@@ -55,5 +55,18 @@
       "vec": 15
     }
   },
-  "restoredToDefault": true
+  "restoredToDefault": true,
+  "linkScannerHighStrip": {
+    "controlStripped": true,
+    "autoPreserveSucceeded": true,
+    "scannedFiles": 1,
+    "resolvedTypes": 3,
+    "additionalPreserved": [
+      "UnexportedGame.BracketTool",
+      "UnexportedGame.DirectUtil",
+      "UnexportedGame.OuterBox/NestedCalc"
+    ],
+    "ghostFalsePositives": 0,
+    "playerOutput": "XZLINK_PLAYER|status=ok|a=45|b=22|c=99"
+  }
 }

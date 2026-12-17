@@ -61,6 +61,13 @@ namespace CSObjectWrapEditor
         }
     }
 
+    public enum XZLuaLinkScanMode
+    {
+        Off = 0,
+        WarnOnly = 1,
+        AutoPreserve = 2
+    }
+
     [Serializable]
     public sealed class XZLuaProjectSettings
     {
@@ -70,7 +77,29 @@ namespace CSObjectWrapEditor
         public bool pendingEditorRestart;
         public string lastAppliedEngine = "";
 
+        // Lua CS.* static link.xml scanner settings
+        public string linkScanMode = "Off"; // Off | WarnOnly | AutoPreserve
+        public string[] luaSourceRoots = new[] { "Assets" };
+        public string[] luaFileExtensions = new[] { ".lua", ".lua.txt" };
+        public string[] linkScanExcludePrefixes = new[] { "UnityEditor.", "CSObjectWrapEditor." };
+        public bool linkScanFailOnUnresolved;
+        public bool linkScanExportToAssets;
+
         public const string RelativePath = "ProjectSettings/XZLuaSettings.json";
+
+        public XZLuaLinkScanMode GetLinkScanMode()
+        {
+            if (string.Equals(linkScanMode, "AutoPreserve", StringComparison.OrdinalIgnoreCase))
+                return XZLuaLinkScanMode.AutoPreserve;
+            if (string.Equals(linkScanMode, "WarnOnly", StringComparison.OrdinalIgnoreCase))
+                return XZLuaLinkScanMode.WarnOnly;
+            return XZLuaLinkScanMode.Off;
+        }
+
+        public void SetLinkScanMode(XZLuaLinkScanMode mode)
+        {
+            linkScanMode = mode.ToString();
+        }
 
         public static string FullPath =>
             Path.GetFullPath(Path.Combine(Application.dataPath, "..", RelativePath));
@@ -85,6 +114,13 @@ namespace CSObjectWrapEditor
                 var loaded = JsonUtility.FromJson<XZLuaProjectSettings>(File.ReadAllText(path, Encoding.UTF8));
                 if (loaded == null) return new XZLuaProjectSettings();
                 if (string.IsNullOrEmpty(loaded.engine)) loaded.engine = "E1";
+                if (string.IsNullOrEmpty(loaded.linkScanMode)) loaded.linkScanMode = "Off";
+                if (loaded.luaSourceRoots == null || loaded.luaSourceRoots.Length == 0)
+                    loaded.luaSourceRoots = new[] { "Assets" };
+                if (loaded.luaFileExtensions == null || loaded.luaFileExtensions.Length == 0)
+                    loaded.luaFileExtensions = new[] { ".lua", ".lua.txt" };
+                if (loaded.linkScanExcludePrefixes == null)
+                    loaded.linkScanExcludePrefixes = new[] { "UnityEditor.", "CSObjectWrapEditor." };
                 return loaded;
             }
             catch (Exception ex)

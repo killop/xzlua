@@ -432,6 +432,19 @@ def refresh_validation(pkg_dir, *, write_tarball=True):
     return val
 
 
+def sync_editor(pkg_dir):
+    """Sync upm/Editor/*.cs into an existing multi-platform com.funplus.xzlua without disturbing prebuilt plugins."""
+    pkg = Path(pkg_dir)
+    check((pkg / 'package.json').is_file(), 'expected com.funplus.xzlua package directory')
+    ui_files = sorted(UI_EDITOR_DIR.glob('*.cs'))
+    check(len(ui_files) >= 4, 'missing unified Editor UI scripts')
+    for cs in ui_files:
+        upm.put(pkg / 'Editor/XZLua' / cs.name, cs.read_bytes())
+    _write_package_meta(pkg)
+    _cache_plugin_metas(pkg)
+    return refresh_validation(pkg, write_tarball=True)
+
+
 def overlay(pkg_dir, engine_id, target, binary_path, *, update_validation=False):
     """Overlay an extra platform binary (ios-arm64 / macos-universal / linux-x86_64 / ps5) into one engine."""
     pkg = Path(pkg_dir)
@@ -532,7 +545,7 @@ def verify(pkg_dir, *, tarball=None):
                 check(Path(str(active) + '.meta').is_file(), f'missing .meta for {active}')
 
     # Verify Editor UI scripts exist
-    for name in ('XZLuaSettings.cs', 'XZLuaEngineSwitcher.cs', 'XZLuaSettingsProvider.cs'):
+    for name in ('XZLuaSettings.cs', 'XZLuaEngineSwitcher.cs', 'XZLuaSettingsProvider.cs', 'XZLuaLinkScanner.cs'):
         check((pkg / 'Editor/XZLua' / name).is_file(), 'missing Editor UI script: ' + name)
         check((pkg / 'Editor/XZLua' / (name + '.meta')).is_file(), 'missing .meta: ' + name)
 
@@ -561,6 +574,8 @@ def main():
                         help='overlay extra platform plugin into an engine inside com.funplus.xzlua')
     parser.add_argument('--refresh-validation', type=Path, default=None,
                         help='verify and refresh validation.json + tarball for an existing com.funplus.xzlua')
+    parser.add_argument('--sync-editor', type=Path, default=None,
+                        help='sync upm/Editor/*.cs into an existing multi-platform com.funplus.xzlua')
     args = parser.parse_args()
     if args.verify:
         cfg = verify(args.verify)
@@ -568,6 +583,9 @@ def main():
     elif args.overlay:
         res = overlay(*args.overlay)
         print(json.dumps(res, indent=2))
+    elif args.sync_editor:
+        val = sync_editor(args.sync_editor)
+        print(json.dumps(val, indent=2, ensure_ascii=False))
     elif args.refresh_validation:
         val = refresh_validation(args.refresh_validation, write_tarball=True)
         print(json.dumps(val, indent=2, ensure_ascii=False))

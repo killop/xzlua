@@ -13,6 +13,11 @@ namespace CSObjectWrapEditor
         static MessageType statusType = MessageType.None;
         static bool showAllVersions;
         static bool showPluginHashes;
+        static XZLuaLinkScanReport lastScanReport;
+        static bool showScanTypes;
+        static bool showScanUnresolved;
+        static bool showScanXml;
+        static Vector2 scanXmlScroll;
 
         [MenuItem("XLua/XZLua Settings...", false, 100)]
         static void OpenSettingsWindow()
@@ -192,6 +197,128 @@ namespace CSObjectWrapEditor
                     DrawUpstreamBox(entry);
                 }
             }
+
+            EditorGUILayout.Space(10);
+            DrawLinkScannerSection(settings);
+        }
+
+        static void DrawLinkScannerSection(XZLuaProjectSettings settings)
+        {
+            EditorGUILayout.LabelField("Lua CS.* Auto-Link Scanner (IL2CPP Stripping Protection)", EditorStyles.boldLabel);
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField(
+                    "Scans Lua scripts for static CS.* references (including local aliases & CS[\"...\"]), " +
+                    "resolves Player C# types not already in [LuaCallCSharp]/[ReflectionUse], and feeds an incremental link.xml to UnityLinker.",
+                    EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.Space(4);
+
+                var currentMode = settings.GetLinkScanMode();
+                var newMode = (XZLuaLinkScanMode)EditorGUILayout.EnumPopup("Build Scan Mode", currentMode);
+
+                string rootsText = string.Join(", ", settings.luaSourceRoots ?? new[] { "Assets" });
+                string newRootsText = EditorGUILayout.TextField("Lua Source Folders", rootsText);
+
+                string extsText = string.Join(", ", settings.luaFileExtensions ?? new[] { ".lua", ".lua.txt" });
+                string newExtsText = EditorGUILayout.TextField("Lua File Extensions", extsText);
+
+                string exclText = string.Join(", ", settings.linkScanExcludePrefixes ?? Array.Empty<string>());
+                string newExclText = EditorGUILayout.TextField("Exclude Type Prefixes", exclText);
+
+                bool failUnresolved = EditorGUILayout.ToggleLeft("Fail IL2CPP build when unresolved CS.* references are found", settings.linkScanFailOnUnresolved);
+                bool exportToAssets = EditorGUILayout.ToggleLeft("Also export owned link.xml to Assets/XZLuaGenerated/LuaScan/link.xml", settings.linkScanExportToAssets);
+
+                if (newMode != currentMode || newRootsText != rootsText || newExtsText != extsText ||
+                    newExclText != exclText || failUnresolved != settings.linkScanFailOnUnresolved ||
+                    exportToAssets != settings.linkScanExportToAssets)
+                {
+                    settings.SetLinkScanMode(newMode);
+                    settings.luaSourceRoots = SplitCsv(newRootsText, new[] { "Assets" });
+                    settings.luaFileExtensions = SplitCsv(newExtsText, new[] { ".lua", ".lua.txt" });
+                    settings.linkScanExcludePrefixes = SplitCsv(newExclText, Array.Empty<string>());
+                    settings.linkScanFailOnUnresolved = failUnresolved;
+                    settings.linkScanExportToAssets = exportToAssets;
+                    settings.Save();
+                }
+
+                EditorGUILayout.Space(4);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button("Scan Lua CS.* Now", GUILayout.Height(24), GUILayout.Width(160)))
+                    {
+                        lastScanReport = XZLuaLinkScanner.RunScan(settings, writeOutputs: true);
+                        showScanTypes = lastScanReport.additionalPreservedTypes > 0;
+                        showScanUnresolved = lastScanReport.unresolvedCount > 0;
+                    }
+                    using (new EditorGUI.DisabledScope(lastScanReport == null || string.IsNullOrEmpty(lastScanReport.generatedXml)))
+                    {
+                        if (GUILayout.Button("Copy Generated XML", GUILayout.Height(24), GUILayout.Width(150)))
+                            EditorGUIUtility.systemCopyBuffer = lastScanReport.generatedXml;
+                    }
+                }
+
+                if (lastScanReport != null)
+                {
+                    EditorGUILayout.Space(4);
+                    EditorGUILayout.HelpBox(
+                        $"Scanned {lastScanReport.scannedFiles} Lua file(s) in {lastScanReport.elapsedMs:F1} ms | " +
+                        $"CS.* chains: {lastScanReport.totalChains} | Resolved C# types: {lastScanReport.resolvedTypes} " +
+                        $"(Already configured: {lastScanReport.alreadyConfiguredTypes}, Additional auto-preserve: {lastScanReport.additionalPreservedTypes}) | " +
+                        $"Unresolved: {lastScanReport.unresolvedCount}",
+                        lastScanReport.unresolvedCount > 0 ? MessageType.Warning : MessageType.Info);
+
+                    showScanTypes = EditorGUILayout.Foldout(showScanTypes, $"Additional Auto-Preserved Types ({lastScanReport.additionalPreservedTypes})", true);
+                    if (showScanTypes && lastScanReport.hits != null)
+                    {
+                        int shown = 0;
+                        foreach (var h in lastScanReport.hits)
+                        {
+                            if (h.alreadyConfigured) continue;
+                            EditorGUILayout.LabelField($"[{h.assembly}] {h.linkFullName}  ({h.firstLocation}, x{h.referenceCount})", EditorStyles.miniLabel);
+                            if (++shown >= 50)
+                            {
+                                EditorGUILayout.LabelField("... (see Library/XZLua/lua-scan-report.json for full list)", EditorStyles.miniLabel);
+                                break;
+                            }
+                        }
+                    }
+
+                    showScanUnresolved = EditorGUILayout.Foldout(showScanUnresolved, $"Unresolved CS.* References ({lastScanReport.unresolvedCount})", true);
+                    if (showScanUnresolved && lastScanReport.unresolved != null)
+                    {
+                        int shown = 0;
+                        foreach (var u in lastScanReport.unresolved)
+                        {
+                            EditorGUILayout.LabelField($"CS.{u.chain}  ({u.location})", EditorStyles.miniLabel);
+                            if (++shown >= 50)
+                            {
+                                EditorGUILayout.LabelField("... (see Library/XZLua/lua-scan-report.json for full list)", EditorStyles.miniLabel);
+                                break;
+                            }
+                        }
+                    }
+
+                    showScanXml = EditorGUILayout.Foldout(showScanXml, "Preview Generated link.xml (" + lastScanReport.xmlPath + ")", true);
+                    if (showScanXml)
+                    {
+                        scanXmlScroll = EditorGUILayout.BeginScrollView(scanXmlScroll, GUILayout.MaxHeight(160));
+                        EditorGUILayout.TextArea(lastScanReport.generatedXml ?? "", EditorStyles.miniLabel);
+                        EditorGUILayout.EndScrollView();
+                    }
+                }
+            }
+        }
+
+        static string[] SplitCsv(string text, string[] fallback)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return fallback;
+            var list = new List<string>();
+            foreach (var part in text.Split(','))
+            {
+                string trimmed = part.Trim();
+                if (!string.IsNullOrEmpty(trimmed)) list.Add(trimmed);
+            }
+            return list.Count > 0 ? list.ToArray() : fallback;
         }
 
         static void DrawUpstreamBox(XZLuaEngineEntry entry)
