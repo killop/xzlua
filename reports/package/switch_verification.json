@@ -2,23 +2,31 @@
   "unity": "2022.3.62f2",
   "package": {
     "name": "com.funplus.xzlua",
-    "version": "0.2.14",
+    "version": "0.2.15",
     "protocol": 2,
     "defaultEngine": "E1",
-    "content": "905b8767f7553910005d237b9bca1e25a52b19d5964144dce113ff9f6ca2474d"
+    "content": "cdd1dd7407ec06bc7f026861cb1f7d1e2e24771ec660a38fbfca77e8f355b8dc"
   },
   "uiCheck": {
     "pkg": "com.funplus.xzlua",
-    "ver": "0.2.14",
+    "ver": "0.2.15",
     "detected": "E1",
-    "engines": "D+,E1,E2"
+    "engines": "D+,E1,E2",
+    "scanUnlocked": "True"
   },
   "wxGuardVerified": true,
+  "buildGuardAutoSyncBeforePlayerBindings": true,
+  "killSwitchProof": {
+    "nativeFastPathActive": false,
+    "abiMask": 0,
+    "sum": 5050,
+    "hp": 107
+  },
   "engines": {
     "E1": {
       "tag": "aot",
-      "buildSeconds": 42.97,
-      "pluginSha256": "3a6b597f8f908e5f68fad6014b81a579b30cdd918f7649db065e5d0f0a5a6cb5",
+      "buildSeconds": 32.47,
+      "pluginSha256": "af27b8d630e67afba35ab676bc9bb44a278543fd77cd638aed8ec2ee868622a1",
       "inlineVectors": true,
       "jitEnabled": 0,
       "jitEntries": 0,
@@ -26,12 +34,14 @@
       "abiMask": 511,
       "sum": 500500,
       "hp": 123,
-      "vec": 15
+      "vec": 15,
+      "mixed12Check": 85,
+      "cctorMarker": 777
     },
     "D+": {
       "tag": "bridge",
-      "buildSeconds": 17.19,
-      "pluginSha256": "6b6a1c4561028ad10a0e4004e2f217619ce0bb21e1497ef9a4076c7bcb09c7d1",
+      "buildSeconds": 10.27,
+      "pluginSha256": "c0a79c3320d4bda7bf68afef7dd3bd320a4273351849ed0583b103d012491076",
       "inlineVectors": false,
       "jitEnabled": 0,
       "jitEntries": 0,
@@ -39,12 +49,14 @@
       "abiMask": 511,
       "sum": 500500,
       "hp": 123,
-      "vec": 15
+      "vec": 15,
+      "mixed12Check": 85,
+      "cctorMarker": 777
     },
     "E2": {
       "tag": "jit",
-      "buildSeconds": 16.91,
-      "pluginSha256": "9f5f468e353a892919674d428b4066e16fac83ee3a9a3a22d1c178d486a215ab",
+      "buildSeconds": 7.08,
+      "pluginSha256": "4d739b68156b5dfb5593068df8740f85814bc91a628e304489951bb6fcd8ab47",
       "inlineVectors": true,
       "jitEnabled": 1,
       "jitEntries": 64,
@@ -52,21 +64,29 @@
       "abiMask": 511,
       "sum": 500500,
       "hp": 123,
-      "vec": 15
+      "vec": 15,
+      "mixed12Check": 85,
+      "cctorMarker": 777
     }
   },
   "restoredToDefault": true,
   "linkScannerHighStrip": {
     "controlStripped": true,
     "autoPreserveSucceeded": true,
+    "ignoreIfMissingPresent": true,
     "scannedFiles": 1,
-    "resolvedTypes": 3,
+    "resolvedTypes": 7,
+    "unresolvedCount": 0,
     "additionalPreserved": [
+      "System.Collections.Generic.List`1",
+      "UnexportedGame.AliasRootTool",
       "UnexportedGame.BracketTool",
       "UnexportedGame.DirectUtil",
+      "UnexportedGame.GenericArgItem",
+      "UnexportedGame.GlobalRootTool",
       "UnexportedGame.OuterBox/NestedCalc"
     ],
     "ghostFalsePositives": 0,
-    "playerOutput": "XZLINK_PLAYER|status=ok|a=45|b=22|c=99"
+    "playerOutput": "XZLINK_PLAYER|status=ok|a=45|b=22|c=99|d=7|e=8"
   }
 }
