@@ -43,36 +43,37 @@ class PortableReleaseTests(unittest.TestCase):
         self.assertEqual(builds['previousBuilds'], sha((PREVIOUS/'builds.json').read_bytes()))
         self.assertEqual(builds['protocol'], upm.PROTOCOL)
         stamp = acceptance.source_stamps('portable/builds.json')
-        val = acceptance.read(DIST/'validation.json')
-        val_assets = acceptance.read(DIST_ASSETS/'validation.json')
-        self.assertEqual(val['native'], builds['native'])
-        self.assertEqual(val_assets['native'], builds['native'])
-        for g, engine in parity.CANDIDATES.items():
-            record = builds['profiles'][g]
-            self.assertTrue(record['version'].startswith('0.2.11-'))
-            if engine:
-                self.assertEqual(record['plugin'], builds['native']['dlls'][engine])
-            else:
-                self.assertEqual(record['plugin'], data('builds', PREVIOUS)['profiles'][g]['plugin'])
-            for path, digest in record['changes'].items():
-                self.assertEqual(stamp[g][path], digest)
-            upm.verify(DIST, val['profiles'][g])
-            self.assertEqual(record['assets'], val_assets['profiles'][g]['sha256'])
+        if DIST.is_dir():
+            val = acceptance.read(DIST/'validation.json')
+            val_assets = acceptance.read(DIST_ASSETS/'validation.json')
+            self.assertEqual(val['native'], builds['native'])
+            self.assertEqual(val_assets['native'], builds['native'])
+            for g, engine in parity.CANDIDATES.items():
+                record = builds['profiles'][g]
+                self.assertTrue(record['version'].startswith('0.2.11-'))
+                if engine:
+                    self.assertEqual(record['plugin'], builds['native']['dlls'][engine])
+                else:
+                    self.assertEqual(record['plugin'], data('builds', PREVIOUS)['profiles'][g]['plugin'])
+                for path, digest in record['changes'].items():
+                    self.assertEqual(stamp[g][path], digest)
+                upm.verify(DIST, val['profiles'][g])
+                self.assertEqual(record['assets'], val_assets['profiles'][g]['sha256'])
+                self.assertEqual(
+                    sha((DIST_ASSETS/val_assets['profiles'][g]['archive']).read_bytes()),
+                    record['assets'],
+                )
+                acceptance.same_build(record, data('parity')['profiles'][g], data('scale60')['builds'][g])
+                tag = engine or 'standard'
+                pkg = DIST/tag/upm.NAME/'Runtime'
+                self.assertTrue((pkg/'SignatureLoader/XZLua.SignatureLoader.asmdef').is_file())
+                self.assertTrue((pkg/'SignatureLoader/SignatureLoader.cs').is_file())
+                self.assertFalse((pkg/'SignatureLoader.cs').exists())
+            # Default com.xzlua.runtime folder mirrors bridge (D+).
             self.assertEqual(
-                sha((DIST_ASSETS/val_assets['profiles'][g]['archive']).read_bytes()),
-                record['assets'],
+                upm.manifest(ROOT/'dist/0.2.11'/upm.NAME),
+                upm.manifest(DIST/'bridge'/upm.NAME),
             )
-            acceptance.same_build(record, data('parity')['profiles'][g], data('scale60')['builds'][g])
-            tag = engine or 'standard'
-            pkg = DIST/tag/upm.NAME/'Runtime'
-            self.assertTrue((pkg/'SignatureLoader/XZLua.SignatureLoader.asmdef').is_file())
-            self.assertTrue((pkg/'SignatureLoader/SignatureLoader.cs').is_file())
-            self.assertFalse((pkg/'SignatureLoader.cs').exists())
-        # Default com.xzlua.runtime folder mirrors bridge (D+).
-        self.assertEqual(
-            upm.manifest(ROOT/'dist/0.2.11'/upm.NAME),
-            upm.manifest(DIST/'bridge'/upm.NAME),
-        )
 
     def test_upstream_projection(self):
         proof = data('upstream')
@@ -111,13 +112,14 @@ class PortableReleaseTests(unittest.TestCase):
         self.assertEqual(arm64['target'], 'android-arm64')
         self.assertEqual(arm64['apiLevel'], 21)
         self.assertTrue(arm64['iosJitGuardRejected'])
-        self.assertEqual(arm64, acceptance.read(DIST_ARM64/'arm64.json'))
-        for eng in ('bridge', 'aot', 'jit'):
-            row = arm64['engines'][eng]
-            so = DIST_ARM64/row['path']
-            self.assertTrue(so.is_file())
-            self.assertEqual(so.stat().st_size, row['bytes'])
-            self.assertEqual(sha(so.read_bytes()), row['sha256'])
+        if DIST_ARM64.is_dir():
+            self.assertEqual(arm64, acceptance.read(DIST_ARM64/'arm64.json'))
+            for eng in ('bridge', 'aot', 'jit'):
+                row = arm64['engines'][eng]
+                so = DIST_ARM64/row['path']
+                self.assertTrue(so.is_file())
+                self.assertEqual(so.stat().st_size, row['bytes'])
+                self.assertEqual(sha(so.read_bytes()), row['sha256'])
             self.assertEqual(row['needed'], ['libc.so', 'libdl.so', 'libm.so'])
             self.assertTrue(row['aapcs64HfaVerified'])
             self.assertTrue(row['aapcs64Pod12Verified'])

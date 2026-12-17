@@ -8,7 +8,8 @@
 |---|---|---|---|---|---|---|
 | **Windows** | `x86_64` / Win64 MSVC | 允许 | `E1` / `E2` / `D+` | `Runtime/Plugins/x86_64/xlua.dll` | `"xlua"` | `GetModuleHandleW(L"GameAssembly.dll")` |
 | **macOS** | `arm64 + x86_64` Universal2（AAPCS64 + SysV AMD64） | 允许（公证需 entitlement） | `E1`（免授权）或 `E2` | `Runtime/Plugins/macOS/xlua.bundle` | `"xlua"` | `dlopen("GameAssembly.dylib", RTLD_NOLOAD)` -> `RTLD_DEFAULT` |
-| **Android** | `arm64-v8a` / AAPCS64（`x86_64` 可选；32 位 `armeabi-v7a` 自动降级 C#） | 允许 | `E1` / `E2` / `D+` | `Runtime/Plugins/Android/libs/arm64-v8a/libxlua.so` | `"xlua"` | `dlopen("libil2cpp.so", RTLD_NOLOAD)` -> `RTLD_DEFAULT` |
+| **Linux** | `x86_64` / SysV AMD64（`manylinux_2_28`，`GLIBC <= 2.28`） | 允许 | `E1` / `E2` / `D+` | `Runtime/Plugins/Linux/x86_64/libxlua.so` | `"xlua"` | `dlopen("GameAssembly.so", RTLD_NOLOAD)` -> `RTLD_DEFAULT` |
+| **Android** | `arm64-v8a` / AAPCS64（`x86_64` 可选；16 KB 页对齐；32 位 `armeabi-v7a` 自动降级 C#） | 允许 | `E1` / `E2` / `D+` | `Runtime/Plugins/Android/libs/arm64-v8a/libxlua.so` | `"xlua"` | `dlopen("libil2cpp.so", RTLD_NOLOAD)` -> `RTLD_DEFAULT` |
 | **iOS** | `arm64` / AAPCS64 | **禁止（W^X）** | **`E1`** 或 `D+` | `Runtime/Plugins/iOS/libxlua.a`（静态库） | `"__Internal"` | `dlsym(RTLD_DEFAULT, ...)` |
 | **PS5** | `x86_64` / SysV AMD64 | **禁止（W^X）** | **`E1`** 或 `D+` | `Runtime/Plugins/PS5/libxlua.a`（静态库）或 PRX | `"__Internal"`（静态）/ `"xlua"`（PRX） | `XZLUA_STATIC_IL2CPP` 静态表 / `sceKernelDlsym`（PRX）/ `xzlua_set_symbol_resolver` |
 
@@ -77,12 +78,12 @@ python -B tools/native.py test/out/ps5-std --target ps5 --standard
 
 ### UPM 多平台插件合入与 `.meta` 自动生成
 
-`dist/0.2.12/upm/` 的 `bridge`/`aot`/`jit` 包已自带 Win64 `xlua.dll` 与 Android ARM64 `libxlua.so` 及严格的 `PluginImporter` `.meta` 平台过滤。要在私有构建机上继续合入 macOS、iOS 或受 NDA 保护的 PS5 插件，使用 `tools/upm.py --overlay` 自动放入规范路径并生成带平台过滤的 `.meta`：
+`dist/0.2.15/com.funplus.xzlua` 已内置 Win64、Android ARM64/x86_64（16 KB 页对齐）、iOS ARM64、macOS Universal2、Linux x86_64（`GLIBC <= 2.28`）全部 5 端公开平台真机预编译插件及严格 `PluginImporter` `.meta`。要在受控私有构建机上合入受 NDA 保护的 PS5 插件或替换某端插件，使用 `tools/funplus_upm.py --overlay` 并刷新校验清单（切勿对统一包 `com.funplus.xzlua` 使用旧版 `tools/upm.py --overlay`）：
 
 ```powershell
-python -B tools/upm.py --work test/tmp --overlay path/to/com.xzlua.runtime ios-arm64 path/to/libxlua.a
-python -B tools/upm.py --work test/tmp --overlay path/to/com.xzlua.runtime macos-universal path/to/xlua.bundle
-python -B tools/upm.py --work test/tmp --overlay path/to/com.xzlua.runtime ps5 path/to/libxlua.a
+python -B tools/funplus_upm.py --overlay dist/0.2.15/com.funplus.xzlua D+ ps5 path/to/bridge/libxlua.a
+python -B tools/funplus_upm.py --overlay dist/0.2.15/com.funplus.xzlua E1 ps5 path/to/aot/libxlua.a
+python -B tools/funplus_upm.py --refresh-validation dist/0.2.15/com.funplus.xzlua
 ```
 
 > **NDA 隔离原则**：PS5 构建产物绝对不要提交到公开仓库或公共 UPM 包中，仅在受控内网 CI 中通过 `--overlay ... ps5` 合并后出包。

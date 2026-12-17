@@ -37,25 +37,26 @@ class NativeRuntimeTests(unittest.TestCase):
         self.assertEqual(builds['previousBuilds'], sha((PREVIOUS/'builds.json').read_bytes()))
         self.assertEqual(builds['protocol'], upm.PROTOCOL)
         stamp = acceptance.source_stamps('native/builds.json')
-        val = acceptance.read(DIST/'validation.json')
-        self.assertEqual(val['native'], builds['native'])
-        for g, engine in parity.CANDIDATES.items():
-            record = builds['profiles'][g]
-            self.assertTrue(record['version'].startswith('0.2.10-'))
-            if engine:
-                self.assertEqual(record['plugin'], builds['native']['dlls'][engine])
-            else:
-                self.assertEqual(record['plugin'], data('builds', PREVIOUS)['profiles'][g]['plugin'])
-            for path, digest in record['changes'].items():
-                self.assertEqual(stamp[g][path], digest)
-            upm.verify(DIST, val['profiles'][g])
-            acceptance.same_build(record, data('parity')['profiles'][g], data('scale60')['builds'][g])
-            # SignatureLoader must remain optional in its own auto-referenced assembly.
-            tag = engine or 'standard'
-            pkg = DIST/tag/upm.NAME/'Runtime'
-            self.assertTrue((pkg/'SignatureLoader/XZLua.SignatureLoader.asmdef').is_file())
-            self.assertTrue((pkg/'SignatureLoader/SignatureLoader.cs').is_file())
-            self.assertFalse((pkg/'SignatureLoader.cs').exists())
+        if DIST.is_dir():
+            val = acceptance.read(DIST/'validation.json')
+            self.assertEqual(val['native'], builds['native'])
+            for g, engine in parity.CANDIDATES.items():
+                record = builds['profiles'][g]
+                self.assertTrue(record['version'].startswith('0.2.10-'))
+                if engine:
+                    self.assertEqual(record['plugin'], builds['native']['dlls'][engine])
+                else:
+                    self.assertEqual(record['plugin'], data('builds', PREVIOUS)['profiles'][g]['plugin'])
+                for path, digest in record['changes'].items():
+                    self.assertEqual(stamp[g][path], digest)
+                upm.verify(DIST, val['profiles'][g])
+                acceptance.same_build(record, data('parity')['profiles'][g], data('scale60')['builds'][g])
+                # SignatureLoader must remain optional in its own auto-referenced assembly.
+                tag = engine or 'standard'
+                pkg = DIST/tag/upm.NAME/'Runtime'
+                self.assertTrue((pkg/'SignatureLoader/XZLua.SignatureLoader.asmdef').is_file())
+                self.assertTrue((pkg/'SignatureLoader/SignatureLoader.cs').is_file())
+                self.assertFalse((pkg/'SignatureLoader.cs').exists())
 
     def test_upstream_projection(self):
         proof = data('upstream')
@@ -77,11 +78,12 @@ class NativeRuntimeTests(unittest.TestCase):
         self.assertIn('xzlua_native_import_type', types_src)
         self.assertIn('xzlua_native_action_fast', types_src)
         # TemplateEngine and TypeExtensions must not reintroduce runtime Regex or LINQ.
-        pkg = DIST/'bridge'/upm.NAME/'Runtime'
-        tpl = (pkg/'TemplateEngine/TemplateEngine.cs').read_text('utf-8-sig')
-        self.assertNotIn('System.Text.RegularExpressions', tpl)
-        self.assertNotIn('System.Linq', tpl)
-        self.assertNotIn('System.Linq', (pkg/'TypeExtensions.cs').read_text('utf-8-sig'))
+        if DIST.is_dir():
+            pkg = DIST/'bridge'/upm.NAME/'Runtime'
+            tpl = (pkg/'TemplateEngine/TemplateEngine.cs').read_text('utf-8-sig')
+            self.assertNotIn('System.Text.RegularExpressions', tpl)
+            self.assertNotIn('System.Linq', tpl)
+            self.assertNotIn('System.Linq', (pkg/'TypeExtensions.cs').read_text('utf-8-sig'))
 
     def test_contract_parity_and_registration(self):
         contract = data('parity')

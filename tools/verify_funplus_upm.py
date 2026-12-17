@@ -1,4 +1,15 @@
-"""Live Unity 2022.3 verification of com.funplus.xzlua unified package & UI engine switching (E1 -> D+ -> E2 -> E1)."""
+"""Live Unity 2022.3 verification of com.funplus.xzlua unified package (0.2.15).
+
+Proves in real Unity 2022.3.62f2 IL2CPP:
+  1. Manifest, upstream commits, SettingsProvider, W^X guard (including tag 'jit' & Xbox/WSA),
+     and non-locking pure-reflection Lua scanner (!IsHostNativePluginLoadedInProcess).
+  2. Engine switching E1 -> D+ -> E2 (auto-synced by BuildPlayerProcessor -200 before PlayerBindings!) -> E1.
+  3. Native runtime hardening: lazy kill-switch (EnableNativeFastPath=false keeps abiMask==0),
+     native type .cctor execution, and mixed 12B {float, int} struct safe fallback.
+  4. High-stripping A/B Lua CS.* Auto-Link Scanner covering direct, scoped aliases, local cs=CS,
+     _G.CS.*, nested '+', closed generic CS["List`1[T]"], table-key isolation, excluded prefixes,
+     and ignoreIfMissing="1".
+"""
 import argparse
 import json
 import os
@@ -35,6 +46,21 @@ UNEXPORTED_CS = r'''namespace UnexportedGame
         public static int Tag() => 99;
     }
 
+    public static class AliasRootTool
+    {
+        public static int Ping() => 7;
+    }
+
+    public static class GlobalRootTool
+    {
+        public static int Ping() => 8;
+    }
+
+    public sealed class GenericArgItem
+    {
+        public int Code = 13;
+    }
+
     public static class CommentGhost { public static int Nope() => -1; }
     public static class BlockGhost { public static int Nope() => -2; }
     public static class StringGhost { public static int Nope() => -3; }
@@ -46,12 +72,32 @@ SCAN_PROBE_LUA = r'''-- CS.UnexportedGame.CommentGhost.Nope()
   CS.UnexportedGame.BlockGhost.Nope()
 ]]
 local decoy = "CS.UnexportedGame.StringGhost.Nope()"
-local a = CS.UnexportedGame.DirectUtil.Compute(6)
+-- Excluded prefix must NOT show up as unresolved:
+local _ed = CS.UnityEditor.EditorApplication
+-- Table field assignment must NOT pollute global `type` alias:
+local cfg = { type = CS.UnexportedGame.DirectUtil }
+local a = cfg.type.Compute(6)
 local UG = CS.UnexportedGame
 local NC = UG.OuterBox.NestedCalc
 local b = NC.Double(11)
 local c = CS["UnexportedGame"]["BracketTool"].Tag()
-return a, b, c
+-- local cs = CS alias root & _G.CS global root:
+local cs = CS
+local d = cs.UnexportedGame.AliasRootTool.Ping()
+local e = _G.CS.UnexportedGame.GlobalRootTool.Ping()
+-- Nested '+' and closed generic syntax inside CS["..."]:
+local _plus = CS["UnexportedGame.OuterBox+NestedCalc"]
+local _list = CS["System.Collections.Generic.List`1[UnexportedGame.GenericArgItem]"]
+-- Scoped shadowing must NOT leak UG into unresolved UnexportedGame.FakeField:
+local function scopedShadow(UG)
+    local x = UG.FakeParam
+    return x
+end
+local function localShadow()
+    local UG = {}
+    return UG.FakeLocal
+end
+return a, b, c, d, e
 '''
 
 SMOKE_RUNTIME = r'''using System;
@@ -67,7 +113,27 @@ namespace UnifiedSmoke
         public static readonly System.Collections.Generic.List<Type> LuaCall = new System.Collections.Generic.List<Type>
         {
             typeof(Vector3),
+            typeof(Mixed12),
+            typeof(StaticInitProbe),
         };
+    }
+
+    [GCOptimize]
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Mixed12
+    {
+        public float X;
+        public float Y;
+        public int Tag;
+    }
+
+    // Native-eligible class with a private static constructor (.cctor) to verify P0-5.
+    public sealed class StaticInitProbe
+    {
+        public static int BootMarker;
+        public int Seed = 10;
+        static StaticInitProbe() { BootMarker = 777; }
+        public StaticInitProbe() {}
     }
 
     [LuaCallCSharp]
@@ -76,6 +142,7 @@ namespace UnifiedSmoke
         public int Hp = 100;
         public Vector3 Pos = new Vector3(1f, 2f, 3f);
         public int Add(int a, int b) => a + b;
+        public Mixed12 StepMixed(Mixed12 m) => new Mixed12 { X = m.X + 1.5f, Y = m.Y + 2.5f, Tag = m.Tag + 5 };
     }
 
     public static class SmokeRunner
@@ -91,6 +158,8 @@ namespace UnifiedSmoke
             {
                 if (Environment.GetEnvironmentVariable("XZ_LINK_TEST") == "1")
                     RunLinkScanProbe();
+                else if (Environment.GetEnvironmentVariable("XZ_KILL_SWITCH") == "1")
+                    RunKillSwitchProbe();
                 else
                     Run();
                 Application.Quit(0);
@@ -115,12 +184,36 @@ namespace UnifiedSmoke
                     int a = Convert.ToInt32(res[0]);
                     int b = Convert.ToInt32(res[1]);
                     int c = Convert.ToInt32(res[2]);
-                    Debug.Log($"XZLINK_PLAYER|status=ok|a={a}|b={b}|c={c}");
+                    int d = Convert.ToInt32(res[3]);
+                    int e = Convert.ToInt32(res[4]);
+                    Debug.Log($"XZLINK_PLAYER|status=ok|a={a}|b={b}|c={c}|d={d}|e={e}");
                 }
                 catch (Exception ex)
                 {
                     Debug.Log($"XZLINK_PLAYER|status=stripped|msg={ex.Message.Replace('\n', ' ').Replace('\r', ' ')}");
                 }
+            }
+        }
+
+        public static void RunKillSwitchProbe()
+        {
+            // Must disable BEFORE creating the very first LuaEnv so ProbeNativeAbi() never runs!
+            XZRuntimeOptions.EnableNativeFastPath = false;
+            using (var env = new LuaEnv())
+            {
+                var hero = new Hero();
+                env.Global.Set("hero", hero);
+                var res = env.DoString(@"
+                    local s = 0
+                    for i = 1, 100 do s = s + hero:Add(i, 0) end
+                    hero.Hp = hero.Hp + 7
+                    return s, hero.Hp
+                ");
+                long sum = Convert.ToInt64(res[0]);
+                int hp = Convert.ToInt32(res[1]);
+                if (sum != 5050 || hp != 107)
+                    throw new Exception($"KillSwitch unexpected result: sum={sum} hp={hp}");
+                Debug.Log($"XZKILL|fast={env.NativeFastPathActive}|abi={XZDiagnostics.NativeAbiMask}|sum={sum}|hp={hp}");
             }
         }
 
@@ -144,20 +237,28 @@ namespace UnifiedSmoke
                     end
                     hero.Hp = hero.Hp + 23
                     local v = CS.UnityEngine.Vector3(1, 2, 3) + CS.UnityEngine.Vector3(2, 3, 4)
-                    return s, hero.Hp, math.floor(v.x + v.y + v.z + 0.5)
+                    local m0 = CS.UnifiedSmoke.Mixed12()
+                    m0.X = 1.0; m0.Y = 2.0; m0.Tag = 10
+                    local m1 = hero:StepMixed(m0)
+                    local mcheck = math.floor(m1.X * 10 + 0.5) + math.floor(m1.Y * 10 + 0.5) + m1.Tag
+                    local p = CS.UnifiedSmoke.StaticInitProbe()
+                    return s, hero.Hp, math.floor(v.x + v.y + v.z + 0.5), mcheck, p.Seed
                 ");
                 long sum = Convert.ToInt64(res[0]);
                 int hp = Convert.ToInt32(res[1]);
                 int vec = Convert.ToInt32(res[2]);
-                if (sum != 500500 || hp != 123 || vec != 15)
-                    throw new Exception($"Unexpected Lua result: sum={sum} hp={hp} vec={vec}");
+                int mcheck = Convert.ToInt32(res[3]);
+                int seed = Convert.ToInt32(res[4]);
+                int cctor = StaticInitProbe.BootMarker;
+                if (sum != 500500 || hp != 123 || vec != 15 || mcheck != 85 || seed != 10 || cctor != 777)
+                    throw new Exception($"Unexpected Lua result: sum={sum} hp={hp} vec={vec} mcheck={mcheck} seed={seed} cctor={cctor}");
 
                 bool inlineVec = xzlua_inline_vectors() != 0;
                 int jit = XZDiagnostics.xzlua_jit_enabled();
                 ulong jitEntries = XZDiagnostics.xzlua_jit_entries();
                 bool fast = env.NativeFastPathActive;
                 uint abi = XZDiagnostics.NativeAbiMask;
-                Debug.Log($"XZSMOKE|inline={inlineVec}|jit={jit}|jitEntries={jitEntries}|fast={fast}|abi={abi}|sum={sum}|hp={hp}|vec={vec}");
+                Debug.Log($"XZSMOKE|inline={inlineVec}|jit={jit}|jitEntries={jitEntries}|fast={fast}|abi={abi}|sum={sum}|hp={hp}|vec={vec}|mixed={mcheck}|cctor={cctor}");
             }
         }
     }
@@ -183,6 +284,8 @@ namespace UnifiedSmokeEditor
             if (manifest.packageName != "com.funplus.xzlua") throw new Exception("Wrong package name: " + manifest.packageName);
             if (manifest.defaultEngine != "E1") throw new Exception("Wrong default engine: " + manifest.defaultEngine);
             if (manifest.engines == null || manifest.engines.Length != 3) throw new Exception("Expected 3 engines");
+            if (string.IsNullOrEmpty(manifest.nativeInputs) || manifest.nativeInputs.Length != 64)
+                throw new Exception("Missing nativeInputs fingerprint on manifest");
 
             var ids = string.Join(",", manifest.engines.Select(e => e.id));
             if (ids != "D+,E1,E2") throw new Exception("Unexpected engine ids: " + ids);
@@ -195,13 +298,19 @@ namespace UnifiedSmokeEditor
                     throw new Exception("Missing ZLua commit on " + e.id);
                 if ((e.id == "E1" || e.id == "E2") && (e.zluavmCommit == null || e.zluavmCommit.Length != 40))
                     throw new Exception("Missing ZLuaVM commit on " + e.id);
+                if (e.platforms == null || !e.platforms.Contains("Linux"))
+                    throw new Exception("Missing Linux platform on " + e.id);
             }
 
-            // Verify W^X guard rules
+            // Verify W^X guard rules (including tag 'jit' bypass prevention and console/WSA targets).
             if (string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("E2", BuildTarget.iOS)))
                 throw new Exception("E2 on iOS must be blocked");
+            if (string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("jit", BuildTarget.iOS)))
+                throw new Exception("tag 'jit' on iOS must be blocked");
             if (string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("E2", BuildTarget.PS5)))
                 throw new Exception("E2 on PS5 must be blocked");
+            if (string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("E2", BuildTarget.WSAPlayer)))
+                throw new Exception("E2 on WSAPlayer must be blocked");
             if (!string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("E1", BuildTarget.iOS)))
                 throw new Exception("E1 on iOS must be allowed");
             if (!string.IsNullOrEmpty(XZLuaEngineSwitcher.ValidateBuildTarget("D+", BuildTarget.PS5)))
@@ -212,12 +321,26 @@ namespace UnifiedSmokeEditor
             if (provider == null || provider.label != "XZLua")
                 throw new Exception("SettingsProvider failed");
 
+            // Verify pure-reflection LinkScanner does NOT load or lock xlua.dll!
+            bool loadedBefore = XZLuaEngineSwitcher.IsHostNativePluginLoadedInProcess();
+            var scanSettings = XZLuaProjectSettings.Load();
+            scanSettings.luaSourceRoots = new[] { "Assets/Resources" };
+            var dryScan = XZLuaLinkScanner.RunScan(scanSettings, writeOutputs: false, allowAssetsMutation: false);
+            bool loadedAfter = XZLuaEngineSwitcher.IsHostNativePluginLoadedInProcess();
+            if (loadedBefore || loadedAfter)
+                throw new Exception($"LinkScanner must not load xlua.dll (before={loadedBefore}, after={loadedAfter})");
+            if (dryScan.unresolvedCount != 0)
+                throw new Exception("Unexpected unresolved refs in clean probe: " +
+                    string.Join(", ", dryScan.unresolved.Select(u => u.chain)));
+            if (!dryScan.generatedXml.Contains("ignoreIfMissing=\"1\""))
+                throw new Exception("Generated link.xml missing ignoreIfMissing=\"1\"");
+
             string detected = XZLuaEngineSwitcher.DetectInstalledEngine(manifest);
             var issues = XZLuaEngineSwitcher.VerifyEngineChecksums(detected);
             if (issues.Count > 0)
                 throw new Exception("Checksum issues: " + string.Join("; ", issues));
 
-            Debug.Log($"XZUI_OK|pkg={manifest.packageName}|ver={manifest.packageVersion}|detected={detected}|engines={ids}");
+            Debug.Log($"XZUI_OK|pkg={manifest.packageName}|ver={manifest.packageVersion}|detected={detected}|engines={ids}|scanUnlocked=True");
 
             PlayerSettings.SetScriptingBackend(BuildTargetGroup.Standalone, ScriptingImplementation.IL2CPP);
             PlayerSettings.SetIl2CppCompilerConfiguration(BuildTargetGroup.Standalone, Il2CppCompilerConfiguration.Release);
@@ -315,7 +438,7 @@ def verify_live(pkg_dir, work, unity):
     (project / 'ProjectSettings').mkdir(parents=True)
     (project / 'Packages').mkdir(parents=True)
 
-    # Copy unified package to sibling XZLua/ (matching HANDOFF-upstream-upm local workflow)
+    # Copy unified package to sibling XZLua/ (matching local workflow)
     shutil.copytree(pkg_dir, project / 'XZLua')
     upm.put(project / 'ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: 2022.3.62f2\n')
     upm.put(project / 'Packages/manifest.json', dict(dependencies={
@@ -327,27 +450,33 @@ def verify_live(pkg_dir, work, unity):
     upm.put(project / 'Assets/Resources/scan_probe.lua.txt', SCAN_PROBE_LUA)
     upm.put(project / 'Assets/Editor/SmokeHarness.cs', SMOKE_EDITOR)
 
-    # Step 1: Verify manifest, upstream commit IDs, W^X guard, SettingsProvider, and default E1
-    print('[1/5] Checking unified manifest, UI provider & W^X guard (default E1)...', flush=True)
+    has_ios = (pkg_dir / 'Plugins~/aot/iOS/libxlua.a').is_file()
+
+    # Step 1: Verify manifest, upstream commit IDs, W^X guard, SettingsProvider, non-locking scanner, and default E1
+    print('[1/6] Checking unified manifest, UI provider, W^X guard & non-locking LinkScanner (default E1)...', flush=True)
     ui_log = work / 'ui-check.log'
     run_unity(unity, project, 'UnifiedSmokeEditor.Harness.CheckManifestAndUi', ui_log, base_env)
     ui_line = next((l for l in ui_log.read_text('utf8', errors='replace').splitlines() if l.startswith('XZUI_OK|')), None)
     check(ui_line is not None, 'XZUI_OK marker missing in ' + str(ui_log))
     ui_info = parse_kv(ui_line, 'XZUI_OK')
-    check(ui_info['detected'] == 'E1', 'expected default E1: ' + str(ui_info))
+    check(ui_info['detected'] == 'E1' and ui_info['scanUnlocked'] == 'True', 'unexpected UI check: ' + str(ui_info))
     print('  UI OK:', ui_info, flush=True)
 
     results = {}
+    kill_switch_proof = None
+    build_guard_autosync = False
     sequence = [
-        ('E1', False, dict(inline='True', jit='0', need_jit_entries=False)),
-        ('D+', True,  dict(inline='False', jit='0', need_jit_entries=False)),
-        ('E2', True,  dict(inline='True', jit='1', need_jit_entries=True)),
+        ('E1', 'none', dict(inline='True', jit='0', need_jit_entries=False)),
+        ('D+', 'cli',  dict(inline='False', jit='0', need_jit_entries=False)),
+        # For E2, deliberately write engine='E2' into XZLuaSettings.json while D+ stays on disk,
+        # proving XZLuaEngineBuildGuard (BuildPlayerProcessor -200) auto-syncs BEFORE PlayerBindings locks xlua.dll!
+        ('E2', 'build_guard', dict(inline='True', jit='1', need_jit_entries=True)),
     ]
 
-    for idx, (eng, do_switch, expect) in enumerate(sequence, start=2):
+    for idx, (eng, switch_mode, expect) in enumerate(sequence, start=2):
         tag = dict(funplus_upm.ENGINES)[eng]
-        if do_switch:
-            print(f'[{idx}/5] Switching engine to {eng} via XZLuaEngineSwitcher...', flush=True)
+        if switch_mode == 'cli':
+            print(f'[{idx}/6] Switching engine to {eng} via XZLuaEngineSwitcher...', flush=True)
             sw_log = work / f'switch-{tag}.log'
             run_unity(unity, project, 'CSObjectWrapEditor.XZLuaEngineSwitcher.SwitchEngineFromCommandLine',
                       sw_log, dict(base_env, XZ_ENGINE=eng))
@@ -355,22 +484,20 @@ def verify_live(pkg_dir, work, unity):
             check(sw_line is not None and ('|Applied|' in sw_line or '|AlreadyActive|' in sw_line),
                   f'Switch to {eng} failed: {sw_line}')
             print('  Switch:', sw_line, flush=True)
-            # Verify ProjectSettings/XZLuaSettings.json updated
             ps = json.loads((project / 'ProjectSettings/XZLuaSettings.json').read_text('utf8'))
             check(ps['engine'] == eng and not ps['pendingEditorRestart'], 'ProjectSettings mismatch: ' + str(ps))
-            # Verify active plugins match manifest SHA-256 (including iOS removal on E2!)
             expected_dll_sha = cfg['xzlua']['engines'][eng]['plugins']['x86_64/xlua.dll']
             actual_dll_sha = sha((project / 'XZLua/Runtime/Plugins/x86_64/xlua.dll').read_bytes())
             check(actual_dll_sha == expected_dll_sha, f'active DLL hash mismatch after switch to {eng}')
-            ios_active = project / 'XZLua/Runtime/Plugins/iOS/libxlua.a'
-            if eng == 'E2':
-                check(not ios_active.exists() and not Path(str(ios_active) + '.meta').exists(),
-                      'E2 must remove iOS/libxlua.a and its .meta')
-            else:
-                check(ios_active.is_file() and Path(str(ios_active) + '.meta').is_file(),
-                      f'{eng} must have active iOS/libxlua.a and .meta')
+        elif switch_mode == 'build_guard':
+            print(f'[{idx}/6] Testing BuildPlayerProcessor (-200) auto-sync from D+ -> {eng} inside BuildPlayer...', flush=True)
+            ps_path = project / 'ProjectSettings/XZLuaSettings.json'
+            ps = json.loads(ps_path.read_text('utf8'))
+            ps['engine'] = eng
+            ps['autoSyncOnLoad'] = False
+            upm.put(ps_path, ps)
 
-        print(f'[{idx}/5] Building & running IL2CPP Player for {eng}...', flush=True)
+        print(f'[{idx}/6] Building & running IL2CPP Player for {eng}...', flush=True)
         out_bin = work / f'bin-{tag}'
         bld_log = work / f'build-{tag}.log'
         t0 = time.monotonic()
@@ -379,6 +506,12 @@ def verify_live(pkg_dir, work, unity):
         build_s = round(time.monotonic() - t0, 2)
         bld_line = next((l for l in bld_log.read_text('utf8', errors='replace').splitlines() if l.startswith('XZBUILD_OK|')), None)
         check(bld_line is not None and f'|{eng}|' in bld_line, f'Build marker mismatch for {eng}: {bld_line}')
+        if switch_mode == 'build_guard':
+            build_guard_autosync = True
+            if has_ios:
+                ios_active = project / 'XZLua/Runtime/Plugins/iOS/libxlua.a'
+                check(not ios_active.exists() and not Path(str(ios_active) + '.meta').exists(),
+                      'E2 must remove iOS/libxlua.a and its .meta')
 
         player_log = work / f'player-{tag}.log'
         subprocess.run(
@@ -391,11 +524,27 @@ def verify_live(pkg_dir, work, unity):
         check(kv['inline'] == expect['inline'], f'{eng} inline mismatch: {kv}')
         check(kv['jit'] == expect['jit'], f'{eng} jit mismatch: {kv}')
         check(kv['fast'] == 'True' and kv['abi'] == '511', f'{eng} fast/abi mismatch: {kv}')
+        check(kv['mixed'] == '85' and kv['cctor'] == '777', f'{eng} mixed12/cctor mismatch: {kv}')
         if expect['need_jit_entries']:
             check(int(kv['jitEntries']) > 0, f'{eng} expected jitEntries > 0: {kv}')
         built_dll_sha = sha((out_bin / 'Control_Data/Plugins/x86_64/xlua.dll').read_bytes())
         expected_dll_sha = cfg['xzlua']['engines'][eng]['plugins']['x86_64/xlua.dll']
         check(built_dll_sha == expected_dll_sha, f'Player packaged wrong xlua.dll for {eng}')
+
+        # Verify lazy kill-switch on E1 Player (must keep abiMask==0 and NativeFastPathActive==False!).
+        if eng == 'E1':
+            kill_log = work / 'player-killswitch.log'
+            subprocess.run(
+                [str(out_bin / 'Control.exe'), '-batchmode', '-nographics', '-logFile', str(kill_log)],
+                cwd=str(out_bin), env=dict(os.environ, **base_env, XZ_KILL_SWITCH='1'), timeout=120, check=True,
+            )
+            kill_line = next((l for l in kill_log.read_text('utf8', errors='replace').splitlines() if l.startswith('XZKILL|')), None)
+            check(kill_line is not None, 'XZKILL missing in ' + str(kill_log))
+            kkv = parse_kv(kill_line, 'XZKILL')
+            check(kkv['fast'] == 'False' and kkv['abi'] == '0' and kkv['sum'] == '5050' and kkv['hp'] == '107',
+                  f'Lazy kill-switch failed: {kkv}')
+            kill_switch_proof = dict(nativeFastPathActive=False, abiMask=0, sum=5050, hp=107)
+            print('  Lazy kill-switch PASSED:', kkv, flush=True)
 
         results[eng] = dict(
             tag=tag,
@@ -409,30 +558,43 @@ def verify_live(pkg_dir, work, unity):
             sum=int(kv['sum']),
             hp=int(kv['hp']),
             vec=int(kv['vec']),
+            mixed12Check=int(kv['mixed']),
+            cctorMarker=int(kv['cctor']),
         )
         print(f'  Player {eng} PASSED ({build_s}s): {kv}', flush=True)
 
-    # Step 5: Switch back to default E1 and confirm clean restore
-    print('[5/6] Restoring engine back to default E1...', flush=True)
+    # Step 5: Switch back to default E1 and confirm clean restore (including empty iOS folder recreation!)
+    print('[5/6] Restoring engine back to default E1 (including missing iOS folder + parent .meta)...', flush=True)
+    ios_dir = project / 'XZLua/Runtime/Plugins/iOS'
+    if ios_dir.exists():
+        shutil.rmtree(ios_dir)
+    if Path(str(ios_dir) + '.meta').exists():
+        Path(str(ios_dir) + '.meta').unlink()
+    ps_path = project / 'ProjectSettings/XZLuaSettings.json'
+    ps = json.loads(ps_path.read_text('utf8'))
+    ps['autoSyncOnLoad'] = True
+    upm.put(ps_path, ps)
     sw_back = work / 'switch-back-aot.log'
     run_unity(unity, project, 'CSObjectWrapEditor.XZLuaEngineSwitcher.SwitchEngineFromCommandLine',
               sw_back, dict(base_env, XZ_ENGINE='E1'))
     restored_sha = sha((project / 'XZLua/Runtime/Plugins/x86_64/xlua.dll').read_bytes())
     check(restored_sha == cfg['xzlua']['engines']['E1']['plugins']['x86_64/xlua.dll'], 'restore to E1 hash mismatch')
-    ios_restored = project / 'XZLua/Runtime/Plugins/iOS/libxlua.a'
-    check(ios_restored.is_file() and sha(ios_restored.read_bytes()) == cfg['xzlua']['engines']['E1']['plugins']['iOS/libxlua.a'],
-          'restore to E1 iOS/libxlua.a mismatch')
-    check(Path(str(ios_restored) + '.meta').read_bytes() == (pkg_dir / 'Runtime/Plugins/iOS/libxlua.a.meta').read_bytes(),
-          'restore to E1 iOS/libxlua.a.meta GUID drift')
+    if has_ios:
+        ios_restored = project / 'XZLua/Runtime/Plugins/iOS/libxlua.a'
+        check(ios_restored.is_file() and sha(ios_restored.read_bytes()) == cfg['xzlua']['engines']['E1']['plugins']['iOS/libxlua.a'],
+              'restore to E1 iOS/libxlua.a mismatch')
+        check(Path(str(ios_restored) + '.meta').read_bytes() == (pkg_dir / 'Runtime/Plugins/iOS/libxlua.a.meta').read_bytes(),
+              'restore to E1 iOS/libxlua.a.meta GUID drift')
+        check(Path(str(ios_dir) + '.meta').read_bytes() == (pkg_dir / 'Runtime/Plugins/iOS.meta').read_bytes(),
+              'restore to E1 parent iOS.meta GUID drift')
 
     # Step 6: High-stripping A/B verification of Lua CS.* Auto-Link Scanner!
     print('[6/6] Running High-stripping A/B test for Lua CS.* Link Scanner (Off vs AutoPreserve)...', flush=True)
-    # 6a. Control (Off + High stripping) -> unexported C# classes MUST be stripped!
-    ps_path = project / 'ProjectSettings/XZLuaSettings.json'
     ps = json.loads(ps_path.read_text('utf8'))
     ps['linkScanMode'] = 'Off'
     ps['luaSourceRoots'] = ['Assets/Resources']
     ps['luaFileExtensions'] = ['.lua', '.lua.txt']
+    ps['linkScanFailOnUnresolved'] = True
     upm.put(ps_path, ps)
     out_off = work / 'bin-strip-off'
     run_unity(unity, project, 'UnifiedSmokeEditor.Harness.BuildPlayer',
@@ -446,17 +608,24 @@ def verify_live(pkg_dir, work, unity):
     check(off_line is not None and 'status=stripped' in off_line, f'Expected High stripping to strip unexported types when Off: {off_line}')
     print('  High-strip (Off) confirmed stripped:', off_line, flush=True)
 
-    # 6b. Treatment (AutoPreserve + High stripping) -> scanner discovers direct, alias+nested, and bracket CS.* types!
     scan_log = work / 'scan-auto.log'
     run_unity(unity, project, 'CSObjectWrapEditor.XZLuaLinkScanner.ScanFromCommandLine',
               scan_log, dict(base_env, XZ_LINK_SCAN_MODE='AutoPreserve'))
     scan_rep = json.loads((project / 'Library/XZLua/lua-scan-report.json').read_text('utf8'))
     preserved_names = {h['linkFullName'] for h in scan_rep['hits'] if not h['alreadyConfigured']}
-    for expected_type in ('UnexportedGame.DirectUtil', 'UnexportedGame.OuterBox/NestedCalc', 'UnexportedGame.BracketTool'):
+    for expected_type in (
+        'UnexportedGame.DirectUtil',
+        'UnexportedGame.OuterBox/NestedCalc',
+        'UnexportedGame.BracketTool',
+        'UnexportedGame.AliasRootTool',
+        'UnexportedGame.GlobalRootTool',
+        'UnexportedGame.GenericArgItem',
+    ):
         check(expected_type in preserved_names, f'Scanner missed {expected_type}: {preserved_names}')
+    check(scan_rep['unresolvedCount'] == 0, f'Expected 0 unresolved (scoped shadows & excludes handled): {scan_rep["unresolved"]}')
+    check('ignoreIfMissing="1"' in scan_rep['generatedXml'], 'Missing ignoreIfMissing="1" in link.xml')
     for ghost in ('CommentGhost', 'BlockGhost', 'StringGhost'):
         check(all(ghost not in h['fullName'] for h in scan_rep['hits']), f'False positive from comment/string: {ghost}')
-        check(all(ghost not in u['chain'] for u in scan_rep['unresolved']), f'Unresolved false positive: {ghost}')
 
     out_on = work / 'bin-strip-auto'
     run_unity(unity, project, 'UnifiedSmokeEditor.Harness.BuildPlayer',
@@ -467,7 +636,7 @@ def verify_live(pkg_dir, work, unity):
         cwd=str(out_on), env=dict(os.environ, **base_env, XZ_LINK_TEST='1'), timeout=120, check=True,
     )
     on_line = next((l for l in log_on.read_text('utf8', errors='replace').splitlines() if l.startswith('XZLINK_PLAYER|')), None)
-    check(on_line is not None and 'status=ok|a=45|b=22|c=99' in on_line,
+    check(on_line is not None and 'status=ok|a=45|b=22|c=99|d=7|e=8' in on_line,
           f'AutoPreserve failed to preserve unexported Lua CS.* types under High stripping: {on_line}')
     print('  High-strip (AutoPreserve) PASSED:', on_line, flush=True)
 
@@ -482,13 +651,17 @@ def verify_live(pkg_dir, work, unity):
         ),
         uiCheck=ui_info,
         wxGuardVerified=True,
+        buildGuardAutoSyncBeforePlayerBindings=build_guard_autosync,
+        killSwitchProof=kill_switch_proof,
         engines=results,
         restoredToDefault=True,
         linkScannerHighStrip=dict(
             controlStripped=True,
             autoPreserveSucceeded=True,
+            ignoreIfMissingPresent=True,
             scannedFiles=scan_rep['scannedFiles'],
             resolvedTypes=scan_rep['resolvedTypes'],
+            unresolvedCount=scan_rep['unresolvedCount'],
             additionalPreserved=sorted(preserved_names),
             ghostFalsePositives=0,
             playerOutput=on_line,
@@ -496,13 +669,13 @@ def verify_live(pkg_dir, work, unity):
     )
     out_json = work / 'switch_verification.json'
     upm.put(out_json, proof)
-    print('ALL 3 ENGINES (E1 -> D+ -> E2 -> E1) VERIFIED IN REAL UNITY IL2CPP!', flush=True)
+    print('ALL 0.2.15 HARDENING PROOFS PASSED IN REAL UNITY IL2CPP!', flush=True)
     return proof
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--pkg', type=Path, default=ROOT / 'dist/0.2.14/com.funplus.xzlua')
+    parser.add_argument('--pkg', type=Path, default=ROOT / 'dist' / funplus_upm.VERSION / funplus_upm.NAME)
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--unity', type=Path, required=True)
     verify_live(parser.parse_args().pkg, parser.parse_args().work, parser.parse_args().unity)

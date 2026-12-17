@@ -1,3 +1,6 @@
+#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_2023_1_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#define XZLUA_NATIVE_SUPPORTED
+#endif
 using System;
 using System.Runtime.InteropServices;
 using System.Runtime.CompilerServices;
@@ -22,9 +25,9 @@ namespace XLua
 
         int Call(IntPtr state) => fallback(state);
 
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if XZLUA_NATIVE_SUPPORTED
         [DllImport(XZNativeLib.Name)]
-        static extern void xzlua_bind_event(IntPtr state, int slot, int offset, int method);
+        static extern void xzlua_bind_event(IntPtr state, int slot, int offset, uint method);
         static readonly System.Reflection.MethodInfo dispatch =
             typeof(EventPlan).GetMethod(nameof(Dispatch), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
 
@@ -34,7 +37,11 @@ namespace XLua
         {
             if (dispatch == null) return;
             var handle = GCHandle.Alloc(dispatch);
-            try { xzlua_bind_event(state,slot,offset,GCHandle.ToIntPtr(handle).ToInt32()); }
+            try
+            {
+                if (ObjectTranslator.TryGCHandleToUInt32(handle, out uint raw))
+                    xzlua_bind_event(state,slot,offset,raw);
+            }
             finally { handle.Free(); }
         }
 
@@ -65,12 +72,19 @@ namespace XLua
 
     public partial class ObjectTranslator
     {
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if XZLUA_NATIVE_SUPPORTED
         partial void RegisterEvent(IntPtr state, int index, int offset)
         {
             if (allowNativeCalls) EventPlan.Register(state,index,offset);
         }
 #endif
+        internal void RegisterEventPlan(IntPtr state, int index, object target)
+        {
+#if XZLUA_NATIVE_SUPPORTED
+            if (allowNativeCalls && target is EventPlan events)
+                events.Register(state, index);
+#endif
+        }
         internal object PooledObject(int index)
         {
             object value = objects.Get(index);

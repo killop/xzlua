@@ -536,14 +536,11 @@
                  object o = objects.Replace(udata, null);
                  if (o != null && reverseMap.ContainsKey(o))
                  {
-@@ -1393,6 +1419,10 @@
+@@ -1393,6 +1419,7 @@
                  int index = Reserve(L,Role.Ready,func);
                  if (func.Target is MethodWrap plan && !plan.IsIndexer)
                      RegisterScalar(L,index,plan);
-+#if ENABLE_IL2CPP && UNITY_STANDALONE_WIN && !UNITY_EDITOR && !HOTFIX_ENABLE
-+                else if (allowNativeCalls && func.Target is EventPlan events)
-+                    events.Register(L,index);
-+#endif
++                else RegisterEventPlan(L,index,func.Target);
              }
          }
  

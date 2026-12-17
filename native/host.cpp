@@ -16,7 +16,11 @@ using Vec3 = XZVector;
 using FormatException = void (*)(const void *, char *, int);
 }
 struct Il2CppException;
+#if defined(_WIN32)
 struct Il2CppExceptionWrapper { Il2CppException *ex; };
+#else
+struct __attribute__((visibility("default"))) Il2CppExceptionWrapper { Il2CppException *ex; };
+#endif
 
 static void formatFailure(Il2CppException *exception) {
     static const XZRuntimeModule mod;
@@ -68,13 +72,16 @@ extern "C" int32_t zlua_rt_call_inst_obj_r4(lua_State *L,const void *,const void
     return interpreted<int>(L,m,self,arg);
 }
 // MSVC x64 passes a twelve-byte aggregate by address, with the hidden
-// result buffer first. AAPCS64 (ARM64) passes homogeneous float3 (Vector3/Vec3)
-// in SIMD s0-s2 registers, while non-HFA 12-byte structs (3x int32) use x0-x2.
+// result buffer first. Copy caller inputs to a stack-local buffer so a callee
+// mutating its value parameter can never alias or clobber a const caller buffer.
+// AAPCS64 and SysV AMD64 pass homogeneous float3 (Vector3/Vec3) in SIMD
+// registers (s0-s2 / xmm0-xmm1), while homogeneous 3x int32 uses GPRs.
 static inline int invokeVector(const void *m, void *self, const float *input, float *out, void **error) {
 #if defined(_MSC_VER) && defined(_M_X64)
     static_assert(sizeof(Vec3) == 3*sizeof(float));
+    Vec3 argCopy{input[0], input[1], input[2]};
     void *returned;
-    return invokeNative(m,&returned,error,out,self,input);
+    return invokeNative(m,&returned,error,out,self,&argCopy);
 #else
     Vec3 value;
     int status = invokeNative(m,&value,error,self,Vec3{input[0],input[1],input[2]});
@@ -86,8 +93,10 @@ static inline int invokeVector(const void *m, void *self, const float *input, fl
 static inline int invokePod12(const void *m, void *self, const void *input, void *out, void **error) {
 #if defined(_MSC_VER) && defined(_M_X64)
     static_assert(sizeof(XZPod12) == 12);
+    XZPod12 argCopy;
+    memcpy(&argCopy,input,sizeof(argCopy));
     void *returned;
-    return invokeNative(m,&returned,error,out,self,input);
+    return invokeNative(m,&returned,error,out,self,&argCopy);
 #else
     XZPod12 argVal, resVal;
     memcpy(&argVal,input,sizeof(argVal));
@@ -101,7 +110,10 @@ static inline int invokeCombineRecord(const XZRecord *record, const void *m,
                                       const Vec3 &a, const Vec3 &b, Vec3 *out, void **error) {
 #if defined(_MSC_VER) && defined(_M_X64)
     (void)record;
-    return invokeVector(m,const_cast<Vec3 *>(&a),&b.x,&out->x,error);
+    Vec3 aCopy = a;
+    Vec3 bCopy = b;
+    void *returned;
+    return invokeNative(m,&returned,error,out,&aCopy,&bCopy);
 #else
     if (record && record->abi == XZ_ABI_FLOAT3) {
         return invokeNative(m,out,error,a,b);
@@ -372,6 +384,41 @@ static int executeRoute(lua_State *L, const XZBound *fn) {
 
 extern "C" int xzlua_invoke_ctor(const void *method, void *self, void **error) {
     return invokeNative<void>(method, nullptr, error, self);
+}
+
+// Unified IL2CPP exception boundaries for runtime calls that can throw
+// Il2CppExceptionWrapper (static constructors, object allocation).
+extern "C" int xzlua_il2cpp_class_init(void (*classInit)(void *), void *klass, void **error) {
+    if (!classInit || !klass) return ZLUA_TRAMP_OK;
+    try {
+        classInit(klass);
+        return ZLUA_TRAMP_OK;
+    } catch (const Il2CppExceptionWrapper &e) {
+        formatFailure(e.ex);
+    } catch (...) {
+        xz_copy_str(message, sizeof(message), "IL2CPP static constructor failed");
+    }
+    *error = message;
+    return ZLUA_TRAMP_EXCEPTION;
+}
+
+extern "C" void *xzlua_il2cpp_object_new(void *(*objectNew)(void *), void *klass, void **error) {
+    if (!objectNew || !klass) {
+        xz_copy_str(message, sizeof(message), "IL2CPP object allocation unavailable");
+        *error = message;
+        return nullptr;
+    }
+    try {
+        void *obj = objectNew(klass);
+        if (obj) return obj;
+        xz_copy_str(message, sizeof(message), "IL2CPP object allocation returned null");
+    } catch (const Il2CppExceptionWrapper &e) {
+        formatFailure(e.ex);
+    } catch (...) {
+        xz_copy_str(message, sizeof(message), "IL2CPP object allocation failed");
+    }
+    *error = message;
+    return nullptr;
 }
 
 // Guard the entire frame before entering managed code. The first call

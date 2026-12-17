@@ -212,6 +212,8 @@ def attach_plugins(folder, extra_plugins):
         if src.is_dir():
             check(target == 'macos-universal' and src.name.endswith('.bundle'),
                   'directory plugin only supported for macOS .bundle')
+            if dest.exists():
+                shutil.rmtree(dest)
             shutil.copytree(src, dest)
             attached[target] = dict(
                 path=EXTRA_PLUGINS[target],
@@ -285,6 +287,12 @@ def digest(files):
     return sha(json.dumps(files,sort_keys=True,separators=(',',':')).encode())
 
 
+def is_executable_member(rel_posix):
+    if rel_posix.endswith(('.meta', '.tpl', '.plist', '.json')):
+        return False
+    return rel_posix.endswith(('.so', '.dylib')) or '/Contents/MacOS/' in rel_posix
+
+
 def archive(folder, target):
     with target.open('xb') as raw, gzip.GzipFile(filename='', mode='wb',fileobj=raw,mtime=0) as compressed:
         with tarfile.open(fileobj=compressed,mode='w',format=tarfile.PAX_FORMAT) as tar:
@@ -292,6 +300,7 @@ def archive(folder, target):
                 data=(folder/name).read_bytes()
                 member=tarfile.TarInfo('package/'+name)
                 member.size=len(data)
+                member.mode=0o755 if is_executable_member(name) else 0o644
                 tar.addfile(member,io.BytesIO(data))
 
 

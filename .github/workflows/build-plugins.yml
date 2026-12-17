@@ -9,6 +9,16 @@ on:
       - 'native/**'
       - 'tools/native.py'
       - 'tools/build_linux.py'
+      - 'tools/binary_gates.py'
+      - 'tools/funplus_upm.py'
+      - 'dist/0.2.15/validation.json'
+
+concurrency:
+  group: build-plugins-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  XZLUA_VERSION: '0.2.15'
 
 jobs:
   apple-ios-macos:
@@ -32,10 +42,13 @@ jobs:
         run: |
           python3 - <<'PY'
           import subprocess, sys
+          sys.path.insert(0, 'tools')
+          import binary_gates
           forbidden = {'_popen', '_pclose', '_system', '_tmpnam', '_mkstemp', '_tmpfile', '_dlopen',
                        'popen', 'pclose', 'system', 'tmpnam', 'mkstemp', 'tmpfile', 'dlopen'}
           for tag in ('bridge', 'aot'):
               lib = f'build/ios/{tag}/libxlua.a'
+              binary_gates.verify_ios_archive(lib)
               arch = subprocess.check_output(['lipo', '-info', lib], text=True)
               print(f'iOS {tag} lipo:', arch.strip())
               assert 'arm64' in arch, arch
@@ -54,19 +67,26 @@ jobs:
           python3 -B tools/native.py build/macos/aot --target macos-universal
           python3 -B tools/native.py build/macos/jit --jit --target macos-universal
 
-      - name: Verify macOS Universal2 slices & exports
+      - name: Verify macOS Universal2 per-arch slices, exports & Info.plist
         run: |
           python3 - <<'PY'
-          import subprocess
+          import os, subprocess, sys
+          sys.path.insert(0, 'tools')
+          import binary_gates
+          ver = os.environ['XZLUA_VERSION']
           for tag in ('bridge', 'aot', 'jit'):
-              macho = f'build/macos/{tag}/xlua.bundle/Contents/MacOS/xlua'
+              bundle = f'build/macos/{tag}/xlua.bundle'
+              macho = f'{bundle}/Contents/MacOS/xlua'
+              os.chmod(macho, 0o755)
+              binary_gates.verify_macos_bundle(bundle, expected_version=ver)
               info = subprocess.check_output(['lipo', '-info', macho], text=True)
               print(f'macOS {tag} lipo:', info.strip())
               assert 'arm64' in info and 'x86_64' in info, info
-              syms = subprocess.check_output(['nm', '-gU', macho], text=True)
-              for sym in ('_lua_newstate', '_xzlua_probe_abi', '_xzlua_probe_invoke', '_xzlua_set_symbol_resolver'):
-                  assert sym in syms, f'Missing {sym} in macOS {tag}'
-              print(f'macOS {tag} Universal2 & exports OK')
+              for arch in ('arm64', 'x86_64'):
+                  syms = subprocess.check_output(['nm', '-arch', arch, '-gU', macho], text=True)
+                  for sym in ('_lua_newstate', '_xzlua_probe_abi', '_xzlua_probe_invoke', '_xzlua_set_symbol_resolver'):
+                      assert sym in syms, f'Missing {sym} in macOS {tag} ({arch})'
+              print(f'macOS {tag} Universal2 (arm64 + x86_64) & Info.plist {ver} OK')
           PY
 
       - name: Stage Apple artifacts
@@ -77,6 +97,7 @@ jobs:
           cp -R build/macos/bridge/xlua.bundle out/apple/macos/bridge/xlua.bundle
           cp -R build/macos/aot/xlua.bundle out/apple/macos/aot/xlua.bundle
           cp -R build/macos/jit/xlua.bundle out/apple/macos/jit/xlua.bundle
+          chmod 755 out/apple/macos/*/xlua.bundle/Contents/MacOS/xlua
 
       - uses: actions/upload-artifact@v4
         with:
@@ -84,15 +105,19 @@ jobs:
           path: out/apple
 
   linux-x86_64:
-    name: Linux x86_64 (D+ / E1 / E2)
+    name: Linux x86_64 manylinux_2_28 (D+ / E1 / E2)
     runs-on: ubuntu-latest
+    container:
+      image: quay.io/pypa/manylinux_2_28_x86_64
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build Linux x86_64 shared libraries
+      - name: Build Linux x86_64 shared libraries (GLIBC <= 2.28)
         run: |
-          python3 -B tools/build_linux.py out/linux
-          ls -lh out/linux/*/libxlua.so
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          PY=$(command -v /opt/python/cp311-cp311/bin/python3 || command -v python3)
+          "$PY" -B tools/build_linux.py build/linux --stage out/linux
+          ls -la out/linux/*/libxlua.so
 
       - uses: actions/upload-artifact@v4
         with:
@@ -100,7 +125,7 @@ jobs:
           path: out/linux
 
   assemble-prebuilt:
-    name: Assemble Multi-Platform com.funplus.xzlua
+    name: Assemble & Gate Multi-Platform com.funplus.xzlua
     needs: [apple-ios-macos, linux-x86_64]
     runs-on: ubuntu-latest
     permissions:
@@ -118,9 +143,26 @@ jobs:
           name: linux-plugins
           path: prebuilt/linux
 
-      - name: Overlay iOS, macOS, and Linux binaries into dist/0.2.14/com.funplus.xzlua
+      - name: Guard native fingerprint & overlay iOS, macOS, and Linux binaries
         run: |
-          PKG=dist/0.2.14/com.funplus.xzlua
+          VER="$XZLUA_VERSION"
+          PKG="dist/$VER/com.funplus.xzlua"
+          VAL="dist/$VER/validation.json"
+          python3 - <<'PY'
+          import json, os, sys
+          sys.path.insert(0, 'tools')
+          import sources
+          ver = os.environ['XZLUA_VERSION']
+          val = json.loads(open(f'dist/{ver}/validation.json', encoding='utf8').read())
+          fp = sources.fingerprint()
+          assert val['native']['inputs'] == fp, (
+              f'Refusing to assemble mixed-ABI package: dist/{ver}/validation.json native.inputs '
+              f'({val["native"]["inputs"]}) != current HEAD sources.fingerprint() ({fp}). '
+              f'Rebuild Win64/Android first.'
+          )
+          print('Native fingerprint gate OK:', fp)
+          PY
+          chmod 755 prebuilt/apple/macos/*/xlua.bundle/Contents/MacOS/xlua prebuilt/linux/*/libxlua.so
           python3 -B tools/funplus_upm.py --overlay "$PKG" D+ ios-arm64       prebuilt/apple/ios/bridge/libxlua.a
           python3 -B tools/funplus_upm.py --overlay "$PKG" E1 ios-arm64       prebuilt/apple/ios/aot/libxlua.a
           python3 -B tools/funplus_upm.py --overlay "$PKG" D+ macos-universal prebuilt/apple/macos/bridge/xlua.bundle
@@ -134,16 +176,23 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: com.funplus.xzlua-0.2.14-all-platforms
+          name: com.funplus.xzlua-0.2.15-all-platforms
           path: |
-            dist/0.2.14/com.funplus.xzlua-0.2.14.tgz
-            dist/0.2.14/validation.json
+            dist/0.2.15/com.funplus.xzlua-0.2.15.tgz
+            dist/0.2.15/validation.json
 
-      - name: Push prebuilt multi-platform package to branch ci/prebuilt-0.2.14
+      - name: Push prebuilt multi-platform package to branch ci/prebuilt-0.2.15
         run: |
+          VER="$XZLUA_VERSION"
+          PKG="dist/$VER/com.funplus.xzlua"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B ci/prebuilt-0.2.14
-          git add dist/0.2.14/com.funplus.xzlua dist/0.2.14/validation.json
-          git commit -m "ci: bundle real prebuilt iOS ARM64, macOS Universal2, and Linux x86_64 plugins into com.funplus.xzlua 0.2.14"
-          git push --force origin ci/prebuilt-0.2.14
+          git checkout -B "ci/prebuilt-$VER"
+          git add "$PKG" "dist/$VER/validation.json"
+          find "$PKG" -type f \( -name '*.so' -o -path '*/Contents/MacOS/xlua' \) -exec git update-index --chmod=+x {} +
+          if git diff --cached --quiet; then
+            echo "No changes to commit on ci/prebuilt-$VER"
+          else
+            git commit -m "ci: bundle verified 5-platform prebuilt plugins into com.funplus.xzlua $VER"
+          fi
+          git push --force origin "ci/prebuilt-$VER"

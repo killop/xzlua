@@ -9,7 +9,8 @@ TEST_ROOT = ROOT/'test'
 
 def _local(path):
     folder = Path(path).resolve()
-    if folder.drive.upper() == 'C:' or not folder.is_relative_to(TEST_ROOT):
+    allow_c = os.environ.get('XZLUA_ALLOW_C_DRIVE') == '1' or os.environ.get('GITHUB_ACTIONS') == 'true'
+    if (not allow_c and folder.drive.upper() == 'C:') or not folder.is_relative_to(TEST_ROOT):
         raise ValueError(f'test output must stay physically under {TEST_ROOT} on a non-C: volume, got {folder}')
     return folder
 

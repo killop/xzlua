@@ -7,9 +7,15 @@ namespace XLua
     /// <summary>Process-wide runtime feature toggles (snapshotted when each LuaEnv is created).</summary>
     public static class XZRuntimeOptions
     {
+        static volatile bool enableNativeFastPath = true;
+
         /// <summary>Set to false before creating a LuaEnv to force the pure managed C# path
         /// (remote kill-switch / canary rollback without rebuilding).</summary>
-        public static bool EnableNativeFastPath { get; set; } = true;
+        public static bool EnableNativeFastPath
+        {
+            get => enableNativeFastPath;
+            set => enableNativeFastPath = value;
+        }
     }
 
     public partial class LuaEnv

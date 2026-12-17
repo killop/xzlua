@@ -212,13 +212,18 @@ struct XZRuntimeModule {
     }
 #elif defined(__PROSPERO__)
 #if defined(XZLUA_PS5_USE_PRX) && XZLUA_PS5_USE_PRX
-    SceKernelModule handle = open();
-    static SceKernelModule open() {
+    mutable SceKernelModule handle = -1;
+    mutable bool prxAttempted = false;
+    SceKernelModule ensurePrx() const {
+        if (!prxAttempted) {
+            prxAttempted = true;
 #ifndef XZLUA_PS5_IL2CPP_PRX
 #define XZLUA_PS5_IL2CPP_PRX "GameAssembly.prx"
 #endif
-        SceKernelModule mod = sceKernelLoadStartModule(XZLUA_PS5_IL2CPP_PRX, 0, nullptr, 0, nullptr, nullptr);
-        return mod >= 0 ? mod : 0;
+            SceKernelModule mod = sceKernelLoadStartModule(XZLUA_PS5_IL2CPP_PRX, 0, nullptr, 0, nullptr, nullptr);
+            handle = mod >= 0 ? mod : -1;
+        }
+        return handle;
     }
 #endif
     template <class F>
@@ -230,9 +235,10 @@ struct XZRuntimeModule {
         if (void *sym = xzlua_resolve_static_il2cpp(name)) return reinterpret_cast<F>(sym);
 #endif
 #if defined(XZLUA_PS5_USE_PRX) && XZLUA_PS5_USE_PRX
-        if (handle >= 0) {
+        SceKernelModule mod = ensurePrx();
+        if (mod >= 0) {
             void *sym = nullptr;
-            if (sceKernelDlsym(handle, name, &sym) == 0 && sym) return reinterpret_cast<F>(sym);
+            if (sceKernelDlsym(mod, name, &sym) == 0 && sym) return reinterpret_cast<F>(sym);
         }
 #endif
         return nullptr;
@@ -244,6 +250,8 @@ struct XZRuntimeModule {
         if (void *h = dlopen("libil2cpp.so", RTLD_NOLOAD | RTLD_LAZY)) return h;
 #elif defined(__APPLE__) && !TARGET_OS_IPHONE
         if (void *h = dlopen("GameAssembly.dylib", RTLD_NOLOAD | RTLD_LAZY)) return h;
+#elif defined(__linux__) && !defined(__ANDROID__)
+        if (void *h = dlopen("GameAssembly.so", RTLD_NOLOAD | RTLD_LAZY)) return h;
 #endif
         return RTLD_DEFAULT;
     }

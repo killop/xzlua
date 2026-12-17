@@ -2,11 +2,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using UnityEditor;
 using UnityEditor.Build;
-using UnityEditor.Build.Reporting;
 using UnityEditor.PackageManager;
 using UnityEngine;
 
@@ -18,6 +18,7 @@ namespace CSObjectWrapEditor
         AlreadyActive,
         PendingEditorRestart,
         ReadOnlyPackage,
+        PermissionError,
         InvalidEngine,
         IntegrityError
     }
@@ -59,10 +60,12 @@ namespace CSObjectWrapEditor
             var manifest = LoadManifest();
             if (manifest == null) return;
             string desired = string.IsNullOrEmpty(settings.engine) ? manifest.defaultEngine : settings.engine;
+            var entry = manifest.Find(desired);
+            if (entry != null) desired = entry.id;
             string installed = DetectInstalledEngine(manifest);
             if (string.Equals(installed, desired, StringComparison.OrdinalIgnoreCase))
             {
-                if (settings.pendingEditorRestart || settings.lastAppliedEngine != desired)
+                if (settings.pendingEditorRestart || !string.Equals(settings.lastAppliedEngine, desired, StringComparison.OrdinalIgnoreCase))
                 {
                     settings.pendingEditorRestart = false;
                     settings.lastAppliedEngine = desired;
@@ -74,7 +77,7 @@ namespace CSObjectWrapEditor
             var result = ApplyEngine(desired, saveSettings: true, allowRefresh: true);
             if (result.Status == XZLuaSwitchStatus.Applied)
                 Debug.Log("[XZLua] Auto-synced native engine to " + desired + " from " + XZLuaProjectSettings.RelativePath);
-            else if (result.Status == XZLuaSwitchStatus.PendingEditorRestart)
+            else if (result.Status == XZLuaSwitchStatus.PendingEditorRestart || result.Status == XZLuaSwitchStatus.PermissionError)
                 Debug.LogWarning("[XZLua] " + result.Message);
         }
 
@@ -125,6 +128,58 @@ namespace CSObjectWrapEditor
             }
         }
 
+        // Strict path containment & symlink/junction rejection for all plugin I/O.
+        static string NormalizeDir(string dir) =>
+            Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        static bool HasReparsePointInTree(string rootNorm, string targetFull)
+        {
+            string cur = targetFull;
+            while (!string.IsNullOrEmpty(cur) && cur.Length >= rootNorm.Length)
+            {
+                if (File.Exists(cur) || Directory.Exists(cur))
+                {
+                    if ((File.GetAttributes(cur) & FileAttributes.ReparsePoint) != 0)
+                        return true;
+                }
+                if (string.Equals(cur, rootNorm, StringComparison.OrdinalIgnoreCase))
+                    break;
+                cur = Path.GetDirectoryName(cur);
+            }
+            return false;
+        }
+
+        static string ResolveSafeSubPath(string rootDir, string relPath)
+        {
+            if (string.IsNullOrWhiteSpace(rootDir) || string.IsNullOrWhiteSpace(relPath))
+                throw new InvalidOperationException("Empty plugin path.");
+            string relNorm = relPath.Replace('\\', '/');
+            if (Path.IsPathRooted(relPath) || relNorm.StartsWith("/", StringComparison.Ordinal) ||
+                relNorm.Contains(":"))
+                throw new InvalidOperationException("Absolute plugin path is forbidden: " + relPath);
+            var segments = relNorm.Split('/');
+            for (int i = 0; i < segments.Length; ++i)
+            {
+                if (segments[i] == ".." || segments[i] == ".")
+                    throw new InvalidOperationException("Relative traversal in plugin path is forbidden: " + relPath);
+            }
+            string rootNorm = NormalizeDir(rootDir);
+            string combined = Path.GetFullPath(Path.Combine(rootNorm, relNorm.Replace('/', Path.DirectorySeparatorChar)));
+            string prefix = rootNorm + Path.DirectorySeparatorChar;
+            if (!combined.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Plugin path escapes package root: " + relPath);
+            if (HasReparsePointInTree(rootNorm, combined))
+                throw new InvalidOperationException("Refusing to traverse symlink/junction in plugin path: " + relPath);
+            return combined;
+        }
+
+        static bool IsIgnoredMetadataFile(string filePath)
+        {
+            string name = Path.GetFileName(filePath);
+            return string.Equals(name, ".DS_Store", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(name, "Thumbs.db", StringComparison.OrdinalIgnoreCase);
+        }
+
         public static string Sha256File(string path)
         {
             using (var sha = SHA256.Create())
@@ -143,11 +198,13 @@ namespace CSObjectWrapEditor
             if (Directory.Exists(path))
             {
                 // Matches Python upm.digest(upm.manifest(dir)): compact sorted JSON of relpath -> sha256.
-                var files = Directory.GetFiles(path, "*", SearchOption.AllDirectories);
+                string rootNorm = NormalizeDir(path);
+                var files = Directory.GetFiles(rootNorm, "*", SearchOption.AllDirectories);
                 var entries = new List<KeyValuePair<string, string>>(files.Length);
                 foreach (var f in files)
                 {
-                    string rel = f.Substring(path.Length + 1).Replace('\\', '/');
+                    if (IsIgnoredMetadataFile(f)) continue;
+                    string rel = f.Substring(rootNorm.Length + 1).Replace('\\', '/');
                     entries.Add(new KeyValuePair<string, string>(rel, Sha256File(f)));
                 }
                 entries.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
@@ -171,20 +228,158 @@ namespace CSObjectWrapEditor
 
         static bool EntryExists(string path) => File.Exists(path) || Directory.Exists(path);
 
-        static void CopyEntry(string src, string dst)
+        static bool IsReadOnlyEntry(string path)
         {
+            if (File.Exists(path))
+                return (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0;
+            if (Directory.Exists(path))
+            {
+                foreach (var f in Directory.GetFiles(path, "*", SearchOption.AllDirectories))
+                    if ((File.GetAttributes(f) & FileAttributes.ReadOnly) != 0) return true;
+            }
+            return false;
+        }
+
+        static string GetCurrentHostPluginRelPath()
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return "x86_64/xlua.dll";
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                return "macOS/xlua.bundle";
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+                return "Linux/x86_64/libxlua.so";
+            return null;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr GetModuleHandleW(string lpModuleName);
+
+        [DllImport("/usr/lib/libSystem.B.dylib", CharSet = CharSet.Ansi)]
+        static extern IntPtr dlopen(string filename, int flags);
+
+        /// <summary>
+        /// True if the current Unity Editor OS process has already loaded/mapped the
+        /// native xlua plugin into memory (meaning a switch requires restarting Editor
+        /// to unload the previous VM kernel cleanly across Win64, macOS, and Linux).
+        /// </summary>
+        public static bool IsHostNativePluginLoadedInProcess()
+        {
+            try
+            {
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                    return GetModuleHandleW("xlua.dll") != IntPtr.Zero;
+
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+                {
+                    if (!File.Exists("/proc/self/maps")) return false;
+                    string maps = File.ReadAllText("/proc/self/maps");
+                    return maps.IndexOf("libxlua.so", StringComparison.Ordinal) >= 0;
+                }
+
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                {
+                    string root = GetPackageRoot();
+                    if (string.IsNullOrEmpty(root)) return false;
+                    string macho = Path.Combine(root, RuntimePluginsRel, "macOS", "xlua.bundle", "Contents", "MacOS", "xlua");
+                    if (!File.Exists(macho)) return false;
+                    // macOS RTLD_LAZY (0x1) | RTLD_NOLOAD (0x10): probes without loading.
+                    return dlopen(macho, 0x11) != IntPtr.Zero;
+                }
+            }
+            catch
+            {
+                // Best-effort process probe; never fail editor operations.
+            }
+            return false;
+        }
+
+        static bool IsWindowsFileLocked(string path)
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || !File.Exists(path))
+                return false;
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    return false;
+            }
+            catch (IOException)
+            {
+                return true;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Read-only attribute is checked separately; if not read-only and loaded, treat as locked.
+                return !IsReadOnlyEntry(path) && IsHostNativePluginLoadedInProcess();
+            }
+        }
+
+        // Atomic swap that NEVER truncates an in-place inode on Linux/macOS (avoiding SIGBUS
+        // on mmap'd .so files) and swaps .bundle directories atomically with rollback.
+        static void CopyEntryAtomic(string src, string dst)
+        {
+            string parent = Path.GetDirectoryName(dst);
+            if (!string.IsNullOrEmpty(parent))
+                Directory.CreateDirectory(parent);
+
+            string token = Guid.NewGuid().ToString("N").Substring(0, 8);
             if (Directory.Exists(src))
             {
-                if (Directory.Exists(dst)) Directory.Delete(dst, true);
-                foreach (var dir in Directory.GetDirectories(src, "*", SearchOption.AllDirectories))
-                    Directory.CreateDirectory(dir.Replace(src, dst));
-                Directory.CreateDirectory(dst);
-                foreach (var f in Directory.GetFiles(src, "*", SearchOption.AllDirectories))
-                    File.Copy(f, f.Replace(src, dst), overwrite: true);
+                string srcNorm = NormalizeDir(src);
+                string staged = dst + ".xzstage." + token;
+                string backup = dst + ".xzold." + token;
+                try
+                {
+                    Directory.CreateDirectory(staged);
+                    foreach (var dir in Directory.GetDirectories(srcNorm, "*", SearchOption.AllDirectories))
+                    {
+                        string relDir = dir.Substring(srcNorm.Length + 1);
+                        Directory.CreateDirectory(Path.Combine(staged, relDir));
+                    }
+                    foreach (var f in Directory.GetFiles(srcNorm, "*", SearchOption.AllDirectories))
+                    {
+                        if (IsIgnoredMetadataFile(f)) continue;
+                        string relFile = f.Substring(srcNorm.Length + 1);
+                        string targetFile = Path.Combine(staged, relFile);
+                        Directory.CreateDirectory(Path.GetDirectoryName(targetFile));
+                        File.Copy(f, targetFile, overwrite: true);
+                    }
+
+                    bool hadExisting = Directory.Exists(dst);
+                    if (hadExisting) Directory.Move(dst, backup);
+                    try
+                    {
+                        Directory.Move(staged, dst);
+                    }
+                    catch
+                    {
+                        if (hadExisting && Directory.Exists(backup) && !Directory.Exists(dst))
+                            Directory.Move(backup, dst);
+                        throw;
+                    }
+                    if (hadExisting && Directory.Exists(backup))
+                        Directory.Delete(backup, true);
+                }
+                finally
+                {
+                    if (Directory.Exists(staged))
+                        try { Directory.Delete(staged, true); } catch { }
+                }
                 return;
             }
-            Directory.CreateDirectory(Path.GetDirectoryName(dst));
-            File.Copy(src, dst, overwrite: true);
+
+            string stagedFile = dst + ".xzstage." + token;
+            try
+            {
+                File.Copy(src, stagedFile, overwrite: true);
+                if (File.Exists(dst))
+                    File.Delete(dst); // Unlinks inode cleanly on POSIX without O_TRUNC on mmap'd .so
+                File.Move(stagedFile, dst);
+            }
+            finally
+            {
+                if (File.Exists(stagedFile))
+                    try { File.Delete(stagedFile); } catch { }
+            }
         }
 
         public static string DetectInstalledEngine(XZLuaEngineManifest manifest = null)
@@ -199,14 +394,16 @@ namespace CSObjectWrapEditor
             for (int i = 0; i < manifest.engines.Length; ++i)
             {
                 var entry = manifest.engines[i];
-                if (entry.files == null || entry.files.Length == 0) continue;
+                if (entry == null || entry.files == null || entry.files.Length == 0) continue;
                 var ownPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 bool allMatch = true;
                 for (int j = 0; j < entry.files.Length; ++j)
                 {
                     var pf = entry.files[j];
                     ownPaths.Add(pf.path);
-                    string dst = Path.Combine(runtimePlugins, pf.path.Replace('/', Path.DirectorySeparatorChar));
+                    string dst;
+                    try { dst = ResolveSafeSubPath(runtimePlugins, pf.path); }
+                    catch { allMatch = false; break; }
                     if (!EntryExists(dst) || !string.Equals(Sha256Entry(dst), pf.sha256, StringComparison.OrdinalIgnoreCase))
                     {
                         allMatch = false;
@@ -218,7 +415,9 @@ namespace CSObjectWrapEditor
                     foreach (var known in allKnownPaths)
                     {
                         if (ownPaths.Contains(known)) continue;
-                        string extra = Path.Combine(runtimePlugins, known.Replace('/', Path.DirectorySeparatorChar));
+                        string extra;
+                        try { extra = ResolveSafeSubPath(runtimePlugins, known); }
+                        catch { allMatch = false; break; }
                         if (EntryExists(extra)) { allMatch = false; break; }
                     }
                 }
@@ -233,19 +432,45 @@ namespace CSObjectWrapEditor
             if (manifest == null || manifest.engines == null) return set;
             foreach (var e in manifest.engines)
             {
-                if (e.files == null) continue;
+                if (e == null || e.files == null) continue;
                 foreach (var pf in e.files) set.Add(pf.path);
             }
             return set;
         }
 
+        // Restore both ancestor folder .meta files and the plugin's own .meta from Plugins~/meta/*.meta.tpl.
         static void RestoreCachedMetaIfMissing(string packageRoot, string relPath, string activeDst)
         {
+            string activeRoot = Path.Combine(packageRoot, RuntimePluginsRel);
+            string metaRoot = Path.Combine(packageRoot, PluginsCacheDir, "meta");
+            string parentDir = Path.GetDirectoryName(activeDst);
+            if (!string.IsNullOrEmpty(parentDir))
+                Directory.CreateDirectory(parentDir);
+
+            // Walk each ancestor folder segment (e.g. iOS, Android, Android/libs, Android/libs/arm64-v8a)
+            var parts = relPath.Replace('\\', '/').Split('/');
+            string prefix = "";
+            for (int i = 0; i < parts.Length - 1; ++i)
+            {
+                prefix = i == 0 ? parts[i] : prefix + "/" + parts[i];
+                string folderDst = Path.Combine(activeRoot, prefix.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(folderDst);
+                string folderMetaDst = folderDst + ".meta";
+                if (!File.Exists(folderMetaDst))
+                {
+                    string folderMetaSrc = Path.Combine(metaRoot, prefix.Replace('/', Path.DirectorySeparatorChar) + ".meta.tpl");
+                    if (File.Exists(folderMetaSrc))
+                        File.Copy(folderMetaSrc, folderMetaDst, overwrite: false);
+                }
+            }
+
             string metaDst = activeDst + ".meta";
-            if (File.Exists(metaDst)) return;
-            string metaSrc = Path.Combine(packageRoot, PluginsCacheDir, "meta", relPath.Replace('/', Path.DirectorySeparatorChar) + ".meta.tpl");
-            if (File.Exists(metaSrc))
-                File.Copy(metaSrc, metaDst, overwrite: false);
+            if (!File.Exists(metaDst))
+            {
+                string metaSrc = Path.Combine(metaRoot, relPath.Replace('/', Path.DirectorySeparatorChar) + ".meta.tpl");
+                if (File.Exists(metaSrc))
+                    File.Copy(metaSrc, metaDst, overwrite: false);
+            }
         }
 
         static void RemoveEntryAndMeta(string path)
@@ -266,17 +491,32 @@ namespace CSObjectWrapEditor
                 case BuildTarget.PS4:
                 case BuildTarget.Switch:
                 case BuildTarget.WebGL:
+                case BuildTarget.XboxOne:
+                case BuildTarget.WSAPlayer:
+                case BuildTarget.GameCoreXboxOne:
+                case BuildTarget.GameCoreXboxSeries:
                     return true;
                 default:
-                    return false;
+                    // Forward-compatible guard for VisionOS / future W^X targets.
+                    string name = target.ToString();
+                    return string.Equals(name, "VisionOS", StringComparison.OrdinalIgnoreCase);
             }
         }
 
         public static string ValidateBuildTarget(string engineId, BuildTarget target)
         {
-            if (string.Equals(engineId, "E2", StringComparison.OrdinalIgnoreCase) && IsWxRestrictedTarget(target))
+            if (!IsWxRestrictedTarget(target))
+                return null;
+            var manifest = LoadManifest();
+            var entry = manifest != null ? manifest.Find(engineId) : null;
+            bool isJit = entry != null
+                ? entry.jit
+                : (string.Equals(engineId, "E2", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(engineId, "jit", StringComparison.OrdinalIgnoreCase));
+            if (isJit)
             {
-                return "XZLua engine E2 (ZLuaVM JIT) is prohibited on " + target +
+                string label = entry != null ? entry.id : engineId;
+                return "XZLua engine " + label + " (ZLuaVM JIT) is prohibited on " + target +
                        " due to platform W^X restrictions. Switch to E1 (ZLuaVM AOT) or D+ (Bridge) in Project Settings -> XZLua.";
             }
             return null;
@@ -307,8 +547,17 @@ namespace CSObjectWrapEditor
             }
             foreach (var pf in entry.files)
             {
-                string relOs = pf.path.Replace('/', Path.DirectorySeparatorChar);
-                string src = Path.Combine(cacheRoot, relOs);
+                string src, dst;
+                try
+                {
+                    src = ResolveSafeSubPath(cacheRoot, pf.path);
+                    dst = ResolveSafeSubPath(activeRoot, pf.path);
+                }
+                catch (Exception ex)
+                {
+                    issues.Add(ex.Message);
+                    continue;
+                }
                 if (!EntryExists(src))
                 {
                     issues.Add("Missing cached binary: Plugins~/" + entry.tag + "/" + pf.path);
@@ -318,7 +567,6 @@ namespace CSObjectWrapEditor
                 if (!string.Equals(srcHash, pf.sha256, StringComparison.OrdinalIgnoreCase))
                     issues.Add("Checksum mismatch in Plugins~/" + entry.tag + "/" + pf.path);
 
-                string dst = Path.Combine(activeRoot, relOs);
                 if (!EntryExists(dst))
                     issues.Add("Missing active binary: Runtime/Plugins/" + pf.path);
                 else if (!string.Equals(Sha256Entry(dst), pf.sha256, StringComparison.OrdinalIgnoreCase))
@@ -337,6 +585,8 @@ namespace CSObjectWrapEditor
             var entry = manifest.Find(engineId);
             if (entry == null)
                 return new XZLuaSwitchResult(XZLuaSwitchStatus.InvalidEngine, engineId, "Unsupported XZLua engine '" + engineId + "'. Expected D+, E1, or E2.");
+            if (entry.files == null || entry.files.Length == 0)
+                return new XZLuaSwitchResult(XZLuaSwitchStatus.IntegrityError, entry.id, "Manifest contains no plugin entries for " + entry.id + ".");
 
             var settings = XZLuaProjectSettings.Load();
             string installed = DetectInstalledEngine(manifest);
@@ -363,72 +613,145 @@ namespace CSObjectWrapEditor
 
             string cacheRoot = Path.Combine(root, PluginsCacheDir, entry.tag);
             string activeRoot = Path.Combine(root, RuntimePluginsRel);
+            var ownPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var copyPlan = new List<(XZLuaPluginFile pf, string src, string dst, bool needsCopy)>(entry.files.Length);
+            var removePlan = new List<(string rel, string dst)>();
+            var readOnlyFiles = new List<string>();
 
-            // Validate every source binary before mutating Runtime/Plugins.
-            for (int i = 0; i < entry.files.Length; ++i)
+            // Phase 1: Full read-only preflight validation (zero disk mutations before all checks pass).
+            try
             {
-                var pf = entry.files[i];
-                string src = Path.Combine(cacheRoot, pf.path.Replace('/', Path.DirectorySeparatorChar));
-                if (!EntryExists(src))
-                    return new XZLuaSwitchResult(XZLuaSwitchStatus.IntegrityError, entry.id, "Missing binary: Plugins~/" + entry.tag + "/" + pf.path);
-                if (!string.Equals(Sha256Entry(src), pf.sha256, StringComparison.OrdinalIgnoreCase))
-                    return new XZLuaSwitchResult(XZLuaSwitchStatus.IntegrityError, entry.id, "Corrupted binary checksum: Plugins~/" + entry.tag + "/" + pf.path);
+                for (int i = 0; i < entry.files.Length; ++i)
+                {
+                    var pf = entry.files[i];
+                    ownPaths.Add(pf.path);
+                    string src = ResolveSafeSubPath(cacheRoot, pf.path);
+                    string dst = ResolveSafeSubPath(activeRoot, pf.path);
+                    if (!EntryExists(src))
+                        return new XZLuaSwitchResult(XZLuaSwitchStatus.IntegrityError, entry.id, "Missing binary: Plugins~/" + entry.tag + "/" + pf.path);
+                    if (!string.Equals(Sha256Entry(src), pf.sha256, StringComparison.OrdinalIgnoreCase))
+                        return new XZLuaSwitchResult(XZLuaSwitchStatus.IntegrityError, entry.id, "Corrupted binary checksum: Plugins~/" + entry.tag + "/" + pf.path);
+                    bool needsCopy = !EntryExists(dst) || !string.Equals(Sha256Entry(dst), pf.sha256, StringComparison.OrdinalIgnoreCase);
+                    if (needsCopy && EntryExists(dst) && IsReadOnlyEntry(dst))
+                        readOnlyFiles.Add(pf.path);
+                    copyPlan.Add((pf, src, dst, needsCopy));
+                }
+
+                foreach (var known in CollectAllKnownPluginPaths(manifest))
+                {
+                    if (ownPaths.Contains(known)) continue;
+                    string extra = ResolveSafeSubPath(activeRoot, known);
+                    if (!EntryExists(extra)) continue;
+                    if (IsReadOnlyEntry(extra)) readOnlyFiles.Add(known);
+                    removePlan.Add((known, extra));
+                }
+            }
+            catch (Exception ex)
+            {
+                return new XZLuaSwitchResult(XZLuaSwitchStatus.IntegrityError, entry.id, "Unsafe or invalid plugin path: " + ex.Message);
             }
 
-            var lockedFiles = new List<string>();
-            int copied = 0;
-            var ownPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < entry.files.Length; ++i)
+            // Never misclassify VCS read-only files (e.g. Perforce) as an Editor DLL lock!
+            if (readOnlyFiles.Count > 0)
             {
-                var pf = entry.files[i];
-                ownPaths.Add(pf.path);
-                string relOs = pf.path.Replace('/', Path.DirectorySeparatorChar);
-                string src = Path.Combine(cacheRoot, relOs);
-                string dst = Path.Combine(activeRoot, relOs);
-                RestoreCachedMetaIfMissing(root, pf.path, dst);
-                if (EntryExists(dst) && string.Equals(Sha256Entry(dst), pf.sha256, StringComparison.OrdinalIgnoreCase))
-                    continue;
+                return new XZLuaSwitchResult(
+                    XZLuaSwitchStatus.PermissionError,
+                    entry.id,
+                    "Cannot switch to " + entry.id + ": plugin file(s) are marked read-only (check out in VCS or clear read-only attribute first): " +
+                    string.Join(", ", readOnlyFiles));
+            }
+
+            // On Windows, test the host DLL lock FIRST so we never produce a half-switched
+            // mixed-engine Runtime/Plugins folder when Unity Editor holds xlua.dll open.
+            string hostRel = GetCurrentHostPluginRelPath();
+            bool hostLoaded = IsHostNativePluginLoadedInProcess();
+            bool hostWillChange = false;
+            for (int i = 0; i < copyPlan.Count; ++i)
+            {
+                if (!string.IsNullOrEmpty(hostRel) && string.Equals(copyPlan[i].pf.path, hostRel, StringComparison.OrdinalIgnoreCase))
+                    hostWillChange = copyPlan[i].needsCopy;
+                if (copyPlan[i].needsCopy && IsWindowsFileLocked(copyPlan[i].dst))
+                {
+                    if (saveSettings)
+                    {
+                        settings.engine = entry.id;
+                        settings.pendingEditorRestart = true;
+                        settings.Save();
+                    }
+                    return new XZLuaSwitchResult(
+                        XZLuaSwitchStatus.PendingEditorRestart,
+                        entry.id,
+                        "Saved target engine " + entry.id + " without partial writes because Unity Editor currently holds " +
+                        copyPlan[i].pf.path + " open. Restart Unity Editor to complete switching automatically.");
+                }
+            }
+
+            // Phase 2: Transactional atomic apply (no in-place O_TRUNC on POSIX).
+            var lockedFiles = new List<string>();
+            var permErrors = new List<string>();
+            int changed = 0;
+
+            for (int i = 0; i < copyPlan.Count; ++i)
+            {
+                var item = copyPlan[i];
                 try
                 {
-                    CopyEntry(src, dst);
-                    RestoreCachedMetaIfMissing(root, pf.path, dst);
-                    ++copied;
+                    if (item.needsCopy)
+                    {
+                        CopyEntryAtomic(item.src, item.dst);
+                        ++changed;
+                    }
+                    RestoreCachedMetaIfMissing(root, item.pf.path, item.dst);
                 }
                 catch (IOException)
                 {
-                    lockedFiles.Add(pf.path);
+                    lockedFiles.Add(item.pf.path);
                 }
                 catch (UnauthorizedAccessException)
                 {
-                    lockedFiles.Add(pf.path);
+                    if (IsReadOnlyEntry(item.dst)) permErrors.Add(item.pf.path);
+                    else lockedFiles.Add(item.pf.path);
                 }
             }
 
-            // Remove plugins that belong only to other engines (e.g. iOS/libxlua.a when switching to E2).
-            foreach (var known in CollectAllKnownPluginPaths(manifest))
+            for (int i = 0; i < removePlan.Count; ++i)
             {
-                if (ownPaths.Contains(known)) continue;
-                string extra = Path.Combine(activeRoot, known.Replace('/', Path.DirectorySeparatorChar));
-                if (!EntryExists(extra)) continue;
+                var item = removePlan[i];
                 try
                 {
-                    RemoveEntryAndMeta(extra);
-                    ++copied;
+                    RemoveEntryAndMeta(item.dst);
+                    ++changed;
                 }
-                catch (IOException) { lockedFiles.Add(known); }
-                catch (UnauthorizedAccessException) { lockedFiles.Add(known); }
+                catch (IOException) { lockedFiles.Add(item.rel); }
+                catch (UnauthorizedAccessException)
+                {
+                    if (IsReadOnlyEntry(item.dst)) permErrors.Add(item.rel);
+                    else lockedFiles.Add(item.rel);
+                }
             }
+
+            if (permErrors.Count > 0)
+            {
+                return new XZLuaSwitchResult(
+                    XZLuaSwitchStatus.PermissionError,
+                    entry.id,
+                    "Permission denied while switching to " + entry.id + " on: " + string.Join(", ", permErrors));
+            }
+
+            // On macOS/Linux, unlinking and moving a new inode succeeds on disk even when the
+            // Editor process already dlopen'd the old plugin; warn clearly that restart is needed.
+            bool restartNeededForLoadedHost = lockedFiles.Count == 0 && hostLoaded && hostWillChange;
 
             if (saveSettings)
             {
                 settings.engine = entry.id;
-                settings.pendingEditorRestart = lockedFiles.Count > 0;
+                settings.pendingEditorRestart = lockedFiles.Count > 0 || restartNeededForLoadedHost;
                 if (lockedFiles.Count == 0)
                     settings.lastAppliedEngine = entry.id;
                 settings.Save();
             }
 
-            if (allowRefresh && copied > 0)
+            if (allowRefresh && changed > 0)
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
             if (lockedFiles.Count > 0)
@@ -436,14 +759,23 @@ namespace CSObjectWrapEditor
                 return new XZLuaSwitchResult(
                     XZLuaSwitchStatus.PendingEditorRestart,
                     entry.id,
-                    "Saved target engine " + entry.id + ", but currently loaded plugin(s) could not be overwritten while Unity Editor holds them open: " +
+                    "Saved target engine " + entry.id + ", but plugin(s) were locked by Unity Editor: " +
                     string.Join(", ", lockedFiles) + ". Restart Unity Editor to finish switching automatically.");
+            }
+
+            if (restartNeededForLoadedHost)
+            {
+                return new XZLuaSwitchResult(
+                    XZLuaSwitchStatus.PendingEditorRestart,
+                    entry.id,
+                    "Switched disk plugins to " + entry.displayName + " (" + changed + " updated), but the previous engine (" +
+                    installed + ") is already mapped into this Editor process. Restart Unity Editor so Editor Play Mode uses " + entry.id + ".");
             }
 
             return new XZLuaSwitchResult(
                 XZLuaSwitchStatus.Applied,
                 entry.id,
-                "Switched XZLua engine to " + entry.displayName + " (" + copied + " plugin file(s) updated).");
+                "Switched XZLua engine to " + entry.displayName + " (" + changed + " plugin file(s) updated).");
         }
 
         public static void EmbedPackage()
@@ -468,22 +800,27 @@ namespace CSObjectWrapEditor
         }
     }
 
-    internal sealed class XZLuaEngineBuildGuard : IPreprocessBuildWithReport
+    // Inherit BuildPlayerProcessor (callbackOrder = -200) so engine W^X validation
+    // and plugin synchronization ALWAYS run BEFORE PlayerBindings.PrepareForBuild (0)
+    // and BEFORE Generator.GenerateFiles() instantiates a static LuaEnv and locks xlua.dll.
+    internal sealed class XZLuaEngineBuildGuard : BuildPlayerProcessor
     {
-        // Run before PlayerBindings (callbackOrder = 0) so plugins match before IL2CPP build starts.
-        public int callbackOrder => -200;
+        public override int callbackOrder => -200;
 
-        public void OnPreprocessBuild(BuildReport report)
+        public override void PrepareForBuild(BuildPlayerContext context)
         {
             var manifest = XZLuaEngineSwitcher.LoadManifest(forceReload: true);
             if (manifest == null) return;
 
             var settings = XZLuaProjectSettings.Load();
             string desired = string.IsNullOrEmpty(settings.engine) ? manifest.defaultEngine : settings.engine;
+            var entry = manifest.Find(desired);
+            if (entry != null) desired = entry.id;
 
+            BuildTarget target = context.BuildPlayerOptions.target;
             if (settings.enforceWxGuard)
             {
-                string wxError = XZLuaEngineSwitcher.ValidateBuildTarget(desired, report.summary.platform);
+                string wxError = XZLuaEngineSwitcher.ValidateBuildTarget(desired, target);
                 if (!string.IsNullOrEmpty(wxError))
                     throw new BuildFailedException(wxError);
             }
@@ -500,7 +837,7 @@ namespace CSObjectWrapEditor
             if (issues.Count > 0)
                 throw new BuildFailedException("[XZLua] Plugin checksum verification failed for " + desired + ":\n" + string.Join("\n", issues));
 
-            Debug.Log("[XZLua] Build verified engine=" + desired + " target=" + report.summary.platform + " package=" + manifest.packageVersion);
+            Debug.Log("[XZLua] Build verified engine=" + desired + " target=" + target + " package=" + manifest.packageVersion);
         }
     }
 }

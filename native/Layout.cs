@@ -1,3 +1,6 @@
+#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_2023_1_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#define XZLUA_NATIVE_SUPPORTED
+#endif
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -53,7 +56,7 @@ namespace XLua
                    t == typeof(double) ? NativeSignature.NotifyDouble : NativeSignature.None;
         }
 
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_try_action(IntPtr state, int handle, NativeSignature kind,
+        [DllImport(XZNativeLib.Name)] static extern int xzlua_try_action(IntPtr state, uint handle, NativeSignature kind,
                                                               out IntPtr error);
 
         // Selection has already succeeded. First use and the learned frame
@@ -73,9 +76,12 @@ namespace XLua
                 var handle = GCHandle.Alloc(method);
                 try
                 {
-                    int status = xzlua_try_action(state,GCHandle.ToIntPtr(handle).ToInt32(),kind,out var error);
-                    if (status == 0) return 0;
-                    if (status > 0) throw new InvalidOperationException(Marshal.PtrToStringUTF8(error));
+                    if (ObjectTranslator.TryGCHandleToUInt32(handle, out uint raw))
+                    {
+                        int status = xzlua_try_action(state,raw,kind,out var error);
+                        if (status == 0) return 0;
+                        if (status > 0) throw new InvalidOperationException(Marshal.PtrToStringUTF8(error));
+                    }
                 }
                 finally { handle.Free(); }
                 direct = SignatureCalls.BindFactory(factory,translator,(MethodInfo)method,this);
@@ -214,9 +220,15 @@ namespace XLua
             GCHandle element = default;
             try
             {
-                if (array) element = GCHandle.Alloc(typeof(int));
-                xzlua_learn_route(state,slot,GCHandle.ToIntPtr(target).ToInt32(),arity,
-                                  HasDefalutValue ? 1 : 0,value,array ? GCHandle.ToIntPtr(element).ToInt32() : 0);
+                if (!ObjectTranslator.TryGCHandleToUInt32(target, out uint rawTarget)) return;
+                uint rawElem = 0;
+                if (array)
+                {
+                    element = GCHandle.Alloc(typeof(int));
+                    if (!ObjectTranslator.TryGCHandleToUInt32(element, out rawElem)) return;
+                }
+                xzlua_learn_route(state,slot,rawTarget,arity,
+                                  HasDefalutValue ? 1 : 0,value,rawElem);
             }
             finally
             {
@@ -226,18 +238,22 @@ namespace XLua
         }
 
         [DllImport(XZNativeLib.Name)] static extern void xzlua_learn_route(IntPtr state, int slot,
-            int handle, int arity, int optional, int value, int element);
+            uint handle, int arity, int optional, int value, uint element);
 
 
         internal bool PublishCall(IntPtr state, int id)
         {
             if (Shape == NativeSignature.None) return false;
             var handle = GCHandle.Alloc(method);
-            try { return xzlua_learn(state,id,GCHandle.ToIntPtr(handle).ToInt32(),Shape,FixedTop,record) != 0; }
+            try
+            {
+                return ObjectTranslator.TryGCHandleToUInt32(handle, out uint raw) &&
+                       xzlua_learn(state,id,raw,Shape,FixedTop,record) != 0;
+            }
             finally { handle.Free(); }
         }
 
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_learn(IntPtr state, int slot, int handle, NativeSignature kind, int count, IntPtr record);
+        [DllImport(XZNativeLib.Name)] static extern int xzlua_learn(IntPtr state, int slot, uint handle, NativeSignature kind, int count, IntPtr record);
     }
 
     public partial class MethodWrap
@@ -344,13 +360,13 @@ namespace XLua
         // whose public accessors were already registered may enter a native IC.
         enum Element { None, Int, Long, Bool, Float, Double, Vector2, Vector3, Text }
 
-        [DllImport(XZNativeLib.Name)] static extern IntPtr xzlua_layout(IntPtr state, int typeHandle, int mt, int cls);
+        [DllImport(XZNativeLib.Name)] static extern IntPtr xzlua_layout(IntPtr state, uint typeHandle, int mt, int cls);
         [DllImport(XZNativeLib.Name)] static extern void xzlua_field(IntPtr plan, string name, string field, Element element, int shared, int writable);
         [DllImport(XZNativeLib.Name)] static extern void xzlua_publish_class(IntPtr state, IntPtr plan, int methods);
         [DllImport(XZNativeLib.Name)] static extern void xzlua_index_plan(IntPtr plan, Element element, int list, int tag, IntPtr record);
         [DllImport(XZNativeLib.Name)] static extern int xzlua_inline_vectors();
         internal static readonly bool InlineVectors = xzlua_inline_vectors() != 0;
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_attach(IntPtr state, IntPtr plan, int handle, int key);
+        [DllImport(XZNativeLib.Name)] static extern void xzlua_attach(IntPtr state, IntPtr plan, uint handle, int key);
         [DllImport(XZNativeLib.Name)] static extern void xzlua_detach(IntPtr state, int index, int finalizing);
         [DllImport(XZNativeLib.Name)] static extern void xzlua_vector_class(IntPtr state, int cls, int dimensions);
         [DllImport(XZNativeLib.Name)] static extern int xzlua_vector_tag(IntPtr state, int reference, int dimensions);
@@ -415,7 +431,7 @@ namespace XLua
 
         // A record is eligible only if both the generated serializer and
         // IL2CPP agree about every field. Never substitute a vector tag for it.
-        [DllImport(XZNativeLib.Name)] static extern IntPtr xzlua_record(IntPtr state, int typeHandle, string a, string b, string c, int floatHfa);
+        [DllImport(XZNativeLib.Name)] static extern IntPtr xzlua_record(IntPtr state, uint typeHandle, string a, string b, string c, int floatHfa);
         [DllImport(XZNativeLib.Name)] static extern void xzlua_record_ready(IntPtr state, IntPtr record, int reference);
         [DllImport(XZNativeLib.Name)] static extern void xzlua_record_field(IntPtr state, IntPtr layout, IntPtr record, string name);
 
@@ -424,17 +440,19 @@ namespace XLua
 
         internal IntPtr Record(IntPtr state, Type type)
         {
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if XZLUA_NATIVE_SUPPORTED
             if (!allowNativeCalls || !IsRecord(type)) return IntPtr.Zero;
             var row = GetOrAddRegistration(type);
             if (row.RecordChecked) return row.Record;
             row.RecordChecked = true;
             var fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            // MSVC x64 passes twelve bytes by address; AAPCS64 (ARM64) distinguishes
-            // homogeneous 3-float HFA (s0-s2) from 3-int/mixed 12-byte POD (x0-x2).
+            // Strict ABI whitelist: only homogeneous 3-float (XZ_ABI_FLOAT3) or
+            // homogeneous 3-int (XZ_ABI_POD12). Mixed {float, int} 12-byte structs
+            // have distinct SysV AMD64 eightbyte classes and stay on managed C#.
             if (fields.Length != 3) return IntPtr.Zero;
             var names = new string[3];
             bool allFloat = true;
+            bool allInt = true;
             foreach (var field in fields)
             {
                 if (!field.IsPublic || (field.FieldType != typeof(float) && field.FieldType != typeof(int)) ||
@@ -442,12 +460,15 @@ namespace XLua
                     f.Offset < 0 || f.Offset > 8 || f.Offset % 4 != 0 || names[f.Offset/4] != null)
                     return IntPtr.Zero;
                 if (field.FieldType != typeof(float)) allFloat = false;
+                if (field.FieldType != typeof(int)) allInt = false;
                 names[f.Offset/4] = field.Name;
             }
+            if (!allFloat && !allInt) return IntPtr.Zero;
             var handle = GCHandle.Alloc(type);
             try
             {
-                return row.Record = xzlua_record(state,GCHandle.ToIntPtr(handle).ToInt32(),names[0],names[1],names[2],allFloat ? 1 : 0);
+                if (!TryGCHandleToUInt32(handle, out uint raw)) return IntPtr.Zero;
+                return row.Record = xzlua_record(state,raw,names[0],names[1],names[2],allFloat ? 1 : 0);
             }
             finally { handle.Free(); }
 #else
@@ -466,7 +487,7 @@ namespace XLua
 
         internal void BindRecordField(IntPtr state, Type type, int mt, int cls, FieldInfo field)
         {
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if XZLUA_NATIVE_SUPPORTED
             if (!Eligible(type) || field.DeclaringType != type || !SignatureCalls.HasField(field)) return;
             var record = Record(state,field.FieldType);
             if (record != IntPtr.Zero) xzlua_record_field(state,NewLayout(state,type,mt,cls),record,field.Name);
@@ -513,12 +534,12 @@ namespace XLua
             xzlua_detach(state,index,finalizing ? 1 : 0);
         }
 
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if XZLUA_NATIVE_SUPPORTED
 
         // Keep the exact CLR string strongly reachable for every borrowed
         // pointer in this environment. The host owns the matching Lua strings.
         readonly string[] texts = new string[64];
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_keep_text(IntPtr state, int handle);
+        [DllImport(XZNativeLib.Name)] static extern int xzlua_keep_text(IntPtr state, uint handle);
         partial void ObserveField<T>(IntPtr state,T value)
         {
             if (typeof(T)!=typeof(string) || !allowNativeCalls) return;
@@ -527,7 +548,8 @@ namespace XLua
             var handle=GCHandle.Alloc(text);
             try
             {
-                int slot=xzlua_keep_text(state,GCHandle.ToIntPtr(handle).ToInt32());
+                if (!TryGCHandleToUInt32(handle, out uint raw)) return;
+                int slot=xzlua_keep_text(state,raw);
                 if (slot>=0) texts[slot]=text;
             }
             finally { handle.Free(); }
@@ -541,7 +563,8 @@ namespace XLua
             var handle = GCHandle.Alloc(type);
             try
             {
-                return row.Layout = xzlua_layout(state,GCHandle.ToIntPtr(handle).ToInt32(),mt,cls);
+                if (!TryGCHandleToUInt32(handle, out uint raw)) return IntPtr.Zero;
+                return row.Layout = xzlua_layout(state,raw,mt,cls);
             }
             finally { handle.Free(); }
         }
@@ -575,7 +598,7 @@ namespace XLua
         internal void LayoutField(IntPtr state, Type type, int mt, int cls, string name, FieldInfo field,
                                   bool writable)
         {
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if XZLUA_NATIVE_SUPPORTED
             if (!Eligible(type) || field == null || field.DeclaringType != type ||
                 field.IsLiteral || field.IsDefined(typeof(ThreadStaticAttribute),false) ||
                 (field.IsPublic && !SignatureCalls.HasField(field))) return;
@@ -589,7 +612,7 @@ namespace XLua
 #endif
         }
 
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if XZLUA_NATIVE_SUPPORTED
         void PublishField(IntPtr state,Type type,int mt,int cls,string name,string member,Element element,bool shared,bool write)
         {
             var plan = NewLayout(state,type,mt,cls);
@@ -599,14 +622,18 @@ namespace XLua
 
         partial void DeclareField(IntPtr state,Type type,int mt,int cls,string name,Type fieldType,bool write)
         {
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
-            PublishField(state,type,mt,cls,name,name,ElementOf(fieldType),false,write);
+#if XZLUA_NATIVE_SUPPORTED
+            var element = ElementOf(fieldType);
+#if XZLUA_FRESH_STRINGS
+            if (element == Element.Text) write = false;
+#endif
+            PublishField(state,type,mt,cls,name,name,element,false,write);
 #endif
         }
 
         internal void LayoutProperty(IntPtr state, Type type, int mt, int cls, string name, MethodInfo getter)
         {
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if XZLUA_NATIVE_SUPPORTED
             if (!Eligible(type) || getter.IsVirtual || !getter.IsPublic || getter.IsStatic ||
                 !getter.IsDefined(typeof(CompilerGeneratedAttribute),false)) return;
             var flags = BindingFlags.DeclaredOnly | BindingFlags.Instance;
@@ -624,20 +651,20 @@ namespace XLua
             var kind = ElementOf(type);
             if (InlineVectors && (kind == Element.Vector2 || kind == Element.Vector3))
                 xzlua_vector_class(state,cls,kind == Element.Vector3 ? 3 : 2);
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if XZLUA_NATIVE_SUPPORTED
             if (type == typeof(UnityEngine.Transform) ||
                 (Eligible(type) && (!type.Assembly.Equals(typeof(string).Assembly) || type==typeof(Dictionary<string,int>))))
                 NewLayout(state,type,mt,cls);
-            if (registrations.TryGetValue(type,out var row) && row.Layout != IntPtr.Zero)
-                xzlua_publish_class(state,row.Layout,methods);
             if (indexed && type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>))
                 IndexLayout(state,NewLayout(state,type,mt,cls),type.GetGenericArguments()[0],true);
+            if (registrations.TryGetValue(type,out var row) && row.Layout != IntPtr.Zero)
+                xzlua_publish_class(state,row.Layout,methods);
 #endif
         }
 
         void PublishLayout(IntPtr state, object value, int key)
         {
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if XZLUA_NATIVE_SUPPORTED
             var type = value.GetType();
             var plan = registrations.TryGetValue(type,out var row) ? row.Layout : IntPtr.Zero;
             if (plan == IntPtr.Zero)
@@ -648,12 +675,16 @@ namespace XLua
             }
             if (plan == IntPtr.Zero) return;
             var handle = GCHandle.Alloc(value);
-            try { xzlua_attach(state,plan,GCHandle.ToIntPtr(handle).ToInt32(),key); }
+            try
+            {
+                if (TryGCHandleToUInt32(handle, out uint raw))
+                    xzlua_attach(state,plan,raw,key);
+            }
             finally { handle.Free(); }
 #endif
         }
 
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if XZLUA_NATIVE_SUPPORTED
         [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_init(IntPtr state, uint boxHandle, int cacheRef, uint unityTypeHandle);
         [DllImport(XZNativeLib.Name)] static extern void xzlua_pool_shutdown(IntPtr state);
         [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_try_push_cached(IntPtr state);
@@ -685,8 +716,11 @@ namespace XLua
             bool ok = false;
             try
             {
-                ok = xzlua_pool_init(state, (uint)GCHandle.ToIntPtr(bridgeBoxHandle).ToInt32(),
-                    cacheRef, (uint)GCHandle.ToIntPtr(unityHandle).ToInt32()) != 0;
+                if (TryGCHandleToUInt32(bridgeBoxHandle, out uint rawBox) &&
+                    TryGCHandleToUInt32(unityHandle, out uint rawUnity))
+                {
+                    ok = xzlua_pool_init(state, rawBox, cacheRef, rawUnity) != 0;
+                }
             }
             catch (EntryPointNotFoundException) { ok = false; }
             finally { unityHandle.Free(); }
@@ -829,12 +863,13 @@ namespace XLua
 
         int HandleMaterialize(IntPtr state)
         {
-            var type = bridgeBox[0] as Type;
-            bridgeBox[0] = null;
-            if (type == null) return LuaDLL.Lua.luaL_error(state, "missing native CLR type");
             int typeId = LuaDLL.Lua.xlua_tointeger(state, 1);
             int op = LuaDLL.Lua.xlua_tointeger(state, 2);
             string member = LuaDLL.Lua.lua_isstring(state, 3) ? LuaDLL.Lua.lua_tostring(state, 3) : null;
+            // Fetch System.Type synchronously AFTER Lua stack args are read so a Lua GC
+            // finalizer triggered during callMaterialize can never clobber bridgeBox[0].
+            var type = TryNativeTypeById(state, typeId);
+            if (type == null) return LuaDLL.Lua.luaL_error(state, "missing native CLR type");
             xzlua_find_native_type(state, type.TypeHandle.Value, 0, out var plan);
             AdoptNativeRegistration(state, type, typeId, plan);
             switch (op)
@@ -931,7 +966,7 @@ namespace XLua
 
     public partial class ObjectPool
     {
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE
+#if XZLUA_NATIVE_SUPPORTED
         [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_add(IntPtr state, int trackReverse, int managedCleanup);
         [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_get(IntPtr state, int index);
         [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_replace(IntPtr state, int index, int clearReverse);

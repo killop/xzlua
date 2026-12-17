@@ -46,6 +46,7 @@ namespace CSObjectWrapEditor
         public string packageVersion;
         public int protocol;
         public string defaultEngine;
+        public string nativeInputs;
         public XZLuaEngineEntry[] engines;
 
         public XZLuaEngineEntry Find(string engineId)
@@ -53,9 +54,11 @@ namespace CSObjectWrapEditor
             if (engines == null || string.IsNullOrEmpty(engineId)) return null;
             for (int i = 0; i < engines.Length; ++i)
             {
-                if (string.Equals(engines[i].id, engineId, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(engines[i].tag, engineId, StringComparison.OrdinalIgnoreCase))
-                    return engines[i];
+                var entry = engines[i];
+                if (entry == null) continue;
+                if (string.Equals(entry.id, engineId, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(entry.tag, engineId, StringComparison.OrdinalIgnoreCase))
+                    return entry;
             }
             return null;
         }
@@ -96,6 +99,15 @@ namespace CSObjectWrapEditor
             return XZLuaLinkScanMode.Off;
         }
 
+        public static bool TryParseLinkScanMode(string raw, out XZLuaLinkScanMode mode)
+        {
+            if (string.Equals(raw, "Off", StringComparison.OrdinalIgnoreCase)) { mode = XZLuaLinkScanMode.Off; return true; }
+            if (string.Equals(raw, "WarnOnly", StringComparison.OrdinalIgnoreCase)) { mode = XZLuaLinkScanMode.WarnOnly; return true; }
+            if (string.Equals(raw, "AutoPreserve", StringComparison.OrdinalIgnoreCase)) { mode = XZLuaLinkScanMode.AutoPreserve; return true; }
+            mode = XZLuaLinkScanMode.Off;
+            return false;
+        }
+
         public void SetLinkScanMode(XZLuaLinkScanMode mode)
         {
             linkScanMode = mode.ToString();
@@ -119,8 +131,9 @@ namespace CSObjectWrapEditor
                     loaded.luaSourceRoots = new[] { "Assets" };
                 if (loaded.luaFileExtensions == null || loaded.luaFileExtensions.Length == 0)
                     loaded.luaFileExtensions = new[] { ".lua", ".lua.txt" };
+                // Preserve intentionally empty exclude list ([]) while defaulting null.
                 if (loaded.linkScanExcludePrefixes == null)
-                    loaded.linkScanExcludePrefixes = new[] { "UnityEditor.", "CSObjectWrapEditor." };
+                    loaded.linkScanExcludePrefixes = Array.Empty<string>();
                 return loaded;
             }
             catch (Exception ex)
@@ -134,7 +147,7 @@ namespace CSObjectWrapEditor
         {
             string path = FullPath;
             Directory.CreateDirectory(Path.GetDirectoryName(path));
-            string json = JsonUtility.ToJson(this, true) + "\n";
+            string json = (JsonUtility.ToJson(this, true) + "\n").Replace("\r\n", "\n");
             File.WriteAllText(path, json, new UTF8Encoding(false));
         }
     }

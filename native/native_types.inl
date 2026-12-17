@@ -118,18 +118,14 @@ static void pushNativeObject(lua_State *L, XZLayouts *p, void *obj, Layout *plan
     lua_setmetatable(L, -2);
 }
 
-// Call the single per-LuaEnv C# materializer callback with System.Type placed
-// in bridgeBox[0]. Stack protocol:
-//   pushes (materializeFn, typeId, op, memberName_or_nil) and calls with nresults.
+// Call the single per-LuaEnv C# materializer callback by typeId.
+// Never stash System.Type in bridgeBox[0] across lua_pushstring/lua_call because
+// a Lua GC finalizer could reenter CollectNativeObject and clobber bridgeBox[0].
+// C# resolves the type synchronously via xzlua_type_by_id(state, typeId) on entry.
 static int callMaterialize(lua_State *L, XZLayouts *p, Layout *plan, MatOp op,
                            const char *member, int nresults) {
-    const auto &api = runtime();
-    if (!p->materializeRef || !api.classType || !api.typeObject)
+    if (!p->materializeRef)
         return luaL_error(L, "native type materialization unavailable");
-    const void *il2cppType = api.classType(plan->klass);
-    void *typeObj = il2cppType ? api.typeObject(il2cppType) : nullptr;
-    if (!typeObj) return luaL_error(L, "cannot materialize CLR type %s", plan->fullName.c_str());
-    p->objectStore.writeBox(typeObj);
     lua_rawgeti(L, LUA_REGISTRYINDEX, p->materializeRef);
     lua_pushinteger(L, plan->typeId);
     lua_pushinteger(L, static_cast<int>(op));
@@ -172,7 +168,11 @@ static int xzlua_native_tostring(lua_State *L) {
     return 1;
 }
 
-extern "C" int xzlua_invoke_ctor(const void *method, void *self, void **error);
+extern "C" {
+int xzlua_invoke_ctor(const void *method, void *self, void **error);
+int xzlua_il2cpp_class_init(void (*classInit)(void *), void *klass, void **error);
+void *xzlua_il2cpp_object_new(void *(*objectNew)(void *), void *klass, void **error);
+}
 
 static int xzlua_native_ctor(lua_State *L) {
     auto *plan = static_cast<Layout *>(lua_touserdata(L, lua_upvalueindex(1)));
@@ -180,13 +180,15 @@ static int xzlua_native_ctor(lua_State *L) {
     const int top = lua_gettop(L);
     if (plan && p && p->objectStore.active && top == 1 && plan->ctor && !L->hookmask) {
         const auto &api = runtime();
-        if (plan->hasCctor && api.classInit) {
-            api.classInit(plan->klass);
+        void *error = nullptr;
+        if (plan->hasCctor) {
+            if (!api.classInit) return luaL_error(L, "IL2CPP class initializer unavailable for %s", plan->fullName.c_str());
+            if (xzlua_il2cpp_class_init(api.classInit, plan->klass, &error))
+                zlua_rt_raise_pending_exc(L, error);
             plan->hasCctor = false;
         }
-        void *obj = api.objectNew(plan->klass);
-        if (!obj) return luaL_error(L, "failed to allocate %s", plan->fullName.c_str());
-        void *error = nullptr;
+        void *obj = xzlua_il2cpp_object_new(api.objectNew, plan->klass, &error);
+        if (!obj) zlua_rt_raise_pending_exc(L, error);
         if (xzlua_invoke_ctor(plan->ctor, obj, &error))
             zlua_rt_raise_pending_exc(L, error);
         pushNativeObject(L, p, obj, plan);
@@ -248,18 +250,23 @@ static int xzlua_native_cls_newindex(lua_State *L) {
 // Upvalues: 1=method, 2=plan, 3=kind, 4=name, 5=seenFlag, 6=managedFallback
 static int xzlua_native_action_fast(lua_State *L) {
     CClosure *cl = clCvalue(L->ci->func);
-    if (!L->hookmask) {
+    if (!L->hookmask && cl->nupvalues >= 3 &&
+        ttislightuserdata(&cl->upvalue[0]) &&
+        ttislightuserdata(&cl->upvalue[1]) &&
+        ttisinteger(&cl->upvalue[2])) {
         const void *method = pvalue(&cl->upvalue[0]);
         auto *plan = static_cast<Layout *>(pvalue(&cl->upvalue[1]));
         const int kind = static_cast<int>(ivalue(&cl->upvalue[2]));
-        void *error = nullptr;
-        int status = xzlua_invoke_action(L, kind, method, plan->klass, &error);
-        if (status == ZLUA_TRAMP_OK) {
-            if (auto *p = xzlua_store(G(L))) ++p->frameCalls;
-            return 0;
+        if (method && plan) {
+            void *error = nullptr;
+            int status = xzlua_invoke_action(L, kind, method, plan->klass, &error);
+            if (status == ZLUA_TRAMP_OK) {
+                if (auto *p = xzlua_store(G(L))) ++p->frameCalls;
+                return 0;
+            }
+            if (status != ZLUA_TRAMP_MISS)
+                zlua_rt_raise_pending_exc(L, error);
         }
-        if (status != ZLUA_TRAMP_MISS)
-            zlua_rt_raise_pending_exc(L, error);
     }
     return xzlua_native_action_call(L);
 }
@@ -377,17 +384,22 @@ static int classifyNativeAction(const Metadata &api, const void *method) {
     }
 }
 
-// Populate a watched private method/field table without revoking its owning metatable IC.
-static void rawsetWatched(lua_State *L, int tblIdx) {
-#ifndef XZ_STANDARD
-    Table *h = table(L, tblIdx);
-    const lu_byte saved = h ? h->zlua_ic_cached : 0;
-    if (h) h->zlua_ic_cached = static_cast<lu_byte>(saved & ~ZLUA_WATCH_MUTATION);
-    lua_rawset(L, tblIdx);
-    if (h) h->zlua_ic_cached = saved;
-#else
-    lua_rawset(L, tblIdx);
-#endif
+// Find a declared public instance method matching name (skipping any non-public
+// overload that il2cpp_class_get_method_from_name(klass, name, -1) might hit first).
+static void *findPublicDeclaredMethod(const Metadata &api, void *klass, const char *name,
+                                      uint32_t requiredMask, uint32_t requiredValue, int exactParams) {
+    void *iter = nullptr;
+    while (void *m = api.classMethods(klass, &iter)) {
+        if (api.declaring(m) != klass) continue;
+        uint32_t impl = 0;
+        const uint32_t flags = api.methodFlags(m, &impl);
+        if ((flags & requiredMask) != requiredValue) continue;
+        const char *mname = api.methodName(m);
+        if (!mname || std::strcmp(mname, name) != 0) continue;
+        if (exactParams >= 0 && static_cast<int>(api.methodParamCount(m)) != exactParams) continue;
+        return m;
+    }
+    return nullptr;
 }
 
 // methods.__index: resolve declared method or event lazily on first access.
@@ -398,39 +410,36 @@ static int xzlua_native_method_index(lua_State *L) {
     if (!plan || !p) return 0;
     const char *name = lua_tostring(L, 2);
     const auto &api = runtime();
-    void *m = api.classMethodFromName(plan->klass, name, -1);
-    if (m && api.declaring(m) == plan->klass) {
-        uint32_t impl = 0;
-        const uint32_t flags = api.methodFlags(m, &impl);
-        // Public (6), non-Static (0x10), non-SpecialName (0x800), non-Virtual (0x40), non-generic.
-        const uint32_t mask = 0x07u | 0x10u | 0x800u | 0x40u;
-        if ((flags & mask) == 0x06u && !api.methodIsGeneric(m)) {
-            const void *entry = nullptr;
-            std::memcpy(&entry, m, sizeof(entry));
-            int kind = entry ? classifyNativeAction(api, m) : 0;
-            if (kind) {
-                lua_pushlightuserdata(L, m);
-                lua_pushlightuserdata(L, plan);
-                lua_pushinteger(L, kind);
-                lua_pushvalue(L, 2);
-                lua_pushinteger(L, 0);
-                lua_pushnil(L);
-                lua_pushcclosure(L, xzlua_native_action_call, 6);
-            } else {
-                callMaterialize(L, p, plan, MatOp::Method, name, 1);
-            }
-            // Cache in methods[name] so subsequent lookups are rawget hits.
+    // Public (6), non-Static (0x10), non-SpecialName (0x800), non-Virtual (0x40), non-generic.
+    const uint32_t mask = 0x07u | 0x10u | 0x800u | 0x40u;
+    void *m = findPublicDeclaredMethod(api, plan->klass, name, mask, 0x06u, -1);
+    if (m && !api.methodIsGeneric(m)) {
+        const void *entry = nullptr;
+        std::memcpy(&entry, m, sizeof(entry));
+        int kind = entry ? classifyNativeAction(api, m) : 0;
+        if (kind) {
+            lua_pushlightuserdata(L, m);
+            lua_pushlightuserdata(L, plan);
+            lua_pushinteger(L, kind);
             lua_pushvalue(L, 2);
-            lua_pushvalue(L, -2);
-            rawsetWatched(L, 1);
-            return 1;
+            lua_pushinteger(L, 0);
+            lua_pushnil(L);
+            lua_pushcclosure(L, xzlua_native_action_call, 6);
+        } else {
+            callMaterialize(L, p, plan, MatOp::Method, name, 1);
         }
+        // Cache in methods[name] so subsequent lookups are rawget hits.
+        lua_pushvalue(L, 2);
+        lua_pushvalue(L, -2);
+        rawsetWatched(L, 1);
+        return 1;
     }
-    // Check if it is a declared instance event (add_<name> exists on klass).
+    // Check if it is a declared public instance event (add_<name> exists on klass).
     std::string addName("add_");
     addName += name;
-    void *addM = api.classMethodFromName(plan->klass, addName.c_str(), 1);
-    if (addM && api.declaring(addM) == plan->klass) {
+    const uint32_t evtMask = 0x07u | 0x10u | 0x40u | 0x800u;
+    void *addM = findPublicDeclaredMethod(api, plan->klass, addName.c_str(), evtMask, 0x06u | 0x800u, 1);
+    if (addM) {
         callMaterialize(L, p, plan, MatOp::Event, name, 1);
         lua_pushvalue(L, 2);
         lua_pushvalue(L, -2);
@@ -531,11 +540,15 @@ static bool tryRegisterNativeType(lua_State *L, XZLayouts *p, void *klass, const
     while (void *m = api.classMethods(klass, &iter)) {
         uint32_t impl = 0;
         const uint32_t mflags = api.methodFlags(m, &impl);
-        if ((mflags & 0x07u) != 0x06u) continue; // non-public
         const char *mname = api.methodName(m);
+        // ECMA-335: .cctor is always private + RTSpecialName, so detect it before the public filter.
+        if ((mflags & 0x1000u) != 0 && mname && std::strcmp(mname, ".cctor") == 0) {
+            hasCctor = true;
+            continue;
+        }
+        if ((mflags & 0x07u) != 0x06u) continue; // non-public
         if (!mname || !*mname) return false;
         if ((mflags & 0x1000u) != 0) { // RTSpecialName
-            if (std::strcmp(mname, ".cctor") == 0) { hasCctor = true; continue; }
             if (std::strcmp(mname, ".ctor") == 0) {
                 if (api.methodIsGeneric(m)) return false;
                 ++ctorCount;
@@ -625,7 +638,13 @@ static bool tryRegisterNativeType(lua_State *L, XZLayouts *p, void *klass, const
     const int savedTop = lua_gettop(L);
 
     // 1. Create metatable registered under fqn in LUA_REGISTRYINDEX.
-    luaL_newmetatable(L, plan->fullName.c_str());
+    // Abort cleanly if another type already registered the same FQN (cross-assembly collision).
+    if (!luaL_newmetatable(L, plan->fullName.c_str())) {
+        lua_settop(L, savedTop);
+        p->types.pop_back();
+        delete plan;
+        return false;
+    }
     const int mtIdx = lua_gettop(L);
     plan->mt = table(L, mtIdx);
 

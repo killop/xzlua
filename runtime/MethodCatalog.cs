@@ -1,4 +1,4 @@
-#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE && !XZLUA_REFLECTION_CATALOG
+#if ENABLE_IL2CPP && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) && UNITY_2022_3_OR_NEWER && !UNITY_2023_1_OR_NEWER && !UNITY_EDITOR && !HOTFIX_ENABLE && !XZLUA_REFLECTION_CATALOG
 #define XZLUA_METADATA_NAMES
 #endif
 using System;
@@ -22,7 +22,7 @@ namespace XLua
         {
             singleDefault = prepared = false;
 #if XZLUA_METADATA_NAMES
-            if (IntPtr.Size != 8 || !XZRuntimeOptions.EnableNativeFastPath || !metadataAvailable || !type.IsClass || type.IsGenericType || type.HasElementType ||
+            if (IntPtr.Size != 8 || !translator.NativeBindingActive || !metadataAvailable || !type.IsClass || type.IsGenericType || type.HasElementType ||
                 type.GetType() != typeof(object).GetType()) return null;
             try
             {

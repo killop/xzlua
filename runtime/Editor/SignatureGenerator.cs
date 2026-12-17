@@ -205,7 +205,7 @@ namespace CSObjectWrapEditor
             // Conditional calls and their CLR field lambdas are removed by
             // the C# compiler only for a Player with the matching native ABI.
             bool native = typeof(XLua.SignatureCalls).Assembly.GetType("XLua.NativeSignature") != null;
-            if (native) code.WriteLine("#if !ENABLE_IL2CPP || !(UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) || UNITY_EDITOR || HOTFIX_ENABLE");
+            if (native) code.WriteLine("#if !ENABLE_IL2CPP || !(UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX || UNITY_STANDALONE_LINUX || UNITY_ANDROID || UNITY_IOS || UNITY_PS5) || UNITY_2023_1_OR_NEWER || UNITY_EDITOR || HOTFIX_ENABLE");
             code.WriteLine("#define XZLUA_MANAGED_FIELDS");
             if (native) code.WriteLine("#endif");
             code.WriteLine("using System;");

@@ -11,6 +11,7 @@ using System.Text;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
+using UnityEditor.Compilation;
 using UnityEditor.UnityLinker;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
@@ -53,8 +54,9 @@ namespace CSObjectWrapEditor
     }
 
     /// <summary>
-    /// Scans Lua scripts for static CS.* references (including local alias chains and CS["..."]),
-    /// resolves them to Player C# types, and feeds incremental preserve rules to UnityLinker.
+    /// Scans Lua scripts for static CS.* references (with block-scoped local alias tracking,
+    /// _G.CS, nested '+', and closed generic CS["..."]), resolves Player C# types without
+    /// touching Generator/LuaEnv, and feeds incremental ignoreIfMissing="1" rules to UnityLinker.
     /// </summary>
     public static class XZLuaLinkScanner
     {
@@ -64,7 +66,15 @@ namespace CSObjectWrapEditor
         const string AssetsXmlRel = "Assets/XZLuaGenerated/LuaScan/link.xml";
         const string OwnedHeaderPrefix = "<!-- XZLua Lua-Scan Link ";
 
-        enum TokKind { Ident, String, Dot, Colon, Equals, LBracket, RBracket, KeywordLocal, Other }
+        enum TokKind
+        {
+            Ident, String, Dot, Colon, Equals, Comma,
+            LBracket, RBracket, LBrace, RBrace, LParen, RParen,
+            KeywordLocal, KeywordFunction, KeywordDo, KeywordThen,
+            KeywordRepeat, KeywordEnd, KeywordUntil, KeywordElse,
+            KeywordElseIf, KeywordFor, KeywordIn,
+            Other
+        }
 
         readonly struct Token
         {
@@ -85,10 +95,24 @@ namespace CSObjectWrapEditor
             public readonly Dictionary<string, List<Type>> ByDottedName = new Dictionary<string, List<Type>>(StringComparer.Ordinal);
             public readonly HashSet<string> NamespacePrefixes = new HashSet<string>(StringComparer.Ordinal);
 
-            public static TypeIndex Build(string[] excludePrefixes)
+            public static TypeIndex Build(string[] excludePrefixes, HashSet<string> targetPlayerAssemblies)
             {
                 var idx = new TypeIndex();
                 var excluded = excludePrefixes ?? Array.Empty<string>();
+                HashSet<string> compiledPlayerNames = null;
+                HashSet<string> compiledEditorOnlyNames = null;
+                try
+                {
+                    compiledPlayerNames = new HashSet<string>(
+                        CompilationPipeline.GetAssemblies(AssembliesType.Player).Select(a => a.name),
+                        StringComparer.OrdinalIgnoreCase);
+                    compiledEditorOnlyNames = new HashSet<string>(
+                        CompilationPipeline.GetAssemblies(AssembliesType.Editor).Select(a => a.name),
+                        StringComparer.OrdinalIgnoreCase);
+                    compiledEditorOnlyNames.ExceptWith(compiledPlayerNames);
+                }
+                catch { }
+
                 foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
                 {
                     if (asm.IsDynamic) continue;
@@ -96,6 +120,18 @@ namespace CSObjectWrapEditor
                     try { asmName = asm.GetName().Name; }
                     catch { continue; }
                     if (IsEditorOrIgnoredAssembly(asmName)) continue;
+
+                    // When UnityLinker supplies the exact target-platform input directory,
+                    // restrict strictly to assemblies present in that Player build.
+                    if (targetPlayerAssemblies != null && targetPlayerAssemblies.Count > 0)
+                    {
+                        if (!targetPlayerAssemblies.Contains(asmName))
+                            continue;
+                    }
+                    else if (compiledEditorOnlyNames != null && compiledEditorOnlyNames.Contains(asmName))
+                    {
+                        continue;
+                    }
 
                     Type[] types;
                     try { types = asm.GetTypes(); }
@@ -106,21 +142,17 @@ namespace CSObjectWrapEditor
                     for (int i = 0; i < types.Length; ++i)
                     {
                         var t = types[i];
-                        if (t == null) continue;
-                        if (!(t.IsPublic || t.IsNestedPublic)) continue;
+                        if (t == null || !t.IsVisible) continue;
                         string full = t.FullName;
                         if (string.IsNullOrEmpty(full) || full.Contains("<")) continue;
-                        if (IsExcluded(full, excluded)) continue;
+                        if (IsExcludedPrefix(full, excluded)) continue;
 
-                        // Map both exact dotted name (Nested '+' -> '.') and arity-stripped generic name.
                         string dotted = full.Replace('+', '.');
                         idx.Add(dotted, t);
                         int tick = dotted.IndexOf('`');
                         if (tick > 0)
                             idx.Add(StripGenericArity(dotted), t);
 
-                        // Register every dot-prefix as a valid namespace/container prefix
-                        // so `local UE = CS.UnityEngine` is recognized as a namespace, not unresolved.
                         int dot = dotted.IndexOf('.');
                         while (dot > 0)
                         {
@@ -158,17 +190,6 @@ namespace CSObjectWrapEditor
                 return sb.ToString();
             }
 
-            static bool IsExcluded(string fullName, string[] prefixes)
-            {
-                for (int i = 0; i < prefixes.Length; ++i)
-                {
-                    string p = prefixes[i];
-                    if (!string.IsNullOrEmpty(p) && fullName.StartsWith(p, StringComparison.Ordinal))
-                        return true;
-                }
-                return false;
-            }
-
             static bool IsEditorOrIgnoredAssembly(string name)
             {
                 if (string.IsNullOrEmpty(name)) return true;
@@ -189,6 +210,18 @@ namespace CSObjectWrapEditor
                 if (name.StartsWith("ExCSS.", StringComparison.Ordinal)) return true;
                 return false;
             }
+        }
+
+        internal static bool IsExcludedPrefix(string name, string[] prefixes)
+        {
+            if (prefixes == null || string.IsNullOrEmpty(name)) return false;
+            for (int i = 0; i < prefixes.Length; ++i)
+            {
+                string p = prefixes[i];
+                if (!string.IsNullOrEmpty(p) && name.StartsWith(p, StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>Tokenize Lua 5.3 source while accurately stripping comments and string contents.</summary>
@@ -222,7 +255,7 @@ namespace CSObjectWrapEditor
                     continue;
                 }
 
-                // Long bracket string: [[ ... ]] or [=[ ... ]=]
+                // Long bracket string: [[ ... ]] or [=[ ... ]=] (Lua 5.3 §3.1 strips immediate first newline)
                 if (c == '[')
                 {
                     int eq = TryLongBracketOpen(text, i);
@@ -230,6 +263,8 @@ namespace CSObjectWrapEditor
                     {
                         int startLine = line;
                         i += eq + 2;
+                        if (i < n && text[i] == '\r') { ++i; if (i < n && text[i] == '\n') { ++i; ++line; } }
+                        else if (i < n && text[i] == '\n') { ++i; ++line; }
                         int bodyStart = i;
                         int next = SkipLongBracketBody(text, i, eq, ref line);
                         int bodyLen = Math.Max(0, next - (eq + 2) - bodyStart);
@@ -243,6 +278,11 @@ namespace CSObjectWrapEditor
                 }
 
                 if (c == ']') { tokens.Add(new Token(TokKind.RBracket, "]", line)); ++i; continue; }
+                if (c == '{') { tokens.Add(new Token(TokKind.LBrace, "{", line)); ++i; continue; }
+                if (c == '}') { tokens.Add(new Token(TokKind.RBrace, "}", line)); ++i; continue; }
+                if (c == '(') { tokens.Add(new Token(TokKind.LParen, "(", line)); ++i; continue; }
+                if (c == ')') { tokens.Add(new Token(TokKind.RParen, ")", line)); ++i; continue; }
+                if (c == ',') { tokens.Add(new Token(TokKind.Comma, ",", line)); ++i; continue; }
                 if (c == '.')
                 {
                     if (i + 1 < n && text[i + 1] == '.')
@@ -305,7 +345,7 @@ namespace CSObjectWrapEditor
                     ++i;
                     while (i < n && IsIdentPart(text[i])) ++i;
                     string ident = text.Substring(start, i - start);
-                    tokens.Add(new Token(ident == "local" ? TokKind.KeywordLocal : TokKind.Ident, ident, line));
+                    tokens.Add(new Token(ClassifyWord(ident), ident, line));
                     continue;
                 }
 
@@ -322,6 +362,25 @@ namespace CSObjectWrapEditor
                 ++i;
             }
             return tokens;
+        }
+
+        static TokKind ClassifyWord(string w)
+        {
+            switch (w)
+            {
+                case "local": return TokKind.KeywordLocal;
+                case "function": return TokKind.KeywordFunction;
+                case "do": return TokKind.KeywordDo;
+                case "then": return TokKind.KeywordThen;
+                case "repeat": return TokKind.KeywordRepeat;
+                case "end": return TokKind.KeywordEnd;
+                case "until": return TokKind.KeywordUntil;
+                case "else": return TokKind.KeywordElse;
+                case "elseif": return TokKind.KeywordElseIf;
+                case "for": return TokKind.KeywordFor;
+                case "in": return TokKind.KeywordIn;
+                default: return TokKind.Ident;
+            }
         }
 
         static bool IsIdentStart(char c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -357,55 +416,188 @@ namespace CSObjectWrapEditor
             return n;
         }
 
-        /// <summary>Extract CS.* chains from tokenized Lua, expanding single-file aliases like `local UE = CS.UnityEngine`.</summary>
+        /// <summary>
+        /// Extract CS.* chains from Lua with minimal lexical block scoping, {} table
+        /// isolation, local/parameter shadowing, `local cs = CS`, `_G.CS.*`, and
+        /// closed-generic / nested '+' bracket syntax `CS["..."]`.
+        /// </summary>
         public static List<(string[] chain, int line)> ExtractChainsFromLua(string luaSource)
         {
             var results = new List<(string[] chain, int line)>();
             var tokens = TokenizeLua(luaSource);
-            var aliases = new Dictionary<string, string[]>(StringComparer.Ordinal);
+            // Scope stack: index 0 = file scope. null entry = shadowed non-CS local/parameter tombstone.
+            var scopes = new List<Dictionary<string, string[]>> { new Dictionary<string, string[]>(StringComparer.Ordinal) };
+            int braceDepth = 0;
             int count = tokens.Count;
             int i = 0;
 
+            void PushScope() => scopes.Add(new Dictionary<string, string[]>(StringComparer.Ordinal));
+            void PopScope() { if (scopes.Count > 1) scopes.RemoveAt(scopes.Count - 1); }
+            void BindScope(string name, string[] chain, bool isLocal)
+            {
+                if (isLocal)
+                {
+                    scopes[scopes.Count - 1][name] = chain;
+                    return;
+                }
+                for (int s = scopes.Count - 1; s >= 0; --s)
+                {
+                    if (scopes[s].ContainsKey(name))
+                    {
+                        scopes[s][name] = chain;
+                        return;
+                    }
+                }
+                scopes[0][name] = chain;
+            }
+
             while (i < count)
             {
-                // Detect: [local] <alias> = <CS-or-alias chain>
-                bool isLocal = tokens[i].Kind == TokKind.KeywordLocal;
-                int lhsIdx = isLocal ? i + 1 : i;
-                if (lhsIdx + 2 < count &&
-                    tokens[lhsIdx].Kind == TokKind.Ident &&
-                    tokens[lhsIdx + 1].Kind == TokKind.Equals &&
-                    tokens[lhsIdx + 2].Kind == TokKind.Ident)
+                var tok = tokens[i];
+
+                // Track table constructor nesting so `{ type = CS.Foo }` never binds an alias.
+                if (tok.Kind == TokKind.LBrace) { ++braceDepth; ++i; continue; }
+                if (tok.Kind == TokKind.RBrace) { if (braceDepth > 0) --braceDepth; ++i; continue; }
+
+                // Track block scopes for function / do / then / repeat / else / elseif / end / until.
+                if (tok.Kind == TokKind.KeywordFunction)
                 {
-                    string lhsName = tokens[lhsIdx].Text;
-                    string rhsRoot = tokens[lhsIdx + 2].Text;
-                    if (TryResolveRoot(rhsRoot, aliases, out var rootPrefix))
+                    PushScope();
+                    ++i;
+                    // Skip optional function name (a.b:c) and capture parameter names as tombstones.
+                    while (i < count && (tokens[i].Kind == TokKind.Ident || tokens[i].Kind == TokKind.Dot || tokens[i].Kind == TokKind.Colon))
+                        ++i;
+                    if (i < count && tokens[i].Kind == TokKind.LParen)
                     {
-                        int chainLine = tokens[lhsIdx + 2].Line;
-                        int next = ReadChain(tokens, lhsIdx + 3, rootPrefix, out var chain, out bool endedWithColon);
-                        if (chain.Length > 0)
+                        ++i;
+                        while (i < count && tokens[i].Kind != TokKind.RParen)
                         {
-                            results.Add((chain, chainLine));
-                            // Only bind alias when RHS isn't immediately invoked or called with ':'
-                            if (!endedWithColon && !(next < count && tokens[next].Kind == TokKind.Other && tokens[next].Text == "("))
-                                aliases[lhsName] = chain;
+                            if (tokens[i].Kind == TokKind.Ident)
+                                scopes[scopes.Count - 1][tokens[i].Text] = null;
+                            ++i;
                         }
+                        if (i < count && tokens[i].Kind == TokKind.RParen) ++i;
+                    }
+                    continue;
+                }
+                if (tok.Kind == TokKind.KeywordDo || tok.Kind == TokKind.KeywordThen || tok.Kind == TokKind.KeywordRepeat)
+                {
+                    PushScope();
+                    ++i;
+                    continue;
+                }
+                if (tok.Kind == TokKind.KeywordElse)
+                {
+                    PopScope();
+                    PushScope();
+                    ++i;
+                    continue;
+                }
+                if (tok.Kind == TokKind.KeywordElseIf)
+                {
+                    PopScope();
+                    ++i;
+                    continue;
+                }
+                if (tok.Kind == TokKind.KeywordEnd || tok.Kind == TokKind.KeywordUntil)
+                {
+                    PopScope();
+                    ++i;
+                    continue;
+                }
+                if (tok.Kind == TokKind.KeywordFor)
+                {
+                    // Bind loop induction variables into a shadowing slot inside the upcoming `do` block or current scope.
+                    ++i;
+                    while (i < count && tokens[i].Kind != TokKind.Equals && tokens[i].Kind != TokKind.KeywordIn &&
+                           tokens[i].Kind != TokKind.KeywordDo)
+                    {
+                        if (tokens[i].Kind == TokKind.Ident)
+                            scopes[scopes.Count - 1][tokens[i].Text] = null;
+                        ++i;
+                    }
+                    continue;
+                }
+
+                // Local declarations & plain assignments (ONLY outside `{}` table constructors and NOT after '.'/':').
+                bool isLocal = tok.Kind == TokKind.KeywordLocal;
+                if (isLocal && i + 1 < count && tokens[i + 1].Kind == TokKind.KeywordFunction)
+                {
+                    // `local function foo(...)` shadows `foo` in outer scope before entering body.
+                    if (i + 2 < count && tokens[i + 2].Kind == TokKind.Ident)
+                        scopes[scopes.Count - 1][tokens[i + 2].Text] = null;
+                    ++i;
+                    continue;
+                }
+
+                bool canBind = braceDepth == 0 &&
+                    (isLocal || !(i > 0 && (tokens[i - 1].Kind == TokKind.Dot || tokens[i - 1].Kind == TokKind.Colon)));
+
+                if (canBind && isLocal)
+                {
+                    // Collect `local a, b, c [= rhs]` and mark every declared name as shadowed first.
+                    int scan = i + 1;
+                    var lhsNames = new List<string>();
+                    while (scan < count && tokens[scan].Kind == TokKind.Ident)
+                    {
+                        lhsNames.Add(tokens[scan].Text);
+                        scopes[scopes.Count - 1][tokens[scan].Text] = null;
+                        ++scan;
+                        if (scan < count && tokens[scan].Kind == TokKind.Comma) ++scan;
+                        else break;
+                    }
+                    if (lhsNames.Count == 1 && scan < count && tokens[scan].Kind == TokKind.Equals)
+                    {
+                        int rhsStart = scan + 1;
+                        if (TryStartRoot(tokens, rhsStart, scopes, out var rootPrefix, out int afterRoot, out int line))
+                        {
+                            int next = ReadChain(tokens, afterRoot, rootPrefix, line, results, out var chain, out bool endedWithColon);
+                            if (chain.Length > 0)
+                                results.Add((chain, line));
+                            // Allow `local cs = CS` (chain.Length == 0) AND `local UE = CS.UnityEngine`
+                            bool invoked = endedWithColon || (next < count && tokens[next].Kind == TokKind.LParen);
+                            if (!invoked)
+                                BindScope(lhsNames[0], chain, isLocal: true);
+                            i = next;
+                            continue;
+                        }
+                        i = rhsStart;
+                        continue;
+                    }
+                    i = scan;
+                    continue;
+                }
+
+                // Plain non-local assignment: `alias = CS.*` (skip member writes `obj.x = ...` and table fields).
+                if (canBind && tok.Kind == TokKind.Ident && i + 2 < count && tokens[i + 1].Kind == TokKind.Equals)
+                {
+                    string lhsName = tok.Text;
+                    int rhsStart = i + 2;
+                    if (TryStartRoot(tokens, rhsStart, scopes, out var rootPrefix, out int afterRoot, out int line))
+                    {
+                        int next = ReadChain(tokens, afterRoot, rootPrefix, line, results, out var chain, out bool endedWithColon);
+                        if (chain.Length > 0)
+                            results.Add((chain, line));
+                        bool invoked = endedWithColon || (next < count && tokens[next].Kind == TokKind.LParen);
+                        if (!invoked)
+                            BindScope(lhsName, chain, isLocal: false);
+                        else
+                            BindScope(lhsName, null, isLocal: false);
                         i = next;
                         continue;
                     }
-                    else if (isLocal)
-                    {
-                        // Shadowed local variable hides any outer CS alias of the same name.
-                        aliases.Remove(lhsName);
-                    }
+                    // Overwriting a previously aliased variable with a non-CS expression clears the alias.
+                    if (ResolveScopedAlias(lhsName, scopes, out _))
+                        BindScope(lhsName, null, isLocal: false);
+                    i = rhsStart;
+                    continue;
                 }
 
-                // Standalone CS.* or aliased expression (avoid matching after '.' or ':')
-                if (tokens[i].Kind == TokKind.Ident &&
-                    !(i > 0 && (tokens[i - 1].Kind == TokKind.Dot || tokens[i - 1].Kind == TokKind.Colon)) &&
-                    TryResolveRoot(tokens[i].Text, aliases, out var prefix))
+                // Standalone CS.*, _G.CS.*, or aliased expression (avoid matching after '.' or ':').
+                if (!(i > 0 && (tokens[i - 1].Kind == TokKind.Dot || tokens[i - 1].Kind == TokKind.Colon)) &&
+                    TryStartRoot(tokens, i, scopes, out var prefix, out int after, out int chainLine))
                 {
-                    int chainLine = tokens[i].Line;
-                    int next = ReadChain(tokens, i + 1, prefix, out var chain, out _);
+                    int next = ReadChain(tokens, after, prefix, chainLine, results, out var chain, out _);
                     if (chain.Length > 0)
                         results.Add((chain, chainLine));
                     i = next;
@@ -417,17 +609,159 @@ namespace CSObjectWrapEditor
             return results;
         }
 
-        static bool TryResolveRoot(string ident, Dictionary<string, string[]> aliases, out string[] prefix)
+        static bool ResolveScopedAlias(string ident, List<Dictionary<string, string[]>> scopes, out string[] prefix)
         {
-            if (ident == "CS")
+            for (int s = scopes.Count - 1; s >= 0; --s)
             {
-                prefix = Array.Empty<string>();
-                return true;
+                if (scopes[s].TryGetValue(ident, out var found))
+                {
+                    if (found == null)
+                    {
+                        prefix = null;
+                        return false; // Explicitly shadowed by a non-CS local/parameter
+                    }
+                    prefix = found;
+                    return true;
+                }
             }
-            return aliases.TryGetValue(ident, out prefix);
+            prefix = null;
+            return false;
         }
 
-        static int ReadChain(List<Token> tokens, int pos, string[] prefix, out string[] chain, out bool endedWithColon)
+        static bool TryStartRoot(List<Token> tokens, int pos, List<Dictionary<string, string[]>> scopes,
+            out string[] prefix, out int nextPos, out int line)
+        {
+            prefix = null;
+            nextPos = pos;
+            line = 0;
+            int count = tokens.Count;
+            if (pos >= count || tokens[pos].Kind != TokKind.Ident) return false;
+
+            string name = tokens[pos].Text;
+            line = tokens[pos].Line;
+
+            if (name == "CS")
+            {
+                if (ResolveScopedAlias("CS", scopes, out var shadowed))
+                {
+                    prefix = shadowed;
+                    nextPos = pos + 1;
+                    return true;
+                }
+                // Check if `CS` itself was explicitly shadowed by a local tombstone
+                for (int s = scopes.Count - 1; s >= 0; --s)
+                    if (scopes[s].TryGetValue("CS", out var v) && v == null)
+                        return false;
+                prefix = Array.Empty<string>();
+                nextPos = pos + 1;
+                return true;
+            }
+
+            // Support `_G.CS`, `_ENV.CS`, `_G["CS"]`, `_ENV["CS"]`
+            if (name == "_G" || name == "_ENV")
+            {
+                if (pos + 2 < count && tokens[pos + 1].Kind == TokKind.Dot &&
+                    tokens[pos + 2].Kind == TokKind.Ident && tokens[pos + 2].Text == "CS")
+                {
+                    prefix = Array.Empty<string>();
+                    nextPos = pos + 3;
+                    return true;
+                }
+                if (pos + 3 < count && tokens[pos + 1].Kind == TokKind.LBracket &&
+                    tokens[pos + 2].Kind == TokKind.String && tokens[pos + 2].Text == "CS" &&
+                    tokens[pos + 3].Kind == TokKind.RBracket)
+                {
+                    prefix = Array.Empty<string>();
+                    nextPos = pos + 4;
+                    return true;
+                }
+                return false;
+            }
+
+            if (ResolveScopedAlias(name, scopes, out prefix))
+            {
+                nextPos = pos + 1;
+                return true;
+            }
+            return false;
+        }
+
+        // Parse closed-generic or nested-type CLR strings inside CS["..."], e.g.
+        //   "System.Collections.Generic.List`1[System.Int32]"
+        //   "MyNs.Outer+Inner"
+        //   "System.Collections.Generic.Dictionary`2[[System.String, mscorlib],[MyNs.Item, Assembly-CSharp]]"
+        static void AppendBracketSegments(string raw, List<string> mainSegs, int line, List<(string[] chain, int line)> extraResults)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            string trimmed = raw.Trim();
+
+            int openBracket = trimmed.IndexOf('[');
+            if (openBracket > 0 && trimmed.EndsWith("]", StringComparison.Ordinal))
+            {
+                string outerType = StripAssemblyQualification(trimmed.Substring(0, openBracket));
+                AddDottedAndNested(outerType, mainSegs);
+
+                string argsBody = trimmed.Substring(openBracket + 1, trimmed.Length - openBracket - 2);
+                foreach (var arg in SplitGenericArguments(argsBody))
+                {
+                    var argSegs = new List<string>();
+                    AppendBracketSegments(arg, argSegs, line, extraResults);
+                    if (argSegs.Count > 0)
+                        extraResults.Add((argSegs.ToArray(), line));
+                }
+                return;
+            }
+
+            AddDottedAndNested(StripAssemblyQualification(trimmed), mainSegs);
+        }
+
+        static string StripAssemblyQualification(string typeSpec)
+        {
+            int comma = typeSpec.IndexOf(',');
+            return (comma > 0 ? typeSpec.Substring(0, comma) : typeSpec).Trim();
+        }
+
+        static void AddDottedAndNested(string typeName, List<string> segs)
+        {
+            if (string.IsNullOrWhiteSpace(typeName)) return;
+            foreach (var part in typeName.Replace('+', '.').Split('.'))
+            {
+                string p = part.Trim();
+                if (!string.IsNullOrEmpty(p)) segs.Add(p);
+            }
+        }
+
+        static List<string> SplitGenericArguments(string body)
+        {
+            var args = new List<string>();
+            int depth = 0;
+            int start = 0;
+            for (int i = 0; i < body.Length; ++i)
+            {
+                char c = body[i];
+                if (c == '[') ++depth;
+                else if (c == ']') --depth;
+                else if (c == ',' && depth == 0)
+                {
+                    AddTrimmedArg(body.Substring(start, i - start), args);
+                    start = i + 1;
+                }
+            }
+            if (start < body.Length)
+                AddTrimmedArg(body.Substring(start), args);
+            return args;
+        }
+
+        static void AddTrimmedArg(string raw, List<string> args)
+        {
+            string s = raw.Trim();
+            while (s.StartsWith("[", StringComparison.Ordinal) && s.EndsWith("]", StringComparison.Ordinal))
+                s = s.Substring(1, s.Length - 2).Trim();
+            if (!string.IsNullOrEmpty(s)) args.Add(s);
+        }
+
+        static int ReadChain(List<Token> tokens, int pos, string[] prefix, int line,
+            List<(string[] chain, int line)> extraResults, out string[] chain, out bool endedWithColon)
         {
             var segs = new List<string>(prefix);
             int count = tokens.Count;
@@ -444,14 +778,7 @@ namespace CSObjectWrapEditor
                 if (tokens[pos].Kind == TokKind.LBracket && pos + 2 < count &&
                     tokens[pos + 1].Kind == TokKind.String && tokens[pos + 2].Kind == TokKind.RBracket)
                 {
-                    string raw = tokens[pos + 1].Text;
-                    if (!string.IsNullOrEmpty(raw))
-                    {
-                        foreach (var part in raw.Split('.'))
-                        {
-                            if (!string.IsNullOrEmpty(part)) segs.Add(part);
-                        }
-                    }
+                    AppendBracketSegments(tokens[pos + 1].Text, segs, line, extraResults);
                     pos += 3;
                     continue;
                 }
@@ -464,23 +791,60 @@ namespace CSObjectWrapEditor
             return pos;
         }
 
+        /// <summary>
+        /// Pure-reflection discovery of [LuaCallCSharp] and [ReflectionUse] types.
+        /// Deliberately NEVER touches CSObjectWrapEditor.Generator so scanning does NOT
+        /// instantiate Generator's static LuaEnv or lock xlua.dll on Windows.
+        /// </summary>
         static HashSet<string> CollectConfiguredFullNames()
         {
             var configured = new HashSet<string>(StringComparer.Ordinal);
-            try
+            var luaCallAttr = typeof(XLua.LuaCallCSharpAttribute);
+            var reflUseAttr = typeof(XLua.ReflectionUseAttribute);
+            const BindingFlags staticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
             {
-                var allTypes = XLua.Utils.GetAllTypes();
-                Generator.GetGenConfig(allTypes);
-                if (Generator.LuaCallCSharp != null)
-                    foreach (var t in Generator.LuaCallCSharp)
-                        if (t != null && !string.IsNullOrEmpty(t.FullName)) configured.Add(t.FullName);
-                if (Generator.ReflectionUse != null)
-                    foreach (var t in Generator.ReflectionUse)
-                        if (t != null && !string.IsNullOrEmpty(t.FullName)) configured.Add(t.FullName);
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[XZLua] LinkScanner could not inspect existing LuaCallCSharp/ReflectionUse config: " + ex.Message);
+                if (asm.IsDynamic) continue;
+                Type[] types;
+                try { types = asm.GetTypes(); }
+                catch (ReflectionTypeLoadException rtle) { types = rtle.Types; }
+                catch { continue; }
+                if (types == null) continue;
+
+                for (int i = 0; i < types.Length; ++i)
+                {
+                    var t = types[i];
+                    if (t == null) continue;
+                    try
+                    {
+                        if (t.IsDefined(luaCallAttr, false) || t.IsDefined(reflUseAttr, false))
+                        {
+                            if (!string.IsNullOrEmpty(t.FullName)) configured.Add(t.FullName);
+                        }
+                        if (t.IsGenericTypeDefinition) continue;
+
+                        foreach (var f in t.GetFields(staticFlags))
+                        {
+                            if (!f.IsDefined(luaCallAttr, false) && !f.IsDefined(reflUseAttr, false)) continue;
+                            if (!typeof(IEnumerable<Type>).IsAssignableFrom(f.FieldType)) continue;
+                            if (f.GetValue(null) is IEnumerable<Type> list)
+                                foreach (var item in list)
+                                    if (item != null && !string.IsNullOrEmpty(item.FullName)) configured.Add(item.FullName);
+                        }
+                        foreach (var p in t.GetProperties(staticFlags))
+                        {
+                            if (!p.IsDefined(luaCallAttr, false) && !p.IsDefined(reflUseAttr, false)) continue;
+                            if (!typeof(IEnumerable<Type>).IsAssignableFrom(p.PropertyType)) continue;
+                            var getter = p.GetGetMethod(true);
+                            if (getter == null || getter.GetParameters().Length != 0) continue;
+                            if (getter.Invoke(null, null) is IEnumerable<Type> list)
+                                foreach (var item in list)
+                                    if (item != null && !string.IsNullOrEmpty(item.FullName)) configured.Add(item.FullName);
+                        }
+                    }
+                    catch { }
+                }
             }
             return configured;
         }
@@ -488,6 +852,8 @@ namespace CSObjectWrapEditor
         static List<string> FindLuaFiles(string projectRoot, string[] roots, string[] extensions)
         {
             var files = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            string projectNorm = Path.GetFullPath(projectRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string projectPrefix = projectNorm + Path.DirectorySeparatorChar;
             var exts = (extensions ?? new[] { ".lua", ".lua.txt" })
                 .Where(e => !string.IsNullOrEmpty(e))
                 .Select(e => e.StartsWith(".") ? e : "." + e)
@@ -496,11 +862,22 @@ namespace CSObjectWrapEditor
             foreach (var relRoot in (roots ?? new[] { "Assets" }))
             {
                 if (string.IsNullOrWhiteSpace(relRoot)) continue;
-                string dir = Path.GetFullPath(Path.Combine(projectRoot, relRoot.Trim()));
+                string dir = Path.GetFullPath(Path.Combine(projectNorm, relRoot.Trim()));
+                if (!dir.StartsWith(projectPrefix, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(dir, projectNorm, StringComparison.OrdinalIgnoreCase))
+                {
+                    Debug.LogWarning("[XZLua] Skipping Lua scan folder outside project root: " + relRoot);
+                    continue;
+                }
                 if (!Directory.Exists(dir)) continue;
+                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                {
+                    Debug.LogWarning("[XZLua] Skipping symlinked Lua scan folder: " + relRoot);
+                    continue;
+                }
                 foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
                 {
-                    // Skip generated/template directories and XLua built-in resources
+                    if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
                     string norm = file.Replace('\\', '/');
                     if (norm.IndexOf("/Editor/Template/", StringComparison.OrdinalIgnoreCase) >= 0) continue;
                     if (norm.IndexOf("/XZLuaGenerated/", StringComparison.OrdinalIgnoreCase) >= 0) continue;
@@ -517,14 +894,18 @@ namespace CSObjectWrapEditor
             return files.ToList();
         }
 
-        public static XZLuaLinkScanReport RunScan(XZLuaProjectSettings settings = null, bool writeOutputs = true)
+        public static XZLuaLinkScanReport RunScan(
+            XZLuaProjectSettings settings = null,
+            bool writeOutputs = true,
+            bool allowAssetsMutation = false,
+            HashSet<string> targetPlayerAssemblies = null)
         {
             var sw = Stopwatch.StartNew();
             settings = settings ?? XZLuaProjectSettings.Load();
             var mode = settings.GetLinkScanMode();
             string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
 
-            var typeIndex = TypeIndex.Build(settings.linkScanExcludePrefixes);
+            var typeIndex = TypeIndex.Build(settings.linkScanExcludePrefixes, targetPlayerAssemblies);
             var configured = CollectConfiguredFullNames();
             var luaFiles = FindLuaFiles(projectRoot, settings.luaSourceRoots, settings.luaFileExtensions);
 
@@ -571,8 +952,12 @@ namespace CSObjectWrapEditor
                     else
                     {
                         string fullChain = string.Join(".", chain);
-                        if (!typeIndex.NamespacePrefixes.Contains(fullChain) && !unresolvedMap.ContainsKey(fullChain))
+                        if (!IsExcludedPrefix(fullChain, settings.linkScanExcludePrefixes) &&
+                            !typeIndex.NamespacePrefixes.Contains(fullChain) &&
+                            !unresolvedMap.ContainsKey(fullChain))
+                        {
                             unresolvedMap[fullChain] = loc;
+                        }
                     }
                 }
             }
@@ -624,18 +1009,25 @@ namespace CSObjectWrapEditor
             {
                 Directory.CreateDirectory(Path.Combine(projectRoot, LibraryDir));
                 File.WriteAllText(libXmlFull, xml, new UTF8Encoding(false));
-                File.WriteAllText(libReportFull, JsonUtility.ToJson(report, true) + "\n", new UTF8Encoding(false));
+                File.WriteAllText(libReportFull, (JsonUtility.ToJson(report, true) + "\n").Replace("\r\n", "\n"), new UTF8Encoding(false));
 
-                if (mode == XZLuaLinkScanMode.AutoPreserve && settings.linkScanExportToAssets && additional.Length > 0)
+                // Never mutate Assets/ mid-build (UnityLinker); only update optional Assets export on manual/UI scan.
+                if (allowAssetsMutation)
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(assetsXmlFull));
-                    string stamped = StampOwnedXml(xml);
-                    if (!File.Exists(assetsXmlFull) || IsOwnedXml(File.ReadAllText(assetsXmlFull, Encoding.UTF8)))
-                        File.WriteAllText(assetsXmlFull, stamped, new UTF8Encoding(false));
-                }
-                else
-                {
-                    CleanOwnedAssetsXml(assetsXmlFull);
+                    if (mode == XZLuaLinkScanMode.AutoPreserve && settings.linkScanExportToAssets && additional.Length > 0)
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(assetsXmlFull));
+                        string stamped = StampOwnedXml(xml);
+                        if (!File.Exists(assetsXmlFull) || IsOwnedXml(File.ReadAllText(assetsXmlFull, Encoding.UTF8)))
+                        {
+                            File.WriteAllText(assetsXmlFull, stamped, new UTF8Encoding(false));
+                            AssetDatabase.ImportAsset(AssetsXmlRel, ImportAssetOptions.ForceSynchronousImport);
+                        }
+                    }
+                    else
+                    {
+                        CleanOwnedAssetsXmlIfPresent();
+                    }
                 }
             }
 
@@ -651,51 +1043,55 @@ namespace CSObjectWrapEditor
         static string RenderLinkXml(XZLuaScanHit[] additional)
         {
             var sb = new StringBuilder();
-            sb.AppendLine("<linker>");
+            sb.Append("<linker>\n");
             foreach (var grp in additional.GroupBy(h => h.assembly).OrderBy(g => g.Key, StringComparer.Ordinal))
             {
-                sb.Append("  <assembly fullname=\"").Append(SecurityElement.Escape(grp.Key)).AppendLine("\">");
+                // Always emit ignoreIfMissing="1" so platform-conditional Lua CS.* references
+                // never break cross-platform UnityLinker builds.
+                sb.Append("  <assembly fullname=\"")
+                  .Append(SecurityElement.Escape(grp.Key))
+                  .Append("\" ignoreIfMissing=\"1\">\n");
                 foreach (var h in grp.OrderBy(x => x.linkFullName, StringComparer.Ordinal))
                 {
                     sb.Append("    <type fullname=\"")
                       .Append(SecurityElement.Escape(h.linkFullName))
-                      .AppendLine("\" preserve=\"all\"/>");
+                      .Append("\" preserve=\"all\"/>\n");
                 }
-                sb.AppendLine("  </assembly>");
+                sb.Append("  </assembly>\n");
             }
-            sb.AppendLine("</linker>");
+            sb.Append("</linker>\n");
             return sb.ToString();
         }
 
         static string StampOwnedXml(string body)
         {
+            string normalized = body.Replace("\r\n", "\n");
             using (var sha = SHA256.Create())
             {
-                string hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(body))).Replace("-", "");
-                return OwnedHeaderPrefix + hash + " -->\n" + body;
+                string hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(normalized))).Replace("-", "");
+                return OwnedHeaderPrefix + hash + " -->\n" + normalized;
             }
         }
 
         static bool IsOwnedXml(string content)
         {
-            int nl = content.IndexOf('\n');
+            string normalized = content.Replace("\r\n", "\n");
+            int nl = normalized.IndexOf('\n');
             if (nl < 0) return false;
-            string first = content.Substring(0, nl).TrimEnd('\r');
-            string body = content.Substring(nl + 1);
+            string first = normalized.Substring(0, nl);
+            string body = normalized.Substring(nl + 1);
             return first == StampOwnedXml(body).Split('\n')[0];
         }
 
-        static void CleanOwnedAssetsXml(string assetsXmlFull)
+        public static void CleanOwnedAssetsXmlIfPresent()
         {
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            string assetsXmlFull = Path.Combine(projectRoot, AssetsXmlRel);
             if (!File.Exists(assetsXmlFull)) return;
             try
             {
                 if (IsOwnedXml(File.ReadAllText(assetsXmlFull, Encoding.UTF8)))
-                {
-                    File.Delete(assetsXmlFull);
-                    string meta = assetsXmlFull + ".meta";
-                    if (File.Exists(meta)) File.Delete(meta);
-                }
+                    AssetDatabase.DeleteAsset(AssetsXmlRel);
             }
             catch { }
         }
@@ -713,17 +1109,21 @@ namespace CSObjectWrapEditor
             string modeOverride = Environment.GetEnvironmentVariable("XZ_LINK_SCAN_MODE");
             if (!string.IsNullOrEmpty(modeOverride))
             {
-                settings.linkScanMode = modeOverride;
+                if (!XZLuaProjectSettings.TryParseLinkScanMode(modeOverride, out var parsedMode))
+                    throw new InvalidOperationException("Invalid XZ_LINK_SCAN_MODE '" + modeOverride + "'. Expected Off, WarnOnly, or AutoPreserve.");
+                settings.SetLinkScanMode(parsedMode);
                 settings.Save();
             }
-            var rep = RunScan(settings, writeOutputs: true);
+            var rep = RunScan(settings, writeOutputs: true, allowAssetsMutation: true);
             Debug.Log($"XZLINKSCAN|mode={rep.mode}|files={rep.scannedFiles}|resolved={rep.resolvedTypes}|additional={rep.additionalPreservedTypes}|unresolved={rep.unresolvedCount}|ms={rep.elapsedMs}");
+            if (settings.linkScanFailOnUnresolved && rep.unresolvedCount > 0)
+                throw new InvalidOperationException("XZLua link scan found " + rep.unresolvedCount + " unresolved CS.* reference(s).");
         }
     }
 
     /// <summary>
     /// Feeds auto-discovered Lua CS.* types directly to UnityLinker right before managed stripping,
-    /// keeping Assets/ clean while guaranteeing zero stripped types on Medium/High stripping builds.
+    /// keeping Assets/ completely untouched during builds while guaranteeing zero stripped types.
     /// </summary>
     internal sealed class XZLuaUnityLinkerProcessor : IUnityLinkerProcessor
     {
@@ -736,7 +1136,21 @@ namespace CSObjectWrapEditor
             if (mode == XZLuaLinkScanMode.Off)
                 return null;
 
-            var scan = XZLuaLinkScanner.RunScan(settings, writeOutputs: true);
+            HashSet<string> targetAssemblies = null;
+            if (data != null && !string.IsNullOrEmpty(data.inputDirectory) && Directory.Exists(data.inputDirectory))
+            {
+                targetAssemblies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var dll in Directory.EnumerateFiles(data.inputDirectory, "*.dll", SearchOption.TopDirectoryOnly))
+                    targetAssemblies.Add(Path.GetFileNameWithoutExtension(dll));
+            }
+
+            // allowAssetsMutation=false: strictly write only to Library/XZLua/ during build.
+            var scan = XZLuaLinkScanner.RunScan(
+                settings,
+                writeOutputs: true,
+                allowAssetsMutation: false,
+                targetPlayerAssemblies: targetAssemblies);
+
             Debug.Log(
                 $"[XZLua] Lua CS.* link scan ({mode}): files={scan.scannedFiles}, chains={scan.totalChains}, " +
                 $"resolved={scan.resolvedTypes} (alreadyConfigured={scan.alreadyConfiguredTypes}, " +

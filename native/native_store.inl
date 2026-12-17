@@ -17,7 +17,8 @@ struct RootPagePool {
     bool useRegisterRoot = false;
     bool initialized = false;
 
-    void **acquire(const Metadata &api) {
+    void **acquire(const Metadata &api, bool &outGcHeap) {
+        outGcHeap = false;
         std::lock_guard<std::mutex> lock(mu);
         if (!initialized) {
             useRegisterRoot = api.registerRoot != nullptr;
@@ -31,26 +32,34 @@ struct RootPagePool {
             }
             void **page = static_cast<void **>(std::calloc(kObjPageSize, sizeof(void *)));
             if (!page) return nullptr;
-            api.registerRoot(reinterpret_cast<char *>(page),
-                             kObjPageSize * sizeof(void *), nullptr, 0, nullptr, nullptr);
+            if (!api.registerRoot(reinterpret_cast<char *>(page),
+                                  kObjPageSize * sizeof(void *), nullptr, 0, nullptr, nullptr)) {
+                std::free(page);
+                return nullptr;
+            }
             return page;
         }
-        if (api.allocFixed) {
+        // Boehm GC_MALLOC_UNCOLLECTABLE pages live inside the GC heap and MUST
+        // use il2cpp_gc_wbarrier_set_field on every pointer write under Incremental GC.
+        if (api.allocFixed && api.freeFixed && api.store) {
             void **page = static_cast<void **>(api.allocFixed(kObjPageSize * sizeof(void *)));
-            if (page) std::memset(page, 0, kObjPageSize * sizeof(void *));
+            if (page) {
+                std::memset(page, 0, kObjPageSize * sizeof(void *));
+                outGcHeap = true;
+            }
             return page;
         }
         return nullptr;
     }
 
-    void release(const Metadata &api, void **page) {
+    void release(const Metadata &api, void **page, bool gcHeap) {
         if (!page) return;
         std::memset(page, 0, kObjPageSize * sizeof(void *));
         std::lock_guard<std::mutex> lock(mu);
-        if (useRegisterRoot) {
+        if (!gcHeap && useRegisterRoot) {
             try { freePages.push_back(page); }
             catch (...) { /* page stays zeroed and registered; never free a registered root */ }
-        } else if (api.freeFixed) {
+        } else if (gcHeap && api.freeFixed) {
             api.freeFixed(page);
         }
     }
@@ -309,7 +318,28 @@ struct NativeObjectStore {
         int nextSlot = 0;
         int live = 0;
         int nextAvail = -1;
+        bool gcHeap = false;
     };
+
+    // Unified GC-safe slot writer: never bare-write into a GC-heap fixed page.
+    static void writeSlot(const Metadata &api, Page *page, int s, void *obj) {
+        if (page->gcHeap && api.store)
+            api.store(page->slots, &page->slots[s], obj);
+        else
+            page->slots[s] = obj;
+    }
+
+    static int findFreeBit(const uint64_t *bits) {
+        for (int w = 0; w < kObjWordCount; ++w) {
+            uint64_t freeMask = ~bits[w];
+            if (freeMask != 0) {
+                int b = 0;
+                while ((freeMask & 1ull) == 0) { freeMask >>= 1; ++b; }
+                return (w << 6) | b;
+            }
+        }
+        return -1;
+    }
 
     std::vector<Page *> pages;
     int count = 0;
@@ -371,18 +401,22 @@ struct NativeObjectStore {
         const int id = available;
         Page *page = pages[id];
         if (!page->slots) {
-            page->slots = rootPagePool().acquire(api);
+            page->slots = rootPagePool().acquire(api, page->gcHeap);
             if (!page->slots) return -1;
         }
         if (id == spare) spare = -1;
-        int s;
+        int s = -1;
         if (!page->freeSlots.empty()) {
             s = page->freeSlots.back();
             page->freeSlots.pop_back();
-        } else {
+        } else if (page->nextSlot < kObjPageSize) {
             s = page->nextSlot++;
+        } else {
+            // Fallback scan if freeSlots previously hit OOM on push_back.
+            s = findFreeBit(page->liveBits);
+            if (s < 0) return -1;
         }
-        page->slots[s] = obj;
+        writeSlot(api, page, s, obj);
         setBit(page->liveBits, s);
         if (managedCleanup) setBit(page->cleanupBits, s);
         else clearBit(page->cleanupBits, s);
@@ -438,7 +472,8 @@ struct NativeObjectStore {
             clearBit(page->unityBits, s);
             --unityLive;
         }
-        page->slots[s] = newObj;
+        const auto &api = runtime();
+        writeSlot(api, page, s, newObj);
         if (isUnityObject(newObj)) {
             setBit(page->unityBits, s);
             ++unityLive;
@@ -455,7 +490,8 @@ struct NativeObjectStore {
         if (!testBit(page->liveBits, s)) return false;
         oldObj = page->slots[s];
         hadCleanup = testBit(page->cleanupBits, s);
-        page->slots[s] = nullptr;
+        const auto &api = runtime();
+        writeSlot(api, page, s, nullptr);
         clearBit(page->liveBits, s);
         clearBit(page->cleanupBits, s);
         if (testBit(page->unityBits, s)) {
@@ -474,8 +510,9 @@ struct NativeObjectStore {
             if (spare < 0) {
                 spare = id;
             } else {
-                rootPagePool().release(runtime(), page->slots);
+                rootPagePool().release(api, page->slots, page->gcHeap);
                 page->slots = nullptr;
+                page->gcHeap = false;
             }
         }
         return true;
@@ -484,7 +521,7 @@ struct NativeObjectStore {
     void clear() {
         const auto &api = runtime();
         for (Page *p : pages) {
-            if (p->slots) rootPagePool().release(api, p->slots);
+            if (p->slots) rootPagePool().release(api, p->slots, p->gcHeap);
             delete p;
         }
         pages.clear();

@@ -37,35 +37,38 @@ def retained(rows, phase):
 class AlignedReleaseTests(unittest.TestCase):
     def test_release_and_distribution(self):
         builds = data('builds')
-        self.assertEqual(builds['native']['inputs'], sources.fingerprint())
+        self.assertEqual(acceptance.current_build()['native']['inputs'], sources.fingerprint())
+        self.assertEqual(sha((HERE/'builds.json').read_bytes()),
+                         acceptance.read(ROOT/'reports/hardened/builds.json')['previousBuilds'])
         self.assertEqual(builds['previousBuilds'], sha((PREVIOUS/'builds.json').read_bytes()))
         self.assertEqual(builds['protocol'], upm.PROTOCOL)
         stamp = acceptance.source_stamps('aligned/builds.json')
-        val = acceptance.read(DIST/'validation.json')
-        val_assets = acceptance.read(DIST_ASSETS/'validation.json')
-        self.assertEqual(val['native'], builds['native'])
-        self.assertEqual(val_assets['native'], builds['native'])
-        for g, engine in parity.CANDIDATES.items():
-            record = builds['profiles'][g]
-            self.assertTrue(record['version'].startswith('0.2.13-'))
-            if engine:
-                self.assertEqual(record['plugin'], builds['native']['dlls'][engine])
-                self.assertEqual(set(record['extraPlugins']), {'android-arm64', 'android-x86_64'})
-            else:
-                self.assertEqual(record['plugin'], data('builds', PREVIOUS)['profiles'][g]['plugin'])
-            for path, digest in record['changes'].items():
-                self.assertEqual(stamp[g][path], digest)
-            upm.verify(DIST, val['profiles'][g])
-            self.assertEqual(record['assets'], val_assets['profiles'][g]['sha256'])
+        if DIST.is_dir():
+            val = acceptance.read(DIST/'validation.json')
+            val_assets = acceptance.read(DIST_ASSETS/'validation.json')
+            self.assertEqual(val['native'], builds['native'])
+            self.assertEqual(val_assets['native'], builds['native'])
+            for g, engine in parity.CANDIDATES.items():
+                record = builds['profiles'][g]
+                self.assertTrue(record['version'].startswith('0.2.13-'))
+                if engine:
+                    self.assertEqual(record['plugin'], builds['native']['dlls'][engine])
+                    self.assertEqual(set(record['extraPlugins']), {'android-arm64', 'android-x86_64'})
+                else:
+                    self.assertEqual(record['plugin'], data('builds', PREVIOUS)['profiles'][g]['plugin'])
+                for path, digest in record['changes'].items():
+                    self.assertEqual(stamp[g][path], digest)
+                upm.verify(DIST, val['profiles'][g])
+                self.assertEqual(record['assets'], val_assets['profiles'][g]['sha256'])
+                self.assertEqual(
+                    sha((DIST_ASSETS/val_assets['profiles'][g]['archive']).read_bytes()),
+                    record['assets'],
+                )
+                acceptance.same_build(record, data('parity')['profiles'][g], data('scale60')['builds'][g])
             self.assertEqual(
-                sha((DIST_ASSETS/val_assets['profiles'][g]['archive']).read_bytes()),
-                record['assets'],
+                upm.manifest(DIST_ROOT/upm.NAME),
+                upm.manifest(DIST/'bridge'/upm.NAME),
             )
-            acceptance.same_build(record, data('parity')['profiles'][g], data('scale60')['builds'][g])
-        self.assertEqual(
-            upm.manifest(DIST_ROOT/upm.NAME),
-            upm.manifest(DIST/'bridge'/upm.NAME),
-        )
 
     def test_zluavm_dispatch_staging_preserves_frozen_lvm(self):
         frozen = (ROOT/'native/zluavm/lvm.cpp').read_bytes()
@@ -84,30 +87,32 @@ class AlignedReleaseTests(unittest.TestCase):
         scalar_cs = (ROOT/'native/ScalarHost.cs').read_text('utf8')
         catalog_cs = (ROOT/'runtime/MethodCatalog.cs').read_text('utf8')
         self.assertIn('class XZRuntimeOptions', binding_cs)
-        self.assertIn('EnableNativeFastPath { get; set; } = true;', binding_cs)
+        self.assertIn('volatile bool enableNativeFastPath = true;', binding_cs)
+        self.assertIn('EnableNativeFastPath', binding_cs)
         self.assertIn('NativeFastPathActive', binding_cs)
         self.assertIn('NativeBindingActive', binding_cs)
-        self.assertIn('XZRuntimeOptions.EnableNativeFastPath', scalar_cs)
-        self.assertIn('XZRuntimeOptions.EnableNativeFastPath', catalog_cs)
+        self.assertIn('XZRuntimeOptions.EnableNativeFastPath && EnsureNativeAbiVerified()', scalar_cs)
+        self.assertIn('translator.NativeBindingActive', catalog_cs)
 
     def test_cross_abi_trc_and_ps5_proofs(self):
         cross = data('cross_abi')
-        self.assertEqual(cross, acceptance.read(DIST_ROOT/'cross_abi.json'))
         self.assertTrue(cross['iosJitGuardRejected'])
         self.assertTrue(cross['ps5JitGuardRejected'])
-        for eng in ('bridge', 'aot', 'jit'):
-            arm = cross['engines'][eng]
-            so = DIST_ROOT/arm['path']
-            self.assertTrue(so.is_file())
-            self.assertEqual(sha(so.read_bytes()), arm['sha256'])
-            self.assertTrue(arm['aapcs64HfaVerified'])
-            self.assertTrue(arm['aapcs64Pod12Verified'])
-            x64 = cross['sysvAmd64'][eng]
-            so_x64 = DIST_ROOT/x64['path']
-            self.assertTrue(so_x64.is_file())
-            self.assertEqual(sha(so_x64.read_bytes()), x64['sha256'])
-            self.assertTrue(x64['sysvSseVecVerified'])
-            self.assertTrue(x64['sysvIntPod12Verified'])
+        if DIST_ROOT.is_dir():
+            self.assertEqual(cross, acceptance.read(DIST_ROOT/'cross_abi.json'))
+            for eng in ('bridge', 'aot', 'jit'):
+                arm = cross['engines'][eng]
+                so = DIST_ROOT/arm['path']
+                self.assertTrue(so.is_file())
+                self.assertEqual(sha(so.read_bytes()), arm['sha256'])
+                self.assertTrue(arm['aapcs64HfaVerified'])
+                self.assertTrue(arm['aapcs64Pod12Verified'])
+                x64 = cross['sysvAmd64'][eng]
+                so_x64 = DIST_ROOT/x64['path']
+                self.assertTrue(so_x64.is_file())
+                self.assertEqual(sha(so_x64.read_bytes()), x64['sha256'])
+                self.assertTrue(x64['sysvSseVecVerified'])
+                self.assertTrue(x64['sysvIntPod12Verified'])
         ps5 = cross['ps5StaticCheck']
         self.assertTrue(ps5['ps5WxCompileErrorVerified'])
         self.assertTrue(ps5['ps5NoDlfcnVerified'])

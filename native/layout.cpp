@@ -125,7 +125,7 @@ struct Metadata {
                length && header && elementSize && length() + sizeof(uintptr_t) <= header();
     }
     bool nativePoolReady() const {
-        return available() && (registerRoot || (allocFixed && freeFixed));
+        return available() && (registerRoot || (allocFixed && freeFixed && store));
     }
     bool nativeTypesReady() const {
         return nativePoolReady() && domainGet && domainAssemblies && assemblyImage && imageName &&
@@ -135,7 +135,7 @@ struct Metadata {
                classMethodFromName && classFields && classEvents && methodName && methodFlags &&
                methodIsGeneric && methodParamCount && methodParam && methodReturnType &&
                fieldName && fieldType && typeEnum && typeIsByRef && typeAttrs && objectNew &&
-               declaring;
+               classInit && declaring;
     }
     uint32_t member(void *owner, const char *name, bool shared, size_t width) const {
         void *f = field(owner, name);
@@ -305,6 +305,29 @@ extern "C" {
 void xzlua_state_open(lua_State *L) { xzlua_store(G(L)) = nullptr; }
 void xzlua_state_close(lua_State *L) { xzlua_close_layouts(G(L)); }
 #endif
+// RAII guard for populating a watched private binding table without revoking
+// its owning metatable IC, even if lua_rawset raises LUA_ERRMEM.
+struct WatchedTableGuard {
+#ifndef XZ_STANDARD
+    Table *h;
+    lu_byte saved;
+    explicit WatchedTableGuard(lua_State *L, int tblIdx)
+        : h(table(L, tblIdx)), saved(h ? h->zlua_ic_cached : 0) {
+        if (h) h->zlua_ic_cached = static_cast<lu_byte>(saved & ~ZLUA_WATCH_MUTATION);
+    }
+    ~WatchedTableGuard() {
+        if (h) h->zlua_ic_cached = saved;
+    }
+#else
+    explicit WatchedTableGuard(lua_State *, int) {}
+#endif
+};
+
+static void rawsetWatched(lua_State *L, int tblIdx) {
+    WatchedTableGuard guard(L, tblIdx);
+    lua_rawset(L, tblIdx);
+}
+
 // Upvalues hold an immutable name map, the owning table, a declaration resolver
 // and a per-table bitset. A deleted or replaced method must stay deleted
 // or replaced. All successful lookups return normal xLua wrapper closures.
@@ -334,7 +357,7 @@ static int delayedMethod(lua_State *L) {
     }
     lua_pushvalue(L,2);
     lua_pushvalue(L,-2);
-    lua_rawset(L,1);
+    rawsetWatched(L,1);
     lua_pushinteger(L,static_cast<lua_Integer>(published | bit));
     lua_replace(L,lua_upvalueindex(5));
     return 1;
@@ -600,13 +623,17 @@ LUA_API void xzlua_attach(lua_State *L, Layout *p, uint32_t handle, int key) {
     const auto &api = runtime();
     void *receiver = api.target(handle);
     if (!receiver || api.klass(receiver) != p->klass || !watch(mt)) return;
-#ifdef XZ_STANDARD
     if (!p->read) {
         p->read = binding(L,mt,TM_INDEX);
         p->write = binding(L,mt,TM_NEWINDEX);
+#ifdef XZ_STANDARD
         publishAccessors(L,p);
-    }
+#else
+        dependency(L,mt,TM_INDEX,0);
+        dependency(L,mt,TM_INDEX,1);
+        dependency(L,mt,TM_NEWINDEX,0);
 #endif
+    }
     p->mt = mt;
     o->layout = p;
     o->receiver = receiver;
@@ -902,25 +929,22 @@ void xzlua_frame_hit(lua_State *L, int kind) {
 
 LUA_API XZRecord *xzlua_record(lua_State *L, uint32_t type, const char *a, const char *b, const char *c, int floatHfa) {
     const auto &api = runtime();
-    if (!api.available() || !api.valueSize || !a || !b || !c) return nullptr;
+    if (!api.available() || !api.valueSize || !api.fieldType || !api.typeEnum || !a || !b || !c) return nullptr;
     void *t = api.target(type);
     void *klass = t ? api.type(t) : nullptr;
     uint32_t align = 0;
     if (!klass || api.valueSize(klass,&align) != 12 || align != alignof(float)) return nullptr;
     const char *names[] = {a,b,c};
-    bool allFloat = floatHfa != 0;
+    const bool allFloat = floatHfa != 0;
+    // Strict ABI whitelist: only homogeneous 3x float (XZ_ABI_FLOAT3) or homogeneous
+    // 3x int32 (XZ_ABI_POD12). Reject mixed {float, int} structs so System V AMD64
+    // eightbyte SSE/INTEGER register classification never corrupts trailing MethodInfo*.
+    const int expectedEnum = allFloat ? 0x0c /* R4 */ : 0x08 /* I4 */;
     for (unsigned i = 0; i < 3; ++i) {
         if (api.member(klass,names[i],false,4) != sizeof(void*)*2+i*4) return nullptr;
-        if (api.fieldType && api.typeEnum) {
-            void *f = api.field(klass,names[i]);
-            const void *ft = f ? api.fieldType(f) : nullptr;
-            const int te = ft ? api.typeEnum(ft) : 0;
-            if (te != 0x0c /* R4 */) {
-                if (allFloat) return nullptr; // C# claimed HFA but IL2CPP field is not float
-            } else if (!allFloat) {
-                // Mixed or non-HFA 12-byte struct uses POD12 GPR ABI on ARM64.
-            }
-        }
+        void *f = api.field(klass,names[i]);
+        const void *ft = f ? api.fieldType(f) : nullptr;
+        if (!ft || api.typeEnum(ft) != expectedEnum) return nullptr;
     }
     auto *p = layouts(L);
     if (!p) return nullptr;
@@ -966,7 +990,7 @@ static int attachFrame(lua_State *L, XZBound *closure, int kind, XZFrame frame) 
     return 1;
 }
 
-static const void *resolveMethod(int handle) {
+static const void *resolveMethod(uint32_t handle) {
     const auto &api = runtime();
     if (!api.available() || !api.method || !api.declaring) return nullptr;
     auto *reflection = api.target(handle);
@@ -991,7 +1015,7 @@ LUA_API int xzlua_catalog_action(lua_State *L, int id, const void *method, int k
     return status;
 }
 
-LUA_API int xzlua_try_action(lua_State *L, int handle, int kind, void **error) {
+LUA_API int xzlua_try_action(lua_State *L, uint32_t handle, int kind, void **error) {
     *error = nullptr;
     if (L->hookmask || !ttisCclosure(L->ci->func)) return ZLUA_TRAMP_MISS;
     const auto *method = resolveMethod(handle);
@@ -1000,7 +1024,7 @@ LUA_API int xzlua_try_action(lua_State *L, int handle, int kind, void **error) {
     return xzlua_invoke_action(L,kind,method,owner,error);
 }
 
-LUA_API void xzlua_bind_event(lua_State *L, int slot, unsigned offset, int handle) {
+LUA_API void xzlua_bind_event(lua_State *L, int slot, unsigned offset, uint32_t handle) {
     if (slot < 0 || offset > 1 || L->top <= L->ci->func+1 || !ttisCclosure(L->top-1)) return;
     auto *c = xzlua_bind_plan(L,clCvalue(L->top-1));
     if (!c || c->xzSlot >= 0 || xzlua_fixed_slot(xzlua_source(c)) != slot) return;
@@ -1096,8 +1120,8 @@ int xzlua_execute_method(lua_State *L, const XZBound *c) {
     return 1;
 }
 
-LUA_API void xzlua_learn_route(lua_State *L, int id, int handle, int arity, int optional,
-                              int fallback, int element) {
+LUA_API void xzlua_learn_route(lua_State *L, int id, uint32_t handle, int arity, int optional,
+                              int fallback, uint32_t element) {
     const auto *func = L->ci->func;
     if (!ttisCclosure(func) || id < 0 || arity < 1 || arity > 3) return;
     // A successful single-result method leaves its result above the inputs.
@@ -1143,7 +1167,7 @@ void *xzlua_argument_array(void *element, const TValue *values, int count) {
 }
 
 
-LUA_API int xzlua_learn(lua_State *L, int id, int handle, int signature, int n, XZRecord *record) {
+LUA_API int xzlua_learn(lua_State *L, int id, uint32_t handle, int signature, int n, XZRecord *record) {
     const auto &api = runtime();
     auto *func = L->ci->func;
     if (!ttisCclosure(func) ||

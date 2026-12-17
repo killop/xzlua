@@ -1,18 +1,18 @@
 # XZLua Unity Package 安装、UI 引擎切换与升级指南
 
-## 当前统一单包交付（`0.2.14` · `com.funplus.xzlua`）
+## 当前统一单包交付（`0.2.15` · `com.funplus.xzlua`）
 
-从 `0.2.14` 起，发布路径统一为 **`dist/0.2.14/com.funplus.xzlua`**，将 **`D+`、`E1`、`E2`** 合并至同一个 UPM Package（不再拆分多包，不再打包纯托管对照组 `D`）。工程无需另装腾讯 xLua。
+从 `0.2.14` 起，发布路径统一为 **`dist/0.2.15/com.funplus.xzlua`**，将 **`D+`、`E1`、`E2`** 合并至同一个 UPM Package（不再拆分多包，不再打包纯托管对照组 `D`）。工程无需另装腾讯 xLua。
 
 | 引擎 | 目录标签 | 内核说明 | 适用平台 | 兼容 xLua (Commit) | 参考 ZLua / ZLuaVM (Commit) |
 |---|---|---|---|---|---|
-| **`E1`（默认）** | `aot` | ZLuaVM 解释器 + 字节码 IC + 内联 `Vector2`/`Vector3` | Win64 / macOS / Android / iOS / PS5 | `v2.1.16` (`e961a93675468fb402acbe34e42d4f559c89fc46`) | ZLua `1.2.0` (`53c47d025ab8005140623c429771083234f6bfbb`) + ZLuaVM (`36385f975020b0196109441da81f17b7ab2ac6e4`) |
-| **`E2`** | `jit` | `E1` + 原生 x64 / ARM64 JIT | Win64 / macOS / Android（iOS / PS5 构建期禁止） | `v2.1.16` (`e961a93675468fb402acbe34e42d4f559c89fc46`) | ZLua `1.2.0` (`53c47d025ab8005140623c429771083234f6bfbb`) + ZLuaVM (`36385f975020b0196109441da81f17b7ab2ac6e4`) |
-| **`D+`** | `bridge` | 标准 Lua 5.3.5 + 共享原生桥接 | Win64 / macOS / Android / iOS / PS5 | `v2.1.16` (`e961a93675468fb402acbe34e42d4f559c89fc46`) | ZLua `1.2.0` (`53c47d025ab8005140623c429771083234f6bfbb`)（VM 为标准 Lua `5.3.5`） |
+| **`E1`（默认）** | `aot` | ZLuaVM 解释器 + 字节码 IC + 内联 `Vector2`/`Vector3` | Win64 / macOS / Linux / Android / iOS / PS5 | `v2.1.16` (`e961a93675468fb402acbe34e42d4f559c89fc46`) | ZLua `1.2.0` (`53c47d025ab8005140623c429771083234f6bfbb`) + ZLuaVM (`36385f975020b0196109441da81f17b7ab2ac6e4`) |
+| **`E2`** | `jit` | `E1` + 原生 x64 / ARM64 JIT | Win64 / macOS / Linux / Android（iOS / PS5 / Xbox / Switch / WebGL 构建期禁止） | `v2.1.16` (`e961a93675468fb402acbe34e42d4f559c89fc46`) | ZLua `1.2.0` (`53c47d025ab8005140623c429771083234f6bfbb`) + ZLuaVM (`36385f975020b0196109441da81f17b7ab2ac6e4`) |
+| **`D+`** | `bridge` | 标准 Lua 5.3.5 + 共享原生桥接 | Win64 / macOS / Linux / Android / iOS / PS5 | `v2.1.16` (`e961a93675468fb402acbe34e42d4f559c89fc46`) | ZLua `1.2.0` (`53c47d025ab8005140623c429771083234f6bfbb`)（VM 为标准 Lua `5.3.5`） |
 
 ### 安装方式
 
-1. **本地同级目录（推荐，开箱支持 UI 切换）**：将 `dist/0.2.14/com.funplus.xzlua` 复制到与 `Assets` 同级的 `XZLua/` 目录，在 `Packages/manifest.json` 中加入：
+1. **本地同级目录（推荐，开箱支持 UI 切换）**：将 `dist/0.2.15/com.funplus.xzlua` 复制到与 `Assets` 同级的 `XZLua/` 目录，在 `Packages/manifest.json` 中加入：
    ```json
    {
      "dependencies": {
@@ -24,7 +24,7 @@
    ```json
    {
      "dependencies": {
-       "com.funplus.xzlua": "https://github.com/killop/xzlua.git?path=dist/0.2.14/com.funplus.xzlua"
+       "com.funplus.xzlua": "https://github.com/killop/xzlua.git?path=dist/0.2.15/com.funplus.xzlua"
      }
    }
    ```
@@ -32,21 +32,22 @@
 
 ### UI 与构建期切换机制
 
-- 三档原生插件二进制统一存于 Unity 资产库忽略的 `Plugins~/{bridge,aot,jit}/`（零同名 `xlua.dll` 冲突），内置 **Windows x64、Android ARM64/x86_64、iOS ARM64（`D+`/`E1`）、macOS Universal2（`arm64+x86_64`）、Linux x86_64** 全部真机预编译二进制；`Runtime/Plugins/` 始终只保留当前激活档位的单套插件与稳定 `.meta` GUID（切至 `E2` 时自动移除 `iOS/libxlua.a`，切回 `E1`/`D+` 时按原 GUID 自动还原）。
+- 三档原生插件二进制统一存于 Unity 资产库忽略的 `Plugins~/{bridge,aot,jit}/`（零同名 `xlua.dll` 冲突），内置 **Windows x64、Android ARM64/x86_64（16 KB 页对齐，符合 Google Play Android 15+ 要求）、iOS ARM64（`D+`/`E1`）、macOS Universal2（`arm64+x86_64`）、Linux x86_64（`manylinux_2_28`，`GLIBC <= 2.28`）** 全部真机预编译二进制；`Runtime/Plugins/` 始终只保留当前激活档位的单套插件与稳定 `.meta` GUID（切至 `E2` 时自动移除 `iOS/libxlua.a`，切回 `E1`/`D+` 时按原 GUID 自动还原父目录与插件 `.meta`）。
 - PS5 插件受 Sony Prospero SDK NDA 协议限制，不内置于公开仓库，持有授权 SDK 的团队可按 [docs/cross-platform.md](cross-platform.md) 编译 `libxlua.a` 后通过下方 `--overlay` 命令一键合入 `D+` 或 `E1`。
 - 在 Unity 中打开 **`Project Settings → XZLua`**（或菜单 **`XLua → XZLua Settings...`**），选择 `D+` / `E1` / `E2` 并点击 **Apply Engine**：
   - 写入项目侧配置文件 `ProjectSettings/XZLuaSettings.json`（推荐纳入业务工程 Git，团队成员拉取后启动 Editor 时自动同步对应档位）。
-  - 若当前 Windows Editor 进程已经运行过 Play Mode 锁定了 `xlua.dll`，会自动保存目标档位并在下次重启 Editor 时自动完成替换（Android 等非锁定平台插件即时生效）。
-  - 构建期由 `XZLuaEngineBuildGuard`（`IPreprocessBuildWithReport`）校验 SHA-256 并强制拦截在 iOS / PS5 / Switch / WebGL 等 W^X 平台构建 `E2`。
+  - **两阶段原子事务切换**：先全量校验 SHA-256、只读属性（避免误把 Perforce 只读文件当 DLL 锁）与宿主进程加载态；Windows 上若 `xlua.dll` 已被当前 Editor 锁定则**零部分写入**并保存重启待办；Linux / macOS 采用同目录 staging + unlink/rename 原子换 inode，绝不原地截断已 `mmap` 的 `.so`（杜绝 `SIGBUS`），若进程已加载旧引擎会明确提示重启 Editor。
+  - 构建期由 `XZLuaEngineBuildGuard`（继承 `BuildPlayerProcessor`，`callbackOrder = -200`，严格早于 `PlayerBindings` 与 `Generator`）校验 SHA-256、同步插件并按 manifest `jit` 标记拦截所有 W^X 平台（iOS / tvOS / VisionOS / PS5 / PS4 / Switch / Xbox / WSA / WebGL）上的 `E2` 构建。
 - CI / 批处理切换命令：
   ```powershell
   $env:XZ_ENGINE = "E2"
   & $unity -batchmode -nographics -quit -projectPath $proj -buildTarget Win64 -executeMethod CSObjectWrapEditor.XZLuaEngineSwitcher.SwitchEngineFromCommandLine
   ```
-- 重建与附加平台合入命令（iOS / macOS / 私有 PS5）：
+- 重建与附加平台合入命令（iOS / macOS / 私有 PS5，合入后记得 `--refresh-validation`）：
   ```powershell
-  python -B tools/funplus_upm.py
-  python -B tools/funplus_upm.py --overlay dist/0.2.14/com.funplus.xzlua E1 ios-arm64 path/to/libxlua.a
+  python -B tools/funplus_upm.py --plugins-dir test/build-0.2.15
+  python -B tools/funplus_upm.py --overlay dist/0.2.15/com.funplus.xzlua E1 ps5 path/to/libxlua.a
+  python -B tools/funplus_upm.py --refresh-validation dist/0.2.15/com.funplus.xzlua
   ```
 
 ### Lua `CS.*` 自动防裁剪 `link.xml` 扫描器（可选增量层）
@@ -55,8 +56,8 @@
 
 - **三种模式**：
   - `Off`（默认）：沿用原有 `[LuaCallCSharp]` + `[ReflectionUse]` 自动生成 `Assets/XZLuaGenerated/link.xml`。
-  - `WarnOnly`：构建前跑 Lua 5.3 词法扫描（自动剔除 `--` / `--[[...]]` 注释与字符串字面量，识别 `CS.A.B`、单文件别名 `local X = CS.A; X.B` 及 `CS["A"]["B"]` 下标访问，支持嵌套类 `Outer/Inner`），打印未加入显式白名单的漏配类型与未解析引用警告，不修改裁剪规则。
-  - `AutoPreserve`：只把尚未被 `[LuaCallCSharp]`/`[ReflectionUse]` 覆盖的增量类型输出至 `Library/XZLua/link.lua-scan.xml`，并通过 Unity 官方 `IUnityLinkerProcessor.GenerateAdditionalLinkXmlFile` 在 IL2CPP 构建期自动注入 `UnityLinker`（不污染 `Assets/`，也支持勾选同步导出至 `Assets/XZLuaGenerated/LuaScan/link.xml`）。
+  - `WarnOnly`：构建前跑带块级词法作用域栈与 `{}` 表上下文隔离的 Lua 5.3 扫描器（自动剔除 `--` / `--[[...]]` 注释与字符串，识别 `CS.A.B`、`local cs = CS`、`_G.CS.*`、嵌套类 `CS["Outer+Inner"]`、闭合泛型 `CS["List\`1[T]"]` 与作用域局部别名，绝不触碰 `Generator.luaenv` 锁 `xlua.dll`），打印漏配类型与未解析引用警告，不修改裁剪规则。
+  - `AutoPreserve`：只把尚未被 `[LuaCallCSharp]`/`[ReflectionUse]` 覆盖的增量 Player 类型输出至 `Library/XZLua/link.lua-scan.xml`（所有 `<assembly>` 统一带 `ignoreIfMissing="1"`），通过 `IUnityLinkerProcessor.GenerateAdditionalLinkXmlFile` 在构建期直接注入 `UnityLinker`（构建过程绝不增删 `Assets/` 文件）。
 - 界面内提供 **`Scan Lua CS.* Now`** 实时预览（新增防裁剪清单、未解析引用 `file:line` 警告与完整 XML 预览），CLI 入口为 `-executeMethod CSObjectWrapEditor.XZLuaLinkScanner.ScanFromCommandLine`。热更脚本未来可能调用的底层通用类仍建议保留显式 `[ReflectionUse]` / 手写 `link.xml` 白名单。
 
 ---

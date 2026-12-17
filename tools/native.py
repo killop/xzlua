@@ -213,6 +213,13 @@ def zluavm_dispatch(vm):
         '            }\n'
         '            const int icCandidate =',
     )
+    # Preserve receiver anchoring whenever A == B on slow-path userdata miss,
+    # even if the pre-refresh above updated ic->epoch before try_get missed.
+    vm = replace_once(
+        vm,
+        '            const int needAnchor = icCandidate && (GETARG_A(i) == GETARG_B(i)) && (ic->kind == ZLUA_IC_EMPTY || ic->epoch != curEpoch);',
+        '            const int needAnchor = icCandidate && (GETARG_A(i) == GETARG_B(i));',
+    )
     vm = replace_once(
         vm,
         '          settableProtected(L, upval, rb, rc);\n'
@@ -248,6 +255,29 @@ def zluavm_dispatch(vm):
     return vm
 
 
+def zluavm_gc(gc):
+    """Ensure ZLuaVM GC marks XZLua watched table slots (zlua_index/zlua_newindex) without altering frozen lgc.cpp."""
+    old = (
+        '#if ZLUA_FAST_METATABLE && !defined(ZLUA_VM)\n'
+        '  if (zlua_ic_dispatchable(h) || (h->zlua_ic_cached & ZLUA_WATCH_SOURCE)) {\n'
+        '    markvalue(g, &h->zlua_index);\n'
+        '    markvalue(g, &h->zlua_newindex);\n'
+        '  }\n'
+        '#endif'
+    )
+    new = (
+        '#if ZLUA_FAST_METATABLE\n'
+        '  if (h->zlua_ic_cached & (ZLUA_WATCH_XLUA | ZLUA_WATCH_SOURCE)) {\n'
+        '    markvalue(g, &h->zlua_index);\n'
+        '    markvalue(g, &h->zlua_newindex);\n'
+        '  }\n'
+        '#endif'
+    )
+    if gc.count(old) != 1:
+        raise ValueError('unexpected ZLuaVM traversetable guard')
+    return gc.replace(old, new)
+
+
 def _collect_sources(out, *, standard, posix, luasocket=True):
     if standard:
         vm, sources = standard_sources(out)
@@ -256,7 +286,10 @@ def _collect_sources(out, *, standard, posix, luasocket=True):
         vm = NATIVE/'zluavm'
         staged_lvm = out/'lvm.cpp'
         staged_lvm.write_text(zluavm_dispatch((vm/'lvm.cpp').read_text('utf8')), encoding='utf8', newline='\n')
-        sources = [staged_lvm if p.name == 'lvm.cpp' else p for p in sorted(vm.glob('*.cpp'))]
+        staged_lgc = out/'lgc.cpp'
+        staged_lgc.write_text(zluavm_gc((vm/'lgc.cpp').read_text('utf8')), encoding='utf8', newline='\n')
+        sources = [staged_lvm if p.name == 'lvm.cpp' else (staged_lgc if p.name == 'lgc.cpp' else p)
+                   for p in sorted(vm.glob('*.cpp'))]
         sources.extend(sorted((vm/'jit').glob('*.cpp')))
     xlua = NATIVE/'xlua'
     # The leak checker reads internal VM tables, whose implementation is
@@ -375,6 +408,7 @@ def _compile_android(out, jit, *, arch='arm64', standard=False, ndk=None, luasoc
     link_cmd = [
         cxx, target_flag, '-shared', '-Wl,--gc-sections', '-Wl,--exclude-libs,ALL',
         '-Wl,-z,noexecstack', '-Wl,--build-id=none',
+        '-Wl,-z,max-page-size=16384', '-Wl,-z,common-page-size=16384',
         '-static-libstdc++', '-o', str(target), *[str(o) for o in objs], '-lm', '-ldl',
     ]
     proc = subprocess.run(link_cmd, cwd=out, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -468,7 +502,8 @@ def _compile_macos_universal(out, jit, *, standard=False, luasocket=True):
         '  <key>CFBundleExecutable</key><string>xlua</string>\n'
         '  <key>CFBundleIdentifier</key><string>com.xzlua.runtime.plugin</string>\n'
         '  <key>CFBundlePackageType</key><string>BNDL</string>\n'
-        '  <key>CFBundleShortVersionString</key><string>0.2.12</string>\n'
+        '  <key>CFBundleShortVersionString</key><string>0.2.15</string>\n'
+        '  <key>CFBundleVersion</key><string>0.2.15</string>\n'
         '</dict></plist>\n'
     )
     (bundle/'Contents/Info.plist').write_text(plist, encoding='utf8', newline='\n')
