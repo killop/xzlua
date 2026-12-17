@@ -23,4 +23,8 @@ __pycache__/
 /dist/0.2.21/*
 !/dist/0.2.21/com.funplus.xzlua/
 !/dist/0.2.21/validation.json
+!/dist/0.2.22/
+/dist/0.2.22/*
+!/dist/0.2.22/com.funplus.xzlua/
+!/dist/0.2.22/validation.json
 /test/
