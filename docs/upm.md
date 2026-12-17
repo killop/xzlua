@@ -1,18 +1,18 @@
 # XZLua Unity Package 安装、UI 引擎切换与升级指南
 
-## 当前统一单包交付（`0.2.16` · `com.funplus.xzlua`）
+## 当前统一单包交付（`0.2.20` · `com.funplus.xzlua`）
 
-从 `0.2.14` 起，发布路径统一为 **`dist/0.2.16/com.funplus.xzlua`**，将 **`D+`、`E1`、`E2`** 合并至同一个 UPM Package（不再拆分多包，不再打包纯托管对照组 `D`）。工程无需另装腾讯 xLua。
+从 `0.2.14` 起，发布路径统一为 **`dist/0.2.20/com.funplus.xzlua`**，将 **`D+`、`E1`、`E2`** 合并至同一个 UPM Package（不再拆分多包，不再打包纯托管对照组 `D`）。工程无需另装腾讯 xLua。
 
 | 引擎 | 目录标签 | 内核说明 | 适用平台 | 兼容 xLua (Commit) | 参考 ZLua / ZLuaVM (Commit) |
 |---|---|---|---|---|---|
-| **`E1`（默认）** | `aot` | ZLuaVM 解释器 + 字节码 IC + 内联 `Vector2`/`Vector3` | Win64 / macOS / Linux / Android / iOS / PS5 | `v2.1.16` (`e961a93675468fb402acbe34e42d4f559c89fc46`) | ZLua `1.2.0` (`53c47d025ab8005140623c429771083234f6bfbb`) + ZLuaVM (`36385f975020b0196109441da81f17b7ab2ac6e4`) |
+| **`E1`（默认）** | `aot` | ZLuaVM 解释器 + 字节码 IC + 默认严格 xLua 装箱向量（可选 `XZLUA_INLINE_VECTORS` 内联） | Win64 / macOS / Linux / Android / iOS / PS5 | `v2.1.16` (`e961a93675468fb402acbe34e42d4f559c89fc46`) | ZLua `1.2.0` (`53c47d025ab8005140623c429771083234f6bfbb`) + ZLuaVM (`36385f975020b0196109441da81f17b7ab2ac6e4`) |
 | **`E2`** | `jit` | `E1` + 原生 x64 / ARM64 JIT | Win64 / macOS / Linux / Android（白名单外 W^X 平台构建期禁止） | `v2.1.16` (`e961a93675468fb402acbe34e42d4f559c89fc46`) | ZLua `1.2.0` (`53c47d025ab8005140623c429771083234f6bfbb`) + ZLuaVM (`36385f975020b0196109441da81f17b7ab2ac6e4`) |
 | **`D+`** | `bridge` | 标准 Lua 5.3.5 + 共享原生桥接 | Win64 / macOS / Linux / Android / iOS / PS5 | `v2.1.16` (`e961a93675468fb402acbe34e42d4f559c89fc46`) | ZLua `1.2.0` (`53c47d025ab8005140623c429771083234f6bfbb`)（VM 为标准 Lua `5.3.5`） |
 
 ### 安装方式
 
-1. **本地同级目录（推荐，开箱支持 UI 切换）**：将 `dist/0.2.16/com.funplus.xzlua` 复制到与 `Assets` 同级的 `XZLua/` 目录，在 `Packages/manifest.json` 中加入：
+1. **本地同级目录（推荐，开箱支持 UI 切换）**：将 `dist/0.2.20/com.funplus.xzlua` 复制到与 `Assets` 同级的 `XZLua/` 目录，在 `Packages/manifest.json` 中加入：
    ```json
    {
      "dependencies": {
@@ -24,7 +24,7 @@
    ```json
    {
      "dependencies": {
-       "com.funplus.xzlua": "https://github.com/killop/xzlua.git?path=dist/0.2.16/com.funplus.xzlua"
+       "com.funplus.xzlua": "https://github.com/killop/xzlua.git?path=dist/0.2.20/com.funplus.xzlua"
      }
    }
    ```
@@ -45,9 +45,9 @@
   ```
 - 重建与附加平台合入命令（支持全部 7 个目标 `win64` / `android-arm64` / `android-x86_64` / `ios-arm64` / `macos-universal` / `linux-x86_64` / `ps5`，合入后记得 `--refresh-validation`）：
   ```powershell
-  python -B tools/funplus_upm.py --plugins-dir test/build-0.2.16 --out test/rebuilt-0.2.16 --version 0.2.16
-  python -B tools/funplus_upm.py --overlay dist/0.2.16/com.funplus.xzlua E1 ps5 path/to/libxlua.a
-  python -B tools/funplus_upm.py --refresh-validation dist/0.2.16/com.funplus.xzlua
+  python -B tools/funplus_upm.py --plugins-dir test/build-0.2.20 --out test/rebuilt-0.2.20 --version 0.2.20
+  python -B tools/funplus_upm.py --overlay dist/0.2.20/com.funplus.xzlua E1 ps5 path/to/libxlua.a
+  python -B tools/funplus_upm.py --refresh-validation dist/0.2.20/com.funplus.xzlua
   ```
 
 ### Lua `CS.*` 自动防裁剪 `link.xml` 扫描器（可选增量层）

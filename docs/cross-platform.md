@@ -29,7 +29,7 @@
   - **Win64 MSVC**：所有 12 字节结构体走隐式 `sret` + 隐式指针。
   - **AAPCS64（Android / iOS / macOS ARM64）**：3×`float` HFA（`Vector3` / `Vec3`）走浮点寄存器 `s0–s2`；3×`int32` POD12 走通用寄存器 `x0–x2`。
   - **System V AMD64（Linux / PS5 x86_64 / macOS Intel x86_64）**：3×`float` 走 SSE 寄存器 `xmm0–xmm1`；3×`int32` POD12 走通用寄存器 `rsi/rdx` 与 `rax/rdx`。
-- **惰性运行时自检保险丝（`0x3FF`）**：仅当 `XZRuntimeOptions.EnableNativeFastPath == true` 且首个 `LuaEnv` 初始化时，`ScalarHost.EnsureNativeAbiVerified()`（双检锁线程安全）调用 `xzlua_probe_abi` + `xzlua_probe_invoke` 实测全部符号、字段偏移、数组头、`MethodInfo` 偏移 0 调用、`Vector3` HFA、`Pod12` 调用，以及**跨动态库 C++ 异常展开与 `Il2CppExceptionWrapper` RTTI 匹配**（`AbiProbeTarget.ThrowSentinel()`，第 `0x200` 强制位；全通过返回 `abiMask = 0x3FF` / `1023`）。任一项不匹配自动降级到统一 C# 共享路径；若在首个 `LuaEnv` 前关闭 `EnableNativeFastPath = false`，则彻底跳过探针（`abiMask == 0`）。
+- **惰性运行时自检保险丝（`0x7FF`）**：仅当 `XZRuntimeOptions.EnableNativeFastPath == true` 且首个 `LuaEnv` 初始化时，`ScalarHost.EnsureNativeAbiVerified()`（双检锁线程安全）先通过 `[DllImport("__Internal")] xzlua_il2cpp_get_pcall` 将编入 `GameAssembly`/`libil2cpp` 的院内异常蹦床（`XZLuaIl2CppGuard.cpp`）注册给 `xlua`，再调用 `xzlua_probe_abi` + `xzlua_probe_invoke` 实测全部符号、字段偏移、数组头、`MethodInfo` 偏移 0 调用、`Vector3` HFA、`Pod12` 调用，以及**院内 `Il2CppExceptionWrapper` 异常捕获与 RTTI 匹配**（`AbiProbeTarget.ThrowSentinel()`，全通过返回 `abiMask = 0x7FF` / `2047`）。任一项不匹配自动降级到统一 C# 共享路径；若在首个 `LuaEnv` 前关闭 `EnableNativeFastPath = false`，则彻底跳过探针（`abiMask == 0`）。
 - **对象池生命周期与 32 位门控**：`layout.cpp` 要求 `sizeof(void*) == 8`，且对象池 `Replace`/`Remove`/`Clear`/`Tick` 统一经 `retireCachedSlot`（`xzlua_retire_slot`）单点失效借用指针。`ScalarHost.EnsureNativeAbiVerified()` 与 `MethodCatalog` 在运行时首先检查 `IntPtr.Size == 8`，32 位 Android（`armeabi-v7a`）自动安全跳过 64 位原生快路径并走 C# 共享实现（如需在 32 位包保留强类型托管字段委托，可在 32 位构建的 Scripting Define Symbols 中定义 `XZLUA_MANAGED_FIELDS`）。
 
 ## 4. iOS App Store 与 PS5 TRC 合规（禁用 API 与 LuaSocket 裁剪）
@@ -67,8 +67,8 @@ python3 -B tools/native.py test/out/ios-aot --target ios-arm64
 python3 -B tools/native.py test/out/ios-std --target ios-arm64 --standard
 
 # macOS Universal2 Bundle（macOS + Xcode，arm64 + x86_64，自动 strip -x 并写入版本）
-python3 -B tools/native.py test/out/mac-aot --target macos-universal --version 0.2.16
-python3 -B tools/native.py test/out/mac-jit --target macos-universal --jit --version 0.2.16
+python3 -B tools/native.py test/out/mac-aot --target macos-universal --version 0.2.20
+python3 -B tools/native.py test/out/mac-jit --target macos-universal --jit --version 0.2.20
 
 # PS5 静态库（需在受控私有环境安装 Sony Prospero SDK 并设置 SCE_PROSPERO_SDK_DIR，默认裁剪 LuaSocket 且禁止 --jit）
 python -B tools/native.py test/out/ps5-aot --target ps5
@@ -84,12 +84,12 @@ python -B tools/native.py test/out/ps5-std --target ps5 --standard
 
 ### UPM 多平台插件合入与 `.meta` 自动生成
 
-`dist/0.2.16/com.funplus.xzlua` 已内置 Win64、Android ARM64/x86_64（16 KB 页对齐 + 同余）、iOS ARM64、macOS Universal2、Linux x86_64（`GLIBC <= 2.28` / `CXXABI <= 1.3.11`）全部 5 端公开平台真机预编译插件及严格 `PluginImporter` `.meta`。要在受控私有构建机上合入受 NDA 保护的 PS5 插件或替换任意平台插件（`win64` / `android-arm64` / `android-x86_64` / `ios-arm64` / `macos-universal` / `linux-x86_64` / `ps5`），使用 `tools/funplus_upm.py --overlay` 并刷新校验清单（切勿对统一包 `com.funplus.xzlua` 使用旧版 `tools/upm.py --overlay`）：
+`dist/0.2.20/com.funplus.xzlua` 已内置 Win64、Android ARM64/x86_64（16 KB 页对齐 + 同余）、iOS ARM64、macOS Universal2、Linux x86_64（`GLIBC <= 2.28` / `CXXABI <= 1.3.11`）全部 5 端公开平台真机预编译插件及严格 `PluginImporter` `.meta`。要在受控私有构建机上合入受 NDA 保护的 PS5 插件或替换任意平台插件（`win64` / `android-arm64` / `android-x86_64` / `ios-arm64` / `macos-universal` / `linux-x86_64` / `ps5`），使用 `tools/funplus_upm.py --overlay` 并刷新校验清单（切勿对统一包 `com.funplus.xzlua` 使用旧版 `tools/upm.py --overlay`）：
 
 ```powershell
-python -B tools/funplus_upm.py --overlay dist/0.2.16/com.funplus.xzlua D+ ps5 path/to/bridge/libxlua.a
-python -B tools/funplus_upm.py --overlay dist/0.2.16/com.funplus.xzlua E1 ps5 path/to/aot/libxlua.a
-python -B tools/funplus_upm.py --refresh-validation dist/0.2.16/com.funplus.xzlua
+python -B tools/funplus_upm.py --overlay dist/0.2.20/com.funplus.xzlua D+ ps5 path/to/bridge/libxlua.a
+python -B tools/funplus_upm.py --overlay dist/0.2.20/com.funplus.xzlua E1 ps5 path/to/aot/libxlua.a
+python -B tools/funplus_upm.py --refresh-validation dist/0.2.20/com.funplus.xzlua
 ```
 
 > **NDA 隔离原则**：PS5 构建产物绝对不要提交到公开仓库或公共 UPM 包中，仅在受控内网 CI 中通过 `--overlay ... ps5` 合并后出包。

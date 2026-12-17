@@ -1,10 +1,10 @@
 # XZLua
 
-**面向 Unity 的高性能、低内存、零逐类型 Wrap 膨胀的 xLua 兼容运行时（当前统一包版本 `0.2.16` · `com.funplus.xzlua`）。**
+**面向 Unity 的高性能、低内存、零逐类型 Wrap 膨胀的 xLua 兼容运行时（当前统一包版本 `0.2.20` · `com.funplus.xzlua`）。**
 
-XZLua 保留腾讯 [xLua v2.1.16](vendor/Tencent-xLua)（`e961a93675468fb402acbe34e42d4f559c89fc46`）的 `LuaEnv`、`ObjectTranslator`、`LuaCallCSharp` / `CSharpCallLua` / `GCOptimize` 编程接口与业务语义，将 **`D+` / `E1` / `E2` 三档原生引擎统一封装为单个 Unity Package（[`dist/0.2.16/com.funplus.xzlua`](dist/0.2.16/com.funplus.xzlua)）**，支持在 Unity **`Project Settings → XZLua`** 中通过 UI 一键切换引擎并在打包期自动同步与校验。
+XZLua 保留腾讯 [xLua v2.1.16](vendor/Tencent-xLua)（`e961a93675468fb402acbe34e42d4f559c89fc46`）的 `LuaEnv`、`ObjectTranslator`、`LuaCallCSharp` / `CSharpCallLua` / `GCOptimize` 编程接口与业务语义，将 **`D+` / `E1` / `E2` 三档原生引擎统一封装为单个 Unity Package（[`dist/0.2.20/com.funplus.xzlua`](dist/0.2.20/com.funplus.xzlua)）**，支持在 Unity **`Project Settings → XZLua`** 中通过 UI 一键切换引擎并在打包期自动同步与校验。
 
-> **完整逐项数据、测试方法、复现脚本与全版本历史见：[BENCHMARK.md](BENCHMARK.md) · [0.2.13 性能实测报告](reports/aligned/Results.md) · [0.2.16 单包三引擎真机切换与架构加固验证](reports/package/switch_verification.json)**
+> **完整逐项数据、测试方法、复现脚本与全版本历史见：[BENCHMARK.md](BENCHMARK.md) · [0.2.13 性能实测报告](reports/aligned/Results.md) · [0.2.20 单包三引擎真机切换与架构加固验证](reports/package/switch_verification.json)**
 
 ---
 
@@ -15,36 +15,37 @@ XZLua 保留腾讯 [xLua v2.1.16](vendor/Tencent-xLua)（`e961a93675468fb402acbe
 - **全面零分配与极低长跑 P99**：`D+` / `E1` / `E2` 在 IL2CPP Player 与 Editor Mono 上全部达成 **60/60 零托管分配**；1,200 帧游戏主循环长跑全部达成 **稳态严格 `0 B` 分配、0 次托管 GC 停顿**。
 - **速度与内存全面领先**：IL2CPP Player 上 60 项 xLua 兼容基准全部 **60/60 胜出**（`2.77×` / `5.61×` / `15.46×`）；11 项共同绑定操作双端 **11/11 全胜原版 ZLua 1.2.0**；千类型 D3D11 实机 Private 内存增量比 ZLua 节省 **66%–72%**。
 - **生产级安全护栏**：
-  - **IL2CPP ABI 惰性自检与跨 DSO 异常自证**（`abiMask = 0x3FF` / `1023`）：仅在启用原生快路径时首次执行（双检锁线程安全），实测符号、字段偏移、数组头、12B 齐次结构白名单、Win64/AAPCS64/SysV 调用约定，以及跨动态库 `Il2CppExceptionWrapper` C++ 异常展开与 RTTI 匹配；对象池槽位回收（`Destroy` + `Tick` / `Replace` / `Remove` / `Clear`）走单点 `retireCachedSlot` 立即置空借用指针，原生类型注册采用纯 C++ 分析 + `lua_pcall` 保护发布与 4 表原子采纳（兼容 `xlua.private_accessible` / `xlua.hotfix`）。
+  - **院内 C++ 异常蹦床与 IL2CPP ABI 惰性自检**（`abiMask = 0x7FF` / `2047`）：[XZLuaIl2CppGuard.cpp](native/XZLuaIl2CppGuard.cpp) 随 `ENABLE_IL2CPP` 直接编入 `GameAssembly` / `libil2cpp` 自身 DSO（Standalone Mono 通过 `SetIncludeInBuildDelegate` 自动排除），彻底消除跨动态库 C++ 异常展开与静态 `libstdc++` RTTI 分裂；仅在启用原生快路径时首次双检锁实测符号、字段偏移、数组头、12B 齐次结构白名单、Win64/AAPCS64/SysV 调用约定与院内异常蹦床；对象池槽位采用页内 O(1) 反指针 + 4 阶段无重入原子发布与零分配长 FQN OOM 回滚（`clearRegistryEntryZeroAlloc`），兼容 `xlua.private_accessible` / `xlua.hotfix` 与多 asmdef 工程。
+  - **三引擎默认严守 xLua 标准语义**：`D+` / `E1` / `E2` 全部默认采用原版 xLua 装箱 `Vector2`/`Vector3` 语义（`v:Normalize()`、`v:Set()`、`v:Scale()`、`a = v` 别名、`ref Vector3` 与腾讯 xLua 100% 一致）；需要极致长跑 P99 时可在 `E1`/`E2` 显式开启 `XZLUA_INLINE_VECTORS` 宏。
   - **运行时紧急熔断开关**：`XLua.XZRuntimeOptions.EnableNativeFastPath = false`（`volatile` 惰性门控，关闭后完全跳过原生 ABI 探针，配合 `env.NativeFastPathActive` 查询），无需重编包即可线上灰度止损。
 - **六端跨平台与 Fail-Closed 发布门禁**：支持 **Windows x64、macOS Universal2、Linux x86_64、Android ARM64/x86_64、iOS ARM64、PS5 (`__PROSPERO__`)**；全部内置二进制强制通过纯 Python Fail-Closed 合规门禁（Win64 `PE32+` `IMAGE_FILE_DLL`、Android 16 KB `PT_LOAD p_align >= 0x4000` 与 `vaddr ≡ offset (mod 16KB)` 同余、Linux `manylinux_2_28` `GLIBC <= 2.28` / `CXXABI <= 1.3.11` / 禁用 `GLIBC_PRIVATE` + 静态 `libstdc++`、iOS ARM64 `ar` Mach-O 成员与 App Store TRC、macOS Universal2 `arm64 + x86_64` `MH_BUNDLE` + `Info.plist` 版本校验）。详见 [docs/cross-platform.md](docs/cross-platform.md)。
 
 ---
 
-## 统一单包三引擎与上游版本映射（`com.funplus.xzlua` v`0.2.16`）
+## 统一单包三引擎与上游版本映射（`com.funplus.xzlua` v`0.2.20`）
 
-交付目录为 **[`dist/0.2.16/com.funplus.xzlua`](dist/0.2.16/com.funplus.xzlua)**，将 **`D+`、`E1`、`E2`** 合并为一个 UPM Package（不再拆分多包，不再包含仅作基准对照的 `D`），默认激活 **`E1`**，可在 Unity 内通过 **`Project Settings → XZLua`**（或菜单 **`XLua → XZLua Settings...`**）随时切换，切换配置保存在业务工程的 `ProjectSettings/XZLuaSettings.json` 中供团队与 CI 同步。
+交付目录为 **[`dist/0.2.20/com.funplus.xzlua`](dist/0.2.20/com.funplus.xzlua)**，将 **`D+`、`E1`、`E2`** 合并为一个 UPM Package（不再拆分多包，不再包含仅作基准对照的 `D`），默认激活 **`E1`**，可在 Unity 内通过 **`Project Settings → XZLua`**（或菜单 **`XLua → XZLua Settings...`**）随时切换，切换配置保存在业务工程的 `ProjectSettings/XZLuaSettings.json` 中供团队与 CI 同步。
 
 | 档位 | VM 内核与特性 | 适用平台 | 兼容 xLua 版本 & Commit | 参考 ZLua / ZLuaVM 版本 & Commit | 推荐场景 |
 |---|---|---|---|---|---|
-| **`E1`（默认推荐）** | ZLuaVM 解释器 + 字节码 IC + 内联 `Vector2`/`Vector3`（无 JIT） | **全六端**（Win64 / macOS / Linux / Android / iOS / PS5） | `v2.1.16` (`e961a9367546`) | ZLua `1.2.0` (`53c47d025ab8`) + ZLuaVM (`36385f975020`) | **默认主力**：全平台一套无 W^X 限制、长跑 P99 `0.035 ms`、千类型内存与包体追平 `D+`、11-op 全胜 ZLua `1.73×` |
+| **`E1`（默认推荐）** | ZLuaVM 解释器 + 字节码 IC + 默认严格 xLua 装箱向量（可选 `XZLUA_INLINE_VECTORS` 内联，无 JIT） | **全六端**（Win64 / macOS / Linux / Android / iOS / PS5） | `v2.1.16` (`e961a9367546`) | ZLua `1.2.0` (`53c47d025ab8`) + ZLuaVM (`36385f975020`) | **默认主力**：全平台一套无 W^X 限制、严守 xLua 标准语义、千类型内存与包体追平 `D+`、11-op 全胜 ZLua `1.73×` |
 | **`E2`** | `E1` + 原生 x64 / ARM64 JIT | Win64 / macOS / Linux / Android（白名单外 W^X 平台构建期自动拦截） | `v2.1.16` (`e961a9367546`) | ZLua `1.2.0` (`53c47d025ab8`) + ZLuaVM (`36385f975020`) | 允许 JIT 的平台且存在重度纯 Lua 数值计算时，按端切换加速 |
-| **`D+`** | 标准 Lua 5.3.5 + 共享原生桥接（装箱向量、无 JIT） | **全六端**（Win64 / macOS / Linux / Android / iOS / PS5） | `v2.1.16` (`e961a9367546`) | ZLua `1.2.0` (`53c47d025ab8`)（对象池/工具设计参考，VM 为标准 Lua `5.3.5`） | 坚持标准 Lua 5.3.5 VM 且依赖原生向量别名语义的保守项目 |
+| **`D+`** | 标准 Lua 5.3.5 + 共享原生桥接（装箱向量、无 JIT） | **全六端**（Win64 / macOS / Linux / Android / iOS / PS5） | `v2.1.16` (`e961a9367546`) | ZLua `1.2.0` (`53c47d025ab8`)（对象池/工具设计参考，VM 为标准 Lua `5.3.5`） | 坚持标准 Lua 5.3.5 VM 的保守项目 |
 
-完整 40 位 Git Commit ID、原生源码指纹（`nativeInputs`）与各端插件 SHA-256 均已写入 [`package.json`](dist/0.2.16/com.funplus.xzlua/package.json)、[`Plugins~/manifest.json`](dist/0.2.16/com.funplus.xzlua/Plugins~/manifest.json) 并在 Unity Settings UI 中可直接查看与一键复制。
+完整 40 位 Git Commit ID、原生源码指纹（`nativeInputs`）与各端插件 SHA-256 均已写入 [`package.json`](dist/0.2.20/com.funplus.xzlua/package.json)、[`Plugins~/manifest.json`](dist/0.2.20/com.funplus.xzlua/Plugins~/manifest.json) 并在 Unity Settings UI 中可直接查看与一键复制。
 
 ### 预编译多平台原生插件（开箱内置）
 
-[`dist/0.2.16/com.funplus.xzlua/Runtime/Plugins`](dist/0.2.16/com.funplus.xzlua/Runtime/Plugins)（默认 `E1`）与 `Plugins~/{bridge,aot,jit}/` 已直接内置全部 5 个公开平台的真机预编译二进制（共 17 份产物，由本地 MSVC/NDK 与 GitHub Actions `macos-15` Xcode / `manylinux_2_28` 实编、strip 并经 [tools/binary_gates.py](tools/binary_gates.py) 自动校验，[.github/workflows/build-plugins.yml](.github/workflows/build-plugins.yml)）：
+[`dist/0.2.20/com.funplus.xzlua/Runtime/Plugins`](dist/0.2.20/com.funplus.xzlua/Runtime/Plugins)（默认 `E1`）与 `Plugins~/{bridge,aot,jit}/` 已直接内置全部 5 个公开平台的真机预编译二进制（共 17 份产物，由本地 MSVC/NDK 与 GitHub Actions `macos-15` Xcode / `manylinux_2_28` 实编、strip 并经 [tools/binary_gates.py](tools/binary_gates.py) 自动校验，[.github/workflows/build-plugins.yml](.github/workflows/build-plugins.yml)）：
 
 | 平台 | 插件路径 | `D+` (`bridge`) | `E1` (`aot`，默认) | `E2` (`jit`) |
 |---|---|---:|---:|---:|
-| **Windows x64**（Editor + Player） | `x86_64/xlua.dll` | 328 KiB | 380 KiB | 458 KiB |
-| **Android ARM64**（`arm64-v8a`，16 KB 页对齐） | `Android/libs/arm64-v8a/libxlua.so` | 599 KiB | 649 KiB | 732 KiB |
-| **Android x86_64**（16 KB 页对齐） | `Android/libs/x86_64/libxlua.so` | 623 KiB | 672 KiB | 779 KiB |
-| **iOS ARM64**（App Store TRC 合规） | `iOS/libxlua.a` | 627 KiB | 695 KiB | —（W^X 禁用） |
-| **macOS Universal2**（`arm64` + `x86_64`，已 strip） | `macOS/xlua.bundle` | 752 KiB | 841 KiB | 987 KiB |
-| **Linux x86_64**（`manylinux_2_28`，`GLIBC <= 2.28`，已 strip） | `Linux/x86_64/libxlua.so` | 527 KiB | 580 KiB | 668 KiB |
+| **Windows x64**（Editor + Player） | `x86_64/xlua.dll` | 341.5 KiB | 395.0 KiB | 471.5 KiB |
+| **Android ARM64**（`arm64-v8a`，16 KB 页对齐） | `Android/libs/arm64-v8a/libxlua.so` | 611.0 KiB | 662.7 KiB | 746.0 KiB |
+| **Android x86_64**（16 KB 页对齐） | `Android/libs/x86_64/libxlua.so` | 637.9 KiB | 688.6 KiB | 795.4 KiB |
+| **iOS ARM64**（App Store TRC 合规） | `iOS/libxlua.a` | 645.7 KiB | 715.2 KiB | —（W^X 禁用） |
+| **macOS Universal2**（`arm64` + `x86_64`，已 strip） | `macOS/xlua.bundle` | 784.4 KiB | 873.9 KiB | 1,020.0 KiB |
+| **Linux x86_64**（`manylinux_2_28`，`GLIBC <= 2.28`，已 strip） | `Linux/x86_64/libxlua.so` | 547.2 KiB | 599.5 KiB | 687.6 KiB |
 | **PS5**（`__PROSPERO__`） | `PS5/libxlua.a` | 私有 SDK `--overlay` 合入 | 私有 SDK `--overlay` 合入 | —（W^X 禁用） |
 
 ---
@@ -101,7 +102,7 @@ XZLua 保留腾讯 [xLua v2.1.16](vendor/Tencent-xLua)（`e961a93675468fb402acbe
 
 **方式 A · 本地同级目录安装（推荐，支持直接在 Unity UI 切换 `D+` / `E1` / `E2`）**
 
-将仓库中的 [`dist/0.2.16/com.funplus.xzlua`](dist/0.2.16/com.funplus.xzlua) 复制到业务工程与 `Assets` 同级的 `XZLua/` 目录，在 `Packages/manifest.json` 中添加：
+将仓库中的 [`dist/0.2.20/com.funplus.xzlua`](dist/0.2.20/com.funplus.xzlua) 复制到业务工程与 `Assets` 同级的 `XZLua/` 目录，在 `Packages/manifest.json` 中添加：
 
 ```json
 {
@@ -116,7 +117,7 @@ XZLua 保留腾讯 [xLua v2.1.16](vendor/Tencent-xLua)（`e961a93675468fb402acbe
 ```json
 {
   "dependencies": {
-    "com.funplus.xzlua": "https://github.com/killop/xzlua.git?path=dist/0.2.16/com.funplus.xzlua"
+    "com.funplus.xzlua": "https://github.com/killop/xzlua.git?path=dist/0.2.20/com.funplus.xzlua"
   }
 }
 ```
@@ -129,15 +130,19 @@ XZLua 保留腾讯 [xLua v2.1.16](vendor/Tencent-xLua)（`e961a93675468fb402acbe
 
 ```powershell
 # 从已验证的原生构建产物组装到新的输出目录（生成 com.funplus.xzlua、.tgz、validation.json）
-python -B tools/funplus_upm.py --plugins-dir test/build-0.2.16 --out test/rebuilt-0.2.16 --version 0.2.16
+python -B tools/funplus_upm.py --plugins-dir test/build-0.2.20 --out test/rebuilt-0.2.20 --version 0.2.20
 
 # 按引擎合入任意平台（win64/android-arm64/android-x86_64/ios-arm64/macos-universal/linux-x86_64/ps5）
 # 自动拒绝 E2 合入 iOS/PS5 并在写盘前执行 Fail-Closed 二进制门禁
-python -B tools/funplus_upm.py --overlay dist/0.2.16/com.funplus.xzlua E1 ps5 path\to\libxlua.a
-python -B tools/funplus_upm.py --refresh-validation dist/0.2.16/com.funplus.xzlua
+python -B tools/funplus_upm.py --overlay dist/0.2.20/com.funplus.xzlua E1 ps5 path\to\libxlua.a
+python -B tools/funplus_upm.py --refresh-validation dist/0.2.20/com.funplus.xzlua
 
-# 运行全部离线回归测试（无需 Unity，约 6 秒）
-python -B -m unittest discover -s tools -t tools
+# 累计制三档自动化测试（Tier 1 含 195 项单测 + 5 大地狱级本地真执行 + 工业级静态/模型/并发门禁，约 1 分钟）
+python -B tools/run_tests.py --tier 1
+# Tier 2（含 Tier 1 + 5 端云端二进制门禁 + 真实 Unity IL2CPP 实机验收，需显式授权）
+python -B tools/run_tests.py --tier 2 --approve-tier2
+# Tier 3（含 Tier 1 + Tier 2 + 809 项 Parity + Soak 内存斜率 + 差分 Fuzz + 变异测试，需显式授权）
+python -B tools/run_tests.py --tier 3 --approve-tier3
 ```
 
 详细安装、切换原理与从旧版 xLua 迁移步骤见 [docs/upm.md](docs/upm.md)。
@@ -167,7 +172,7 @@ using (var env = new LuaEnv())
 ```
 
 常用编译期宏（可按项目需求配置于 `Scripting Define Symbols` / `csc.rsp`）：
-- `XZLUA_BOXED_VECTORS`：在 `E1`/`E2` 中关闭 `Vector2`/`Vector3` 值类型内联，恢复原版 xLua 向量别名语义。
+- `XZLUA_INLINE_VECTORS`：在 `E1`/`E2` 中显式启用 ZLuaVM 内联 `Vector2`/`Vector3` 值语义（极致长跑 P99，默认关闭以 100% 严守原版 xLua 装箱语义；如同时定义 `XZLUA_BOXED_VECTORS` 则强制装箱优先）。
 - `XZLUA_FRESH_STRINGS`：关闭短字符串（≤ 256 B）复用缓存，每次转换均分配新 `string`。
 - `XLUA_NO_LUASOCKET`：裁剪 LuaSocket 注册（`UNITY_PS5` 默认自动裁剪，原生编译配 `--no-luasocket`）。
 - `XZLUA_PS5_PRX`：PS5 使用 PRX 动态库而非静态链接 `"__Internal"` 时开启。
@@ -190,13 +195,13 @@ using (var env = new LuaEnv())
 ## 仓库结构
 
 ```text
-dist/0.2.16/com.funplus.xzlua/  统一单包 Unity Package（含 D+/E1/E2 三档 5 端公开预编译插件、切换器与 Project Settings UI）
+dist/0.2.20/com.funplus.xzlua/  统一单包 Unity Package（含 D+/E1/E2 三档 5 端公开预编译插件、切换器与 Project Settings UI）
 upm/Editor/                     统一单包 Editor 源码（XZLuaSettings、XZLuaEngineSwitcher、XZLuaSettingsProvider、XZLuaLinkScanner）
 runtime/                        共享 C# 绑定运行时、按需签名执行器与自动代码生成器（Editor Mono & IL2CPP 共用）
-native/                         跨平台 C/C++ 原生桥接、对象池、ABI 自检与多端适配层（冻结上游置于 native/xlua、native/zluavm）
+native/                         跨平台 C/C++ 原生桥接、对象池、ABI 自检、院内异常守卫与多端适配层（冻结上游置于 native/xlua、native/zluavm）
 patches/                        对锁定 xLua v2.1.16 源码的最小可重放补丁集
-tools/                          构建、UPM 打包、纯 Python 二进制合规门禁、跨平台验证、全套基准探针与自动化测试
-reports/                        各版本（0.2.1 – 0.2.16）已核验实测报告与原始 JSON/CSV 证据
+tools/                          构建、UPM 打包、纯 Python 二进制合规门禁、累计制三档测试体系（run_tests.py）与基准探针
+reports/                        各版本（0.2.1 – 0.2.20）已核验实测报告与原始 JSON/CSV 证据
 docs/                           安装、绑定语义与六端跨平台指南
 baselines/                      锁定上游依赖校验清单（xLua / ZLua / Lua 5.3.5）
 vendor/                         锁定上游源码快照（按各自上游许可证分发）

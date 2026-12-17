@@ -116,7 +116,27 @@ def run_tier2(*, verbosity=2, run_unity_verify=True):
 
     steps = []
     if run_unity_verify:
-        cmd = [sys.executable, str(TOOLS_DIR / 'verify_funplus_upm.py')]
+        import csc_matrix
+        import funplus_upm
+        ed = csc_matrix.find_unity_editor_data()
+        candidates = [
+            Path(r'D:\Unity\3.0.1.ac955b9a69e3\Unity.exe'),
+            *((ed.parent / 'Unity.exe',) if ed is not None else ()),
+        ]
+        unity_exe = next((
+            p for p in candidates
+            if p.is_file() and (p.parent / 'Data/PlaybackEngines/WindowsStandaloneSupport/Variations/win64_player_nondevelopment_il2cpp').is_dir()
+        ), None)
+        if unity_exe is None:
+            unity_exe = next((p for p in candidates if p.is_file()), None)
+        if unity_exe is None or not unity_exe.is_file():
+            return {'tier': 2, 'ok': False, 'failedAt': 'unity_not_found', 'tier1': t1}
+        cmd = [
+            sys.executable, str(TOOLS_DIR / 'verify_funplus_upm.py'),
+            '--pkg', str(ROOT / 'dist' / funplus_upm.VERSION / 'com.funplus.xzlua'),
+            '--work', str(TEST_ROOT / f'verify-{funplus_upm.VERSION}'),
+            '--unity', str(unity_exe),
+        ]
         proc = subprocess.run(cmd, cwd=ROOT)
         steps.append({'step': 'verify_funplus_upm.py', 'rc': proc.returncode})
         if proc.returncode != 0:

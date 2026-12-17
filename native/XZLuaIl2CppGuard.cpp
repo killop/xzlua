@@ -4,10 +4,19 @@
 // libsupc++ / VCRUNTIME EH runtime, TLS __cxa_eh_globals, and COMDAT-merged
 // _ZTI22Il2CppExceptionWrapper (zero cross-DSO C++ exception unwinding!).
 
+#if defined(__has_include)
+#  if __has_include("il2cpp-object-internals.h")
+#    include "il2cpp-object-internals.h"
+#    define XZLUA_HAS_IL2CPP_OBJECT_INTERNALS 1
+#  endif
+#endif
+
+#ifndef XZLUA_HAS_IL2CPP_OBJECT_INTERNALS
 struct Il2CppException;
 struct Il2CppExceptionWrapper {
     Il2CppException *ex;
 };
+#endif
 
 typedef void (*XZLuaProtectedFn)(void *ctx);
 

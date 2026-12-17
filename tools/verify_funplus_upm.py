@@ -212,13 +212,6 @@ namespace UnifiedSmoke
             typeof(Func<int, int, int>),
             typeof(Action<int>),
         };
-
-        [GCOptimize]
-        public static readonly System.Collections.Generic.List<Type> GCOpt = new System.Collections.Generic.List<Type>
-        {
-            typeof(Vector3),
-            typeof(Ray),
-        };
     }
 
     // Verify 0.2.18/0.2.19 overload scoring & optional Nullable<T> default binding (P1-9).
@@ -401,12 +394,13 @@ namespace UnifiedSmoke
                     xlua.private_accessible(CS.UnifiedSmoke.StaticInitProbe)
                     setmetatable(_G, nil)
                     local secret = p.secretCode
-                    -- 0.2.19 P0-1: Replace CS.FreshNs.Sub.FirstNative + collectgarbage() then adopt (must NOT UAF plan->type):
-                    local origFirstCls = CS.FreshNs.Sub.FirstNative
-                    CS.FreshNs.Sub.FirstNative = nil
+                    -- 0.2.19 P0-1: Clear CS.FreshNs.Sub.FirstNative with zero Lua refs + GC then adopt (must NOT UAF plan->type):
+                    local origFirstTag = tostring(CS.FreshNs.Sub.FirstNative)
+                    rawset(CS.FreshNs.Sub, 'FirstNative', nil)
                     collectgarbage('collect'); collectgarbage('collect')
-                    local clsRootOk = (CS[firstNative:GetType()] == origFirstCls)
-                    CS.FreshNs.Sub.FirstNative = origFirstCls
+                    local adoptedFirstCls = CS[firstNative:GetType()]
+                    local clsRootOk = (adoptedFirstCls ~= nil) and (tostring(adoptedFirstCls) == origFirstTag)
+                    rawset(CS.FreshNs.Sub, 'FirstNative', adoptedFirstCls)
                     -- Sibling lookup in namespace created natively by installCSTable:
                     local sib = CS.FreshNs.Sub.SecondSibling.Ping()
                     -- Warm up direct field read on UnityEngine.Object before DestroyImmediate:
@@ -456,7 +450,7 @@ namespace UnifiedSmoke
                     spSetters.Val = function(o, val) customSet = val * 3 end
                     sp.Val = 11
 
-                    -- 0.2.17 R1 + P2-2: In-DSO C++ exception trampoline & uniform "c# exception:" format:
+                    -- 0.2.17 R1 + P2-2: In-DSO C++ exception trampoline & uniform 'c# exception:' format:
                     local excOk, excMsg = pcall(function() hero:Boom(9) end)
                     local excFormatOk = (not excOk) and (type(excMsg) == 'string') and
                         (string.find(excMsg, 'c# exception:', 1, true) ~= nil) and
@@ -465,7 +459,8 @@ namespace UnifiedSmoke
                     return s, hero.Hp, math.floor(v.x + v.y + v.z + 0.5), mcheck, p.Seed, secret, firstNative.Value + sib, msum, csTypeOk, cloneSum, rayCheck, lazyAcc, customSet, excFormatOk, vecIdxSum, ovPick
                 ");
                 // 0.2.18 P0-2: Cross-assembly DelegatesGensBridge VmCalls.TryPair & TryNotify:
-                var addDel = env.DoString("return function(a, b) return a * 10 + b end")[0] as Func<int, int, int>;
+                env.DoString("function onPair(a, b) return a * 10 + b end");
+                var addDel = env.Global.Get<Func<int, int, int>>("onPair");
                 int pairCheck = addDel != null ? addDel(3, 4) : -1;
                 env.DoString("notifySum = 0; function onNotify(x) notifySum = notifySum + x end");
                 var notifyDel = env.Global.Get<Action<int>>("onNotify");

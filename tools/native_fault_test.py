@@ -75,6 +75,7 @@ def _compile_mock_gameassembly(out: Path, *, asan: bool):
     gdir.mkdir(parents=True, exist_ok=True)
     # Minimal mock IL2CPP header matching Unity 2022.3's il2cpp-object-internals.h contract
     (gdir / 'il2cpp-object-internals.h').write_text(
+        '#pragma once\n'
         'struct Il2CppException { const char *msg; const char *stack; };\n'
         'struct Il2CppExceptionWrapper { Il2CppException *ex; };\n',
         encoding='utf-8',
@@ -95,6 +96,7 @@ def _compile_mock_gameassembly(out: Path, *, asan: bool):
         *(['/fsanitize=address', '/Oy-'] if asan else []),
         '/DENABLE_IL2CPP',
         f'/I{gdir}',
+        '/FIil2cpp-object-internals.h',
         str(NATIVE / 'XZLuaIl2CppGuard.cpp'),
         str(gdir / 'thrower.cpp'),
         f'/Fe:{dll}',

@@ -26,6 +26,7 @@ TOOLS = ROOT / 'tools'
 def _build_posix_mock_guard(gdir: Path, cxx: str, extra_flags: list):
     gdir.mkdir(parents=True, exist_ok=True)
     (gdir / 'il2cpp-object-internals.h').write_text(
+        '#pragma once\n'
         'struct Il2CppException { const char *msg; const char *stack; };\n'
         'struct __attribute__((visibility("default"))) Il2CppExceptionWrapper { Il2CppException *ex; };\n',
         encoding='utf8',
@@ -44,7 +45,7 @@ def _build_posix_mock_guard(gdir: Path, cxx: str, extra_flags: list):
     cmd = [
         cxx, '-std=c++17', '-O1', '-g', '-fPIC', '-shared', '-fexceptions', '-fvisibility=default',
         *extra_flags,
-        '-DENABLE_IL2CPP', f'-I{gdir}',
+        '-DENABLE_IL2CPP', f'-I{gdir}', '-include', 'il2cpp-object-internals.h',
         str(NATIVE / 'XZLuaIl2CppGuard.cpp'), str(gdir / 'thrower.cpp'),
         '-o', str(out_so),
     ]
