@@ -6,8 +6,8 @@
   "defaultEngine": "E1",
   "folder": "com.funplus.xzlua",
   "archive": "com.funplus.xzlua-0.2.23.tgz",
-  "sha256": "f222f4aea6c9c430f382c531497e05b0556b6d7a7a4f7a573dfcb9e1969c1867",
-  "content": "4b8a93e9e25b81b667b91b52342bc5bd0396a2fe579fec8e2577c0d0720c3fc0",
+  "sha256": "402f05d813961ea9cb7df361b8d3bc1f9d4f0e9650bf84ab4a822d18eebe5d68",
+  "content": "4d95c37f26c10530f8f2f4bc712cc6fa1d2270518bcb6cdc72ac5e47314a99da",
   "native": {
     "inputs": "85f75cb21d5423112845b02300e6cd9bd1431c857ffd5201bdb4cca2301a9909",
     "dlls": {
@@ -54,7 +54,7 @@
         "x86_64/xlua.dll": "5d59b2798914b4d660f22f0de96b34f62fb56f32a81fd5e43945f42414940378",
         "Android/libs/arm64-v8a/libxlua.so": "f8b73aa141ff2282b94e9c4bc3994db21c5f129fa5406f7ce1e8bdc11e80e5d9",
         "Android/libs/x86_64/libxlua.so": "36181960dfffa8f329937b0f701f2a47bde170bf5ad912a705c6643474550c51",
-        "iOS/libxlua.a": "e9bdc4c97aadb56c799980efd2ecdc0ab06aca2b3ec304a3c9092f3d089a9a87",
+        "iOS/libxlua.a": "0fb2f52f798277635557fd77b0241621e743b59a5ea0d139964e97d95ab72e05",
         "macOS/xlua.bundle": "9dd47ce6d68411f4107abc38f602b4e367bee96e0b3bc0ed418f0558cbb16a7c",
         "Linux/x86_64/libxlua.so": "3a1b038c70df4e047accac9ccf19656627d7c7adabb18dd783cafae8140ccaeb"
       }
@@ -78,7 +78,7 @@
         "x86_64/xlua.dll": "924f3641ad7c281ef7845de71c15d21ddba098ad782bab7119369e0a9cf74e19",
         "Android/libs/arm64-v8a/libxlua.so": "e48adf273634c08f82723362ff8a51c4eebbfc2923d59b3c7306d5b1a70de65b",
         "Android/libs/x86_64/libxlua.so": "8945db573bbfd3cc8a1f788ecbd5bd2dfa26a452b5f32ca167ddc4810820fcc8",
-        "iOS/libxlua.a": "24e8eeb63a6275fb649564fa8c261020a45162da487b515ad6e8f068d95dae5e",
+        "iOS/libxlua.a": "a9ab84c3e0df22e08501a0111684a8d3a57ef5d6802220320058f7541c2388ab",
         "macOS/xlua.bundle": "ac2f5480b7c6fd091a65b77f819697a387726faf272b3c7ddaa73f0e476b98ba",
         "Linux/x86_64/libxlua.so": "125e0260c481e39f9c3051de5a13cba28052fbfc37e47484dae83c60b4a46335"
       }
