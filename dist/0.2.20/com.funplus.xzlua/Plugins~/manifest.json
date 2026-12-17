@@ -50,6 +50,24 @@
           "platform": "Android x86_64",
           "bytes": 653192,
           "sha256": "e8629d8dc0b730f9b79bf57f74ea917010f609c1504ba8d490cdebb1307acd0d"
+        },
+        {
+          "path": "iOS/libxlua.a",
+          "platform": "iOS ARM64",
+          "bytes": 661200,
+          "sha256": "49fb0ff9858ae031a964534636fb170711340faa844c5d673aad28243b73c9b7"
+        },
+        {
+          "path": "macOS/xlua.bundle",
+          "platform": "macOS Universal2",
+          "bytes": 803705,
+          "sha256": "5954484e9880fe5f7547ce342a38500784cb27e5b5511446c354ff939c7c0239"
+        },
+        {
+          "path": "Linux/x86_64/libxlua.so",
+          "platform": "Linux x86_64",
+          "bytes": 560352,
+          "sha256": "e1ce16c1ea0321b3ec7dd166243fdcba03c17b71d2e62bce9c277fabefa2b776"
         }
       ]
     },
@@ -98,6 +116,24 @@
           "platform": "Android x86_64",
           "bytes": 705152,
           "sha256": "b352fc8d4b225363107d45a37f4c9c96464d6a2d8ea54f0d08646c4718fff230"
+        },
+        {
+          "path": "iOS/libxlua.a",
+          "platform": "iOS ARM64",
+          "bytes": 732320,
+          "sha256": "a9865ef7bd2f4a43c28a607a545b18bd6ebbb56a5f8e1e213abd454f2b704b1d"
+        },
+        {
+          "path": "macOS/xlua.bundle",
+          "platform": "macOS Universal2",
+          "bytes": 895337,
+          "sha256": "605d7b002f40e3c7fc0192c8ed2434ec19fec76561cb4e69e9cb9703356efdf6"
+        },
+        {
+          "path": "Linux/x86_64/libxlua.so",
+          "platform": "Linux x86_64",
+          "bytes": 613880,
+          "sha256": "9a4ce4462a2bd2b7b3847aa6a057f4711dd08b2f774b6ef021257987f937ed9e"
         }
       ]
     },
@@ -147,6 +183,18 @@
           "platform": "Android x86_64",
           "bytes": 814496,
           "sha256": "6be4ac361f2f35d03ed3c686b36b6e7abb49bad9ea23d6bafcf44e84741d831e"
+        },
+        {
+          "path": "macOS/xlua.bundle",
+          "platform": "macOS Universal2",
+          "bytes": 1044937,
+          "sha256": "88a11b24ec95ea9cd46347263db443994f9a0294b2c8fdd1834824b2bb02f7eb"
+        },
+        {
+          "path": "Linux/x86_64/libxlua.so",
+          "platform": "Linux x86_64",
+          "bytes": 704088,
+          "sha256": "b6df33b248cd9a3b1169c95bf972c7f5df7cc97ae26dd28ca9988e094809542a"
         }
       ]
     }

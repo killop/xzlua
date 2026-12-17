@@ -141,6 +141,12 @@ def run_tier2(*, verbosity=2, run_unity_verify=True):
         steps.append({'step': 'verify_funplus_upm.py', 'rc': proc.returncode})
         if proc.returncode != 0:
             return {'tier': 2, 'ok': False, 'failedAt': 'verify_funplus_upm', 'tier1': t1, 'steps': steps}
+        proof_src = TEST_ROOT / f'verify-{funplus_upm.VERSION}' / 'switch_verification.json'
+        if proof_src.is_file():
+            import shutil
+            dst = ROOT / 'reports/package/switch_verification.json'
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(proof_src, dst)
 
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
