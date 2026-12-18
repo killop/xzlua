@@ -62,7 +62,10 @@
         "plugins": {
           "x86_64/xlua.dll": "a447346315eed081404038f44ffd3144011003d5e58a7926ff52f3e4d89671bc",
           "Android/libs/arm64-v8a/libxlua.so": "ac7a39952fd80ad53b82eea83e53ce80673370bdc3167bb4cb265966a8282ef0",
-          "Android/libs/x86_64/libxlua.so": "6fe58abada8c36be03ece49d69eb2cd120c0df840726b6f81a53748d79cc16e6"
+          "Android/libs/x86_64/libxlua.so": "6fe58abada8c36be03ece49d69eb2cd120c0df840726b6f81a53748d79cc16e6",
+          "iOS/libxlua.a": "da318d7a93d7dad90ef98981cbe195d369f98b77fdf3fb07514df2b6c172bc09",
+          "macOS/xlua.bundle": "1943b0dc559cf5fb7f3d1492477197cae0fc2f75f0ef4683d099c28704793fe1",
+          "Linux/x86_64/libxlua.so": "c2c25bd17d020cd8406434c83e0fdc14dc674b8700f2dca87369337eb2ff59f8"
         }
       },
       "E1": {
@@ -97,7 +100,10 @@
         "plugins": {
           "x86_64/xlua.dll": "78cd0184554961c4dfd11886e905b6bab08a4377ed928b7070d44fa4ea9a148a",
           "Android/libs/arm64-v8a/libxlua.so": "5d99748b32fb037322eee096555081d142598d2d379769babfd7abce22c5efb9",
-          "Android/libs/x86_64/libxlua.so": "90775fc6d9409f55e7439b3e1a211e9fcf912406adcfdd61b4179b834a6f5f2e"
+          "Android/libs/x86_64/libxlua.so": "90775fc6d9409f55e7439b3e1a211e9fcf912406adcfdd61b4179b834a6f5f2e",
+          "iOS/libxlua.a": "8f372b6601e31b24524911b8ea6299cc9cafed26eb515da81840c283bf10c1fb",
+          "macOS/xlua.bundle": "9a753e8c7dbfa3befd019ebdd7ba4fa19908446c68901e2bc4d0c6d0c5a1b9df",
+          "Linux/x86_64/libxlua.so": "4e551da64db2b61e0af26c2c095e84646cd33658f5744c9454a59eb6ccb9ef08"
         }
       },
       "E2": {
@@ -133,7 +139,9 @@
         "plugins": {
           "x86_64/xlua.dll": "f6e1e52813cd56a705206eff73af501099f30c8a42b0c60a3644093e93b5644e",
           "Android/libs/arm64-v8a/libxlua.so": "a6c79e2d38fb866cee2ef1e98d880ddf11471dcb129ed2bb551179a21ac88a2a",
-          "Android/libs/x86_64/libxlua.so": "903c55cab446889fd14b63555a103de764799d006a792026ec9690e8479656c3"
+          "Android/libs/x86_64/libxlua.so": "903c55cab446889fd14b63555a103de764799d006a792026ec9690e8479656c3",
+          "macOS/xlua.bundle": "89721004dc4f30f0105d06cb80f719c6f5e9ff55a79448e399eb2e4c40a549dc",
+          "Linux/x86_64/libxlua.so": "c50f33b959a79e52aaa8a4af7513f3249b7c94f93b9dda4ed853d1a32c52106b"
         }
       }
     }
