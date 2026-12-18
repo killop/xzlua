@@ -129,10 +129,28 @@
              {
                  var pinfo = parameters[i];
 -                if (!pinfo.IsOut)
-+                if (!(pinfo.ParameterType.IsByRef && !pinfo.IsIn && pinfo.IsOut))
++                if (!MethodDescription.IsPureOut(pinfo))
                  {
                      var ptype = pinfo.ParameterType;
                      bool isParam = pinfo.IsDefined(typeof(ParamArrayAttribute), false);
+@@ -821,7 +839,7 @@
+                     }
+                 }
+ 
+-                if (pinfo.ParameterType.IsByRef)
++                if (MethodDescription.IsOutputByRef(pinfo))
+                 {
+                     ++out_param_count;
+                 }
+@@ -866,7 +884,7 @@
+             {
+                 var pinfo = parameters[i];
+                 var ptype = pinfo.ParameterType;
+-                if (ptype.IsByRef)
++                if (MethodDescription.IsOutputByRef(pinfo))
+                 {
+                     il.Emit(OpCodes.Ldarg, (short)(i + 1));
+                     var pelemtype = ptype.GetElementType();
 @@ -1130,9 +1148,11 @@
              return methodBuilder;
          }
@@ -214,6 +232,63 @@
          }
  
          public Type EmitTypeWrap(Type toBeWrap)
+@@ -1651,7 +1673,7 @@
+ 
+                 for (int j = 0; j < paramInfos.Length; j++)
+                 {
+-                    if (!paramInfos[j].IsOut)
++                    if (!MethodDescription.IsPureOut(paramInfos[j]))
+                     {
+                         if (!paramInfos[j].IsOptional && (!hasParams || j != paramInfos.Length - 1))
+                         {
+@@ -1663,7 +1685,7 @@
+                     {
+                         hasOptional = true;
+                     }
+-                    if (paramInfos[j].ParameterType.IsByRef)
++                    if (MethodDescription.IsOutputByRef(paramInfos[j]))
+                     {
+                         outParamCount++;
+                     }
+@@ -1694,7 +1716,7 @@
+                     for (int j = 0; j < paramInfos.Length; j++)
+                     {
+                         var paramInfo = paramInfos[j];
+-                        if (!paramInfo.IsOut)
++                        if (!MethodDescription.IsPureOut(paramInfo))
+                         {
+                             var rawParamType = paramInfo.ParameterType;
+                             if (rawParamType.IsByRef)
+@@ -1735,7 +1757,7 @@
+                     var paramInfo = paramInfos[j];
+                     var paramRawType = paramInfo.ParameterType.IsByRef ? paramInfo.ParameterType.GetElementType() :
+                         paramInfo.ParameterType;
+-                    if (!paramInfo.IsOut)
++                    if (!MethodDescription.IsPureOut(paramInfo))
+                     {
+                         Label endOfGetValue = il.DefineLabel();
+                         if (paramInfo.IsOptional)
+@@ -1828,17 +1850,17 @@
+                 int luaIndex = isStatic ? 1 : 2;
+                 for (int j = 0; j < paramInfos.Length; j++)
+                 {
+-                    if (paramInfos[j].ParameterType.IsByRef)
++                    if (MethodDescription.IsOutputByRef(paramInfos[j]))
+                     {
+                         var rawParamType = paramInfos[j].ParameterType.GetElementType();
+                         emitPush(il, rawParamType,
+                             (short)(argStoreStart + j), false, L, translator, false);
+-                        if (!paramInfos[j].IsOut)
++                        if (!MethodDescription.IsPureOut(paramInfos[j]))
+                         {
+                             emitUpdateIfNeeded(il, L, translator, rawParamType, luaIndex, argStoreStart + j);
+                         }
+                     }
+-                    if (!paramInfos[j].IsOut)
++                    if (!MethodDescription.IsPureOut(paramInfos[j]))
+                     {
+                         luaIndex++;
+                     }
 --- a/Assets/XLua/Src/Editor/Generator.cs
 +++ b/Assets/XLua/Src/Editor/Generator.cs
 @@ -26,7 +26,7 @@

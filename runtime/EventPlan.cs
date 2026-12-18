@@ -46,6 +46,26 @@ namespace XLua
         }
 
         internal Type DeclaringType => detach?.DeclaringType;
+        internal Type EffectiveDeclaringType(object owner)
+        {
+            if (detach == null) return null;
+            if (owner == null || !detach.IsVirtual) return detach.DeclaringType;
+            Type runtimeType = owner.GetType();
+            if (runtimeType == detach.DeclaringType) return detach.DeclaringType;
+            MethodInfo baseDef = detach.GetBaseDefinition();
+            const BindingFlags flags = BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            for (Type cur = runtimeType; cur != null && cur != detach.DeclaringType; cur = cur.BaseType)
+            {
+                var methods = cur.GetMethods(flags);
+                for (int i = 0; i < methods.Length; ++i)
+                {
+                    var m = methods[i];
+                    if (m.IsVirtual && m.Name == detach.Name && m.GetBaseDefinition() == baseDef)
+                        return cur;
+                }
+            }
+            return detach.DeclaringType;
+        }
         internal string EventName =>
             detach != null && detach.Name.StartsWith("remove_", StringComparison.Ordinal)
                 ? detach.Name.Substring(7) : null;

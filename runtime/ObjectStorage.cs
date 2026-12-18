@@ -187,24 +187,74 @@ namespace XLua
             internal int Id;
             internal Type Canonical;
         }
+        struct PushJournalEntry
+        {
+            internal object Obj;
+            internal int Index;
+            internal Type Canonical;
+        }
         Dictionary<Type,Registration> registrations = new Dictionary<Type,Registration>();
         int registrationDepth;
         List<LoadJournalEntry> registrationJournal;
+        List<PushJournalEntry> pushJournal;
 
-        int BeginLoadTransaction()
+        int BeginLoadTransaction(out int pushMark)
         {
             ++registrationDepth;
+            pushMark = pushJournal == null ? 0 : pushJournal.Count;
             return registrationJournal == null ? 0 : registrationJournal.Count;
+        }
+
+        void JournalCachedPush(object obj, int index, Type type)
+        {
+            if (registrationDepth <= 0 || obj == null || type == null) return;
+            Type canonical = aliasCfg.TryGetValue(type, out var alias) ? alias : type;
+            if (registrations.TryGetValue(canonical, out var canonicalRow) && canonicalRow.Status == LoadStatus.Ready)
+                return;
+            if (pushJournal == null) pushJournal = new List<PushJournalEntry>();
+            pushJournal.Add(new PushJournalEntry { Obj = obj, Index = index, Canonical = canonical });
         }
 
         void CommitLoadTransaction()
         {
             if (registrationDepth > 0 && --registrationDepth == 0)
+            {
                 registrationJournal?.Clear();
+                pushJournal?.Clear();
+            }
         }
 
-        void RollbackLoadTransaction(IntPtr L, int mark)
+        void RollbackLoadTransaction(IntPtr L, int mark, int pushMark)
         {
+            if (pushJournal != null)
+            {
+                for (int i = pushJournal.Count - 1; i >= pushMark; --i)
+                {
+                    var entry = pushJournal[i];
+                    if (registrations.TryGetValue(entry.Canonical, out var canonicalRow) &&
+                        canonicalRow.Status == LoadStatus.Ready)
+                    {
+                        pushJournal.RemoveAt(i);
+                        continue;
+                    }
+                    // Clear reverse mapping and weak cache slot so retrying Push re-enters
+                    // getTypeId/delay loader with a complete metatable (leaving any already-held
+                    // Lua userdata safely backed by its pool slot until GC collects it).
+                    ClearCachedObjectMapping(entry.Obj, entry.Index);
+                    if (L != IntPtr.Zero && cacheRef != LuaIndexes.LUA_REGISTRYINDEX && cacheRef > 0)
+                    {
+                        int savedTop = LuaDLL.Lua.lua_gettop(L);
+                        LuaDLL.Lua.xlua_rawgeti(L, LuaIndexes.LUA_REGISTRYINDEX, cacheRef);
+                        if (LuaDLL.Lua.lua_istable(L, -1))
+                        {
+                            LuaDLL.Lua.lua_pushnil(L);
+                            LuaDLL.Lua.xlua_rawseti(L, -2, entry.Index);
+                        }
+                        LuaDLL.Lua.lua_settop(L, savedTop);
+                    }
+                    pushJournal.RemoveAt(i);
+                }
+            }
             if (registrationJournal != null)
             {
                 for (int i = registrationJournal.Count - 1; i >= mark; --i)

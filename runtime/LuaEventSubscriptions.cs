@@ -127,6 +127,11 @@ namespace XLua
             internal WeakReference Listener;
             internal bool HadBefore;
             internal int BeforeCount;
+            internal Delegate[] Parts;
+            internal Entry[] BatchEntries;
+            internal long[] BatchGenerations;
+            internal bool[] BatchHadBefore;
+            internal int[] BatchBeforeCounts;
         }
 
         internal PendingAdd BeginAdd(object owner, EventPlan remove, Delegate handler, bool mayBeMulticast,
@@ -138,11 +143,31 @@ namespace XLua
             if (parts != null && parts.Length > 1)
             {
                 var batch = new object();
-                foreach (Delegate part in parts)
-                    Append(owner, remove, part, batch, allowMerge: false);
-                return new PendingAdd { Batch = batch };
+                var entries = new Entry[parts.Length];
+                var gens = new long[parts.Length];
+                var hadBefore = new bool[parts.Length];
+                var beforeCounts = new int[parts.Length];
+                for (int i = 0; i < parts.Length; ++i)
+                {
+                    Delegate part = parts[i];
+                    hadBefore[i] = Entry.TryProbeCount(owner, remove, part, out beforeCounts[i], out _, out _);
+                    var e = Append(owner, remove, part, batch, allowMerge: false);
+                    entries[i] = e;
+                    gens[i] = e.Generation;
+                }
+                return new PendingAdd
+                {
+                    Batch = batch,
+                    Owner = owner,
+                    Remove = remove,
+                    Parts = parts,
+                    BatchEntries = entries,
+                    BatchGenerations = gens,
+                    BatchHadBefore = hadBefore,
+                    BatchBeforeCounts = beforeCounts,
+                };
             }
-            bool hadBefore = Entry.TryProbeCount(owner, remove, handler, out int beforeCount, out _, out _);
+            bool hadBeforeSingle = Entry.TryProbeCount(owner, remove, handler, out int beforeCount, out _, out _);
             var entry = Append(owner, remove, handler, null, publisher, listener, allowMerge: false);
             return new PendingAdd
             {
@@ -153,13 +178,62 @@ namespace XLua
                 Handler = handler,
                 Publisher = publisher,
                 Listener = listener,
-                HadBefore = hadBefore,
+                HadBefore = hadBeforeSingle,
                 BeforeCount = beforeCount,
             };
         }
 
         internal void CommitAdd(in PendingAdd pending)
         {
+            if (pending.BatchEntries != null)
+            {
+                bool anyCancelled = false;
+                for (int i = 0; i < pending.BatchEntries.Length; ++i)
+                {
+                    if (pending.BatchEntries[i].Generation != pending.BatchGenerations[i])
+                    {
+                        anyCancelled = true;
+                        break;
+                    }
+                }
+                if (!anyCancelled || pending.Remove == null || pending.Parts == null) return;
+                var restoredBatch = new object();
+                for (int i = 0; i < pending.Parts.Length; ++i)
+                {
+                    Delegate part = pending.Parts[i];
+                    if (part == null || !pending.BatchHadBefore[i]) continue;
+                    // Handle each distinct delegate once (preserving duplicate multiplicities).
+                    bool seenEarlier = false;
+                    for (int k = 0; k < i; ++k)
+                    {
+                        if (ReferenceEquals(pending.Parts[k], part) || (pending.Parts[k] != null && pending.Parts[k].Equals(part)))
+                        {
+                            seenEarlier = true;
+                            break;
+                        }
+                    }
+                    if (seenEarlier) continue;
+                    int partOcc = 0;
+                    int survivingTracked = 0;
+                    for (int k = i; k < pending.Parts.Length; ++k)
+                    {
+                        var pk = pending.Parts[k];
+                        if (ReferenceEquals(pk, part) || (pk != null && pk.Equals(part)))
+                        {
+                            ++partOcc;
+                            if (pending.BatchEntries[k].Generation == pending.BatchGenerations[k])
+                                ++survivingTracked;
+                        }
+                    }
+                    if (!Entry.TryProbeCount(pending.Owner, pending.Remove, part, out int afterCount, out _, out _))
+                        continue;
+                    int netAdded = afterCount - pending.BatchBeforeCounts[i];
+                    int expectedSurviving = Math.Min(partOcc, Math.Max(0, netAdded));
+                    for (int r = survivingTracked; r < expectedSurviving; ++r)
+                        Append(pending.Owner, pending.Remove, part, restoredBatch, allowMerge: false);
+                }
+                return;
+            }
             if (pending.Entry == null) return;
             if (pending.Entry.Generation != pending.Generation)
             {
@@ -399,6 +473,7 @@ namespace XLua
                     return true;
                 }
                 bool isStatic = owner == null;
+                Type effectiveDecl = remove.EffectiveDeclaringType(owner) ?? decl;
                 var flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
                             (isStatic ? BindingFlags.Static : BindingFlags.Instance);
                 string eventName = remove.EventName;
@@ -406,6 +481,7 @@ namespace XLua
                 bool hasExactNamed = false;
                 int exactNamedCount = 0;
                 int compatibleFields = 0;
+                Type singleCompatibleDecl = null;
                 int sum = 0;
                 int maxField = 0;
                 for (Type cur = isStatic ? decl : owner.GetType(); cur != null && cur != typeof(object); cur = cur.BaseType)
@@ -418,11 +494,12 @@ namespace XLua
                         if (f.FieldType != handlerType && !f.FieldType.IsAssignableFrom(handlerType) && !handlerType.IsAssignableFrom(f.FieldType))
                             continue;
                         ++compatibleFields;
+                        singleCompatibleDecl = cur;
                         object val = f.GetValue(isStatic ? null : owner);
                         int c = val is Delegate del ? InvocationCount(del, handler) : 0;
                         sum += c;
                         if (c > maxField) maxField = c;
-                        if (!hasExactNamed && eventName != null &&
+                        if (!hasExactNamed && cur == effectiveDecl && eventName != null &&
                             (string.Equals(f.Name, eventName, StringComparison.Ordinal) ||
                              string.Equals(f.Name, backingName, StringComparison.Ordinal)))
                         {
@@ -441,7 +518,7 @@ namespace XLua
                 }
                 count = sum;
                 maxSingleField = maxField;
-                exact = compatibleFields == 1;
+                exact = compatibleFields == 1 && singleCompatibleDecl == effectiveDecl;
                 return true;
             }
 
@@ -473,7 +550,7 @@ namespace XLua
                         UnityEngine.Debug.LogException(ex.InnerException ?? ex);
                         if (hasAfter)
                         {
-                            if (afterCount == 0)
+                            if (afterCount == 0 && (afterExact || (hadBefore && beforeCount > 0)))
                             {
                                 Count = 0;
                                 return DetachOutcome.Detached;
@@ -768,11 +845,14 @@ namespace XLua
         {
             // A finalized LuaTable/LuaFunction waiting in refQueue can keep a C# delegate alive
             // in Lua, and collecting that Lua object can in turn make DelegateBridge instances
-            // eligible for CLR finalization (including multi-hop alternating C#<->Lua chains).
-            // Converge until a fixed point (no drained refs and no reduction in live bridges).
+            // eligible for CLR finalization (including arbitrarily deep alternating C#<->Lua chains).
+            // Continue as long as progress is being made; fail fast (2 stagnant rounds) for real leaks.
+            const int MaxDisposeGcRounds = 4096;
             int prevUntracked = int.MaxValue;
             int stagnantRounds = 0;
-            for (int round = 0; round < 32; ++round)
+            bool budgetExhausted = false;
+            int round = 0;
+            for (; round < MaxDisposeGcRounds; ++round)
             {
                 bool drained = false;
                 int untracked = 0;
@@ -803,19 +883,28 @@ namespace XLua
                 System.GC.Collect();
                 System.GC.WaitForPendingFinalizers();
             }
+            if (round == MaxDisposeGcRounds) budgetExhausted = true;
 #if THREAD_SAFE || HOTFIX_ENABLE
             lock (luaEnvLock)
             {
                 if (disposed || translator == null) return;
+                DrainRefQueueLocked();
+                RunFullGcProtected();
                 TickCore(false);
                 if (translator.HasUntrackedLiveDelegateBridge())
-                    throw new InvalidOperationException("try to dispose a LuaEnv with C# callback!");
+                    throw new InvalidOperationException(budgetExhausted
+                        ? "try to dispose a LuaEnv with C# callback! (GC did not converge within " + MaxDisposeGcRounds + " rounds)"
+                        : "try to dispose a LuaEnv with C# callback!");
             }
 #else
             if (disposed || translator == null) return;
+            DrainRefQueueLocked();
+            RunFullGcProtected();
             TickCore(false);
             if (translator.HasUntrackedLiveDelegateBridge())
-                throw new InvalidOperationException("try to dispose a LuaEnv with C# callback!");
+                throw new InvalidOperationException(budgetExhausted
+                    ? "try to dispose a LuaEnv with C# callback! (GC did not converge within " + MaxDisposeGcRounds + " rounds)"
+                    : "try to dispose a LuaEnv with C# callback!");
 #endif
         }
     }

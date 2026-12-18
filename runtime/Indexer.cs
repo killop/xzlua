@@ -48,6 +48,7 @@ namespace XLua
                     var getter = property.GetGetMethod(nonPublic);
                     if (getter != null && !getter.IsStatic)
                     {
+                        if (!getter.IsPublic) hasNonPublic = true;
                         var keyType = keys[0].ParameterType;
                         setterSlots.Add(new IndexerSlot
                         {
@@ -58,12 +59,13 @@ namespace XLua
                     }
                 }
             }
-            if (candidates.Count == 0 || (nonPublicOnly && !hasNonPublic)) return null;
+            if ((writing ? setterSlots.Count == 0 : candidates.Count == 0) || (nonPublicOnly && !hasNonPublic)) return null;
             var plan = translator.methodWrapsCache._GenMethodWrap(owner, writing ? "set_Item" : "get_Item", candidates);
             plan.IsIndexer = true;
             plan.IsIndexerSetter = writing;
             if (writing)
             {
+                plan.IndexerOwner = owner;
                 plan.IndexerTranslator = translator;
                 plan.IndexerSlots = setterSlots.ToArray();
             }
@@ -109,6 +111,7 @@ namespace XLua
 
         internal bool IsIndexer { get; private set; }
         internal bool IsIndexerSetter { get; private set; }
+        internal Type IndexerOwner { get; private set; }
         internal ObjectTranslator IndexerTranslator { get; private set; }
         internal IndexerSlot[] IndexerSlots { get; private set; }
     }

@@ -244,7 +244,7 @@
              }
          }
  
-@@ -191,11 +218,15 @@
+@@ -191,18 +218,58 @@
  
          public static void AddIniter(Action<LuaEnv, ObjectTranslator> initer)
          {
@@ -258,10 +258,54 @@
 +            {
 +                initers.Add(initer);
 +            }
++        }
++
++        internal static int LoadBuffer(RealStatePtr L, byte[] chunk, string chunkName)
++        {
++            if (chunk == null) throw new ArgumentNullException(nameof(chunk));
++            if (chunk.Length >= 3 && chunk[0] == 0xEF && chunk[1] == 0xBB && chunk[2] == 0xBF)
++            {
++                byte[] stripped = new byte[chunk.Length - 3];
++                Buffer.BlockCopy(chunk, 3, stripped, 0, stripped.Length);
++                chunk = stripped;
++            }
++            return LuaAPI.xluaL_loadbuffer(L, chunk, chunk.Length, chunkName);
          }
  
          public LuaTable Global
-@@ -218,65 +249,76 @@
+         {
+             get
+             {
+-                return _G;
++                if (_G != null && !_G.IsDisposed) return _G;
++                if (disposed || rawL == RealStatePtr.Zero || translator == null) return _G;
++#if THREAD_SAFE || HOTFIX_ENABLE
++                lock (luaEnvLock)
++                {
++                    if (_G != null && !_G.IsDisposed) return _G;
++                    if (disposed || rawL == RealStatePtr.Zero || translator == null) return _G;
++#endif
++                    var _L = L;
++                    int oldTop = LuaAPI.lua_gettop(_L);
++                    try
++                    {
++                        if (0 != LuaAPI.xlua_getglobal(_L, "_G"))
++                            throw new Exception("get _G fail!");
++                        translator.Get(_L, -1, out _G);
++                    }
++                    finally
++                    {
++                        if (rawL != RealStatePtr.Zero)
++                            LuaAPI.lua_settop(_L, oldTop);
++                    }
++                    return _G;
++#if THREAD_SAFE || HOTFIX_ENABLE
++                }
++#endif
+             }
+         }
+ 
+@@ -218,65 +285,76 @@
                  }
                  var _L = L;
                  int oldTop = LuaAPI.lua_gettop(_L);
@@ -308,7 +352,7 @@
 -                {
 +                try
 +                {
-+                    if (LuaAPI.xluaL_loadbuffer(_L, chunk, chunk.Length, chunkName) != 0)
++                    if (LoadBuffer(_L, chunk, chunkName) != 0)
 +                        ThrowExceptionFromError(oldTop);
 +
                      if (env != null)
@@ -351,7 +395,7 @@
 +                try
 +                {
 +                    int errFunc = LuaAPI.load_error_func(_L, errorFuncRef);
-+                    if (LuaAPI.xluaL_loadbuffer(_L, chunk, chunk.Length, chunkName) == 0)
++                    if (LoadBuffer(_L, chunk, chunkName) == 0)
                      {
 -                        LuaAPI.lua_remove(_L, errFunc);
 -                        return translator.popValues(_L, oldTop);
@@ -387,7 +431,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -295,22 +337,30 @@
+@@ -295,22 +373,30 @@
              {
  #endif
                  var _L = L;
@@ -434,7 +478,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -334,7 +384,9 @@
+@@ -334,7 +420,9 @@
          Func<object, bool> object_valid_checker = new Func<object, bool>(ObjectValidCheck);
  #endif
  
@@ -445,7 +489,7 @@
          {
  #if THREAD_SAFE || HOTFIX_ENABLE
              lock (luaEnvLock)
-@@ -343,15 +395,15 @@
+@@ -343,15 +431,15 @@
                  var _L = L;
                  lock (refQueue)
                  {
@@ -464,7 +508,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -371,22 +423,49 @@
+@@ -371,22 +459,49 @@
  #endif
                  var _L = L;
                  int oldTop = LuaAPI.lua_gettop(_L);
@@ -526,7 +570,7 @@
              System.GC.Collect();
              System.GC.WaitForPendingFinalizers();
  
-@@ -403,21 +482,28 @@
+@@ -403,21 +518,28 @@
              {
  #endif
                  if (disposed) return;
@@ -557,7 +601,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -450,13 +536,61 @@
+@@ -450,13 +572,61 @@
              public bool IsDelegate;
          }
  
@@ -621,7 +665,7 @@
              }
          }
  
-@@ -469,6 +603,13 @@
+@@ -469,6 +639,13 @@
              local load_assembly = xlua.load_assembly
  
              function metatable:__index(key) 
@@ -635,7 +679,7 @@
                  local fqn = rawget(self,'.fqn')
                  fqn = ((fqn and fqn .. '.') or '') .. key
  
-@@ -597,12 +738,30 @@
+@@ -597,12 +774,30 @@
          public delegate byte[] CustomLoader(ref string filepath);
  
          internal List<CustomLoader> customLoaders = new List<CustomLoader>();
@@ -667,7 +711,7 @@
          }
  
          internal Dictionary<string, LuaCSFunction> buildin_initer = new Dictionary<string, LuaCSFunction>();
-@@ -687,7 +846,7 @@
+@@ -687,7 +882,7 @@
              lock (luaEnvLock)
              {
  #endif
@@ -676,7 +720,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -723,7 +882,7 @@
+@@ -723,7 +918,7 @@
              lock (luaEnvLock)
              {
  #endif
@@ -819,7 +863,7 @@
                  default:
                      return null;
              }
-@@ -410,10 +351,36 @@
+@@ -410,9 +351,61 @@
              return new LuaFunction(LuaAPI.luaL_ref(L), translator.luaEnv);
          }
  
@@ -840,7 +884,6 @@
          {
 +            type = Nullable.GetUnderlyingType(type) ?? type;
              castersMap[type] = oc;
--        }
 +            if (customCasterTypes == null) customCasterTypes = new HashSet<Type>();
 +            customCasterTypes.Add(type);
 +            InvalidateDerivedCasters();
@@ -854,24 +897,53 @@
 +        }
 +
 +        internal bool HasAnyCustomCaster => customCasterTypes != null && customCasterTypes.Count > 0;
++
++        internal static bool TryReadEnumValue(RealStatePtr L, int idx, Type type, out object result)
++        {
++            LuaTypes lua_type = LuaAPI.lua_type(L, idx);
++            if (lua_type == LuaTypes.LUA_TSTRING)
++            {
++                result = Enum.Parse(type, LuaAPI.lua_tostring(L, idx));
++                return true;
++            }
++            if (lua_type == LuaTypes.LUA_TNUMBER ||
++                (lua_type == LuaTypes.LUA_TUSERDATA && (LuaAPI.lua_isint64(L, idx) || LuaAPI.lua_isuint64(L, idx))))
++            {
++                Type under = Enum.GetUnderlyingType(type);
++                if (under == typeof(ulong))
++                    result = Enum.ToObject(type, LuaAPI.lua_touint64(L, idx));
++                else if (under == typeof(long))
++                    result = Enum.ToObject(type, LuaAPI.lua_toint64(L, idx));
++                else if (under == typeof(uint))
++                    result = Enum.ToObject(type, unchecked((uint)LuaAPI.lua_toint64(L, idx)));
++                else
++                    result = Enum.ToObject(type, LuaAPI.xlua_tointeger(L, idx));
++                return true;
++            }
++            result = null;
++            return false;
+         }
  
          private ObjectCast genCaster(Type type)
-         {
-@@ -485,6 +452,13 @@
-                     }
-                     else if (lua_type == LuaTypes.LUA_TNUMBER)
-                     {
-+                        Type under = Enum.GetUnderlyingType(type);
-+                        if (under == typeof(ulong))
-+                            return Enum.ToObject(type, LuaAPI.lua_touint64(L, idx));
-+                        if (under == typeof(long))
-+                            return Enum.ToObject(type, LuaAPI.lua_toint64(L, idx));
-+                        if (under == typeof(uint))
-+                            return Enum.ToObject(type, unchecked((uint)LuaAPI.lua_toint64(L, idx)));
-                         return Enum.ToObject(type, LuaAPI.xlua_tointeger(L, idx));
-                     }
+@@ -478,15 +471,8 @@
+                     object obj = fixTypeGetter(L, idx, target);
+                     if (obj != null) return obj;
+ 
+-                    LuaTypes lua_type = LuaAPI.lua_type(L, idx);
+-                    if (lua_type == LuaTypes.LUA_TSTRING)
+-                    {
+-                        return Enum.Parse(type, LuaAPI.lua_tostring(L, idx));
+-                    }
+-                    else if (lua_type == LuaTypes.LUA_TNUMBER)
+-                    {
+-                        return Enum.ToObject(type, LuaAPI.xlua_tointeger(L, idx));
+-                    }
++                    if (TryReadEnumValue(L, idx, type, out object enumVal))
++                        return enumVal;
                      throw new InvalidCastException("invalid value for enum " + type);
-@@ -512,26 +486,34 @@
+                 };
+             }
+@@ -512,26 +498,34 @@
                      {
                          throw new Exception("stack overflow while cast to Array");
                      }
@@ -922,7 +994,7 @@
                      }
                      return ary;
                  };
-@@ -539,10 +521,16 @@
+@@ -539,10 +533,16 @@
              else if (typeof(IList).IsAssignableFrom(type) && type.IsGenericType())
              {
                  Type elementType = type.GetGenericArguments()[0];
@@ -939,7 +1011,7 @@
                      object obj = fixTypeGetter(L, idx, target);
                      if (obj != null) return obj;
  
-@@ -562,25 +550,38 @@
+@@ -562,25 +562,38 @@
                      {
                          throw new Exception("stack overflow while cast to IList");
                      }
@@ -995,7 +1067,7 @@
                      }
                      return obj;
                  };
-@@ -588,12 +589,19 @@
+@@ -588,12 +601,19 @@
              else if (typeof(IDictionary).IsAssignableFrom(type) && type.IsGenericType())
              {
                  Type keyType = type.GetGenericArguments()[0];
@@ -1016,10 +1088,19 @@
                      object obj = fixTypeGetter(L, idx, target);
                      if (obj != null) return obj;
  
-@@ -611,14 +619,44 @@
-                     {
-                         throw new Exception("stack overflow while cast to IDictionary");
-                     }
+@@ -606,25 +626,79 @@
+                     int n = LuaAPI.lua_gettop(L);
+                     idx = idx > 0 ? idx : LuaAPI.lua_gettop(L) + idx + 1;// abs of index
+ 
++                    if (!LuaAPI.lua_checkstack(L, 3))
++                    {
++                        throw new Exception("stack overflow while cast to IDictionary");
++                    }
+                     LuaAPI.lua_pushnil(L);
+-                    if (!LuaAPI.lua_checkstack(L, 1))
+-                    {
+-                        throw new Exception("stack overflow while cast to IDictionary");
+-                    }
 -                    while (LuaAPI.lua_next(L, idx) != 0)
 -                    {
 -                        if (translator.Assignable(L, n + 1, keyType) && translator.Assignable(L, n + 2, valueType))
@@ -1036,31 +1117,41 @@
 +                    {
 +                        while (LuaAPI.lua_next(L, idx) != 0)
 +                        {
-+                            bool keyOk = keyDirect || translator.Assignable(L, n + 1, keyType);
-+                            bool valOk = valDirect || translator.Assignable(L, n + 2, valueType);
-+                            if (keyOk && valOk)
++                            int keyIdx = n + 1;
++                            int valIdx = n + 2;
++                            LuaAPI.lua_pushvalue(L, keyIdx);
++                            int keyCopyIdx = n + 3;
++                            try
 +                            {
-+                                object k;
-+                                try
++                                bool keyOk = keyDirect || translator.Assignable(L, keyCopyIdx, keyType);
++                                bool valOk = valDirect || translator.Assignable(L, valIdx, valueType);
++                                if (keyOk && valOk)
 +                                {
-+                                    k = keyCaster(L, n + 1, null);
-+                                }
-+                                catch (Exception e)
-+                                {
-+                                    throw new InvalidCastException(
-+                                        "cannot cast dictionary key to " + keyType + ": " + e.Message, e);
-+                                }
-+                                try
-+                                {
-+                                    dic[k] = valueCaster(L, n + 2, !dic.Contains(k) ? null : dic[k]);
-+                                }
-+                                catch (Exception e)
-+                                {
-+                                    throw new InvalidCastException(
-+                                        "cannot cast dictionary value for key [" + k + "] to " + valueType + ": " + e.Message, e);
++                                    object k;
++                                    try
++                                    {
++                                        k = keyCaster(L, keyCopyIdx, null);
++                                    }
++                                    catch (Exception e)
++                                    {
++                                        throw new InvalidCastException(
++                                            "cannot cast dictionary key to " + keyType + ": " + e.Message, e);
++                                    }
++                                    try
++                                    {
++                                        dic[k] = valueCaster(L, valIdx, !dic.Contains(k) ? null : dic[k]);
++                                    }
++                                    catch (Exception e)
++                                    {
++                                        throw new InvalidCastException(
++                                            "cannot cast dictionary value for key [" + k + "] to " + valueType + ": " + e.Message, e);
++                                    }
 +                                }
 +                            }
-+                            LuaAPI.lua_pop(L, 1); // removes value, keeps key for next iteration
++                            finally
++                            {
++                                LuaAPI.lua_settop(L, keyIdx); // pops copy + value, preserves untouched key for lua_next
++                            }
 +                        }
 +                    }
 +                    finally
@@ -1069,7 +1160,27 @@
                      }
                      return dic;
                  };
-@@ -633,6 +671,11 @@
+             }
+             else if ((type.IsClass() && type.GetConstructor(System.Type.EmptyTypes) != null) || (type.IsValueType() && !type.IsEnum())) //class has default construtor
+             {
++                var writableFields = new List<FieldInfo>();
++                var seenFieldNames = new HashSet<string>(StringComparer.Ordinal);
++                for (Type cur = type; cur != null && cur != typeof(object); cur = cur.BaseType())
++                {
++                    var declared = cur.GetFields(BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.Instance);
++                    for (int fi = 0; fi < declared.Length; ++fi)
++                    {
++                        var f = declared[fi];
++                        if (!seenFieldNames.Add(f.Name)) continue;
++                        if (f.IsInitOnly || f.IsLiteral) continue;
++                        writableFields.Add(f);
++                    }
++                }
++                FieldInfo[] fields = writableFields.ToArray();
+                 return (RealStatePtr L, int idx, object target) =>
+                 {
+                     object obj = fixTypeGetter(L, idx, target);
+@@ -633,6 +707,11 @@
                      if (!LuaAPI.lua_istable(L, idx))
                      {
                          return null;
@@ -1081,7 +1192,7 @@
                      }
  
                      obj = target == null ? Activator.CreateInstance(type) : target;
-@@ -669,23 +712,31 @@
+@@ -669,23 +748,31 @@
                          }
                          LuaAPI.lua_pop(L, 1);
                      }*/
@@ -1094,9 +1205,9 @@
 -                            try
 +                    try
 +                    {
-+                        foreach (FieldInfo field in type.GetFields(BindingFlags.Public | BindingFlags.Instance))
++                        for (int fi = 0; fi < fields.Length; ++fi)
 +                        {
-+                            if (field.IsInitOnly || field.IsLiteral) continue;
++                            FieldInfo field = fields[fi];
 +                            LuaAPI.xlua_pushasciistring(L, field.Name);
 +                            LuaAPI.lua_rawget(L, idx);
 +                            if (!LuaAPI.lua_isnil(L, -1))
@@ -1128,7 +1239,7 @@
                      }
  
                      return obj;
-@@ -726,6 +777,8 @@
+@@ -726,6 +813,8 @@
              {
                  oc = genCaster(type);
                  castersMap.Add(type, oc);

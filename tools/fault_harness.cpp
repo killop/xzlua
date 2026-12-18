@@ -105,6 +105,7 @@ struct LuaApi {
     int (*pool_remove)(lua_State *L, int index, int collectReverse);
     void (*pool_clear)(lua_State *L);
     void (*invalidate_codecs)(lua_State *L);
+    uint64_t (*layout_count)(lua_State *L, int kind);
     void *(*layout)(lua_State *L, uint32_t typeHandle, int mt, int cls);
     void (*field)(void *plan, const char *name, const char *field, int element, int shared, int writable);
     void (*publish_class)(lua_State *L, void *plan, int methods);
@@ -198,6 +199,7 @@ static void loadLuaApi(DynLibHandle mod) {
     loadSym(mod, "xzlua_pool_remove", G_API.pool_remove);
     loadSym(mod, "xzlua_pool_clear", G_API.pool_clear);
     loadSym(mod, "xzlua_invalidate_codecs", G_API.invalidate_codecs);
+    loadSym(mod, "xzlua_layout_count", G_API.layout_count);
     loadSym(mod, "xzlua_layout", G_API.layout);
     loadSym(mod, "xzlua_field", G_API.field);
     loadSym(mod, "xzlua_publish_class", G_API.publish_class);
@@ -2286,7 +2288,7 @@ static void mockSelfPubCtorFn(void *self, const void *) {
     G_API.setglobal(G_SELF_PUB_L, "seen");
 }
 
-static void suite13_review_0223_regressions() {
+static void suite13_review_0223_regressions(int expectInline) {
     std::printf("[Suite 13] 0.2.23 native regressions (Hyp1 ctor self-pub, Hyp2 static IC vs rawset, T18 uint64.parse, T06 pool_replace, codec invalidation)...\n");
 
     // 13a (IL2CPP Hyp 1): Ctor publishing `this` into Lua before returning must preserve identity & reverse map!
@@ -2353,10 +2355,23 @@ static void suite13_review_0223_regressions() {
         REQUIRE(plan != nullptr, "13b xzlua_layout returned null");
         // Element::Int32 = 1, shared = 1, writable = 1
         G_API.field(plan, "StaticInt", "StaticInt", 1, 1, 1);
+        G_API.publish_class(env.L, plan, 0);
 
         G_API.pushvalue(env.L, clsIdx);
         G_API.setglobal(env.L, "A");
         G_API.settop(env.L, 0);
+
+        uint64_t icBefore = G_API.layout_count(env.L, 0);
+        const char *probeClean =
+            "local function readClean() return A.StaticInt end\n"
+            "for round = 1, 5 do\n"
+            "  assert(readClean() == 42, '13b clean static read != 42')\n"
+            "end\n";
+        REQUIRE(runLua(env.L, probeClean) == 0, "13b clean static IC probe failed!");
+        uint64_t icAfter = G_API.layout_count(env.L, 0);
+        if (expectInline) {
+            REQUIRE(icAfter > icBefore, "Static Lead 3 REGRESSION: 13b clean static read did not populate static field IC!");
+        }
 
         const char *script =
             "rawset(A, 'StaticInt', 99)\n"
@@ -2590,6 +2605,61 @@ static void suite14_review_0224_regressions(int expectInline) {
     REQUIRE(G_MOCK.activeFixed.empty(), "Suite 14 leaked il2cpp_gc_alloc_fixed!");
 }
 
+// ---------------------------------------------------------------------------
+// SUITE 15: 0.2.25 Native Regressions (V07 custom __newindex redirecting to
+//           another vector must not clobber receiver a, while U20 rawset still works)
+// ---------------------------------------------------------------------------
+static void suite15_review_0225_regressions(int expectInline) {
+    std::printf("[Suite 15] 0.2.25 native regressions (V07 inline zvec receiver isolation)...\n");
+
+    if (expectInline) {
+        TestEnv env;
+        env.create();
+        G_API.createtable(env.L, 0, 2);
+        G_API.createtable(env.L, 0, 2);
+        G_API.pushnil(env.L);
+        G_API.pushcclosure(env.L, dummyCtor, 1);
+        G_API.setfield(env.L, -2, "__call");
+        G_API.setmetatable(env.L, -2);
+        G_API.vector_class(env.L, -1, 3);
+        G_API.setglobal(env.L, "V07Vec3Cls");
+
+        G_API.createtable(env.L, 0, 4);
+        G_API.pushnil(env.L);
+        G_API.pushcclosure(env.L, mockVec3Index, 1);
+        G_API.setfield(env.L, -2, "__index");
+        G_API.pushcclosure(env.L, mockVec3NewIndex, 0);
+        G_API.setfield(env.L, -2, "__newindex");
+        int mtRef = G_API.ref(env.L, LUA_REGISTRYINDEX);
+        int vtag = G_API.vector_tag(env.L, mtRef, 3);
+        REQUIRE(vtag > 0, "15a vector_tag failed");
+        g_suite14_vtag = vtag;
+
+        REQUIRE(G_API.write_vector(env.L, 0, vtag, 1.0f, 2.0f, 3.0f) != 0, "15a write_vector a failed");
+        G_API.setglobal(env.L, "v07a");
+        REQUIRE(G_API.write_vector(env.L, 0, vtag, 4.0f, 5.0f, 6.0f) != 0, "15a write_vector b failed");
+        G_API.setglobal(env.L, "v07b");
+
+        const char *script =
+            "local a = v07a\n"
+            "local b = v07b\n"
+            "local mt = debug.getmetatable(a)\n"
+            "local orig_setter = rawget(mt, '__newindex')\n"
+            "rawset(mt, '__newindex', function(_, k, v) orig_setter(b, k, v) end)\n"
+            "a.x = 7\n"
+            "rawset(mt, '__newindex', orig_setter)\n"
+            "assert(a.x == 1 and a.y == 2 and a.z == 3, 'V07 REGRESSION: a was clobbered to (' .. a.x .. ',' .. a.y .. ',' .. a.z .. ')!')\n"
+            "-- After restoring orig_setter, normal writeback (U20) must still work even though fastmt was revoked\n"
+            "a.x = 9\n"
+            "assert(a.x == 9 and a.y == 2 and a.z == 3, 'U20 REGRESSION after V07 restore: a.x=' .. tostring(a.x))\n";
+        REQUIRE(runLua(env.L, script) == 0, "15a V07 custom __newindex vector isolation failed!");
+        env.destroy();
+    }
+
+    REQUIRE(G_MOCK.activeRoots.empty(), "Suite 15 leaked mono_gc_register_root!");
+    REQUIRE(G_MOCK.activeFixed.empty(), "Suite 15 leaked il2cpp_gc_alloc_fixed!");
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
         std::fprintf(stderr, "Usage: fault_harness <path-to-xlua-lib> <expect-inline:0|1> [mock_gameassembly_lib]\n");
@@ -2637,12 +2707,13 @@ int main(int argc, char **argv) {
     suite10_chaos_fuzz();
     suite11_exceptions_reentrancy_and_poison(expectInline);
     suite12_review_0219_regressions();
-    suite13_review_0223_regressions();
+    suite13_review_0223_regressions(expectInline);
     suite14_review_0224_regressions(expectInline);
+    suite15_review_0225_regressions(expectInline);
 
     REQUIRE(G_MOCK.activeRoots.empty(), "Leaked mono_gc_register_root at process exit!");
     REQUIRE(G_MOCK.activeFixed.empty(), "Leaked il2cpp_gc_alloc_fixed at process exit!");
     G_MOCK.cleanup();
-    std::printf("=== ALL 14 HELL-MODE ASAN SUITES PASSED (%s) ===\n", dllPath);
+    std::printf("=== ALL 15 HELL-MODE ASAN SUITES PASSED (%s) ===\n", dllPath);
     return 0;
 }

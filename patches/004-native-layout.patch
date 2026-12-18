@@ -27,7 +27,7 @@
                       .Select(t => new { Type = t, Fields = t.GetFields(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly) })
 --- a/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
-@@ -57,7 +57,14 @@
+@@ -59,7 +59,14 @@
              {
  #endif
                  RealStatePtr L = _L;
@@ -45,7 +45,7 @@
                      <%if CallNeedTranslator(delegate, "") then %>ObjectTranslator translator = _translator;<%end%>
 --- a/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
-@@ -56,10 +56,12 @@
+@@ -58,10 +58,12 @@
              {
  #endif
  				RealStatePtr L = _L;
@@ -62,7 +62,7 @@
  				
  					LuaAPI.lua_getref(L, luaReference);
  					LuaAPI.xlua_pushasciistring(L, "<%=method.Name%>");
-@@ -97,12 +99,12 @@
+@@ -99,12 +101,12 @@
  					end) %>
  					<%if has_return then %><%=GetCasterStatement(method.ReturnType, "err_func + 1", "__gen_ret", true)%>;<% end%>
  					<%if has_return then %>return  __gen_ret;<% end%>
@@ -173,7 +173,7 @@
  				int e;
                  <%end%>if (!<%=is_enum and "CopyByValue" or "XZLuaPacked"%>.UnPack(buff, 0, out <%=is_enum and "e" or "val"%>))
                  {
-@@ -134,12 +165,18 @@
+@@ -134,18 +165,28 @@
  			<%else%>
              if (LuaAPI.lua_type(L, index) == LuaTypes.LUA_TUSERDATA)
              {
@@ -193,6 +193,16 @@
                  if (!<%=is_enum and "CopyByValue" or "XZLuaPacked"%>.Pack(buff, 0,  <%=is_enum and "(int)" or ""%>val))
                  {
                      throw new Exception("pack fail for <%=full_type_name%> ,value="+val);
+                 }
+             }
+ 			<%end%>
++            else if (LuaAPI.lua_type(L, index) == LuaTypes.LUA_TTABLE)
++            {
++                return;
++            }
+             else
+             {
+                 throw new Exception("try to update a data with lua type:" + LuaAPI.lua_type(L, index));
 --- a/Assets/XLua/Src/LuaEnv.cs
 +++ b/Assets/XLua/Src/LuaEnv.cs
 @@ -31,6 +31,7 @@
@@ -297,7 +307,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -358,9 +360,49 @@
+@@ -399,9 +401,49 @@
  
          public TValue Get<TValue>(string key)
          {
@@ -457,7 +467,7 @@
              }
              return type;
          }
-@@ -1007,9 +1017,7 @@
+@@ -1011,9 +1021,7 @@
  
              if (udata != -1)
              {
@@ -468,7 +478,7 @@
              }
              else
              {
-@@ -1141,7 +1149,8 @@
+@@ -1154,7 +1162,8 @@
              if (!privateAccessibleFlags.ContainsKey(type)) //未处理
              {
                  privateAccessibleFlags[type] = null;
@@ -478,7 +488,7 @@
                  {
                      Utils.MakePrivateAccessible(L, type);
                  }
-@@ -1152,7 +1161,7 @@
+@@ -1165,7 +1174,7 @@
          {
              int type_id;
              is_first = false;
@@ -487,7 +497,18 @@
              {
                  if (type.IsArray)
                  {
-@@ -1386,7 +1395,11 @@
+@@ -1378,6 +1387,10 @@
+             if (isEnum)
+             {
+                 if (!enumMap.TryGetValue(o, out curIndex)) curIndex = -1;
++            }
++            else if (NativePoolActive)
++            {
++                curIndex = TryFindNativeIndex(L, o);
+             }
+             else if (!reverseMap.TryGetValue(o, out curIndex))
+             {
+@@ -1410,7 +1423,11 @@
              bool is_valuetype = type.GetTypeInfo().IsValueType;
  #endif
              bool needcache = !is_valuetype || is_enum;
@@ -500,7 +521,7 @@
              {
                  if (LuaAPI.xlua_tryget_cachedud(L, index, cacheRef) == 1)
                  {
-@@ -1400,7 +1413,11 @@
+@@ -1424,7 +1441,11 @@
              int type_id = getTypeId(L, type, out is_first);
  
              //如果一个type的定义含本身静态readonly实例时，getTypeId会push一个实例，这时候应该用这个实例
@@ -513,15 +534,15 @@
              {
                  if (LuaAPI.xlua_tryget_cachedud(L, index, cacheRef) == 1)
                  {
-@@ -1410,6 +1427,7 @@
- 
-             index = addObject(o, is_valuetype, is_enum);
-             LuaAPI.xlua_pushcsobj(L, index, type_id, needcache, cacheRef);
-+            if (needcache) PublishLayout(L,o,index);
+@@ -1448,6 +1469,7 @@
+                 if (pushReentrantSerial != savedReentrant && ReconcileReentrantPush(L, o, index, is_enum))
+                     return;
+                 if (registrationDepth > 0) JournalCachedPush(o, index, type);
++                PublishLayout(L,o,index);
+             }
          }
  
-         public void PushObject(RealStatePtr L, object o, int type_id)
-@@ -1420,8 +1438,12 @@
+@@ -1460,8 +1482,12 @@
                  return;
              }
  
@@ -535,23 +556,23 @@
              {
                  if (LuaAPI.xlua_tryget_cachedud(L, index, cacheRef) == 1)
                  {
-@@ -1432,6 +1454,7 @@
-             index = addObject(o, false, false);
- 
-             LuaAPI.xlua_pushcsobj(L, index, type_id, true, cacheRef);
+@@ -1483,6 +1509,7 @@
+             if (pushReentrantSerial != savedReentrant && ReconcileReentrantPush(L, o, index, false))
+                 return;
+             if (registrationDepth > 0) JournalCachedPush(o, index, o.GetType());
 +            PublishLayout(L,o,index);
          }
  
          public void Update(RealStatePtr L, int index, object obj)
-@@ -1440,6 +1463,7 @@
- 
-             if (udata != -1)
-             {
+@@ -1495,6 +1522,7 @@
+                 {
+                     return;
+                 }
 +                RetireLayout(L,index,false);
                  object old = objects.Replace(udata, obj);
                  if (!ReferenceEquals(old, obj))
                  {
-@@ -1451,7 +1475,7 @@
+@@ -1506,7 +1534,7 @@
                          {
                              if (!enumMap.ContainsKey(obj)) enumMap[obj] = udata;
                          }
@@ -560,7 +581,7 @@
                          {
                              reverseMap[obj] = udata;
                              if (reverseMap.Count > identityPeak) identityPeak = reverseMap.Count;
-@@ -1546,6 +1570,8 @@
+@@ -1601,6 +1629,8 @@
              int udata = LuaAPI.xlua_tocsobj_safe(L, index);
              if (udata != -1)
              {
@@ -569,7 +590,7 @@
                  object o = objects.Replace(udata, null);
                  ClearCachedObjectMapping(o, udata);
              }
-@@ -1562,6 +1588,7 @@
+@@ -1617,6 +1647,7 @@
                  int index = Reserve(L,Role.Ready,func);
                  if (func.Target is MethodWrap plan && !plan.IsIndexer)
                      RegisterScalar(L,index,plan);
@@ -577,7 +598,7 @@
              }
          }
  
-@@ -1675,6 +1702,7 @@
+@@ -1749,6 +1780,7 @@
              if (push != null) custom_push_funcs.Add(type, push);
              if (get != null) custom_get_funcs.Add(type, get);
              if (update != null) custom_update_funcs.Add(type, update);
@@ -597,7 +618,7 @@
                  }
 --- a/Assets/XLua/Src/Utils.cs
 +++ b/Assets/XLua/Src/Utils.cs
-@@ -360,11 +360,19 @@
+@@ -434,11 +434,19 @@
  				else
  				{
  					LuaAPI.xlua_pushasciistring(L, fieldName);
@@ -618,7 +639,7 @@
  					LuaAPI.lua_rawset(L, field.IsStatic ? cls_setter : obj_setter);
  				}
  			}
-@@ -451,9 +459,10 @@
+@@ -536,9 +544,10 @@
  				else if (method_name.StartsWith("get_", StringComparison.Ordinal) && method.IsSpecialName && method.GetParameters().Length != 1) // getter of property
  				{
  					string prop_name = method.Name.Substring(4);
@@ -632,7 +653,7 @@
  				}
  				else if (method_name.StartsWith("set_", StringComparison.Ordinal) && method.IsSpecialName && method.GetParameters().Length != 2) // setter of property
  				{
-@@ -792,7 +801,8 @@
+@@ -877,7 +886,8 @@
  			// init obj metatable
  			LuaAPI.xlua_pushasciistring(L, "__gc");
  			LuaAPI.lua_pushstdcallcfunction(L, translator.metaFunctions.GcMeta);
@@ -642,7 +663,7 @@
  
  			LuaAPI.xlua_pushasciistring(L, "__tostring");
  			LuaAPI.lua_pushstdcallcfunction(L, translator.metaFunctions.ToStringMeta);
-@@ -883,8 +893,9 @@
+@@ -968,8 +978,9 @@
  
  			LuaAPI.lua_pushvalue(L, cls_meta);
  			LuaAPI.lua_setmetatable(L, cls_field);

@@ -20,6 +20,7 @@ import csc_matrix
 from freeze import ROOT
 import hotfix_cecil_gate
 import linux_sanitizer_gate
+import managed_differential_gate
 import managed_runtime_torture
 import native
 import native_fault_test
@@ -87,7 +88,8 @@ class P0EliminationGatesTest(unittest.TestCase):
         for eng in ('bridge', 'aot', 'jit'):
             self.assertTrue(report['engines'][eng]['ok'], f'{eng} ASan fault harness failed')
             self.assertIn('Suite 12', report['engines'][eng]['output'])
-            self.assertIn('ALL 14 HELL-MODE ASAN SUITES PASSED', report['engines'][eng]['output'])
+            self.assertIn('Suite 15', report['engines'][eng]['output'])
+            self.assertIn('ALL 15 HELL-MODE ASAN SUITES PASSED', report['engines'][eng]['output'])
 
     def test_ndk_clang_strict_ub_audit(self):
         try:
@@ -131,6 +133,14 @@ class P0EliminationGatesTest(unittest.TestCase):
         self.assertFalse(report.get('skipped'))
         self.assertTrue(report['ok'])
         self.assertIn('CONCURRENCY INTERLEAVING GATE PASSED 100%', report['output'])
+
+    def test_managed_differential_and_property_oracle_gate(self):
+        report = managed_differential_gate.run_managed_differential_gate()
+        self.assertTrue(report['lintOk'])
+        if report.get('skipped'):
+            self.skipTest('Live Win64 .NET 6 managed differential oracle skipped on this host')
+        self.assertTrue(report['ok'])
+        self.assertGreaterEqual(report['runs'], 9)
 
     def test_linux_sanitizers_and_qemu_arm64_gate(self):
         wf = ROOT / '.github/workflows/tier1-sanitizers.yml'

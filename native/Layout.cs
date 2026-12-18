@@ -748,6 +748,7 @@ namespace XLua
 #if XZLUA_NATIVE_SUPPORTED
         [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_init(IntPtr state, uint boxHandle, int cacheRef, uint unityTypeHandle);
         [DllImport(XZNativeLib.Name)] static extern void xzlua_pool_shutdown(IntPtr state);
+        [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_find(IntPtr state);
         [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_try_push_cached(IntPtr state);
         [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_remove(IntPtr state, int index, int collectReverse);
         [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_replace(IntPtr state, int index, int clearReverse);
@@ -820,8 +821,7 @@ namespace XLua
             foreach (var t in delayWrap.Keys) ExcludeNativeType(state, t);
             foreach (var t in aliasCfg.Keys) ExcludeNativeType(state, t);
             foreach (var t in privateAccessibleFlags.Keys) ExcludeNativeType(state, t);
-            if (InternalGlobals.extensionMethodMap == null)
-                Utils.GetExtensionMethodsOf(typeof(object));
+            Utils.GetExtensionMethodsOf(typeof(object));
             if (InternalGlobals.extensionMethodMap != null)
                 foreach (var t in InternalGlobals.extensionMethodMap.Keys) ExcludeNativeType(state, t);
             foreach (var t in custom_push_funcs.Keys) ExcludeNativeType(state, t);
@@ -860,6 +860,14 @@ namespace XLua
             if (!NativePoolActive) return false;
             bridgeBox[0] = obj;
             try { return xzlua_pool_try_push_cached(state) != 0; }
+            finally { bridgeBox[0] = null; }
+        }
+
+        internal int TryFindNativeIndex(IntPtr state, object obj)
+        {
+            if (!NativePoolActive) return -1;
+            bridgeBox[0] = obj;
+            try { return xzlua_pool_find(state); }
             finally { bridgeBox[0] = null; }
         }
 
@@ -1076,6 +1084,7 @@ namespace XLua
         internal void ActivateNativeTypes(IntPtr state) {}
         internal void ExcludeNativeType(IntPtr state, Type type) {}
         internal bool TryPushCachedNative(IntPtr state, object obj) => false;
+        internal int TryFindNativeIndex(IntPtr state, object obj) => -1;
         internal int AddNativeObject(object obj, bool isValueType, bool isEnum) => -1;
         internal bool CollectNativeObject(int index) => false;
         internal bool ReleaseNativeObject(int index) => false;

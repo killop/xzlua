@@ -283,12 +283,18 @@ struct XZLayouts {
 #endif
     Table *vectorClass[2]{};
     Table *vectorMeta[2]{};
+    const CClosure *vectorNewIndex[2]{};
+    lua_CFunction vectorNewIndexFn[2]{};
     int vectorMetaRef[2]{};
     uint8_t vectorReplaced[2]{};
     const CClosure *ctor[2]{};
     int tags[2]{};
 #ifndef XZ_STANDARD
     struct ZVecWriteback {
+        lua_State *state = nullptr;
+        const CClosure *dispatcher = nullptr;
+        lua_CFunction dispatcherFn = nullptr;
+        ptrdiff_t dispatchFuncOff = 0;
         int origTag = 0;
         bool modified = false;
         float x = 0.0f, y = 0.0f, z = 0.0f;
@@ -981,6 +987,8 @@ LUA_API int xzlua_vector_tag(lua_State *L, int ref, int dims) {
                 if (p->vectorMetaRef[i] == ref) {
                     p->vectorReplaced[i] = 1;
                     p->vectorMeta[i] = newMt;
+                    p->vectorNewIndex[i] = nullptr;
+                    p->vectorNewIndexFn[i] = nullptr;
                     matched = 1;
                 }
             }
@@ -995,6 +1003,9 @@ LUA_API int xzlua_vector_tag(lua_State *L, int ref, int dims) {
     if (!ttistable(mt) || !watch(hvalue(mt))) return 0;
     p->vectorMeta[i] = hvalue(mt);
     p->vectorMetaRef[i] = ref;
+    const TValue *ni = luaH_getshortstr(hvalue(mt), G(L)->tmname[TM_NEWINDEX]);
+    p->vectorNewIndex[i] = ttisCclosure(ni) ? clCvalue(ni) : nullptr;
+    p->vectorNewIndexFn[i] = ttislcf(ni) ? fvalue(ni) : nullptr;
 #ifndef XZ_STANDARD
     dependency(L, hvalue(mt), TM_INDEX, 0);
     dependency(L, hvalue(mt), TM_INDEX, 1);
@@ -1031,11 +1042,26 @@ LUA_API int xzlua_write_vector(lua_State *L, int index, int tag, float x, float 
         v->value_.v2.y = y;
         if (i == 1) v->z_ = z;
 #ifndef XZ_STANDARD
-        if (p->activeZVecWriteback && p->activeZVecWriteback->origTag == tag) {
-            p->activeZVecWriteback->x = x;
-            p->activeZVecWriteback->y = y;
-            p->activeZVecWriteback->z = z;
-            p->activeZVecWriteback->modified = true;
+        auto *wb = p->activeZVecWriteback;
+        if (wb && wb->state == L && wb->origTag == tag && index == 1 && L->ci != nullptr) {
+            auto matchesDispatcher = [&](const TValue *fn) {
+                return (wb->dispatcher && ttisCclosure(fn) && clCvalue(fn) == wb->dispatcher) ||
+                       (wb->dispatcherFn && ttislcf(fn) && fvalue(fn) == wb->dispatcherFn);
+            };
+            bool exactReceiver = false;
+            if (savestack(L, L->ci->func) == wb->dispatchFuncOff && matchesDispatcher(L->ci->func)) {
+                exactReceiver = true;
+            } else if (L->ci->previous != nullptr &&
+                       savestack(L, L->ci->previous->func) == wb->dispatchFuncOff &&
+                       matchesDispatcher(L->ci->previous->func)) {
+                exactReceiver = true;
+            }
+            if (exactReceiver) {
+                wb->x = x;
+                wb->y = y;
+                wb->z = z;
+                wb->modified = true;
+            }
         }
 #endif
     }
@@ -1047,6 +1073,16 @@ LUA_API int xzlua_write_vector(lua_State *L, int index, int tag, float x, float 
 extern "C" void xzlua_zvec_finishset(lua_State *L, const TValue *tm, const TValue *t, TValue *key, StkId val) {
     auto *p = xzlua_store(G(L));
     if (!p || !ttis_zvec(t)) {
+        luaT_callTM(L, tm, t, key, val, 0);
+        return;
+    }
+    const int tTag = rttype(t);
+    const int dimIdx = (tTag == p->tags[1]) ? 1 : (tTag == p->tags[0] ? 0 : -1);
+    const bool matchCcl = dimIdx >= 0 && ttisCclosure(tm) && p->vectorNewIndex[dimIdx] != nullptr &&
+                          clCvalue(tm) == p->vectorNewIndex[dimIdx];
+    const bool matchLcf = dimIdx >= 0 && ttislcf(tm) && p->vectorNewIndexFn[dimIdx] != nullptr &&
+                          fvalue(tm) == p->vectorNewIndexFn[dimIdx];
+    if (!matchCcl && !matchLcf) {
         luaT_callTM(L, tm, t, key, val, 0);
         return;
     }
@@ -1067,7 +1103,11 @@ extern "C" void xzlua_zvec_finishset(lua_State *L, const TValue *tm, const TValu
         }
     }
     XZLayouts::ZVecWriteback wb{};
-    wb.origTag = rttype(t);
+    wb.state = L;
+    wb.dispatcher = matchCcl ? clCvalue(tm) : nullptr;
+    wb.dispatcherFn = matchLcf ? fvalue(tm) : nullptr;
+    wb.dispatchFuncOff = savestack(L, L->top);
+    wb.origTag = tTag;
     wb.prev = p->activeZVecWriteback;
     p->activeZVecWriteback = &wb;
     struct Guard {

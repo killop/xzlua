@@ -342,7 +342,7 @@ namespace XLua
         // while every double with |d| < 2^96 fits within decimal.MinValue..decimal.MaxValue.
         const double DecimalOverflowBound = 79228162514264337593543950336.0;
 
-        static int Cost(IntPtr L, int index, Type type, out bool impossible, out bool lossy)
+        static int Cost(IntPtr L, int index, Type type, ObjectTranslator translator, out bool impossible, out bool lossy)
         {
             impossible = false;
             lossy = false;
@@ -374,6 +374,11 @@ namespace XLua
                     if (double.IsNaN(d) || double.IsInfinity(d) || d <= -DecimalOverflowBound || d >= DecimalOverflowBound)
                     {
                         impossible = true;
+                        lossy = true;
+                        return 6;
+                    }
+                    if (d != 0.0 && Math.Abs(d) < 1e-27 && (decimal)d == 0m)
+                    {
                         lossy = true;
                         return 6;
                     }
@@ -483,6 +488,18 @@ namespace XLua
                 lossy = true;
                 return 6;
             }
+            if (translator != null && Lua.lua_type(L, index) == LuaTypes.LUA_TUSERDATA)
+            {
+                object val = translator.SafeGetCSObj(L, index);
+                if (val is RawObject raw) val = raw.Target;
+                Type actual = val != null ? val.GetType() : translator.GetTypeOf(L, index);
+                if (actual != null && actual != type)
+                {
+                    if (type.IsArray && actual.IsArray && type.GetArrayRank() == actual.GetArrayRank())
+                        return ReferenceConversionCost(actual.GetElementType(), type.GetElementType());
+                    return ReferenceConversionCost(actual, type);
+                }
+            }
             return 0;
         }
 
@@ -516,15 +533,15 @@ namespace XLua
                    (tag == LuaTypes.LUA_TSTRING && ReferenceEquals(checkArray[i], ObjectCheckers.Number));
         }
 
-        static int ArrayCovarianceCost(Type actualElement, Type targetElement)
+        static int ReferenceConversionCost(Type actual, Type target)
         {
-            if (actualElement == targetElement) return 0;
-            if (targetElement == typeof(object)) return 8;
-            if (targetElement.IsInterface) return 4;
+            if (actual == target) return 0;
+            if (target == typeof(object)) return 8;
+            if (target.IsInterface) return 4;
             int depth = 1;
-            for (var cur = actualElement?.BaseType; cur != null && cur != typeof(object); cur = cur.BaseType)
+            for (var cur = actual?.BaseType; cur != null && cur != typeof(object); cur = cur.BaseType)
             {
-                if (cur == targetElement) return Math.Min(depth, 7);
+                if (cur == target) return Math.Min(depth, 7);
                 ++depth;
             }
             return 4;
@@ -537,7 +554,7 @@ namespace XLua
         {
             impossibleCount = 0;
             lossyCount = 0;
-            int pos = luaStackPosStart, cost = paramsType == null ? 0 : 2;
+            int pos = luaStackPosStart, cost = 0;
             if (top < pos - 1) return -1;
             // Only fold a fixed plan whose actual checkers are all the built-in
             // numeric checker. Zero is the best rank, including for tied overloads.
@@ -560,16 +577,17 @@ namespace XLua
                 if (pos > top)
                 {
                     if (!rest && (!HasDefalutValue || !isOptionalArray[i])) return -1;
-                    ++cost;
+                    cost += rest ? 2 : 1;
                     continue;
                 }
                 if (rest && TryGetDirectParamsArray(L, pos, top, out var directArr))
                 {
                     if (rank && directArr != null)
-                        cost += ArrayCovarianceCost(directArr.GetType().GetElementType(), paramsType);
+                        cost += ReferenceConversionCost(directArr.GetType().GetElementType(), paramsType);
                     ++pos;
                     continue;
                 }
+                if (rest) cost += 2;
                 int first = pos;
                 do
                 {
@@ -593,7 +611,7 @@ namespace XLua
                     }
                     if (rank)
                     {
-                        cost += Cost(L, pos, inputTypes[i], out bool argImpossible, out bool argLossy);
+                        cost += Cost(L, pos, inputTypes[i], translator, out bool argImpossible, out bool argLossy);
                         if (argImpossible) ++impossibleCount;
                         if (argLossy) ++lossyCount;
                     }
@@ -620,7 +638,7 @@ namespace XLua
                 return false;
             if (rank)
             {
-                keyScore = Cost(L, keyPos, inputTypes[0], out bool kImp, out bool kLossy);
+                keyScore = Cost(L, keyPos, inputTypes[0], translator, out bool kImp, out bool kLossy);
                 if (kImp) keyImpossible = 1;
                 if (kLossy) keyLossy = 1;
             }
@@ -640,9 +658,9 @@ namespace XLua
             return (packed[1] && translator.GetTypeOf(L, valPos) == inputTypes[1]) || checkArray[1](L, valPos);
         }
 
-        internal static int KeyRankCost(IntPtr L, int keyPos, Type keyType, out int keyImpossible, out int keyLossy)
+        internal static int KeyRankCost(IntPtr L, int keyPos, Type keyType, ObjectTranslator translator, out int keyImpossible, out int keyLossy)
         {
-            int score = Cost(L, keyPos, keyType, out bool kImp, out bool kLossy);
+            int score = Cost(L, keyPos, keyType, translator, out bool kImp, out bool kLossy);
             keyImpossible = kImp ? 1 : 0;
             keyLossy = kLossy ? 1 : 0;
             return score;
@@ -939,7 +957,7 @@ namespace XLua
                         bool keyOk = (slot.KeyPacked && tr != null && tr.GetTypeOf(L, 2) == slot.KeyType)
                             || (slot.KeyCheck != null && slot.KeyCheck(L, 2));
                         if (!keyOk) continue;
-                        kScore = rank ? OverloadMethodWrap.KeyRankCost(L, 2, slot.KeyType, out kImp, out kLossy) : 0;
+                        kScore = rank ? OverloadMethodWrap.KeyRankCost(L, 2, slot.KeyType, tr, out kImp, out kLossy) : 0;
                         if (!rank) { kImp = 0; kLossy = 0; }
                     }
 
@@ -957,7 +975,9 @@ namespace XLua
                     }
                     matched = default;
                 }
-                if (!hasWinner || winningCandidate < 0) return null;
+                if (!hasWinner) return null;
+                if (winningCandidate < 0)
+                    throw new InvalidOperationException("cannot set readonly indexer on " + (IndexerOwner != null ? IndexerOwner.FullName : methodName));
                 var winner = Candidate(winningCandidate);
                 if (!winner.MatchIndexerValue(L, top, ref winnerInputs)) return null;
                 if (winner.ReusesInputs) values = winnerInputs;

@@ -71,6 +71,15 @@ namespace XLua
             return Convert.ChangeType(value, target);
         }
 
+        internal static bool IsPureOut(ParameterInfo p) =>
+            p.ParameterType.IsByRef && !p.IsIn && p.IsOut;
+
+        internal static bool IsReadOnlyIn(ParameterInfo p) =>
+            p.ParameterType.IsByRef && p.IsIn && !p.IsOut;
+
+        internal static bool IsOutputByRef(ParameterInfo p) =>
+            p.ParameterType.IsByRef && !(p.IsIn && !p.IsOut);
+
         MethodDescription(MethodBase method)
         {
             member = method;
@@ -81,14 +90,13 @@ namespace XLua
             foreach (var p in args)
             {
                 if (p.ParameterType.IsByRef) anyByRef = true;
-                bool pureOut = p.ParameterType.IsByRef && !p.IsIn && p.IsOut;
-                bool readOnlyIn = p.ParameterType.IsByRef && p.IsIn && !p.IsOut;
+                bool pureOut = IsPureOut(p);
                 if (!pureOut)
                 {
                     ++input;
                     optional |= p.IsOptional;
                 }
-                if (pureOut || (p.ParameterType.IsByRef && !readOnlyIn)) ++output;
+                if (IsOutputByRef(p)) ++output;
             }
             Parameters = Slots<Type>(args.Length);
             bool plain = output == 0;
@@ -111,9 +119,9 @@ namespace XLua
             {
                 var p = args[i];
                 var type = Parameters[i] = p.ParameterType;
-                bool pureOut = p.ParameterType.IsByRef && !p.IsIn && p.IsOut;
-                bool readOnlyIn = type.IsByRef && p.IsIn && !p.IsOut;
-                if (pureOut || (type.IsByRef && !readOnlyIn))
+                bool pureOut = IsPureOut(p);
+                bool readOnlyIn = IsReadOnlyIn(p);
+                if (IsOutputByRef(p))
                 {
                     Out[output++] = i;
                     Ref[i] = -1;
