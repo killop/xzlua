@@ -55,7 +55,7 @@
           "path": "iOS/libxlua.a",
           "platform": "iOS ARM64",
           "bytes": 663808,
-          "sha256": "c77796265b556b45f0a733d33fb53d53a13609ab99738f23ef43a8cf34eee83a"
+          "sha256": "9ab9b62577a4064763f27e912af60b998a6ee082c20e6e2258337c250f7623c3"
         },
         {
           "path": "macOS/xlua.bundle",
@@ -121,7 +121,7 @@
           "path": "iOS/libxlua.a",
           "platform": "iOS ARM64",
           "bytes": 736352,
-          "sha256": "43af8f1a098604feaa123b1770c4ce23724cdb4e38ca9aa8d80b7363549bffca"
+          "sha256": "ac5dabfc2850679e811d3295de96061d7303124f70fc97405ecece5f0e89b171"
         },
         {
           "path": "macOS/xlua.bundle",
