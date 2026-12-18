@@ -64,7 +64,7 @@ namespace XLua
             var type = parameter.ParameterType;
             if (type.IsByRef) type = type.GetElementType();
             if (value == null || type.IsInstanceOfType(value)) return value;
-            if (value is Missing) return type.IsValueType ? Activator.CreateInstance(type) : Missing.Value;
+            if (value is Missing) return type.IsValueType ? Activator.CreateInstance(type) : (type == typeof(object) ? (object)Missing.Value : null);
             var target = Nullable.GetUnderlyingType(type) ?? type;
             if (target.IsEnum) return Enum.ToObject(target, value);
             if (target.IsInterface || target == typeof(object)) return value;
@@ -77,8 +77,10 @@ namespace XLua
             var args = method.GetParameters();
             int input = 0, output = 0;
             bool optional = false;
+            bool anyByRef = false;
             foreach (var p in args)
             {
+                if (p.ParameterType.IsByRef) anyByRef = true;
                 bool pureOut = p.ParameterType.IsByRef && !p.IsIn && p.IsOut;
                 bool readOnlyIn = p.ParameterType.IsByRef && p.IsIn && !p.IsOut;
                 if (!pureOut)
@@ -103,7 +105,7 @@ namespace XLua
             }
             if (args.Length != 0 && ZLua.Emit.ParamsArrayUtil.IsParamsParameter(args[args.Length-1]))
                 Rest = args[args.Length-1].ParameterType.GetElementType();
-            Inputs = plain && Rest == null ? Parameters : Slots<Type>(input);
+            Inputs = plain && !anyByRef && Rest == null ? Parameters : Slots<Type>(input);
             input = output = 0;
             for (int i=0; i<args.Length; ++i)
             {

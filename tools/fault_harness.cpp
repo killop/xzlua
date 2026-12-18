@@ -107,6 +107,7 @@ struct LuaApi {
     void (*invalidate_codecs)(lua_State *L);
     void *(*layout)(lua_State *L, uint32_t typeHandle, int mt, int cls);
     void (*field)(void *plan, const char *name, const char *field, int element, int shared, int writable);
+    void (*publish_class)(lua_State *L, void *plan, int methods);
     void (*xlua_pushcsobj)(lua_State *L, int key, int meta_ref, int need_cache, int cache_ref);
     int (*open_i64lib)(lua_State *L);
     void (*retire_slot)(lua_State *L, int cacheRef, int slot);
@@ -199,6 +200,7 @@ static void loadLuaApi(DynLibHandle mod) {
     loadSym(mod, "xzlua_invalidate_codecs", G_API.invalidate_codecs);
     loadSym(mod, "xzlua_layout", G_API.layout);
     loadSym(mod, "xzlua_field", G_API.field);
+    loadSym(mod, "xzlua_publish_class", G_API.publish_class);
     loadSym(mod, "xlua_pushcsobj", G_API.xlua_pushcsobj);
     loadSym(mod, "luaopen_i64lib", G_API.open_i64lib);
     loadSym(mod, "xzlua_retire_slot", G_API.retire_slot);
@@ -2435,6 +2437,159 @@ static void suite13_review_0223_regressions() {
     REQUIRE(G_MOCK.activeFixed.empty(), "Suite 13 leaked il2cpp_gc_alloc_fixed!");
 }
 
+// ---------------------------------------------------------------------------
+// SUITE 14: 0.2.24 Review Regressions (Same-ref pool_replace, clsMeta swap IC guard,
+//           U02 lua_touint64 2^63 float, U20 inline zvec fallback writeback after rawset)
+// ---------------------------------------------------------------------------
+static int g_suite14_vtag = 0;
+
+static int mockVec3NewIndex(lua_State *L) {
+    // (1: vec, 2: key, 3: val)
+    const char *k = G_API.tolstring(L, 2, nullptr);
+    double nv = G_API.tonumberx(L, 3, nullptr);
+    float x = 0, y = 0, z = 0;
+    if (!G_API.read_vector(L, 1, 3, &x, &y, &z)) return 0;
+    if (k && k[0] == 'x' && k[1] == '\0') x = (float)nv;
+    else if (k && k[0] == 'y' && k[1] == '\0') y = (float)nv;
+    else if (k && k[0] == 'z' && k[1] == '\0') z = (float)nv;
+    G_API.write_vector(L, 1, g_suite14_vtag, x, y, z);
+    return 0;
+}
+
+static void suite14_review_0224_regressions(int expectInline) {
+    std::printf("[Suite 14] 0.2.24 native regressions (same-ref pool_replace, clsMeta swap, U02 uint64 float, U20 inline zvec fallback)...\n");
+
+    // 14a (Static Lead 1): pool_replace(L, slot, 1) with the SAME object must preserve reverse mapping
+    {
+        TestEnv env;
+        env.create();
+        void *a = m_object_new(&G_MOCK.sentinelClass);
+        G_MOCK.bridgeBox.items[0] = a;
+        int slotA = G_API.pool_add(env.L, 1, 0);
+        REQUIRE(slotA >= 0, "14a add a failed");
+        G_MOCK.bridgeBox.items[0] = a;
+        REQUIRE(G_API.pool_replace(env.L, slotA, 1) == 1, "14a same-ref replace failed");
+        G_MOCK.bridgeBox.items[0] = a;
+        REQUIRE(G_API.pool_find(env.L) == slotA, "Static Lead 1 REGRESSION: same-ref pool_replace wiped reverse map!");
+        G_MOCK.bridgeBox.items[0] = nullptr;
+        env.destroy();
+    }
+
+    // 14b (Static Lead 2): swapping a class table's metatable to another watched class metatable
+    // must NOT populate a static field IC for the old class!
+    {
+        TestEnv env;
+        env.create();
+        MockClass *clsA = G_MOCK.addNativeClass("SwapNs", "SwapA");
+        MockClass *clsB = G_MOCK.addNativeClass("SwapNs", "SwapB");
+        auto attachStatic = [](MockClass *cls, int val) {
+            MockField fStatic;
+            fStatic.name = "StaticInt"; fStatic.parent = cls; fStatic.offset = 0;
+            fStatic.flags = 0x16;
+            fStatic.type.typeEnum = 0x08;
+            cls->fields.push_back(fStatic);
+            cls->staticData[0] = val;
+        };
+        attachStatic(clsA, 111);
+        attachStatic(clsB, 222);
+
+        auto makeManagedCls = [&](MockClass *cls, const char *globalName, int retVal) {
+            G_API.createtable(env.L, 0, 2);
+            int mtIdx = G_API.gettop(env.L);
+            G_API.createtable(env.L, 0, 2);
+            int clsIdx = G_API.gettop(env.L);
+            G_API.createtable(env.L, 0, 2);
+            G_API.pushinteger(env.L, retVal);
+            G_API.pushcclosure(env.L, [](lua_State *s) -> int {
+                G_API.pushvalue(s, -1001001); // upvalue 1
+                return 1;
+            }, 1);
+            G_API.setfield(env.L, -2, "__index");
+            G_API.setmetatable(env.L, clsIdx);
+
+            uint32_t th = G_MOCK.allocHandle(&cls->runtimeTypeObj);
+            void *plan = G_API.layout(env.L, th, mtIdx, clsIdx);
+            G_MOCK.freeHandle(th);
+            REQUIRE(plan != nullptr, "14b xzlua_layout failed");
+            G_API.field(plan, "StaticInt", "StaticInt", 1, 1, 1);
+            G_API.publish_class(env.L, plan, 0);
+            G_API.pushvalue(env.L, clsIdx);
+            G_API.setglobal(env.L, globalName);
+            G_API.settop(env.L, 0);
+        };
+        makeManagedCls(clsA, "SwapA", 111);
+        makeManagedCls(clsB, "SwapB", 222);
+
+        const char *script =
+            "setmetatable(SwapA, getmetatable(SwapB))\n"
+            "local function readA() return SwapA.StaticInt end\n"
+            "for i = 1, 20 do\n"
+            "  assert(readA() == 222, 'Static Lead 2 REGRESSION: swapped class metatable hit old static field IC!')\n"
+            "end\n";
+        REQUIRE(runLua(env.L, script) == 0, "14b clsMeta swap static IC guard failed!");
+        env.destroy();
+    }
+
+    // 14c (U02): lua_touint64 handles float 2.0^63 without overflowing to 0
+    {
+        TestEnv env;
+        env.create();
+        G_API.open_i64lib(env.L);
+        G_API.settop(env.L, 0);
+        const char *script =
+            "assert(uint64.tostring(2.0^62) == '4611686018427387904', 'U02 2^62 failed')\n"
+            "assert(uint64.tostring(2.0^63) == '9223372036854775808', 'U02 REGRESSION: 2^63 became ' .. tostring(uint64.tostring(2.0^63)))\n"
+            "assert(uint64.compare(2.0^63, uint64.parse('9223372036854775808')) == 0, 'U02 compare failed')\n"
+            "assert(uint64.tostring(uint64.parse('18446744073709551615')) == '18446744073709551615', 'U02 max uint64 failed')\n";
+        REQUIRE(runLua(env.L, script) == 0, "14c U02 lua_touint64 float 2^63 failed!");
+        env.destroy();
+    }
+
+    // 14d (U20): inline vector direct field assignment survives metatable mutation (fastmt revoke)
+    if (expectInline) {
+        TestEnv env;
+        env.create();
+        G_API.createtable(env.L, 0, 2);
+        G_API.createtable(env.L, 0, 2);
+        G_API.pushnil(env.L);
+        G_API.pushcclosure(env.L, dummyCtor, 1);
+        G_API.setfield(env.L, -2, "__call");
+        G_API.setmetatable(env.L, -2);
+        G_API.vector_class(env.L, -1, 3);
+        G_API.setglobal(env.L, "U20Vec3Cls");
+
+        G_API.createtable(env.L, 0, 4);
+        G_API.pushnil(env.L);
+        G_API.pushcclosure(env.L, mockVec3Index, 1);
+        G_API.setfield(env.L, -2, "__index");
+        G_API.pushcclosure(env.L, mockVec3NewIndex, 0);
+        G_API.setfield(env.L, -2, "__newindex");
+        int mtRef = G_API.ref(env.L, LUA_REGISTRYINDEX);
+        int vtag = G_API.vector_tag(env.L, mtRef, 3);
+        REQUIRE(vtag > 0, "14d vector_tag failed");
+        g_suite14_vtag = vtag;
+        REQUIRE(G_API.write_vector(env.L, 0, vtag, 1.0f, 2.0f, 3.0f) != 0, "14d write_vector failed");
+        G_API.setglobal(env.L, "u20vec");
+
+        const char *script =
+            "local v = u20vec\n"
+            "v.x = 4\n"
+            "assert(v.x == 4)\n"
+            "rawset(debug.getmetatable(v), 'extra', true)\n"
+            "v.x = 5\n"
+            "assert(v.x == 5, 'U20 REGRESSION: local inline zvec write failed after rawset, got ' .. tostring(v.x))\n"
+            "local function setY(n) v.y = n end\n"
+            "setY(9)\n"
+            "assert(v.y == 9, 'U20 REGRESSION: upvalue inline zvec write failed after rawset, got ' .. tostring(v.y))\n"
+            "u20vec = v\n";
+        REQUIRE(runLua(env.L, script) == 0, "14d U20 inline zvec fallback writeback failed!");
+        env.destroy();
+    }
+
+    REQUIRE(G_MOCK.activeRoots.empty(), "Suite 14 leaked mono_gc_register_root!");
+    REQUIRE(G_MOCK.activeFixed.empty(), "Suite 14 leaked il2cpp_gc_alloc_fixed!");
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
         std::fprintf(stderr, "Usage: fault_harness <path-to-xlua-lib> <expect-inline:0|1> [mock_gameassembly_lib]\n");
@@ -2483,10 +2638,11 @@ int main(int argc, char **argv) {
     suite11_exceptions_reentrancy_and_poison(expectInline);
     suite12_review_0219_regressions();
     suite13_review_0223_regressions();
+    suite14_review_0224_regressions(expectInline);
 
     REQUIRE(G_MOCK.activeRoots.empty(), "Leaked mono_gc_register_root at process exit!");
     REQUIRE(G_MOCK.activeFixed.empty(), "Leaked il2cpp_gc_alloc_fixed at process exit!");
     G_MOCK.cleanup();
-    std::printf("=== ALL 13 HELL-MODE ASAN SUITES PASSED (%s) ===\n", dllPath);
+    std::printf("=== ALL 14 HELL-MODE ASAN SUITES PASSED (%s) ===\n", dllPath);
     return 0;
 }

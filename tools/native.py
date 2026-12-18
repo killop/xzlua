@@ -195,6 +195,15 @@ def zluavm_dispatch(vm):
     for hdr in ('arithmetic.h', 'packed.h', 'frame.h', 'elements.h'):
         vm = replace_once(vm, f'#include "../{hdr}"', f'#include "{hdr}"')
 
+    vm = replace_once(
+        vm,
+        '#include "lvm.h"\n',
+        '#include "lvm.h"\n'
+        '#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC\n'
+        'extern "C" void xzlua_zvec_finishset(lua_State *L, const TValue *tm, const TValue *t, TValue *key, StkId val);\n'
+        '#endif\n',
+    )
+
     # 1. Align 0-upvalue stateless closure cache write barrier with D+ (stock Lua).
     vm = replace_once(
         vm,
@@ -448,6 +457,27 @@ def zluavm_dispatch(vm):
         '    float fv = ttisfloat(val) ? (float)fltvalue(val) : (float)ivalue(val);',
         '    float fv = ttisfloat(val) ? (float)fltvalue(val) : (float)(double)ivalue(val);',
     )
+    # U20: preserve receiver writeback when an inline zvec falls back to generic __newindex
+    # (e.g. after metatable mutation revokes ZLUA_WATCH_XLUA fast dispatch).
+    vm = replace_once(
+        vm,
+        '    /* try the metamethod */\n'
+        '    if (ttisfunction(tm)) {\n'
+        '      luaT_callTM(L, tm, t, key, val, 0);\n'
+        '      return;\n'
+        '    }',
+        '    /* try the metamethod */\n'
+        '    if (ttisfunction(tm)) {\n'
+        '#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC\n'
+        '      if (ttis_zvec(t)) {\n'
+        '        xzlua_zvec_finishset(L, tm, t, key, val);\n'
+        '        return;\n'
+        '      }\n'
+        '#endif\n'
+        '      luaT_callTM(L, tm, t, key, val, 0);\n'
+        '      return;\n'
+        '    }',
+    )
     return vm
 
 
@@ -627,6 +657,27 @@ def xlua_strict_uint64_parse(src):
         '    return 1;\n'
         '}'
     )
+    old_to_u64 = (
+        'LUALIB_API uint64_t lua_touint64(lua_State* L, int pos) {\n'
+        '\treturn lua_tointeger(L, pos);\n'
+        '}'
+    )
+    new_to_u64 = (
+        'LUALIB_API uint64_t lua_touint64(lua_State* L, int pos) {\n'
+        '\tint isnum = 0;\n'
+        '\tlua_Integer iv = lua_tointegerx(L, pos, &isnum);\n'
+        '\tif (isnum) return (uint64_t)iv;\n'
+        '\tif (lua_type(L, pos) == LUA_TNUMBER) {\n'
+        '\t\tlua_Number dv = lua_tonumber(L, pos);\n'
+        '\t\tif (dv >= 0.0 && dv < 18446744073709551616.0)\n'
+        '\t\t\treturn (uint64_t)dv;\n'
+        '\t}\n'
+        '\treturn 0;\n'
+        '}'
+    )
+    if src.count(old_to_u64) != 1:
+        raise ValueError('unexpected i64lib.c lua_touint64')
+    src = src.replace(old_to_u64, new_to_u64)
     if src.count(old) != 1:
         raise ValueError('unexpected i64lib.c uint64_parse')
     return src.replace(old, new)

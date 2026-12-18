@@ -146,6 +146,30 @@ static void pushNativeObject(lua_State *L, XZLayouts *p, void *obj, Layout *plan
     ud->layout = nullptr;
     lua_rawgeti(L, LUA_REGISTRYINDEX, plan->typeId);
     lua_setmetatable(L, -2);
+    // Re-check reverse map AFTER userdata allocation (which may trigger GC / __gc re-entry
+    // that publishes `obj` into Lua before our slot is acquired).
+    if (obj && p->objectStore.cacheRef != LUA_NOREF) {
+        int existing = -1;
+        if (p->objectStore.reverse.find(obj, existing) && existing >= 0) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, p->objectStore.cacheRef);
+            if (lua_istable(L, -1)) {
+                lua_rawgeti(L, -1, existing);
+                if (!lua_isnil(L, -1)) {
+                    lua_remove(L, -2); // pop cacheRef table
+                    lua_remove(L, -2); // pop unused temporary ud (index == -1)
+                    if (auto *existingUd = object(L, -1); existingUd && existingUd->index == existing && !existingUd->receiver) {
+                        if (p->objectStore.attachUdata(existing, existingUd)) {
+                            existingUd->receiver = obj;
+                            existingUd->layout = plan;
+                        }
+                    }
+                    return;
+                }
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 1);
+        }
+    }
     int slot = p->objectStore.add(obj, true, false);
     if (slot < 0) luaL_error(L, "out of memory registering native object");
     ud->index = slot;

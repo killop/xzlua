@@ -30,18 +30,18 @@ return function(kb)
 end");
 
         static readonly byte[] ManualGcChunk = System.Text.Encoding.ASCII.GetBytes(@"
-local gc = collectgarbage
+local gc, p, err = collectgarbage, pcall, error
 return function(mode, arg)
     if not gc then return false end
     local running = gc('isrunning')
     local ok, res
     if mode == 0 then
-        ok, res = pcall(gc, 'collect')
+        ok, res = p(gc, 'collect')
     else
-        ok, res = pcall(gc, 'step', arg)
+        ok, res = p(gc, 'step', arg)
     end
     if not running and gc('isrunning') then gc('stop') end
-    if not ok then error(res, 0) end
+    if not ok then err(res, 0) end
     return res
 end");
 

@@ -181,9 +181,15 @@ namespace XLua
             internal IntPtr Record;
             internal bool RecordChecked;
         }
+        struct LoadJournalEntry
+        {
+            internal Type Type;
+            internal int Id;
+            internal Type Canonical;
+        }
         Dictionary<Type,Registration> registrations = new Dictionary<Type,Registration>();
         int registrationDepth;
-        List<KeyValuePair<Type,int>> registrationJournal;
+        List<LoadJournalEntry> registrationJournal;
 
         int BeginLoadTransaction()
         {
@@ -204,12 +210,23 @@ namespace XLua
                 for (int i = registrationJournal.Count - 1; i >= mark; --i)
                 {
                     var entry = registrationJournal[i];
-                    if (registrations.TryGetValue(entry.Key, out var r) && r.Id == entry.Value)
+                    // Preserve independent registrations that already completed cleanly
+                    // (e.g. PushDecimal inside a failing outer delay loader).
+                    if (registrations.TryGetValue(entry.Canonical, out var canonicalRow) &&
+                        canonicalRow.Status == LoadStatus.Ready)
+                    {
+                        registrationJournal.RemoveAt(i);
+                        continue;
+                    }
+                    if (registrations.TryGetValue(entry.Type, out var r) && r.Id == entry.Id)
                     {
                         r.Id = 0;
-                        typeMap.Remove(entry.Value);
-                        if (L != IntPtr.Zero && entry.Value > 0)
-                            LuaDLL.Lua.luaL_unref(L, LuaIndexes.LUA_REGISTRYINDEX, entry.Value);
+                        r.Status = LoadStatus.Unloaded;
+                        typeMap.Remove(entry.Id);
+                        if (decimal_type_id == entry.Id || entry.Type == typeof(decimal))
+                            decimal_type_id = -1;
+                        if (L != IntPtr.Zero && entry.Id > 0)
+                            LuaDLL.Lua.luaL_unref(L, LuaIndexes.LUA_REGISTRYINDEX, entry.Id);
                     }
                     registrationJournal.RemoveAt(i);
                 }
@@ -275,8 +292,12 @@ namespace XLua
             row.Id = id;
             if (registrationDepth > 0)
             {
-                if (registrationJournal == null) registrationJournal = new List<KeyValuePair<Type,int>>();
-                registrationJournal.Add(new KeyValuePair<Type,int>(type, id));
+                Type canonical = aliasCfg.TryGetValue(type, out var alias) ? alias : type;
+                if (!(registrations.TryGetValue(canonical, out var canonicalRow) && canonicalRow.Status == LoadStatus.Ready))
+                {
+                    if (registrationJournal == null) registrationJournal = new List<LoadJournalEntry>();
+                    registrationJournal.Add(new LoadJournalEntry { Type = type, Id = id, Canonical = canonical });
+                }
             }
         }
 

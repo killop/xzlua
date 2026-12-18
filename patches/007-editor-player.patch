@@ -225,6 +225,49 @@
  #endif
  
          static GeneratorConfig()
+@@ -358,7 +358,7 @@
+ 
+             parameters.Set("getters", type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.IgnoreCase | BindingFlags.DeclaredOnly)
+                 
+-                .Where(prop => prop.GetIndexParameters().Length == 0 && prop.CanRead && (prop.GetGetMethod() != null)  && prop.Name != "Item" && !isObsolete(prop) && !isObsolete(prop.GetGetMethod()) && !isMemberInBlackList(prop) && !isMemberInBlackList(prop.GetGetMethod())).Select(prop => new { prop.Name, IsStatic = prop.GetGetMethod().IsStatic, ReadOnly = false, Type = prop.PropertyType })
++                .Where(prop => prop.GetIndexParameters().Length == 0 && prop.CanRead && (prop.GetGetMethod() != null) && !isObsolete(prop) && !isObsolete(prop.GetGetMethod()) && !isMemberInBlackList(prop) && !isMemberInBlackList(prop.GetGetMethod())).Select(prop => new { prop.Name, IsStatic = prop.GetGetMethod().IsStatic, ReadOnly = false, Type = prop.PropertyType })
+                 .Concat(
+                     type.GetFields(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.IgnoreCase | BindingFlags.DeclaredOnly)
+                     .Where(field => !isObsolete(field) && !isMemberInBlackList(field))
+@@ -366,7 +366,7 @@
+                 ).Where(info => !IsDoNotGen(type, info.Name))/*.Where(getter => !typeof(Delegate).IsAssignableFrom(getter.Type))*/.ToList());
+ 
+             parameters.Set("setters", type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.IgnoreCase | BindingFlags.DeclaredOnly)
+-                .Where(prop => prop.GetIndexParameters().Length == 0 && prop.CanWrite && (prop.GetSetMethod() != null) && prop.Name != "Item" && !isObsolete(prop) && !isObsolete(prop.GetSetMethod()) && !isMemberInBlackList(prop) && !isMemberInBlackList(prop.GetSetMethod())).Select(prop => new { prop.Name, IsStatic = prop.GetSetMethod().IsStatic, Type = prop.PropertyType, IsProperty = true })
++                .Where(prop => prop.GetIndexParameters().Length == 0 && prop.CanWrite && (prop.GetSetMethod() != null) && !isObsolete(prop) && !isObsolete(prop.GetSetMethod()) && !isMemberInBlackList(prop) && !isMemberInBlackList(prop.GetSetMethod())).Select(prop => new { prop.Name, IsStatic = prop.GetSetMethod().IsStatic, Type = prop.PropertyType, IsProperty = true })
+                 .Concat(
+                     type.GetFields(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.IgnoreCase | BindingFlags.DeclaredOnly)
+                     .Where(field => !isObsolete(field) && !isMemberInBlackList(field) && !field.IsInitOnly && !field.IsLiteral)
+@@ -442,7 +442,7 @@
+                         break;
+                     case MemberTypes.Property:
+                         PropertyInfo prop = member as PropertyInfo;
+-                        if (prop.Name != "Item" || prop.GetIndexParameters().Length == 0)
++                        if (prop.GetIndexParameters().Length == 0)
+                         {
+                             if (prop.CanRead && prop.GetGetMethod() != null)
+                             {
+@@ -490,13 +490,13 @@
+                     .ToList());
+ 
+             parameters.Set("propertys", itfs.SelectMany(i => i.GetProperties())
+-                .Where(prop => (prop.CanRead || prop.CanWrite) && prop.Name != "Item")
++                .Where(prop => (prop.CanRead || prop.CanWrite) && prop.GetIndexParameters().Length == 0)
+                     .ToList());
+ 
+             parameters.Set("events", itfs.SelectMany(i => i.GetEvents()).ToList());
+ 
+             parameters.Set("indexers", itfs.SelectMany(i => i.GetProperties())
+-                .Where(prop => (prop.CanRead || prop.CanWrite) && prop.Name == "Item")
++                .Where(prop => (prop.CanRead || prop.CanWrite) && prop.GetIndexParameters().Length > 0)
+                     .ToList());
+         }
+ 
 @@ -1037,7 +1037,7 @@
              }
          }

@@ -46,6 +46,9 @@ namespace XLua
         }
 
         internal Type DeclaringType => detach?.DeclaringType;
+        internal string EventName =>
+            detach != null && detach.Name.StartsWith("remove_", StringComparison.Ordinal)
+                ? detach.Name.Substring(7) : null;
         internal bool Matches(EventPlan other) => ReferenceEquals(this,other) ||
             (method.Value == other.method.Value && type.Value == other.type.Value);
 

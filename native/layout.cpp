@@ -287,6 +287,15 @@ struct XZLayouts {
     uint8_t vectorReplaced[2]{};
     const CClosure *ctor[2]{};
     int tags[2]{};
+#ifndef XZ_STANDARD
+    struct ZVecWriteback {
+        int origTag = 0;
+        bool modified = false;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        ZVecWriteback *prev = nullptr;
+    };
+    ZVecWriteback *activeZVecWriteback = nullptr;
+#endif
     uint64_t fields = 0, indices = 0, vectorOps = 0, constructors = 0, methods = 0;
     uint64_t packedReads = 0, packedCollections = 0;
     XZTextCache strings;
@@ -684,6 +693,7 @@ LUA_API void xzlua_publish_class(lua_State *L, Layout *p, int methods) {
 #else
     for (const auto &m : p->fields)
         if (m.shared && p->type && watch(p->type->metatable)) {
+            p->clsMeta = p->type->metatable;
             dependency(L,p->type->metatable,TM_INDEX,0);
             break;
         }
@@ -846,7 +856,7 @@ static int accessPlan(lua_State *L, const void *tablePtr, const void *ud, const 
         cls = static_cast<const Table *>(tablePtr);
         if (!cls->metatable || !(cls->metatable->zlua_ic_cached & ZLUA_WATCH_XLUA)) return 0;
         for (auto *p : all->types)
-            if (p->type == cls) { plan = p; break; }
+            if (p->type == cls && p->clsMeta == cls->metatable) { plan = p; break; }
     } else {
         const auto *o = static_cast<const XZObject *>(ud);
         if (!o || o->magic != XZ_OBJECT_MAGIC || !o->receiver || !o->layout) return 0;
@@ -1020,10 +1030,69 @@ LUA_API int xzlua_write_vector(lua_State *L, int index, int tag, float x, float 
         v->value_.v2.x = x;
         v->value_.v2.y = y;
         if (i == 1) v->z_ = z;
+#ifndef XZ_STANDARD
+        if (p->activeZVecWriteback && p->activeZVecWriteback->origTag == tag) {
+            p->activeZVecWriteback->x = x;
+            p->activeZVecWriteback->y = y;
+            p->activeZVecWriteback->z = z;
+            p->activeZVecWriteback->modified = true;
+        }
+#endif
     }
     ++p->vectorOps;
     return 1;
 }
+
+#ifndef XZ_STANDARD
+extern "C" void xzlua_zvec_finishset(lua_State *L, const TValue *tm, const TValue *t, TValue *key, StkId val) {
+    auto *p = xzlua_store(G(L));
+    if (!p || !ttis_zvec(t)) {
+        luaT_callTM(L, tm, t, key, val, 0);
+        return;
+    }
+    int mode = 0;
+    ptrdiff_t tOff = 0;
+    int uvIdx = -1;
+    if (t >= L->stack && t < L->stack_last) {
+        mode = 1;
+        tOff = savestack(L, const_cast<StkId>(t));
+    } else if (L->ci != nullptr && isLua(L->ci) && ttisLclosure(L->ci->func)) {
+        LClosure *lcl = clLvalue(L->ci->func);
+        for (int ui = 0; ui < lcl->nupvalues; ++ui) {
+            if (lcl->upvals[ui] != nullptr && lcl->upvals[ui]->v == t) {
+                mode = 2;
+                uvIdx = ui;
+                break;
+            }
+        }
+    }
+    XZLayouts::ZVecWriteback wb{};
+    wb.origTag = rttype(t);
+    wb.prev = p->activeZVecWriteback;
+    p->activeZVecWriteback = &wb;
+    struct Guard {
+        XZLayouts *store;
+        XZLayouts::ZVecWriteback *prev;
+        ~Guard() { store->activeZVecWriteback = prev; }
+    } guard{p, wb.prev};
+    luaT_callTM(L, tm, t, key, val, 0);
+    if (wb.modified && mode != 0) {
+        TValue *dst = nullptr;
+        if (mode == 1) {
+            dst = restorestack(L, tOff);
+        } else if (L->ci != nullptr && isLua(L->ci) && ttisLclosure(L->ci->func)) {
+            LClosure *lcl = clLvalue(L->ci->func);
+            if (uvIdx >= 0 && uvIdx < lcl->nupvalues && lcl->upvals[uvIdx] != nullptr)
+                dst = lcl->upvals[uvIdx]->v;
+        }
+        if (dst != nullptr && rttype(dst) == wb.origTag && ttis_zvec(dst)) {
+            dst->value_.v2.x = wb.x;
+            dst->value_.v2.y = wb.y;
+            if (ttis_zvec3(dst)) dst->z_ = wb.z;
+        }
+    }
+}
+#endif
 
 int xzlua_constructor_ic(lua_State *L, const void *fn, int n, const void *raw, ZLuaICSlot *slot) {
     XZLayouts *p = xzlua_store(G(L));
@@ -1550,7 +1619,7 @@ LUA_API int xzlua_pool_replace(lua_State *L, int index, int clearReverse) {
     void *oldObj = nullptr;
     if (!p->objectStore.replace(index, newObj, oldObj)) return 0;
     if (oldObj && oldObj != newObj) retireCachedSlot(L, p->objectStore.cacheRef, index);
-    if (clearReverse && oldObj) p->objectStore.reverse.removeIf(oldObj, index);
+    if (clearReverse && oldObj && oldObj != newObj) p->objectStore.reverse.removeIf(oldObj, index);
     p->objectStore.writeBox(oldObj);
     return 1;
 }

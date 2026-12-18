@@ -27,11 +27,11 @@
                       .Select(t => new { Type = t, Fields = t.GetFields(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly) })
 --- a/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaDelegateBridge.tpl.txt
-@@ -56,7 +56,14 @@
-             lock (_envLock)
+@@ -57,7 +57,14 @@
              {
  #endif
--                RealStatePtr L = _L;
+                 RealStatePtr L = _L;
+-                int errFunc = LuaAPI.pcall_prepare(L, errorFuncRef, luaReference);
 +                <%if delegate.ReturnType.FullName == "System.Int32" and parameters.Length == 2 and
 +                      parameters[0].ParameterType.FullName == "System.Int32" and parameters[1].ParameterType.FullName == "System.Int32" then%>if (VmCalls.TryPair(luaEnv,errorFuncRef,luaReference,p0,p1,out var result)) return result;
 +                <%elseif delegate.ReturnType.FullName == "System.Void" and parameters.Length == 1 and parameters[0].ParameterType.FullName == "System.Int32" then%>if (VmCalls.TryNotify(luaEnv,errorFuncRef,luaReference,p0)) return;
@@ -39,25 +39,23 @@
 +                      parameters[0].ParameterType.FullName == "System.String" then%>if (VmCalls.Text(luaEnv,errorFuncRef,luaReference,p0,out var result)) return result;
 +                <%elseif delegate.ReturnType.FullName == "UnityEngine.Vector3" and parameters.Length == 1 and
 +                      parameters[0].ParameterType.FullName == "UnityEngine.Vector3" then%>if (VmCalls.Vector(luaEnv,errorFuncRef,luaReference,p0,out var result)) return result;
-+                <%end%>RealStatePtr L = _L;
-                 int errFunc = LuaAPI.pcall_prepare(L, errorFuncRef, luaReference);
++                <%end%>                int errFunc = LuaAPI.pcall_prepare(L, errorFuncRef, luaReference);
                  try
                  {
+                     <%if CallNeedTranslator(delegate, "") then %>ObjectTranslator translator = _translator;<%end%>
 --- a/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
 +++ b/Assets/XLua/Src/Editor/Template/LuaInterfaceBridge.tpl.txt
-@@ -55,11 +55,13 @@
-             lock (_envLock)
+@@ -56,10 +56,12 @@
              {
  #endif
--				RealStatePtr L = _L;
+ 				RealStatePtr L = _L;
 -				int err_func = LuaAPI.load_error_func(L, _errorFuncRef);
 -				try
 -				{
 -				    <%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = _translator;<%end%>
 +				<%if method.ReturnType.FullName == "System.Int32" and parameters.Length == 2 and
 +                   parameters[0].ParameterType.FullName == "System.Int32" and parameters[1].ParameterType.FullName == "System.Int32" then%>if (VmCalls.Member(luaEnv,luaReference,"<%=method.Name%>",<%=parameters[0].Name%>,<%=parameters[1].Name%>,out var __xz_result)) return __xz_result;
-+                <%end%>RealStatePtr L = _L;
-+                int err_func = LuaAPI.load_error_func(L, _errorFuncRef);
++                <%end%>                int err_func = LuaAPI.load_error_func(L, _errorFuncRef);
 +                try
 +                {
 +                    <%if CallNeedTranslator(method, "") then %>ObjectTranslator translator = _translator;<%end%>
@@ -226,7 +224,7 @@
 @@ -64,6 +64,8 @@
              {
  #endif
-                 var L = luaEnv.L;
+                 var L = _L;
 +                var invoke = VmVector<T,TResult>.Call;
 +                if (invoke != null && invoke(luaEnv,luaEnv.errorFuncRef,luaReference,a,out var result)) return result;
                  var translator = luaEnv.translator;
@@ -235,7 +233,7 @@
 @@ -124,6 +126,8 @@
              {
  #endif
-                 var L = luaEnv.L;
+                 var L = _L;
 +                var invoke = VmPair<T1,T2,TResult>.Call;
 +                if (invoke != null && luaEnv.translator.AllowFastVm) return invoke(luaEnv,luaEnv.errorFuncRef,luaReference,a1,a2);
                  var translator = luaEnv.translator;
@@ -254,7 +252,7 @@
 @@ -80,11 +81,11 @@
              {
  #endif
-                 var L = luaEnv.L;
+                 var L = _L;
 -                using (var frame = new TableFrame(L))
 -                {
 -                    Lookup(L, key);
@@ -279,7 +277,7 @@
 @@ -116,14 +118,14 @@
              {
  #endif
-                 var L = luaEnv.L;
+                 var L = _L;
 -                using (var frame = new TableFrame(L))
 -                {
 -                    LuaAPI.lua_getref(L, luaReference);
@@ -299,7 +297,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -357,9 +359,49 @@
+@@ -358,9 +360,49 @@
  
          public TValue Get<TValue>(string key)
          {
@@ -310,7 +308,7 @@
 +            lock (luaEnv.luaEnvLock)
 +            {
 +#endif
-+                var state = luaEnv.L;
++                var state = _L;
 +                var read = VmTable<string,TValue>.Read;
 +                TValue value;
 +                if (read == null || !TryRead(state,key,read,out value))
@@ -429,7 +427,7 @@
  
              initCSharpCallLua();
          }
-@@ -873,6 +876,7 @@
+@@ -923,6 +926,7 @@
  		
  		internal void collectObject(int obj_index_to_collect)
  		{
@@ -437,7 +435,7 @@
  			object o;
  			
  			if (objects.TryGetValue(obj_index_to_collect, out o))
-@@ -885,6 +889,12 @@
+@@ -935,6 +939,12 @@
  		
  		int addObject(object obj, bool is_valuetype, bool is_enum)
  		{
@@ -450,7 +448,7 @@
              int index = objects.Add(obj);
              if (is_enum)
              {
-@@ -910,7 +920,7 @@
+@@ -960,7 +970,7 @@
              int type_id = LuaAPI.xlua_gettypeid(L, idx);
              if (type_id != -1)
              {
@@ -459,7 +457,7 @@
              }
              return type;
          }
-@@ -957,9 +967,7 @@
+@@ -1007,9 +1017,7 @@
  
              if (udata != -1)
              {
@@ -470,7 +468,7 @@
              }
              else
              {
-@@ -1089,7 +1097,8 @@
+@@ -1141,7 +1149,8 @@
              if (!privateAccessibleFlags.ContainsKey(type)) //未处理
              {
                  privateAccessibleFlags[type] = null;
@@ -480,7 +478,7 @@
                  {
                      Utils.MakePrivateAccessible(L, type);
                  }
-@@ -1100,7 +1109,7 @@
+@@ -1152,7 +1161,7 @@
          {
              int type_id;
              is_first = false;
@@ -489,7 +487,7 @@
              {
                  if (type.IsArray)
                  {
-@@ -1334,7 +1343,11 @@
+@@ -1386,7 +1395,11 @@
              bool is_valuetype = type.GetTypeInfo().IsValueType;
  #endif
              bool needcache = !is_valuetype || is_enum;
@@ -502,7 +500,7 @@
              {
                  if (LuaAPI.xlua_tryget_cachedud(L, index, cacheRef) == 1)
                  {
-@@ -1348,7 +1361,11 @@
+@@ -1400,7 +1413,11 @@
              int type_id = getTypeId(L, type, out is_first);
  
              //如果一个type的定义含本身静态readonly实例时，getTypeId会push一个实例，这时候应该用这个实例
@@ -515,7 +513,7 @@
              {
                  if (LuaAPI.xlua_tryget_cachedud(L, index, cacheRef) == 1)
                  {
-@@ -1358,6 +1375,7 @@
+@@ -1410,6 +1427,7 @@
  
              index = addObject(o, is_valuetype, is_enum);
              LuaAPI.xlua_pushcsobj(L, index, type_id, needcache, cacheRef);
@@ -523,7 +521,7 @@
          }
  
          public void PushObject(RealStatePtr L, object o, int type_id)
-@@ -1368,8 +1386,12 @@
+@@ -1420,8 +1438,12 @@
                  return;
              }
  
@@ -537,7 +535,7 @@
              {
                  if (LuaAPI.xlua_tryget_cachedud(L, index, cacheRef) == 1)
                  {
-@@ -1380,6 +1402,7 @@
+@@ -1432,6 +1454,7 @@
              index = addObject(o, false, false);
  
              LuaAPI.xlua_pushcsobj(L, index, type_id, true, cacheRef);
@@ -545,7 +543,7 @@
          }
  
          public void Update(RealStatePtr L, int index, object obj)
-@@ -1388,6 +1411,7 @@
+@@ -1440,6 +1463,7 @@
  
              if (udata != -1)
              {
@@ -553,7 +551,7 @@
                  object old = objects.Replace(udata, obj);
                  if (!ReferenceEquals(old, obj))
                  {
-@@ -1399,7 +1423,7 @@
+@@ -1451,7 +1475,7 @@
                          {
                              if (!enumMap.ContainsKey(obj)) enumMap[obj] = udata;
                          }
@@ -562,7 +560,7 @@
                          {
                              reverseMap[obj] = udata;
                              if (reverseMap.Count > identityPeak) identityPeak = reverseMap.Count;
-@@ -1494,6 +1518,8 @@
+@@ -1546,6 +1570,8 @@
              int udata = LuaAPI.xlua_tocsobj_safe(L, index);
              if (udata != -1)
              {
@@ -571,7 +569,7 @@
                  object o = objects.Replace(udata, null);
                  ClearCachedObjectMapping(o, udata);
              }
-@@ -1510,6 +1536,7 @@
+@@ -1562,6 +1588,7 @@
                  int index = Reserve(L,Role.Ready,func);
                  if (func.Target is MethodWrap plan && !plan.IsIndexer)
                      RegisterScalar(L,index,plan);
@@ -579,7 +577,7 @@
              }
          }
  
-@@ -1623,6 +1650,7 @@
+@@ -1675,6 +1702,7 @@
              if (push != null) custom_push_funcs.Add(type, push);
              if (get != null) custom_get_funcs.Add(type, get);
              if (update != null) custom_update_funcs.Add(type, update);
@@ -620,7 +618,7 @@
  					LuaAPI.lua_rawset(L, field.IsStatic ? cls_setter : obj_setter);
  				}
  			}
-@@ -438,9 +446,10 @@
+@@ -451,9 +459,10 @@
  				else if (method_name.StartsWith("get_", StringComparison.Ordinal) && method.IsSpecialName && method.GetParameters().Length != 1) // getter of property
  				{
  					string prop_name = method.Name.Substring(4);
@@ -634,7 +632,7 @@
  				}
  				else if (method_name.StartsWith("set_", StringComparison.Ordinal) && method.IsSpecialName && method.GetParameters().Length != 2) // setter of property
  				{
-@@ -779,7 +788,8 @@
+@@ -792,7 +801,8 @@
  			// init obj metatable
  			LuaAPI.xlua_pushasciistring(L, "__gc");
  			LuaAPI.lua_pushstdcallcfunction(L, translator.metaFunctions.GcMeta);
@@ -644,7 +642,7 @@
  
  			LuaAPI.xlua_pushasciistring(L, "__tostring");
  			LuaAPI.lua_pushstdcallcfunction(L, translator.metaFunctions.ToStringMeta);
-@@ -870,8 +880,9 @@
+@@ -883,8 +893,9 @@
  
  			LuaAPI.lua_pushvalue(L, cls_meta);
  			LuaAPI.lua_setmetatable(L, cls_field);

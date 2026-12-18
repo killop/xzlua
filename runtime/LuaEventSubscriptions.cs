@@ -120,6 +120,13 @@ namespace XLua
             internal Entry Entry;
             internal long Generation;
             internal object Batch;
+            internal object Owner;
+            internal EventPlan Remove;
+            internal Delegate Handler;
+            internal WeakReference Publisher;
+            internal WeakReference Listener;
+            internal bool HadBefore;
+            internal int BeforeCount;
         }
 
         internal PendingAdd BeginAdd(object owner, EventPlan remove, Delegate handler, bool mayBeMulticast,
@@ -135,13 +142,38 @@ namespace XLua
                     Append(owner, remove, part, batch, allowMerge: false);
                 return new PendingAdd { Batch = batch };
             }
+            bool hadBefore = Entry.TryProbeCount(owner, remove, handler, out int beforeCount, out _, out _);
             var entry = Append(owner, remove, handler, null, publisher, listener, allowMerge: false);
-            return new PendingAdd { Entry = entry, Generation = entry.Generation };
+            return new PendingAdd
+            {
+                Entry = entry,
+                Generation = entry.Generation,
+                Owner = owner,
+                Remove = remove,
+                Handler = handler,
+                Publisher = publisher,
+                Listener = listener,
+                HadBefore = hadBefore,
+                BeforeCount = beforeCount,
+            };
         }
 
         internal void CommitAdd(in PendingAdd pending)
         {
-            if (pending.Entry == null || pending.Entry.Generation != pending.Generation) return;
+            if (pending.Entry == null) return;
+            if (pending.Entry.Generation != pending.Generation)
+            {
+                // A reentrant remove inside add cancelled the pending entry.
+                // If add notified BEFORE attaching (so the inner remove ran on an empty chain
+                // and add subsequently attached the handler), restore the surviving subscription.
+                if (pending.HadBefore && pending.Remove != null && pending.Handler != null &&
+                    Entry.TryProbeCount(pending.Owner, pending.Remove, pending.Handler, out int afterCount, out _, out _) &&
+                    afterCount > pending.BeforeCount)
+                {
+                    Append(pending.Owner, pending.Remove, pending.Handler, null, pending.Publisher, pending.Listener, allowMerge: true);
+                }
+                return;
+            }
             if (activeCount < 2) return;
             var last = Entries[activeCount - 1];
             if (!ReferenceEquals(last, pending.Entry) || last.Count != 1 || last.Batch != null) return;
@@ -351,22 +383,31 @@ namespace XLua
                 return total;
             }
 
-            static bool TryProbeCount(object owner, EventPlan remove, Delegate handler, out int count)
+            internal static bool TryProbeCount(object owner, EventPlan remove, Delegate handler,
+                out int count, out bool exact, out int maxSingleField)
             {
                 count = 0;
+                exact = false;
+                maxSingleField = 0;
                 Type decl = remove.DeclaringType;
                 if (decl == null || handler == null) return false;
                 Type handlerType = handler.GetType();
                 if (remove.TryReadSource(owner, handlerType, out var sourceChain))
                 {
-                    count = InvocationCount(sourceChain, handler);
+                    count = maxSingleField = InvocationCount(sourceChain, handler);
+                    exact = true;
                     return true;
                 }
                 bool isStatic = owner == null;
                 var flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
                             (isStatic ? BindingFlags.Static : BindingFlags.Instance);
-                bool sawCompatibleField = false;
+                string eventName = remove.EventName;
+                string backingName = eventName != null ? "<" + eventName + ">k__BackingField" : null;
+                bool hasExactNamed = false;
+                int exactNamedCount = 0;
+                int compatibleFields = 0;
                 int sum = 0;
+                int maxField = 0;
                 for (Type cur = isStatic ? decl : owner.GetType(); cur != null && cur != typeof(object); cur = cur.BaseType)
                 {
                     var fields = cur.GetFields(flags);
@@ -376,15 +417,31 @@ namespace XLua
                         if (!typeof(Delegate).IsAssignableFrom(f.FieldType)) continue;
                         if (f.FieldType != handlerType && !f.FieldType.IsAssignableFrom(handlerType) && !handlerType.IsAssignableFrom(f.FieldType))
                             continue;
-                        sawCompatibleField = true;
+                        ++compatibleFields;
                         object val = f.GetValue(isStatic ? null : owner);
-                        if (val is Delegate del)
-                            sum += InvocationCount(del, handler);
+                        int c = val is Delegate del ? InvocationCount(del, handler) : 0;
+                        sum += c;
+                        if (c > maxField) maxField = c;
+                        if (!hasExactNamed && eventName != null &&
+                            (string.Equals(f.Name, eventName, StringComparison.Ordinal) ||
+                             string.Equals(f.Name, backingName, StringComparison.Ordinal)))
+                        {
+                            hasExactNamed = true;
+                            exactNamedCount = c;
+                        }
                     }
                     if (isStatic) break;
                 }
-                if (!sawCompatibleField) return false;
+                if (compatibleFields == 0) return false;
+                if (hasExactNamed)
+                {
+                    count = maxSingleField = exactNamedCount;
+                    exact = true;
+                    return true;
+                }
                 count = sum;
+                maxSingleField = maxField;
+                exact = compatibleFields == 1;
                 return true;
             }
 
@@ -403,7 +460,7 @@ namespace XLua
                 var argument = RemovalArgument(owner,handler);
                 while (Count > 0)
                 {
-                    bool hadBefore = TryProbeCount(owner, _remove, handler, out int beforeCount);
+                    bool hadBefore = TryProbeCount(owner, _remove, handler, out int beforeCount, out bool beforeExact, out _);
                     try
                     {
                         _remove.Remove(owner, argument);
@@ -412,7 +469,7 @@ namespace XLua
                     catch (Exception ex)
                     {
                         error = ex;
-                        bool hasAfter = TryProbeCount(owner, _remove, handler, out int afterCount);
+                        bool hasAfter = TryProbeCount(owner, _remove, handler, out int afterCount, out bool afterExact, out int afterMaxField);
                         UnityEngine.Debug.LogException(ex.InnerException ?? ex);
                         if (hasAfter)
                         {
@@ -423,7 +480,10 @@ namespace XLua
                             }
                             if (hadBefore && beforeCount > afterCount)
                             {
-                                Count = Math.Max(0, Count - (beforeCount - afterCount));
+                                if (beforeExact && afterExact)
+                                    Count = Math.Max(0, Count - (beforeCount - afterCount));
+                                else
+                                    Count = Math.Max(afterMaxField, Math.Max(0, Count - 1));
                                 if (Count == 0)
                                     return DetachOutcome.Detached;
                             }
@@ -672,16 +732,19 @@ namespace XLua
 
     public partial class ObjectTranslator
     {
-        internal bool HasUntrackedLiveDelegateBridge()
+        internal int CountUntrackedLiveDelegateBridges()
         {
+            int count = 0;
             foreach (var kv in delegate_bridges)
             {
                 object target = kv.Value.Target;
                 if (target != null && !Events.TracksBridge(target))
-                    return true;
+                    ++count;
             }
-            return false;
+            return count;
         }
+
+        internal bool HasUntrackedLiveDelegateBridge() => CountUntrackedLiveDelegateBridges() > 0;
     }
 
     public partial class LuaEnv
@@ -705,26 +768,38 @@ namespace XLua
         {
             // A finalized LuaTable/LuaFunction waiting in refQueue can keep a C# delegate alive
             // in Lua, and collecting that Lua object can in turn make DelegateBridge instances
-            // eligible for CLR finalization. Converge by draining refQueue BEFORE Lua FullGc.
-            for (int round = 0; round < 3; ++round)
+            // eligible for CLR finalization (including multi-hop alternating C#<->Lua chains).
+            // Converge until a fixed point (no drained refs and no reduction in live bridges).
+            int prevUntracked = int.MaxValue;
+            int stagnantRounds = 0;
+            for (int round = 0; round < 32; ++round)
             {
                 bool drained = false;
-                bool hasUntracked = false;
+                int untracked = 0;
 #if THREAD_SAFE || HOTFIX_ENABLE
                 lock (luaEnvLock)
                 {
                     if (disposed || translator == null) return;
                     drained = DrainRefQueueLocked();
                     RunFullGcProtected();
-                    hasUntracked = translator.HasUntrackedLiveDelegateBridge();
+                    untracked = translator.CountUntrackedLiveDelegateBridges();
                 }
 #else
                 if (disposed || translator == null) return;
                 drained = DrainRefQueueLocked();
                 RunFullGcProtected();
-                hasUntracked = translator.HasUntrackedLiveDelegateBridge();
+                untracked = translator.CountUntrackedLiveDelegateBridges();
 #endif
-                if (!hasUntracked && !drained) return;
+                if (untracked == 0 && !drained) return;
+                if (!drained && untracked >= prevUntracked)
+                {
+                    if (++stagnantRounds >= 2) break;
+                }
+                else
+                {
+                    stagnantRounds = 0;
+                }
+                prevUntracked = untracked;
                 System.GC.Collect();
                 System.GC.WaitForPendingFinalizers();
             }

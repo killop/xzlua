@@ -20,6 +20,7 @@ namespace XLua
                     BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
                 : properties;
             var candidates = new List<MemberInfo>();
+            var setterSlots = writing ? new List<IndexerSlot>() : null;
             bool hasNonPublic = false;
             foreach (var property in source)
             {
@@ -28,14 +29,44 @@ namespace XLua
                 var accessor = writing ? property.GetSetMethod(nonPublic) : property.GetGetMethod(nonPublic);
                 if (accessor != null && !accessor.IsStatic)
                 {
+                    int candidateIndex = candidates.Count;
                     candidates.Add(accessor);
                     if (!accessor.IsPublic) hasNonPublic = true;
+                    if (writing)
+                    {
+                        var keyType = keys[0].ParameterType;
+                        setterSlots.Add(new IndexerSlot
+                        {
+                            KeyType = keyType,
+                            KeyPacked = keyType.IsValueType && !keyType.IsPrimitive,
+                            CandidateIndex = candidateIndex,
+                        });
+                    }
+                }
+                else if (writing)
+                {
+                    var getter = property.GetGetMethod(nonPublic);
+                    if (getter != null && !getter.IsStatic)
+                    {
+                        var keyType = keys[0].ParameterType;
+                        setterSlots.Add(new IndexerSlot
+                        {
+                            KeyType = keyType,
+                            KeyPacked = keyType.IsValueType && !keyType.IsPrimitive,
+                            CandidateIndex = -1,
+                        });
+                    }
                 }
             }
             if (candidates.Count == 0 || (nonPublicOnly && !hasNonPublic)) return null;
             var plan = translator.methodWrapsCache._GenMethodWrap(owner, writing ? "set_Item" : "get_Item", candidates);
             plan.IsIndexer = true;
             plan.IsIndexerSetter = writing;
+            if (writing)
+            {
+                plan.IndexerTranslator = translator;
+                plan.IndexerSlots = setterSlots.ToArray();
+            }
             return plan.Call;
         }
 
@@ -68,8 +99,18 @@ namespace XLua
             Lua.lua_settop(L, saved);
         }
 
+        internal struct IndexerSlot
+        {
+            internal Type KeyType;
+            internal ObjectCheck KeyCheck;
+            internal bool KeyPacked;
+            internal int CandidateIndex;
+        }
+
         internal bool IsIndexer { get; private set; }
         internal bool IsIndexerSetter { get; private set; }
+        internal ObjectTranslator IndexerTranslator { get; private set; }
+        internal IndexerSlot[] IndexerSlots { get; private set; }
     }
 
     internal static class StaticCallbackCache

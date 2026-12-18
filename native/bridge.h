@@ -6,6 +6,7 @@ extern "C" {
 #include "lua.h"
 #include "lauxlib.h"
 #include "lstate.h"
+#include "lfunc.h"
 #include "lstring.h"
 #include "ltable.h"
 #include "lgc.h"
@@ -39,6 +40,7 @@ static inline const CClosure *xzlua_source(const XZBound *slot) { return slot->s
 #include "lua.h"
 #include "lauxlib.h"
 #include "lstate.h"
+#include "lfunc.h"
 #include "ltable.h"
 #include "lgc.h"
 #include "ltm.h"
@@ -76,3 +78,6 @@ inline int xzlua_fixed_slot(const CClosure *c) {
 
 extern "C" int xzlua_execute_method(lua_State *, const XZBound *);
 extern "C" int xzlua_codecs_invalidated(lua_State *);
+#ifndef XZ_STANDARD
+extern "C" void xzlua_zvec_finishset(lua_State *, const TValue *, const TValue *, TValue *, StkId);
+#endif

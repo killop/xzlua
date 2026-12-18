@@ -129,7 +129,23 @@
          [DllImport(LUADLL, CallingConvention = CallingConvention.Cdecl)]
          public static extern int luaopen_socket_core(IntPtr L);//[,,m]
  #endif
-@@ -580,7 +559,7 @@
+@@ -571,8 +550,13 @@
+ 
+         public static bool xlua_is_eq_str(IntPtr L, int index, string str)
+         {
+-            return xlua_is_eq_str(L, index, str, str.Length);
+-        }
++            if (str == null) return false;
++            byte[] bytes = Encoding.UTF8.GetBytes(str);
++            return xlua_is_eq_str_bytes(L, index, bytes, bytes.Length);
++        }
++
++        [DllImport(LUADLL, EntryPoint = "xlua_is_eq_str", CallingConvention = CallingConvention.Cdecl)]
++        private static extern bool xlua_is_eq_str_bytes(IntPtr L, int index, byte[] str, int str_len);
+ 
+         [DllImport(LUADLL, CallingConvention = CallingConvention.Cdecl)]
+         public static extern bool xlua_is_eq_str(IntPtr L, int index, string str, int str_len);
+@@ -580,7 +564,7 @@
          [DllImport(LUADLL, CallingConvention = CallingConvention.Cdecl)]
          public static extern IntPtr xlua_gl(IntPtr L);
  
@@ -138,7 +154,7 @@
          [DllImport(LUADLL, CallingConvention = CallingConvention.Cdecl)]
          public static extern void xlua_set_csharp_wrapper_caller(IntPtr wrapper);
  
-@@ -590,7 +569,7 @@
+@@ -590,7 +574,7 @@
          public static void xlua_set_csharp_wrapper_caller(CSharpWrapperCaller wrapper_caller)
          {
  #if XLUA_GENERAL || (UNITY_WSA && !UNITY_EDITOR)
@@ -792,25 +808,70 @@
          ObjectTranslator translator;
  
          public ObjectCasters(ObjectTranslator translator)
-@@ -413,7 +350,16 @@
+@@ -375,6 +312,10 @@
+                             return (obj is RawObject) ? (obj as RawObject).Target : obj;
+                         }
+                     }
++                case LuaTypes.LUA_TLIGHTUSERDATA:
++                    {
++                        return LuaAPI.lua_touserdata(L, idx);
++                    }
+                 default:
+                     return null;
+             }
+@@ -410,10 +351,36 @@
+             return new LuaFunction(LuaAPI.luaL_ref(L), translator.luaEnv);
+         }
+ 
++        HashSet<Type> derivedCasterTypes;
++
++        internal void InvalidateDerivedCasters()
++        {
++            if (derivedCasterTypes == null || derivedCasterTypes.Count == 0) return;
++            foreach (var t in derivedCasterTypes)
++            {
++                if (customCasterTypes == null || !customCasterTypes.Contains(t))
++                    castersMap.Remove(t);
++            }
++            derivedCasterTypes.Clear();
++        }
++
          public void AddCaster(Type type, ObjectCast oc)
          {
++            type = Nullable.GetUnderlyingType(type) ?? type;
              castersMap[type] = oc;
 -        }
 +            if (customCasterTypes == null) customCasterTypes = new HashSet<Type>();
 +            customCasterTypes.Add(type);
++            InvalidateDerivedCasters();
 +        }
 +
 +        internal bool HasCustomCaster(Type type)
 +        {
-+            return customCasterTypes != null && customCasterTypes.Contains(type);
++            if (customCasterTypes == null || type == null) return false;
++            type = Nullable.GetUnderlyingType(type) ?? type;
++            return customCasterTypes.Contains(type);
 +        }
 +
 +        internal bool HasAnyCustomCaster => customCasterTypes != null && customCasterTypes.Count > 0;
  
          private ObjectCast genCaster(Type type)
          {
-@@ -512,26 +458,34 @@
+@@ -485,6 +452,13 @@
+                     }
+                     else if (lua_type == LuaTypes.LUA_TNUMBER)
+                     {
++                        Type under = Enum.GetUnderlyingType(type);
++                        if (under == typeof(ulong))
++                            return Enum.ToObject(type, LuaAPI.lua_touint64(L, idx));
++                        if (under == typeof(long))
++                            return Enum.ToObject(type, LuaAPI.lua_toint64(L, idx));
++                        if (under == typeof(uint))
++                            return Enum.ToObject(type, unchecked((uint)LuaAPI.lua_toint64(L, idx)));
+                         return Enum.ToObject(type, LuaAPI.xlua_tointeger(L, idx));
+                     }
+                     throw new InvalidCastException("invalid value for enum " + type);
+@@ -512,26 +486,34 @@
                      {
                          throw new Exception("stack overflow while cast to Array");
                      }
@@ -831,7 +892,7 @@
 +                            if (et.IsPrimitive())
                              {
 -                                ary.SetValue(elementCaster(L, n + 1, null), i);
-+                                if (!StaticLuaCallbacks.TryPrimitiveArraySet(type, L, ary, i, n + 1))
++                                if (hasCustomElem || !StaticLuaCallbacks.TryPrimitiveArraySet(type, L, ary, i, n + 1))
 +                                {
 +                                    ary.SetValue(elementCaster(L, n + 1, null), i);
 +                                }
@@ -861,7 +922,24 @@
                      }
                      return ary;
                  };
-@@ -562,25 +516,38 @@
+@@ -539,10 +521,16 @@
+             else if (typeof(IList).IsAssignableFrom(type) && type.IsGenericType())
+             {
+                 Type elementType = type.GetGenericArguments()[0];
++                int elemCodecVer = translator.codecVersion;
+                 ObjectCast elementCaster = GetCaster(elementType);
+ 
+                 return (RealStatePtr L, int idx, object target) =>
+                 {
++                    if (elemCodecVer != translator.codecVersion)
++                    {
++                        elemCodecVer = translator.codecVersion;
++                        elementCaster = GetCaster(elementType);
++                    }
+                     object obj = fixTypeGetter(L, idx, target);
+                     if (obj != null) return obj;
+ 
+@@ -562,25 +550,38 @@
                      {
                          throw new Exception("stack overflow while cast to IList");
                      }
@@ -873,7 +951,7 @@
 -                        {
 -                            if (translator.Assignable(L, n + 1, elementType))
 +                    Type elemCore = Nullable.GetUnderlyingType(elementType) ?? elementType;
-+                    bool elemUsesDirectCast = elemCore.IsEnum() || translator.HasCustomCaster(elementType);
++                    bool elemUsesDirectCast = elemCore.IsEnum() || translator.HasCustomCaster(elemCore);
 +                    try
 +                    {
 +                        for (int i = 0; i < len; ++i)
@@ -917,7 +995,28 @@
                      }
                      return obj;
                  };
-@@ -611,14 +578,44 @@
+@@ -588,12 +589,19 @@
+             else if (typeof(IDictionary).IsAssignableFrom(type) && type.IsGenericType())
+             {
+                 Type keyType = type.GetGenericArguments()[0];
++                Type valueType = type.GetGenericArguments()[1];
++                int dicCodecVer = translator.codecVersion;
+                 ObjectCast keyCaster = GetCaster(keyType);
+-                Type valueType = type.GetGenericArguments()[1];
+                 ObjectCast valueCaster = GetCaster(valueType);
+ 
+                 return (RealStatePtr L, int idx, object target) =>
+                 {
++                    if (dicCodecVer != translator.codecVersion)
++                    {
++                        dicCodecVer = translator.codecVersion;
++                        keyCaster = GetCaster(keyType);
++                        valueCaster = GetCaster(valueType);
++                    }
+                     object obj = fixTypeGetter(L, idx, target);
+                     if (obj != null) return obj;
+ 
+@@ -611,14 +619,44 @@
                      {
                          throw new Exception("stack overflow while cast to IDictionary");
                      }
@@ -931,8 +1030,8 @@
 -                        LuaAPI.lua_pop(L, 1); // removes value, keeps key for next iteration
 +                    Type keyCore = Nullable.GetUnderlyingType(keyType) ?? keyType;
 +                    Type valCore = Nullable.GetUnderlyingType(valueType) ?? valueType;
-+                    bool keyDirect = keyCore.IsEnum() || translator.HasCustomCaster(keyType);
-+                    bool valDirect = valCore.IsEnum() || translator.HasCustomCaster(valueType);
++                    bool keyDirect = keyCore.IsEnum() || translator.HasCustomCaster(keyCore);
++                    bool valDirect = valCore.IsEnum() || translator.HasCustomCaster(valCore);
 +                    try
 +                    {
 +                        while (LuaAPI.lua_next(L, idx) != 0)
@@ -970,7 +1069,7 @@
                      }
                      return dic;
                  };
-@@ -633,6 +630,11 @@
+@@ -633,6 +671,11 @@
                      if (!LuaAPI.lua_istable(L, idx))
                      {
                          return null;
@@ -982,15 +1081,59 @@
                      }
  
                      obj = target == null ? Activator.CreateInstance(type) : target;
-@@ -669,8 +671,9 @@
+@@ -669,23 +712,31 @@
                          }
                          LuaAPI.lua_pop(L, 1);
                      }*/
 -                    foreach (FieldInfo field in type.GetFields())
 -                    {
-+                    foreach (FieldInfo field in type.GetFields(BindingFlags.Public | BindingFlags.Instance))
+-                        LuaAPI.xlua_pushasciistring(L, field.Name);
+-                        LuaAPI.lua_rawget(L, idx);
+-                        if (!LuaAPI.lua_isnil(L, -1))
+-                        {
+-                            try
++                    try
 +                    {
-+                        if (field.IsInitOnly || field.IsLiteral) continue;
-                         LuaAPI.xlua_pushasciistring(L, field.Name);
-                         LuaAPI.lua_rawget(L, idx);
-                         if (!LuaAPI.lua_isnil(L, -1))
++                        foreach (FieldInfo field in type.GetFields(BindingFlags.Public | BindingFlags.Instance))
++                        {
++                            if (field.IsInitOnly || field.IsLiteral) continue;
++                            LuaAPI.xlua_pushasciistring(L, field.Name);
++                            LuaAPI.lua_rawget(L, idx);
++                            if (!LuaAPI.lua_isnil(L, -1))
+                             {
+-                                field.SetValue(obj, GetCaster(field.FieldType)(L, n + 1,
+-                                        target == null || field.FieldType.IsPrimitive() || field.FieldType == typeof(string) ? null : field.GetValue(obj)));
++                                try
++                                {
++                                    field.SetValue(obj, GetCaster(field.FieldType)(L, n + 1,
++                                            target == null || field.FieldType.IsPrimitive() || field.FieldType == typeof(string) ? null : field.GetValue(obj)));
++                                }
++                                catch (Exception e)
++                                {
++                                    throw new Exception("exception in tran " + field.Name + ", msg=" + e.Message);
++                                }
+                             }
+-                            catch (Exception e)
+-                            {
+-                                throw new Exception("exception in tran " + field.Name + ", msg=" + e.Message);
+-                            }
+-                        }
+-                        LuaAPI.lua_pop(L, 1);
++                            LuaAPI.lua_pop(L, 1);
++                        }
++                    }
++                    finally
++                    {
++                        LuaAPI.lua_settop(L, n);
+                     }
+ 
+                     return obj;
+@@ -726,6 +777,8 @@
+             {
+                 oc = genCaster(type);
+                 castersMap.Add(type, oc);
++                if (derivedCasterTypes == null) derivedCasterTypes = new HashSet<Type>();
++                derivedCasterTypes.Add(type);
+             }
+             return oc;
+         }
