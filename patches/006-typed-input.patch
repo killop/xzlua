@@ -493,7 +493,20 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -334,7 +423,9 @@
+@@ -326,6 +415,12 @@
+ 
+         int max_check_per_tick = 20;
+ 
++        public int MaxCheckPerTick
++        {
++            get { return max_check_per_tick; }
++            set { max_check_per_tick = value > 0 ? value : 1; }
++        }
++
+         static bool ObjectValidCheck(object obj)
+         {
+             return (!(obj is UnityEngine.Object)) ||  ((obj as UnityEngine.Object) != null);
+@@ -334,7 +429,9 @@
          Func<object, bool> object_valid_checker = new Func<object, bool>(ObjectValidCheck);
  #endif
  
@@ -504,7 +517,7 @@
          {
  #if THREAD_SAFE || HOTFIX_ENABLE
              lock (luaEnvLock)
-@@ -343,15 +434,15 @@
+@@ -343,15 +440,15 @@
                  var _L = L;
                  lock (refQueue)
                  {
@@ -523,7 +536,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -371,22 +462,49 @@
+@@ -371,53 +468,112 @@
  #endif
                  var _L = L;
                  int oldTop = LuaAPI.lua_gettop(_L);
@@ -567,29 +580,51 @@
 +            }
 +#endif
 +        }
++
++        public bool ThrowOnUntrackedDelegatesOnDispose { get; set; } = true;
  
          public void Dispose()
          {
+-            FullGc();
 +            if (disposed) return;
-+            ThrowIfUntrackedDelegatesAlive();
-+            DetachEvents();
-+#if THREAD_SAFE || HOTFIX_ENABLE
-+            lock (luaEnvLock)
++            if (ThrowOnUntrackedDelegatesOnDispose)
 +            {
-+                if (disposed) return;
-+                RunFullGcProtected();
++                ThrowIfUntrackedDelegatesAlive();
 +            }
++            try
++            {
++                DetachEvents();
++#if THREAD_SAFE || HOTFIX_ENABLE
++                lock (luaEnvLock)
++                {
++                    if (!disposed) RunFullGcProtected();
++                }
 +#else
-             FullGc();
++                if (!disposed) FullGc();
 +#endif
++                System.GC.Collect();
++                System.GC.WaitForPendingFinalizers();
++            }
++            finally
++            {
++                if (!disposed)
++                {
++                    Dispose(true);
++                }
++            }
++
              System.GC.Collect();
              System.GC.WaitForPendingFinalizers();
- 
-@@ -398,26 +516,44 @@
+-
+-            Dispose(true);
+-
+-            System.GC.Collect();
+-            System.GC.WaitForPendingFinalizers();
+         }
  
          public virtual void Dispose(bool dispose)
          {
-+            Dispose(dispose, false);
++            Dispose(dispose, !ThrowOnUntrackedDelegatesOnDispose);
 +        }
 +
 +        public void Dispose(bool dispose, bool clearDelegateBridges)
@@ -604,6 +639,7 @@
 +
 +                if (clearDelegateBridges)
 +                {
++                    DetachEvents();
 +                    translator.ClearDelegateBridges();
 +                }
  
@@ -618,6 +654,7 @@
  
                  LuaAPI.lua_close(L);
 +                globalRef = -1;
++                _G = null;
 +                translator.ReleaseBindings();
                  translator = null;
  
@@ -632,7 +669,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -450,13 +586,61 @@
+@@ -450,13 +606,61 @@
              public bool IsDelegate;
          }
  
@@ -696,7 +733,7 @@
              }
          }
  
-@@ -469,6 +653,13 @@
+@@ -469,6 +673,13 @@
              local load_assembly = xlua.load_assembly
  
              function metatable:__index(key) 
@@ -710,7 +747,7 @@
                  local fqn = rawget(self,'.fqn')
                  fqn = ((fqn and fqn .. '.') or '') .. key
  
-@@ -597,12 +788,30 @@
+@@ -597,12 +808,30 @@
          public delegate byte[] CustomLoader(ref string filepath);
  
          internal List<CustomLoader> customLoaders = new List<CustomLoader>();
@@ -742,7 +779,7 @@
          }
  
          internal Dictionary<string, LuaCSFunction> buildin_initer = new Dictionary<string, LuaCSFunction>();
-@@ -687,7 +896,7 @@
+@@ -687,7 +916,7 @@
              lock (luaEnvLock)
              {
  #endif
@@ -751,7 +788,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -723,7 +932,7 @@
+@@ -723,7 +952,7 @@
              lock (luaEnvLock)
              {
  #endif

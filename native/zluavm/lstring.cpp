@@ -116,6 +116,13 @@ void luaS_clearcache (global_State *g) {
       g->zlua_cs_str_key[i] = NULL;
     }
   }
+  if (g->zlua_longk_cache != NULL) {
+    for (i = 0; i < (int)ZLUA_LONGK_CACHE_SIZE; i++) {
+      TString *ts = g->zlua_longk_cache[i];
+      if (ts != NULL && iswhite(ts))
+        g->zlua_longk_cache[i] = NULL;
+    }
+  }
 #endif
 }
 
@@ -217,6 +224,54 @@ TString *luaS_newlstr (lua_State *L, const char *str, size_t l) {
     memcpy(getstr(ts), str, l * sizeof(char));
     return ts;
   }
+}
+
+
+/*
+** Load-time deduplication for 41..256 byte string literals (asset paths,
+** localization keys, C# type names) without changing runtime LUAI_MAXSHORTLEN.
+** Weakly swept by luaS_clearcache so dead constants are reclaimed by GC.
+*/
+TString *luaS_intern_long_const (lua_State *L, const char *str, size_t l) {
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+  if (l > LUAI_MAXSHORTLEN && l <= ZLUA_LONGK_MAX_LEN) {
+    global_State *g = G(L);
+    if (g->zlua_longk_cache == NULL) {
+      size_t bytes = (size_t)ZLUA_LONGK_CACHE_SIZE * sizeof(TString *);
+      TString **tab = cast(TString **, (*g->frealloc)(g->ud, NULL, 0, bytes));
+      if (tab == NULL)
+        return luaS_newlstr(L, str, l);
+      memset(tab, 0, bytes);
+      g->zlua_longk_cache = tab;
+    }
+    unsigned int h = luaS_hash(str, l, g->seed);
+    unsigned int mask = ZLUA_LONGK_CACHE_SIZE - 1u;
+    int emptySlot = -1;
+    int probe;
+    for (probe = 0; probe < 4; probe++) {
+      unsigned int idx = (h + (unsigned int)probe) & mask;
+      TString *ts = g->zlua_longk_cache[idx];
+      if (ts == NULL) {
+        if (emptySlot < 0) emptySlot = (int)idx;
+      }
+      else if (ts->u.lnglen == l && memcmp(getstr(ts), str, l) == 0) {
+        if (isdead(g, ts))
+          changewhite(ts);
+        return ts;
+      }
+    }
+    TString *ts = luaS_createlngstrobj(L, l);
+    memcpy(getstr(ts), str, l);
+    ts->hash = h;
+    ts->extra = 1;  /* hash already computed */
+    if (g->zlua_longk_cache != NULL) {
+      unsigned int dst = (emptySlot >= 0) ? (unsigned int)emptySlot : (h & mask);
+      g->zlua_longk_cache[dst] = ts;
+    }
+    return ts;
+  }
+#endif
+  return luaS_newlstr(L, str, l);
 }
 
 

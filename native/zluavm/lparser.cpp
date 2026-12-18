@@ -537,6 +537,9 @@ static void open_func (LexState *ls, FuncState *fs, BlockCnt *bl) {
   fs->freereg = 0;
   fs->nk = 0;
   fs->np = 0;
+  fs->prevline = 0;
+  fs->nabslineinfo = 0;
+  fs->iwthabs = 0;
   fs->nups = 0;
   fs->nlocvars = 0;
   fs->nactvar = 0;
@@ -557,8 +560,10 @@ static void close_func (LexState *ls) {
   leaveblock(fs);
   luaM_reallocvector(L, f->code, f->sizecode, fs->pc, Instruction);
   f->sizecode = fs->pc;
-  luaM_reallocvector(L, f->lineinfo, f->sizelineinfo, fs->pc, int);
+  luaM_reallocvector(L, f->lineinfo, f->sizelineinfo, fs->pc, ls_byte);
   f->sizelineinfo = fs->pc;
+  luaM_reallocvector(L, f->abslineinfo, f->sizeabslineinfo, fs->nabslineinfo, AbsLineInfo);
+  f->sizeabslineinfo = fs->nabslineinfo;
   luaM_reallocvector(L, f->k, f->sizek, fs->nk, TValue);
   f->sizek = fs->nk;
   luaM_reallocvector(L, f->p, f->sizep, fs->np, Proto *);

@@ -125,6 +125,9 @@ LUA_API void zlua_on_table_mutated (lua_State *L, Table *h);
 LUA_API uint32_t zlua_table_get_mutation_version (lua_State *L, int tableRef);
 LUA_API int zlua_fast_try_push_cs_str (lua_State *L, const void *csStr);
 LUA_API void zlua_fast_store_cs_str_top (lua_State *L, const void *csStr);
+LUA_API int xzlua_trim_ic (lua_State *L);
+LUA_API int xzlua_freeze (lua_State *L);
+LUA_API int xzlua_freeze_protos (lua_State *L);
 #endif
 
 /* Single-lookup strict primitive pops (avoids double index2addr on hot bridges). */

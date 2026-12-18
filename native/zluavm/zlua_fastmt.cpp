@@ -205,11 +205,51 @@ LUA_API void *zlua_box_zvec_to_udata (lua_State *L, int idx, const void *hdrTemp
 #endif
 #endif
 
+ZLuaMtCache *zlua_mt_ensure_cache (lua_State *L, Table *t) {
+  global_State *g = G(L);
+  if (t->zlua_mt_slot != 0)
+    return &g->zlua_mt_caches[t->zlua_mt_slot];
+  if (g->zlua_mt_cache_free != 0) {
+    uint32_t slot = g->zlua_mt_cache_free;
+    ZLuaMtCache *mc = &g->zlua_mt_caches[slot];
+    g->zlua_mt_cache_free = (uint32_t)ivalue(&mc->zlua_index);
+    setnilvalue(&mc->zlua_index);
+    setnilvalue(&mc->zlua_newindex);
+    t->zlua_mt_slot = (uint16_t)slot;
+    return mc;
+  }
+  if (g->zlua_mt_cache_len >= 65535u)
+    return NULL;
+  if (g->zlua_mt_caches == NULL || g->zlua_mt_cache_len >= g->zlua_mt_cache_cap) {
+    uint32_t newCap = g->zlua_mt_cache_cap ? g->zlua_mt_cache_cap * 2u : 32u;
+    if (newCap > 65535u) newCap = 65535u;
+    size_t oldSz = (size_t)g->zlua_mt_cache_cap * sizeof(ZLuaMtCache);
+    size_t newSz = (size_t)newCap * sizeof(ZLuaMtCache);
+    ZLuaMtCache *nc = (ZLuaMtCache *)(*g->frealloc)(g->ud, g->zlua_mt_caches, oldSz, newSz);
+    if (nc == NULL)
+      return NULL;
+    g->zlua_mt_caches = nc;
+    g->zlua_mt_cache_cap = newCap;
+    if (g->zlua_mt_cache_len == 0) {
+      setnilvalue(&nc[0].zlua_index);
+      setnilvalue(&nc[0].zlua_newindex);
+      g->zlua_mt_cache_len = 1;
+    }
+  }
+  uint32_t slot = g->zlua_mt_cache_len++;
+  ZLuaMtCache *mc = &g->zlua_mt_caches[slot];
+  setnilvalue(&mc->zlua_index);
+  setnilvalue(&mc->zlua_newindex);
+  t->zlua_mt_slot = (uint16_t)slot;
+  return mc;
+}
+
 LUA_API void zlua_mt_seal_kind (lua_State *L, int mtIndex, int kind) {
   Table *mt;
   const TValue *idx;
   const TValue *nidx;
   TValue *o;
+  ZLuaMtCache *mc;
   lua_lock(L);
   o = zlua_index2value(L, mtIndex);
   api_check(L, ttistable(o), "table expected");
@@ -224,8 +264,13 @@ LUA_API void zlua_mt_seal_kind (lua_State *L, int mtIndex, int kind) {
     lua_unlock(L);
     luaL_error(L, "zlua_mt_seal: __newindex must be a table");
   }
-  setobj(L, &mt->zlua_index, idx);
-  setobj(L, &mt->zlua_newindex, nidx);
+  mc = zlua_mt_ensure_cache(L, mt);
+  if (mc == NULL) {
+    lua_unlock(L);
+    luaL_error(L, "zlua_mt_seal: metatable cache exhausted");
+  }
+  setobj(L, &mc->zlua_index, idx);
+  setobj(L, &mc->zlua_newindex, nidx);
   luaC_barrierback(L, mt, idx);
   luaC_barrierback(L, mt, nidx);
   mt->zlua_mt_kind = (lu_byte)kind;
@@ -245,13 +290,15 @@ LUA_API void zlua_mt_seal (lua_State *L, int mtIndex) {
 /* Also used by atomic GC. Do not allocate, call Lua or touch the stack.
 ** A sealed metatable can itself supply another type's member table. */
 static void zlua_invalidate_table (lua_State *L, Table *h, int unseal) {
+  global_State *g = G(L);
   if (h->zlua_ic_cached & ZLUA_WATCH_SOURCE) {
     // Private binding tables are not metatables. Their otherwise unused
     // newindex slot keeps the owning metatable alive until revocation.
     h->zlua_ic_cached &= ~ZLUA_WATCH_SOURCE;
-    if (ttistable(&h->zlua_newindex)) {
-      Table *owner = hvalue(&h->zlua_newindex);
-      setnilvalue(&h->zlua_newindex);
+    ZLuaMtCache *mc = zlua_mt_cache(g, h);
+    if (mc != NULL && ttistable(&mc->zlua_newindex)) {
+      Table *owner = hvalue(&mc->zlua_newindex);
+      setnilvalue(&mc->zlua_newindex);
       if (owner->zlua_ic_cached & ZLUA_WATCH_XLUA)
         zlua_invalidate_table(L, owner, 1);
       else
@@ -264,8 +311,16 @@ static void zlua_invalidate_table (lua_State *L, Table *h, int unseal) {
   }
   if (unseal) {
     h->zlua_mt_kind = 0;
-    setnilvalue(&h->zlua_index);
-    setnilvalue(&h->zlua_newindex);
+    ZLuaMtCache *mc = zlua_mt_cache(g, h);
+    if (mc != NULL) {
+      setnilvalue(&mc->zlua_index);
+      setnilvalue(&mc->zlua_newindex);
+    }
+  }
+  if (h->zlua_mt_slot != 0) {
+    ZLuaMtCache *mc = zlua_mt_cache(g, h);
+    if (mc != NULL && ttisnil(&mc->zlua_index) && ttisnil(&mc->zlua_newindex))
+      zlua_mt_release_cache(g, h);
   }
   if (unseal || (h->zlua_ic_cached & ZLUA_WATCH_VERSION))
     zlua_table_advance_version(L, h);
@@ -273,14 +328,18 @@ static void zlua_invalidate_table (lua_State *L, Table *h, int unseal) {
     return;
 
 #if ZLUA_VM_INLINE_VEC
-  global_State *g = G(L);
   for (int i = 1; i < g->zlua_vtype_count; ++i) {
     Table *mt = g->zlua_vtypes[i].mt;
     if (mt == h && unseal)
       g->zlua_vtypes[i].flags = 0;
-    else if (!mt || !mt->zlua_mt_kind ||
-             (hvalue(&mt->zlua_index) != h && hvalue(&mt->zlua_newindex) != h))
-      continue;
+    else {
+      if (!mt || !mt->zlua_mt_kind) continue;
+      const TValue *mtIdx = zlua_mt_index(g, mt);
+      const TValue *mtNewIdx = zlua_mt_newindex(g, mt);
+      if ((!ttistable(mtIdx) || hvalue(mtIdx) != h) &&
+          (!ttistable(mtNewIdx) || hvalue(mtNewIdx) != h))
+        continue;
+    }
     /* Force all affected vector accesses through the updated bindings. */
     memset(g->zlua_vtypes[i].fieldChar, 0, sizeof(g->zlua_vtypes[i].fieldChar));
   }
@@ -342,6 +401,303 @@ LUA_API void zlua_fast_store_cs_str_top (lua_State *L, const void *csStr) {
   g->zlua_cs_str_key[slot] = csStr;
   g->zlua_cs_str_val[slot] = tsvalue(tv);
 }
+static void zlua_mark_thread_protos (lua_State *th) {
+  if (th == NULL || th->stack == NULL) return;
+  for (CallInfo *c = th->ci; c != NULL; c = c->previous) {
+    if (c->func != NULL && ttisLclosure(c->func)) {
+      Proto *p = clLvalue(c->func)->p;
+      if (p != NULL)
+        p->zlua_jit_state |= 0x80u;
+    }
+  }
+}
+
+static void zlua_mark_threads_in_list (GCObject *o) {
+  for (; o != NULL; o = o->next) {
+    if (o->tt == LUA_TTHREAD)
+      zlua_mark_thread_protos(gco2th(o));
+  }
+}
+
+static void zlua_trim_protos_in_list (lua_State *L, GCObject *o,
+                                      lua_Integer *freedProtos,
+                                      lua_Integer *freedBytes) {
+  for (; o != NULL; o = o->next) {
+    if (o->tt == LUA_TPROTO) {
+      Proto *p = gco2p(o);
+      if (p->zlua_jit_state & 0x80u) {
+        p->zlua_jit_state &= (lu_byte)~0x80u;
+      }
+      else if (p->zlua_ic != NULL) {
+        zlua_jit_free_proto(L, p);
+        size_t bytes = sizeof(ZLuaICSlot) * (size_t)p->sizecode;
+        luaM_freearray(L, p->zlua_ic, p->sizecode);
+        p->zlua_ic = NULL;
+        p->zlua_ic_hot = 0;
+        (*freedProtos)++;
+        (*freedBytes) += (lua_Integer)bytes;
+      }
+    }
+  }
+}
+
+LUA_API int xzlua_trim_ic (lua_State *L) {
+  global_State *g = G(L);
+  lua_Integer freedProtos = 0;
+  lua_Integer freedBytes = 0;
+  lua_lock(L);
+  zlua_mark_thread_protos(g->mainthread);
+  if (L != g->mainthread)
+    zlua_mark_thread_protos(L);
+  zlua_mark_threads_in_list(g->allgc);
+  zlua_mark_threads_in_list(g->fixedgc);
+  zlua_trim_protos_in_list(L, g->allgc, &freedProtos, &freedBytes);
+  zlua_trim_protos_in_list(L, g->fixedgc, &freedProtos, &freedBytes);
+  for (GCObject *o = g->allgc; o != NULL; o = o->next) {
+    if (o->tt == LUA_TPROTO)
+      gco2p(o)->zlua_jit_state &= (lu_byte)~0x80u;
+  }
+  for (GCObject *o = g->fixedgc; o != NULL; o = o->next) {
+    if (o->tt == LUA_TPROTO)
+      gco2p(o)->zlua_jit_state &= (lu_byte)~0x80u;
+  }
+  lua_unlock(L);
+  lua_pushinteger(L, freedProtos);
+  lua_pushinteger(L, freedBytes);
+  return 2;
+}
+
+l_noret zlua_frozen_table_error (lua_State *L) {
+  luaG_runerror(L, "attempt to modify frozen read-only table");
+}
+
+static int zlua_freeze_check_val (const TValue *v, int recursive, int *gcClosed,
+                                  Table ***queue, size_t *qlen, size_t *qcap,
+                                  global_State *g, int *oom) {
+  const lu_byte kVisited = 0x20u;
+  if (!iscollectable(v))
+    return 1;
+  GCObject *co = gcvalue(v);
+  if (ttisstring(v))
+    return 1;
+#if ZLUA_VM_INLINE_VEC
+  if (ttis_zvec3key(v))
+    return 1;
+#endif
+  if (ttistable(v)) {
+    Table *child = hvalue(v);
+    if (isgray(child))
+      return 1;
+    if (!recursive) {
+      *gcClosed = 0;
+      return 1;
+    }
+    if (!(child->marked & kVisited)) {
+      if (*qlen >= *qcap) {
+        size_t newCap = (*qcap == 0) ? 32u : (*qcap * 2u);
+        Table **nq = (Table **)(*g->frealloc)(g->ud, *queue,
+                                              (*qcap) * sizeof(Table *),
+                                              newCap * sizeof(Table *));
+        if (nq == NULL) {
+          *oom = 1;
+          *gcClosed = 0;
+          return 0;
+        }
+        *queue = nq;
+        *qcap = newCap;
+      }
+      child->marked |= kVisited;
+      (*queue)[(*qlen)++] = child;
+    }
+    return 1;
+  }
+  if (!isgray(co))
+    *gcClosed = 0;
+  return 1;
+}
+
+static void zlua_tag_fixed_val (const TValue *v) {
+  const lu_byte kPendingFix = 0x10u;
+  if (!iscollectable(v))
+    return;
+  GCObject *co = gcvalue(v);
+  if (iswhite(co))
+    co->marked |= kPendingFix;
+}
+
+LUA_API int xzlua_freeze (lua_State *L) {
+  const lu_byte kPendingFix = 0x10u;
+  const lu_byte kVisited = 0x20u;
+  luaL_checktype(L, 1, LUA_TTABLE);
+  int recursive = lua_toboolean(L, 2);
+  global_State *g = G(L);
+  lua_Integer fixedCount = 0;
+  lua_lock(L);
+  if (g->gcstate != GCSpause)
+    luaC_runtilstate(L, bitmask(GCSpause));
+  TValue *o = zlua_index2value(L, 1);
+  if (!ttistable(o)) {
+    lua_unlock(L);
+    lua_pushvalue(L, 1);
+    lua_pushinteger(L, 0);
+    return 2;
+  }
+  Table *root = hvalue(o);
+  Table **queue = NULL;
+  size_t qlen = 0;
+  size_t qcap = 0;
+  int gcClosed = 1;
+  int oom = 0;
+  queue = (Table **)(*g->frealloc)(g->ud, NULL, 0, 32u * sizeof(Table *));
+  if (queue == NULL) {
+    if (!(root->zlua_ic_cached & ZLUA_WATCH_FROZEN)) {
+      root->zlua_ic_cached |= ZLUA_WATCH_FROZEN;
+      zlua_table_advance_version(L, root);
+      if (root->zlua_ic_cached & ZLUA_WATCH_ADDRESS)
+        zlua_ic_bump_epoch(L);
+    }
+    lua_unlock(L);
+    lua_pushvalue(L, 1);
+    lua_pushinteger(L, 0);
+    return 2;
+  }
+  qcap = 32u;
+  root->marked |= kVisited;
+  queue[qlen++] = root;
+
+  for (size_t qi = 0; qi < qlen; ++qi) {
+    Table *h = queue[qi];
+    if (!(h->zlua_ic_cached & ZLUA_WATCH_FROZEN)) {
+      h->zlua_ic_cached |= ZLUA_WATCH_FROZEN;
+      zlua_table_advance_version(L, h);
+      if (h->zlua_ic_cached & ZLUA_WATCH_ADDRESS)
+        zlua_ic_bump_epoch(L);
+    }
+    if (h->metatable != NULL || h->zlua_mt_kind != 0 || h->zlua_mt_slot != 0 ||
+        tofinalize(h) || (h->zlua_ic_cached & (ZLUA_WATCH_XLUA | ZLUA_WATCH_SOURCE))) {
+      gcClosed = 0;
+    }
+    if (isgray(h))
+      continue;
+    for (unsigned int ai = 0; ai < h->sizearray; ++ai) {
+      if (!ttisnil(&h->array[ai]))
+        zlua_freeze_check_val(&h->array[ai], recursive, &gcClosed, &queue, &qlen, &qcap, g, &oom);
+    }
+    Node *limit = gnode(h, cast(size_t, sizenode(h)));
+    for (Node *n = gnode(h, 0); n < limit; ++n) {
+      if (ttisnil(gval(n))) {
+        if (iscollectable(gkey(n)))
+          setdeadvalue(wgkey(n));
+      }
+      else {
+        zlua_freeze_check_val(gkey(n), recursive, &gcClosed, &queue, &qlen, &qcap, g, &oom);
+        zlua_freeze_check_val(gval(n), recursive, &gcClosed, &queue, &qlen, &qcap, g, &oom);
+      }
+    }
+  }
+
+  if (gcClosed && !oom) {
+    for (size_t qi = 0; qi < qlen; ++qi) {
+      Table *h = queue[qi];
+      h->marked &= (lu_byte)~kVisited;
+      if (iswhite(h)) {
+        h->marked |= kPendingFix;
+        for (unsigned int ai = 0; ai < h->sizearray; ++ai) {
+          if (!ttisnil(&h->array[ai]))
+            zlua_tag_fixed_val(&h->array[ai]);
+        }
+        Node *limit = gnode(h, cast(size_t, sizenode(h)));
+        for (Node *n = gnode(h, 0); n < limit; ++n) {
+          if (!ttisnil(gval(n))) {
+            zlua_tag_fixed_val(gkey(n));
+            zlua_tag_fixed_val(gval(n));
+          }
+        }
+      }
+    }
+    GCObject **pp = &g->allgc;
+    while (*pp != NULL) {
+      GCObject *co = *pp;
+      if (co->marked & kPendingFix) {
+        *pp = co->next;
+        co->marked = 0;  /* gray forever on fixedgc */
+        co->next = g->fixedgc;
+        g->fixedgc = co;
+        fixedCount++;
+      }
+      else {
+        pp = &co->next;
+      }
+    }
+  }
+  else {
+    for (size_t qi = 0; qi < qlen; ++qi)
+      queue[qi]->marked &= (lu_byte)~kVisited;
+  }
+
+  (*g->frealloc)(g->ud, queue, qcap * sizeof(Table *), 0);
+  lua_unlock(L);
+  lua_pushvalue(L, 1);
+  lua_pushinteger(L, fixedCount);
+  return 2;
+}
+
+LUA_API int xzlua_freeze_protos (lua_State *L) {
+  const lu_byte kPendingFix = 0x10u;
+  global_State *g = G(L);
+  lua_Integer fixedCount = 0;
+  lua_lock(L);
+  if (g->gcstate != GCSpause)
+    luaC_runtilstate(L, bitmask(GCSpause));
+  for (GCObject *co = g->allgc; co != NULL; co = co->next) {
+    if (co->tt != LUA_TPROTO)
+      continue;
+    Proto *p = gco2p(co);
+    int closed = 1;
+    for (int i = 0; i < p->sizek; ++i) {
+      if (iscollectable(&p->k[i]) && !ttisstring(&p->k[i])) {
+        closed = 0;
+        break;
+      }
+    }
+    if (!closed)
+      continue;
+    p->cache = NULL;
+    p->zlua_jit_state |= 0x40u;  /* frozen proto: pushclosure will never repopulate p->cache */
+    co->marked |= kPendingFix;
+    if (p->source != NULL && iswhite(p->source))
+      p->source->marked |= kPendingFix;
+    for (int i = 0; i < p->sizek; ++i) {
+      if (ttisstring(&p->k[i]) && iswhite(tsvalue(&p->k[i])))
+        tsvalue(&p->k[i])->marked |= kPendingFix;
+    }
+    for (int i = 0; i < p->sizelocvars; ++i) {
+      if (p->locvars[i].varname != NULL && iswhite(p->locvars[i].varname))
+        p->locvars[i].varname->marked |= kPendingFix;
+    }
+    for (int i = 0; i < p->sizeupvalues; ++i) {
+      if (p->upvalues[i].name != NULL && iswhite(p->upvalues[i].name))
+        p->upvalues[i].name->marked |= kPendingFix;
+    }
+  }
+  GCObject **pp = &g->allgc;
+  while (*pp != NULL) {
+    GCObject *co = *pp;
+    if (co->marked & kPendingFix) {
+      *pp = co->next;
+      co->marked = 0;  /* gray forever on fixedgc */
+      co->next = g->fixedgc;
+      g->fixedgc = co;
+      fixedCount++;
+    }
+    else {
+      pp = &co->next;
+    }
+  }
+  lua_unlock(L);
+  lua_pushinteger(L, fixedCount);
+  return 1;
+}
 #endif
 
 LUA_API void zlua_mt_unseal (lua_State *L, int mtIndex) {
@@ -354,8 +710,7 @@ LUA_API void zlua_mt_unseal (lua_State *L, int mtIndex) {
     zlua_invalidate_table(L, mt, 1);
 #else
     mt->zlua_mt_kind = 0;
-    setnilvalue(&mt->zlua_index);
-    setnilvalue(&mt->zlua_newindex);
+    zlua_mt_release_cache(G(L), mt);
 #endif
   }
   lua_unlock(L);

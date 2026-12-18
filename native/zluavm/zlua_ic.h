@@ -93,6 +93,10 @@ typedef enum ZLuaICKind {
   XZ_IC_ACCESSOR = 45
 } ZLuaICKind;
 
+/* Lazy IC warm-up thresholds: cold functions pay 0 bytes for zlua_ic. */
+#define ZLUA_IC_HOT_THRESHOLD  16u
+#define ZLUA_IC_LOOP_THRESHOLD 4u
+
 /*
 ** Compact 64-byte (1 cache line) per-PC inline cache + JIT type feedback entry.
 ** Guarded by epoch == G(L)->zlua_ic_epoch (invalidated on metatable mutation or cached table/closure GC).
@@ -102,16 +106,24 @@ typedef struct ZLuaICSlot {
   uint8_t  kind;        /* ZLuaICKind */
   uint8_t  flags;       /* bit0: isLeaf, bit1: isReadOnly, bit2: tableCallOnly (CTOR_F3), bits 3..7: access plan */
   uint16_t aux16;       /* extra metadata (e.g. payloadSize / list versionOffset / event opChar) */
-  uint32_t u32A;        /* field offset / table shape_ver / list itemsOffset / mt->__index shape_ver */
-  uint32_t u32B;        /* extra offset (e.g. list sizeOffset) / mtRef / vtype fullTt */
+  union {
+    struct {
+      uint32_t u32A;    /* field offset / table shape_ver / list itemsOffset / mt->__index shape_ver */
+      uint32_t u32B;    /* extra offset (e.g. list sizeOffset) / mtRef / vtype fullTt */
+    };
+    const void *ptrG;   /* exact arg0 Il2CppClass* (ZLUA_IC_CALL_INST_OBJ_R4 only; exclusive with u32A/u32B) */
+  };
   const void *ptrA;     /* guard pointer: Table* (mt or Lua table) or CClosure* */
   const void *ptrB;     /* target: TValue* slot / staticAddr / fnPtr / expected List klass */
   const void *ptrC;     /* secondary: MethodInfo* / klass */
   const void *ptrD;     /* receiver Table* mt */
   const void *ptrE;     /* arg0 Table* mt (for OBJ param methods) / key TString* / eventContext */
   const void *ptrF;     /* exact receiver Il2CppClass* (virtual/interface/List/SZArray/supertype-facade guard) */
-  const void *ptrG;     /* exact arg0 Il2CppClass* (for ZLUA_IC_CALL_INST_OBJ_R4 guard) */
 } ZLuaICSlot;
+
+#if defined(__cplusplus)
+static_assert(sizeof(void *) != 8 || sizeof(ZLuaICSlot) == 64, "ZLuaICSlot must stay 64 bytes on 64-bit");
+#endif
 
 /* An indexed access is valid only with the concrete receiver type. List
 ** stores also need _version so they have the same effect as set_Item. */

@@ -91,7 +91,7 @@ class P0EliminationGatesTest(unittest.TestCase):
             self.assertTrue(report['engines'][eng]['ok'], f'{eng} ASan fault harness failed')
             self.assertIn('Suite 12', report['engines'][eng]['output'])
             self.assertIn('Suite 15', report['engines'][eng]['output'])
-            self.assertIn('ALL 15 HELL-MODE ASAN SUITES PASSED', report['engines'][eng]['output'])
+            self.assertIn('ALL 16 HELL-MODE ASAN SUITES PASSED', report['engines'][eng]['output'])
 
     def test_ndk_clang_strict_ub_audit(self):
         try:

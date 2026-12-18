@@ -56,6 +56,9 @@ static constexpr int LUA_GCSTEP = 5;
 
 struct LuaApi {
     lua_State *(*newstate)(lua_Alloc f, void *ud);
+    lua_State *(*newstate_default)();
+    int (*alloc_stats)(lua_State *L, size_t *outSlabs, size_t *outSlabBytes, size_t *outUsedBlocks);
+    const void *(*topointer)(lua_State *L, int idx);
     void (*openlibs)(lua_State *L);
     void (*close)(lua_State *L);
     int (*gettop)(lua_State *L);
@@ -152,6 +155,9 @@ static void loadSym(DynLibHandle mod, const char *name, T &out) {
 
 static void loadLuaApi(DynLibHandle mod) {
     loadSym(mod, "lua_newstate", G_API.newstate);
+    loadSym(mod, "luaL_newstate", G_API.newstate_default);
+    loadSym(mod, "xzlua_alloc_stats", G_API.alloc_stats);
+    loadSym(mod, "lua_topointer", G_API.topointer);
     loadSym(mod, "luaL_openlibs", G_API.openlibs);
     loadSym(mod, "lua_close", G_API.close);
     loadSym(mod, "lua_gettop", G_API.gettop);
@@ -2366,7 +2372,7 @@ static void suite13_review_0223_regressions(int expectInline) {
         uint64_t icBefore = G_API.layout_count(env.L, 0);
         const char *probeClean =
             "function readClean13b() return A.StaticInt end\n"
-            "for round = 1, 5 do\n"
+            "for round = 1, 20 do\n"
             "  assert(readClean13b() == 42, '13b clean static read != 42')\n"
             "end\n";
         REQUIRE(runLua(env.L, probeClean) == 0, "13b clean static IC probe failed!");
@@ -2555,7 +2561,7 @@ static void suite14_review_0224_regressions(int expectInline) {
         uint64_t icBefore14b = G_API.layout_count(env.L, 0);
         const char *warm14b =
             "function readA14b() return SwapA.StaticInt end\n"
-            "for i = 1, 5 do\n"
+            "for i = 1, 20 do\n"
             "  assert(readA14b() == 111, '14b pre-swap readA != 111')\n"
             "end\n";
         REQUIRE(runLua(env.L, warm14b) == 0, "14b pre-swap warmup failed!");
@@ -2774,6 +2780,313 @@ static void suite15_review_0225_regressions(int expectInline) {
     REQUIRE(G_MOCK.activeFixed.empty(), "Suite 15 leaked il2cpp_gc_alloc_fixed!");
 }
 
+// ---------------------------------------------------------------------------
+// SUITE 16: v0.2.28 Memory & VM Slimming Regressions (#9-#15)
+// ---------------------------------------------------------------------------
+static void suite16_memory_and_vm_0228(int expectInline) {
+    std::printf("  [Suite 16] v0.2.28 Memory & VM (#13 Slab, #10 Table 64B, #11 Lazy IC/trim_ic, #9 Node 32B vec3 keys, #12 1B lineinfo, #14 long-const dedup, #15 freeze)...\n");
+
+    // 16a (#13): luaL_newstate -> xzlua_newstate() alloc/realloc/GC/close lifecycle
+    {
+        lua_State *L = G_API.newstate_default();
+        REQUIRE(L != nullptr, "16a luaL_newstate() returned null!");
+        G_API.openlibs(L);
+        G_API.open_xlua(L);
+        G_API.settop(L, 0);
+        size_t slabs0 = 0, bytes0 = 0, used0 = 0;
+        int slabActive = G_API.alloc_stats(L, &slabs0, &bytes0, &used0);
+        REQUIRE(runLua(L,
+            "local t = {}\n"
+            "for i = 1, 4000 do\n"
+            "  t[i] = { a = i, b = i * 2, s = 'k_' .. i }\n"
+            "end\n"
+            "local big = {}\n"
+            "for i = 1, 2000 do big[i] = i end\n"
+            "assert(t[4000].a == 4000 and big[2000] == 2000)\n"
+            "t = nil; big = nil\n"
+            "collectgarbage('collect')\n"
+            "collectgarbage('collect')\n") == 0, "16a Slab alloc/GC script failed!");
+        size_t slabs1 = 0, bytes1 = 0, used1 = 0;
+        int slabActive1 = G_API.alloc_stats(L, &slabs1, &bytes1, &used1);
+        REQUIRE(slabActive1 == slabActive, "16a slabActive changed unexpectedly!");
+        if (slabActive) {
+            REQUIRE(slabs1 >= 1 && bytes1 >= 16384 && (bytes1 % 16384) == 0,
+                    "16a Slab stats invariant violated!");
+        }
+        G_API.close(L);
+    }
+
+    // 16b (#10 & #11): Table 64B side-table mt cache + Lazy IC + xlua.trim_ic() active-frame/coroutine safety
+    {
+        TestEnv env;
+        env.create();
+        REQUIRE(runLua(env.L,
+            "-- 1. Cold functions must not allocate zlua_ic\n"
+            "local colds = {}\n"
+            "for i = 1, 60 do\n"
+            "  colds[i] = load('local x = ...; return (x or 0) + ' .. i)\n"
+            "  assert(colds[i](10) == 10 + i)\n"
+            "end\n"
+            "local fp0, fb0 = xlua.trim_ic()\n"
+            "assert(fp0 == 0 and fb0 == 0, '16b cold funcs allocated IC: ' .. tostring(fp0))\n"
+            "-- 2. Hot function (>= 16 calls) & single-call loop (>= 4 iters) warm up IC\n"
+            "local function hotFn(a) local t = { v = a }; return t.v + 1 end\n"
+            "for i = 1, 24 do assert(hotFn(i) == i + 1) end\n"
+            "local function loopFn(n)\n"
+            "  local s = 0\n"
+            "  for i = 1, n do s = s + i end\n"
+            "  return s\n"
+            "end\n"
+            "assert(loopFn(120) == 7260)\n"
+            "-- 3. trim_ic() from inside an active hot function AND while a hot coroutine is suspended\n"
+            "local co = coroutine.create(function()\n"
+            "  local acc = 0\n"
+            "  for i = 1, 40 do\n"
+            "    acc = acc + i\n"
+            "    if i == 20 then coroutine.yield(acc) end\n"
+            "  end\n"
+            "  return acc\n"
+            "end)\n"
+            "local ok1, mid = coroutine.resume(co)\n"
+            "assert(ok1 and mid == 210)\n"
+            "local function activeCaller()\n"
+            "  local s = 0\n"
+            "  for i = 1, 20 do s = s + i end\n"
+            "  local p, b = xlua.trim_ic()\n"
+            "  for i = 1, 20 do s = s + i end\n"
+            "  return s, p, b\n"
+            "end\n"
+            "local as, ap, ab = activeCaller()\n"
+            "assert(as == 420)\n"
+            "local ok2, fin = coroutine.resume(co)\n"
+            "assert(ok2 and fin == 820)\n"
+            "local fp1, fb1 = xlua.trim_ic()\n"
+            "-- Re-calling trimmed hotFn & loopFn must still work cleanly\n"
+            "assert(hotFn(99) == 100 and loopFn(120) == 7260)\n"
+            "_G.__16b_freed = ap + fp1\n"
+            "_G.__16b_bytes = ab + fb1\n") == 0, "16b Lazy IC / trim_ic test failed!");
+        G_API.getglobal(env.L, "__16b_freed");
+        int isnum = 0;
+        lua_Integer freed = G_API.tointegerx(env.L, -1, &isnum);
+        G_API.settop(env.L, 0);
+        if (expectInline) {
+            REQUIRE(isnum && freed >= 2, "16b expected xlua.trim_ic() to reclaim >= 2 hot protos on E1/E2!");
+        } else {
+            REQUIRE(isnum && freed == 0, "16b expected xlua.trim_ic() to return 0 on D+!");
+        }
+        env.destroy();
+    }
+
+    // 16c (#9): Node 32B transparent ZVec3Key boxing/unboxing + inline Node.i_val + weak-key table
+    if (expectInline) {
+        TestEnv env;
+        env.create();
+        auto makeVecTag = [&](int dims, const char *clsName) -> int {
+            G_API.createtable(env.L, 0, 2);
+            G_API.createtable(env.L, 0, 2);
+            G_API.pushnil(env.L);
+            G_API.pushcclosure(env.L, dummyCtor, 1);
+            G_API.setfield(env.L, -2, "__call");
+            G_API.setmetatable(env.L, -2);
+            G_API.vector_class(env.L, -1, dims);
+            G_API.setglobal(env.L, clsName);
+            G_API.createtable(env.L, 0, 4);
+            G_API.pushnil(env.L);
+            G_API.pushcclosure(env.L, mockVec3Index, 1);
+            G_API.setfield(env.L, -2, "__index");
+            int mtRef = G_API.ref(env.L, LUA_REGISTRYINDEX);
+            return G_API.vector_tag(env.L, mtRef, dims);
+        };
+        int vtag3 = makeVecTag(3, "Vec3Cls16c");
+        REQUIRE(vtag3 > 0, "16c vector_tag(3) failed");
+        int vtag2 = makeVecTag(2, "Vec2Cls16c");
+        REQUIRE(vtag2 > 0, "16c vector_tag(2) failed");
+
+        G_API.createtable(env.L, 0, 8);
+        for (int i = 1; i <= 40; ++i) {
+            REQUIRE(G_API.write_vector(env.L, 0, vtag3, (float)i, (float)(i * 2), (float)(i * 3)) != 0, "16c write v3");
+            G_API.rawseti(env.L, -2, i);
+        }
+        G_API.setglobal(env.L, "vecs3");
+        REQUIRE(G_API.write_vector(env.L, 0, vtag3, 1.0f, 2.0f, 3.0f) != 0, "16c write dup");
+        G_API.setglobal(env.L, "v1_dup");
+        REQUIRE(G_API.write_vector(env.L, 0, vtag2, 7.0f, 8.0f, 0.0f) != 0, "16c write v2a");
+        G_API.setglobal(env.L, "v2a");
+        REQUIRE(G_API.write_vector(env.L, 0, vtag2, 7.0f, 8.0f, 0.0f) != 0, "16c write v2b");
+        G_API.setglobal(env.L, "v2b");
+
+        REQUIRE(runLua(env.L,
+            "local map = {}\n"
+            "for i = 1, 40 do map[vecs3[i]] = i * 10 end\n"
+            "assert(map[v1_dup] == 10, '16c vec3 key lookup by equal value failed!')\n"
+            "map[v1_dup] = 999\n"
+            "assert(map[vecs3[1]] == 999, '16c vec3 key overwrite failed!')\n"
+            "map[v2a] = 777\n"
+            "assert(map[v2b] == 777, '16c vec2 key lookup failed!')\n"
+            "-- pairs() must unbox ZVec3Key back to real inline vec3 with readable .x/.y/.z\n"
+            "local count, sumZ = 0, 0\n"
+            "for k, v in pairs(map) do\n"
+            "  count = count + 1\n"
+            "  if v ~= 777 then\n"
+            "    assert(k.x * 3 == k.z and k.x * 2 == k.y, '16c unboxed vec3 key corrupted!')\n"
+            "    sumZ = sumZ + k.z\n"
+            "  else\n"
+            "    assert(k.x == 7 and k.y == 8, '16c vec2 key corrupted!')\n"
+            "  end\n"
+            "end\n"
+            "assert(count == 41 and sumZ == 3 * (40 * 41 / 2))\n"
+            "-- Weak-key table must treat inline vec3 keys as value types (not swept!)\n"
+            "local wk = setmetatable({}, { __mode = 'k' })\n"
+            "wk[v1_dup] = 'keep_me'\n"
+            "collectgarbage('collect'); collectgarbage('collect')\n"
+            "assert(wk[vecs3[1]] == 'keep_me', '16c weak-key table wrongly collected vec3 key!')\n"
+            "-- Value slots keep vec3 inline\n"
+            "local holder = { pos = vecs3[5] }\n"
+            "assert(holder.pos.x == 5 and holder.pos.y == 10 and holder.pos.z == 15)\n") == 0,
+            "16c Node 32B vec3 key suite failed!");
+        env.destroy();
+    }
+
+    // 16d (#12): Proto.lineinfo 1B delta compression + large line jumps + OP_NOT folding + string.dump/load parity
+    {
+        TestEnv env;
+        env.create();
+        std::string src = "local function f12(x)\n  local a = x + 1\n";
+        for (int i = 0; i < 220; ++i) src += "\n"; // jump > 127 lines (forces ABSLINEINFO anchor!)
+        src += "  if not (a == 0) then a = a + 2 end\n"; // exercises OP_NOT removal in jumponcond + removelastlineinfo
+        for (int i = 0; i < 160; ++i) src += "  a = a + 1\n"; // > 128 instructions (forces MAXIWTHABS anchor!)
+        src += "  if x < 0 then error('boom_16d') end\n"; // exact line = 2 + 220 + 1 + 160 + 1 = 384
+        src += "  return a\nend\n";
+        src += "assert(f12(1) == 164)\n";
+        src += "local ok1, e1 = pcall(f12, -1)\n";
+        src += "assert(not ok1 and tostring(e1):find(':384:', 1, true), '16d wrong source line: ' .. tostring(e1))\n";
+        src += "local al1 = debug.getinfo(f12, 'L').activelines\n";
+        src += "assert(al1[2] and al1[223] and al1[384], '16d activelines missing expected lines')\n";
+        src += "local f12_bin = assert(load(string.dump(f12)))\n";
+        src += "local ok2, e2 = pcall(f12_bin, -1)\n";
+        src += "assert(not ok2 and tostring(e2):find(':384:', 1, true), '16d wrong dump/load line: ' .. tostring(e2))\n";
+        src += "local al2 = debug.getinfo(f12_bin, 'L').activelines\n";
+        src += "assert(al2[2] and al2[223] and al2[384], '16d dump/load activelines mismatch')\n";
+        REQUIRE(runLua(env.L, src.c_str()) == 0, "16d 1B lineinfo compression / dump roundtrip failed!");
+        env.destroy();
+    }
+
+    // 16e (#14): Load-time long string constant dedup (41..256B) + weak GC sweep + Proto.locvars intact
+    {
+        TestEnv env;
+        env.create();
+        REQUIRE(runLua(env.L,
+            "local c1 = assert(load([[return 'Assets/Bundles/Characters/Hero/Hero_Long_Const_Path_0123456789_ABCDEF.prefab']]))\n"
+            "local c2 = assert(load([[return 'Assets/Bundles/Characters/Hero/Hero_Long_Const_Path_0123456789_ABCDEF.prefab']]))\n"
+            "local c3 = assert(load(string.dump(c1)))\n"
+            "_G.__s1 = c1(); _G.__s2 = c2(); _G.__s3 = c3()\n"
+            "assert(_G.__s1 == _G.__s2 and _G.__s2 == _G.__s3 and #_G.__s1 == 76)\n"
+            "-- Verify Proto.locvars is NOT stripped (user requirement)\n"
+            "local function withLocal(myParam)\n"
+            "  local myLocalVar = myParam + 1\n"
+            "  local n1 = debug.getlocal(1, 1)\n"
+            "  local n2 = debug.getlocal(1, 2)\n"
+            "  return n1, n2, myLocalVar\n"
+            "end\n"
+            "local ln1, ln2, lv = withLocal(5)\n"
+            "assert(ln1 == 'myParam' and ln2 == 'myLocalVar' and lv == 6, '16e Proto.locvars was unexpectedly stripped!')\n") == 0,
+            "16e long-const / locvars Lua script failed!");
+        G_API.getglobal(env.L, "__s1");
+        const char *p1 = G_API.tolstring(env.L, -1, nullptr);
+        G_API.getglobal(env.L, "__s2");
+        const char *p2 = G_API.tolstring(env.L, -1, nullptr);
+        G_API.getglobal(env.L, "__s3");
+        const char *p3 = G_API.tolstring(env.L, -1, nullptr);
+        G_API.settop(env.L, 0);
+        if (expectInline) {
+            REQUIRE(p1 != nullptr && p1 == p2 && p2 == p3,
+                    "16e long string constants (41..256B) were NOT deduplicated on E1/E2!");
+        }
+        // Drop all references, run GC (sweeps weak zlua_longk_cache), then reload cleanly (zero ASan UAF!)
+        REQUIRE(runLua(env.L,
+            "_G.__s1 = nil; _G.__s2 = nil; _G.__s3 = nil\n"
+            "collectgarbage('collect'); collectgarbage('collect')\n"
+            "local c4 = assert(load([[return 'Assets/Bundles/Characters/Hero/Hero_Long_Const_Path_0123456789_ABCDEF.prefab']]))\n"
+            "assert(#c4() == 76)\n") == 0, "16e post-GC weak longk_cache reload failed!");
+        env.destroy();
+    }
+
+    // 16f (#15): xlua.freeze(t, recursive) + xlua.freeze_protos() via g->fixedgc + write protection
+    {
+        TestEnv env;
+        env.create();
+        REQUIRE(runLua(env.L,
+            "local cfg = {\n"
+            "  id = 1001,\n"
+            "  name = 'Long_Config_Static_String_Value_Over_40_Bytes_For_FixedGC_Check',\n"
+            "  sub = { hp = 500, mp = 200 },\n"
+            "  arr = { 10, 20, 30 },\n"
+            "}\n"
+            "cfg.selfRef = cfg\n"
+            "cfg.deadSlot = { tmp = 1 }\n"
+            "cfg.deadSlot = nil\n"
+            "local ret, nfixed = xlua.freeze(cfg, true)\n"
+            "assert(ret == cfg)\n"
+            "_G.__16f_nfixed = nfixed\n"
+            "local nonClosed = { fn = function() return 77 end }\n"
+            "local ret2, nfixed2 = xlua.freeze(nonClosed, true)\n"
+            "assert(ret2 == nonClosed and nfixed2 == 0)\n"
+            "_G.__16f_cfg = cfg\n"
+            "_G.__16f_nc = nonClosed\n"
+            "local pfixed = xlua.freeze_protos()\n"
+            "_G.__16f_pfixed = pfixed\n"
+            "-- Survive repeated full GC cycles with frozen tables/strings/protos on fixedgc\n"
+            "for i = 1, 6 do\n"
+            "  local junk = {}; for j = 1, 200 do junk[j] = { j } end\n"
+            "  collectgarbage('collect')\n"
+            "end\n"
+            "assert(_G.__16f_cfg.id == 1001 and _G.__16f_cfg.sub.hp == 500 and _G.__16f_cfg.arr[3] == 30)\n"
+            "assert(_G.__16f_cfg.selfRef == _G.__16f_cfg)\n"
+            "assert(_G.__16f_nc.fn() == 77)\n") == 0, "16f freeze + GC survival failed!");
+        G_API.getglobal(env.L, "__16f_nfixed");
+        int isnum1 = 0;
+        lua_Integer nfixed = G_API.tointegerx(env.L, -1, &isnum1);
+        G_API.getglobal(env.L, "__16f_pfixed");
+        int isnum2 = 0;
+        lua_Integer pfixed = G_API.tointegerx(env.L, -1, &isnum2);
+        G_API.settop(env.L, 0);
+        if (expectInline) {
+            REQUIRE(isnum1 && nfixed >= 3, "16f expected xlua.freeze(cfg, true) to fix >= 3 objects on E1/E2!");
+            REQUIRE(isnum2 && pfixed >= 1, "16f expected xlua.freeze_protos() to fix >= 1 proto on E1/E2!");
+            REQUIRE(runLua(env.L,
+                "local cfg = _G.__16f_cfg\n"
+                "local nc = _G.__16f_nc\n"
+                "local function mustFail(fn)\n"
+                "  local ok, err = pcall(fn)\n"
+                "  assert(not ok and tostring(err):find('frozen read-only table', 1, true),\n"
+                "         'expected frozen error, got: ' .. tostring(ok) .. ' / ' .. tostring(err))\n"
+                "end\n"
+                "mustFail(function() cfg.id = 2002 end)\n"
+                "mustFail(function() cfg.brandNew = 1 end)\n"
+                "mustFail(function() cfg.sub.hp = 999 end)\n"
+                "mustFail(function() cfg.arr[1] = 99 end)\n"
+                "mustFail(function() rawset(cfg, 'id', 3003) end)\n"
+                "mustFail(function() rawset(cfg.arr, 1, 88) end)\n"
+                "mustFail(function() table.insert(cfg.arr, 40) end)\n"
+                "mustFail(function() setmetatable(cfg, {}) end)\n"
+                "mustFail(function() nc.fn = nil end)\n"
+                "-- Creating fresh closures from frozen protos must never corrupt p->cache across GC\n"
+                "local function makeAdder(k) return function(v) return v + k end end\n"
+                "xlua.freeze_protos()\n"
+                "for i = 1, 20 do\n"
+                "  local f = makeAdder(i)\n"
+                "  assert(f(10) == 10 + i)\n"
+                "end\n"
+                "collectgarbage('collect'); collectgarbage('collect')\n") == 0,
+                "16f frozen write protection / frozen proto closure test failed!");
+        }
+        env.destroy();
+    }
+
+    REQUIRE(G_MOCK.activeRoots.empty(), "Suite 16 leaked mono_gc_register_root!");
+    REQUIRE(G_MOCK.activeFixed.empty(), "Suite 16 leaked il2cpp_gc_alloc_fixed!");
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
         std::fprintf(stderr, "Usage: fault_harness <path-to-xlua-lib> <expect-inline:0|1> [mock_gameassembly_lib]\n");
@@ -2824,10 +3137,11 @@ int main(int argc, char **argv) {
     suite13_review_0223_regressions(expectInline);
     suite14_review_0224_regressions(expectInline);
     suite15_review_0225_regressions(expectInline);
+    suite16_memory_and_vm_0228(expectInline);
 
     REQUIRE(G_MOCK.activeRoots.empty(), "Leaked mono_gc_register_root at process exit!");
     REQUIRE(G_MOCK.activeFixed.empty(), "Leaked il2cpp_gc_alloc_fixed at process exit!");
     G_MOCK.cleanup();
-    std::printf("=== ALL 15 HELL-MODE ASAN SUITES PASSED (%s) ===\n", dllPath);
+    std::printf("=== ALL 16 HELL-MODE ASAN SUITES PASSED (%s) ===\n", dllPath);
     return 0;
 }

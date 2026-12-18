@@ -33,6 +33,9 @@ struct ZLuaScalarField {
   template<class Write>
   int set(lua_State *L, Write write) const {
     if (!table || ttisnil(slot)) return 0;
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+    if (table->zlua_ic_cached & ZLUA_WATCH_FROZEN) return 0;
+#endif
     invalidateTMcache(table);
     write(cast(TValue *, slot));
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE

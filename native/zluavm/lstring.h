@@ -21,6 +21,8 @@
 #define ZLUA_UD_POOL_MAX_LEN    48
 #define ZLUA_UD_POOL_MAX_COUNT  512
 #define ZLUA_UD_POOL_ALLOC_SZ   (sizeludata(ZLUA_UD_POOL_MAX_LEN))
+#define ZLUA_LONGK_CACHE_SIZE   2048u
+#define ZLUA_LONGK_MAX_LEN      256u
 #endif
 
 #define luaS_newliteral(L, s)	(luaS_newlstr(L, "" s, \
@@ -48,6 +50,7 @@ LUAI_FUNC void luaS_init (lua_State *L);
 LUAI_FUNC void luaS_remove (lua_State *L, TString *ts);
 LUAI_FUNC Udata *luaS_newudata (lua_State *L, size_t s);
 LUAI_FUNC TString *luaS_newlstr (lua_State *L, const char *str, size_t l);
+LUAI_FUNC TString *luaS_intern_long_const (lua_State *L, const char *str, size_t l);
 LUAI_FUNC TString *luaS_new (lua_State *L, const char *str);
 LUAI_FUNC TString *luaS_createlngstrobj (lua_State *L, size_t l);
 

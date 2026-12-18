@@ -25,7 +25,7 @@ CHECKS = ','.join([
 ])
 
 # Fail only on our own XZLua native sources (never on frozen upstream vendor/xlua/zluavm headers).
-HEADER_FILTER = r'.*native[/\\](host|layout|native_store|native_types|standard_dispatch|reverse|bridge|frame|object|platform|records|elements|packed|XZLuaIl2CppGuard)\.(cpp|h|inl)$'
+HEADER_FILTER = r'.*native[/\\](host|layout|xz_alloc|native_store|native_types|standard_dispatch|reverse|bridge|frame|object|platform|records|elements|packed|XZLuaIl2CppGuard)\.(cpp|h|inl)$'
 
 
 def find_clang_tidy(ndk=None):
@@ -88,7 +88,7 @@ def run_clang_tidy(work=None, ndk=None):
             ]
         flags += ['-I', str(ROOT / 'native')]
 
-        sources = ['native/host.cpp', 'native/layout.cpp']
+        sources = ['native/host.cpp', 'native/layout.cpp', 'native/xz_alloc.cpp']
         if label == 'arm64_bridge':
             sources.append('native/XZLuaIl2CppGuard.cpp')
 
@@ -111,6 +111,7 @@ def run_clang_tidy(work=None, ndk=None):
                 if ('error:' in ln or 'warning:' in ln)
                 and ('native\\host.cpp' in ln or 'native/host.cpp' in ln
                      or 'native\\layout.cpp' in ln or 'native/layout.cpp' in ln
+                     or 'native\\xz_alloc.' in ln or 'native/xz_alloc.' in ln
                      or 'native\\native_' in ln or 'native/native_' in ln
                      or 'native\\standard_dispatch' in ln or 'native/standard_dispatch' in ln
                      or 'native\\reverse.inl' in ln or 'native/reverse.inl' in ln

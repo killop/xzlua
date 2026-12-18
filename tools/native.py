@@ -28,7 +28,7 @@ HOT_NAMES = {
     'lvm.cpp', 'lvm.c', 'ldo.cpp', 'ldo.c', 'ltable.cpp', 'ltable.c',
     'lgc.cpp', 'lgc.c', 'lapi.cpp', 'lapi.c', 'lstring.cpp', 'lstring.c',
     'lobject.cpp', 'lobject.c', 'ltm.cpp', 'ltm.c', 'lfunc.cpp', 'lfunc.c',
-    'host.cpp', 'layout.cpp', 'zlua_fastmt.cpp', 'zlua_jit.cpp', 'zlua_jit_x64.cpp',
+    'host.cpp', 'layout.cpp', 'xz_alloc.cpp', 'zlua_fastmt.cpp', 'zlua_jit.cpp', 'zlua_jit_x64.cpp',
     'zlua_jit_arm64.cpp', 'standard.cpp',
 }
 
@@ -135,13 +135,66 @@ def standard_sources(out, *, compat51=False):
     (out/'lvm.c').write_text(vm, encoding='utf8', newline='\n')
     lobj = patch_safe_shr_object((source/'lobject.c').read_text('utf8'))
     (out/'lobject.c').write_text(lobj, encoding='utf8', newline='\n')
-    staged_names = {'lgc.c', 'lvm.c', 'lobject.c'}
+    laux = patch_slab_newstate((source/'lauxlib.c').read_text('utf8'))
+    if compat51:
+        laux = patch_compat51_lauxlib(laux)
+    (out/'lauxlib.c').write_text(laux, encoding='utf8', newline='\n')
+    staged_names = {'lgc.c', 'lvm.c', 'lobject.c', 'lauxlib.c'}
     if compat51:
         (out/'ltablib.c').write_text(patch_compat51_ltablib((source/'ltablib.c').read_text('utf8')), encoding='utf8', newline='\n')
-        (out/'lauxlib.c').write_text(patch_compat51_lauxlib((source/'lauxlib.c').read_text('utf8')), encoding='utf8', newline='\n')
         (out/'linit.c').write_text(patch_compat51_linit((source/'linit.c').read_text('utf8'), is_cpp=False), encoding='utf8', newline='\n')
-        staged_names.update(('ltablib.c', 'lauxlib.c', 'linit.c'))
+        staged_names.update(('ltablib.c', 'linit.c'))
     return source, [out/p.name if p.name in staged_names else p for p in sorted(source.glob('*.c'))]
+
+
+def patch_slab_newstate(src):
+    """Route stock Lua 5.3.5 luaL_newstate() through XZLua's single-thread Slab allocator (Handoff #13)."""
+    inc = '#include "lauxlib.h"'
+    if src.count(inc) != 1:
+        raise ValueError('unexpected lauxlib.c include')
+    src = src.replace(inc, inc + '\n#include "xz_alloc.h"', 1)
+    old = (
+        'static void *l_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {\n'
+        '  (void)ud; (void)osize;  /* not used */\n'
+        '  if (nsize == 0) {\n'
+        '    free(ptr);\n'
+        '    return NULL;\n'
+        '  }\n'
+        '  else\n'
+        '    return realloc(ptr, nsize);\n'
+        '}\n'
+        '\n'
+        '\n'
+        'static int panic (lua_State *L) {\n'
+        '  lua_writestringerror("PANIC: unprotected error in call to Lua API (%s)\\n",\n'
+        '                        lua_tostring(L, -1));\n'
+        '  return 0;  /* return to Lua to abort */\n'
+        '}\n'
+        '\n'
+        '\n'
+        'LUALIB_API lua_State *luaL_newstate (void) {\n'
+        '  lua_State *L = lua_newstate(l_alloc, NULL);\n'
+        '  if (L) lua_atpanic(L, &panic);\n'
+        '  return L;\n'
+        '}'
+    )
+    new = (
+        'static int panic (lua_State *L) {\n'
+        '  lua_writestringerror("PANIC: unprotected error in call to Lua API (%s)\\n",\n'
+        '                        lua_tostring(L, -1));\n'
+        '  return 0;  /* return to Lua to abort */\n'
+        '}\n'
+        '\n'
+        '\n'
+        'LUALIB_API lua_State *luaL_newstate (void) {\n'
+        '  lua_State *L = xzlua_newstate();\n'
+        '  if (L) lua_atpanic(L, &panic);\n'
+        '  return L;\n'
+        '}'
+    )
+    if src.count(old) != 1:
+        raise ValueError('unexpected lauxlib.c luaL_newstate')
+    return src.replace(old, new, 1)
 
 
 def patch_safe_shr_object(src):
@@ -520,16 +573,22 @@ def zluavm_gc(gc):
     old = (
         '#if ZLUA_FAST_METATABLE && !defined(ZLUA_VM)\n'
         '  if (zlua_ic_dispatchable(h) || (h->zlua_ic_cached & ZLUA_WATCH_SOURCE)) {\n'
-        '    markvalue(g, &h->zlua_index);\n'
-        '    markvalue(g, &h->zlua_newindex);\n'
+        '    ZLuaMtCache *mc = zlua_mt_cache(g, h);\n'
+        '    if (mc != NULL) {\n'
+        '      markvalue(g, &mc->zlua_index);\n'
+        '      markvalue(g, &mc->zlua_newindex);\n'
+        '    }\n'
         '  }\n'
         '#endif'
     )
     new = (
         '#if ZLUA_FAST_METATABLE\n'
         '  if (h->zlua_ic_cached & (ZLUA_WATCH_XLUA | ZLUA_WATCH_SOURCE)) {\n'
-        '    markvalue(g, &h->zlua_index);\n'
-        '    markvalue(g, &h->zlua_newindex);\n'
+        '    ZLuaMtCache *mc = zlua_mt_cache(g, h);\n'
+        '    if (mc != NULL) {\n'
+        '      markvalue(g, &mc->zlua_index);\n'
+        '      markvalue(g, &mc->zlua_newindex);\n'
+        '    }\n'
         '  }\n'
         '#endif'
     )
@@ -723,6 +782,35 @@ def xlua_bom_loadbuffer(src):
     )
     if src.count(old) != 1:
         raise ValueError('unexpected xlua.c xluaL_loadbuffer')
+    return src.replace(old, new)
+
+
+def xlua_memory_api(src):
+    """Expose xlua.trim_ic, xlua.freeze, and xlua.freeze_protos in xlualib without editing frozen native/xlua/."""
+    old = (
+        'static const luaL_Reg xlualib[] = {\n'
+        '\t{"sethook", profiler_set_hook},\n'
+        '\t{"genaccessor", gen_css_access},\n'
+        '\t{"structclone", css_clone},\n'
+        '\t{NULL, NULL}\n'
+        '};'
+    )
+    new = (
+        'extern int xzlua_trim_ic(lua_State *L);\n'
+        'extern int xzlua_freeze(lua_State *L);\n'
+        'extern int xzlua_freeze_protos(lua_State *L);\n'
+        'static const luaL_Reg xlualib[] = {\n'
+        '\t{"sethook", profiler_set_hook},\n'
+        '\t{"genaccessor", gen_css_access},\n'
+        '\t{"structclone", css_clone},\n'
+        '\t{"trim_ic", xzlua_trim_ic},\n'
+        '\t{"freeze", xzlua_freeze},\n'
+        '\t{"freeze_protos", xzlua_freeze_protos},\n'
+        '\t{NULL, NULL}\n'
+        '};'
+    )
+    if src.count(old) != 1:
+        raise ValueError('unexpected xlua.c xlualib')
     return src.replace(old, new)
 
 
@@ -936,7 +1024,7 @@ def _collect_sources(out, *, standard, posix, luasocket=True, compat51=False):
             continue
         if p.name == 'xlua.c':
             staged_xlua = out/'xlua.c'
-            xlua_src = xlua_bom_loadbuffer(p.read_text('utf-8-sig'))
+            xlua_src = xlua_memory_api(xlua_bom_loadbuffer(p.read_text('utf-8-sig')))
             if not standard:
                 xlua_src = xlua_inline_vec_clone(xlua_src)
             staged_xlua.write_text(xlua_src, encoding='utf8', newline='\n')
@@ -952,7 +1040,7 @@ def _collect_sources(out, *, standard, posix, luasocket=True, compat51=False):
         xlua_c.append(NATIVE/'posix_usocket.c')
     if compat51:
         xlua_c.append(NATIVE/'compat51.c')
-    src = [*sources, *xlua_c, memory, NATIVE/'host.cpp', NATIVE/'layout.cpp']
+    src = [*sources, *xlua_c, memory, NATIVE/'host.cpp', NATIVE/'layout.cpp', NATIVE/'xz_alloc.cpp']
     return vm, xlua, src
 
 

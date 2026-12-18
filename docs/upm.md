@@ -98,7 +98,24 @@ python -B tools/build_linux.py test/out-linux-compat51 --compat-51
 - **宽松 xLua 调用兜底（默认开启，可切换 `StrictParams = true`）**：当精确匹配失败且 `!StrictParams` 时，对单重载（含多余尾参裁剪/缺失尾参补 `nil`）以及多重载中实参个数唯一命中的签名，自动兼容 `nil -> bool/primitive/ref`、`number <-> string`、`number/string -> Enum`、`"" -> UnityEngine.Object`。
 - **一等自定义值类型覆盖 `OverridePushAndGetAndUpdate<T>`**：需要用 Lua table 覆盖 `Vector2/3/4/Quaternion` 或 `GCOptimize` 结构体编解码的宿主，可直接调用 `translator.OverridePushAndGetAndUpdate<T>(push, get, update)`，自动同步更新 `codecVersion`、`InvalidateDerivedCasters`、`userCustomPushTypes`、`OnCodecChanged` 与 IL2CPP 原生快路径排除（`ExcludeNativeType`）。
 - **Editor 动态 DLL 热重载（`XZLUA_DYNAMIC_NATIVE`）**：全部 `xlua.dll` 侧 `xzlua_*` / `zlua_fast_*` 原生导出已收口至单一文件 `Runtime/Native/XZNativeApi.cs`。启用 `XZLUA_DYNAMIC_NATIVE` 宏后，宿主只需在创建首个 `LuaEnv` 前调用一次 `XLua.XZNativeLoader.BindDynamic(name => GetProcAddress(hModule, name))` 即可自动完成全部原生符号绑定，后续小版本升级零改代码；卸载 DLL 前调用 `XZNativeLoader.UnbindDynamic()`。
-- **残余委托显式清理**：`LuaEnv.Dispose()` 默认仍严格拦截未释放的 C# 回调以帮助发现泄漏；存在历史遗留回调需要强制重建 `LuaEnv` 的宿主，可显式调用 `env.Dispose(true, clearDelegateBridges: true)` 或在 `Dispose()` 前调用 `env.translator.ClearDelegateBridges()`。
+- **残余委托显式清理与不漏关 VM（`0.2.28` 修复）**：
+  - `LuaEnv.Dispose()` 现已用 `try / finally` 包裹 `DetachEvents()` 与 `FullGc()` 等前置收尾步骤，确保事件解绑或 Lua `__gc` 终结器抛异常时仍会执行 `Dispose(true)` 关闭底层 `lua_State` 并注销 `ObjectTranslatorPool`，杜绝整棵 Lua VM 常驻泄漏，并在关闭后显式清空 `_G = null`。
+  - 新增统一开关 `env.ThrowOnUntrackedDelegatesOnDispose`（默认 `true` 保持严格校验，以便在未释放 C# 委托时先抛 `InvalidOperationException` 并允许宿主释放或改调 `Dispose(true, true)`；设为 `false` 时 `using (var env = ...)` 与 `env.Dispose()` 自动先 `DetachEvents()` 再 `ClearDelegateBridges()` 并无异常销毁 VM）。
+  - 新增 `env.MaxCheckPerTick` 属性（默认 `20`，最小钳位为 `1`），允许业务按场景收紧或放宽 `Tick()` 每帧遍历委托缓存的预算。
+
+### 4. 原生内存瘦身与运行时内存治理（`0.2.28`）
+
+- **单线程对齐小块 Slab 分配器（全三引擎 D+ / E1 / E2）**：`luaL_newstate()` 默认由内置零依赖单线程对齐 Slab（`native/xz_alloc.{h,cpp}`，16 KiB 对齐页、16–256 B 十档 size class、0 字节每块头开销、空页即时还给 OS、`lua_close` 全量释放，ASan/TSan 下自动旁路）接管，显著降低 Android bionic / iOS libmalloc / Windows CRT 的小块碎片与常驻 RSS。
+- **ZLuaVM 核心结构体瘦身（E1 / E2）**：
+  - `Table` `96 B → 64 B`（`-33%`）：将 `zlua_index`/`zlua_newindex` 移出普通表头，复用 2 B 对齐空洞存侧表索引，仅真正密封/xLua 元表占用侧表槽并在 `luaH_free` 回收。
+  - `Node` `40 B → 32 B`（`-20%`）：`TKey` 移除 `float z_`，栈/数组/`Node.i_val` 仍保持 0-GC 内联 `zvec2/zvec3`，罕见 `t[vec3]` 键在表侧透明装箱/拆箱。
+  - `ZLuaICSlot` `72 B → 64 B`（对齐 1 条 Cache Line）+ **热点阈值懒分配**：冷函数不分配 `zlua_ic`（0 B），调用达到 16 次或循环回边达到 4 次自动激活 IC 与 Native JIT。
+  - `Proto.lineinfo` 改 Lua 5.4 风格 **1 B/指令差分压缩** + 稀疏绝对行号锚点，同时保持 `string.dump` / `load` 与标准 Lua 5.3.5 `.luac` 100% 二进制兼容。
+  - **加载期长常量去重（41–256 B）**：仅在词法解析与字节码加载期对重复长字符串常量做弱缓存去重（不影响运行期 `LUAI_MAXSHORTLEN=40`，保留完整 `Proto.locvars` 调试变量名）。
+- **新增 Lua 侧内存治理 API（`xlua.*`，全三引擎可用；D+ 为安全空操作）**：
+  - `local freedProtos, freedBytes = xlua.trim_ic()`：切场景/切地图时安全回收所有非活跃函数的 `zlua_ic` 与对应 JIT 循环元数据（自动跳过主线程及全部活跃/挂起协程调用栈上的活跃 `Proto`，零 UAF）。
+  - `local tbl, fixedCount = xlua.freeze(t [, recursive])`：将只读静态配置表标记为不可变（任何写操作抛出 `attempt to modify frozen read-only table`）；若子图 GC 封闭（无元表/可变闭包/userdata），自动迁入 `g->fixedgc` 免 GC 扫描与清扫。
+  - `local fixedCount = xlua.freeze_protos()`：将当前已加载的常驻脚本 `Proto` 及常量字符串迁入 `g->fixedgc` 免重复 GC 扫描。
 
 ---
 

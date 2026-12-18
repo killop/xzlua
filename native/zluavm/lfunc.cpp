@@ -117,6 +117,8 @@ Proto *luaF_newproto (lua_State *L) {
   f->sizecode = 0;
   f->lineinfo = NULL;
   f->sizelineinfo = 0;
+  f->abslineinfo = NULL;
+  f->sizeabslineinfo = 0;
   f->upvalues = NULL;
   f->sizeupvalues = 0;
   f->numparams = 0;
@@ -133,6 +135,7 @@ Proto *luaF_newproto (lua_State *L) {
   f->zlua_jit_loop_pc = -1;
   f->zlua_jit_state = 0;
   f->zlua_jit_c_sig = 0;
+  f->zlua_ic_hot = 0;
   f->zlua_jit_code = NULL;
   f->zlua_jit_native_c = NULL;
 #endif
@@ -150,6 +153,7 @@ void luaF_freeproto (lua_State *L, Proto *f) {
   luaM_freearray(L, f->p, f->sizep);
   luaM_freearray(L, f->k, f->sizek);
   luaM_freearray(L, f->lineinfo, f->sizelineinfo);
+  luaM_freearray(L, f->abslineinfo, f->sizeabslineinfo);
   luaM_freearray(L, f->locvars, f->sizelocvars);
   luaM_freearray(L, f->upvalues, f->sizeupvalues);
   luaM_free(L, f);

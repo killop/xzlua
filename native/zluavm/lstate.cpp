@@ -259,6 +259,21 @@ static void close_state (lua_State *L) {
     luaM_freemem(L, p, ZLUA_UD_POOL_ALLOC_SZ);
   }
   g->zlua_ud_pool_count = 0;
+  if (g->zlua_mt_caches != NULL) {
+    (*g->frealloc)(g->ud, g->zlua_mt_caches,
+                   (size_t)g->zlua_mt_cache_cap * sizeof(ZLuaMtCache), 0);
+    g->zlua_mt_caches = NULL;
+    g->zlua_mt_cache_cap = 0;
+    g->zlua_mt_cache_len = 0;
+    g->zlua_mt_cache_free = 0;
+  }
+#if defined(ZLUA_VM)
+  if (g->zlua_longk_cache != NULL) {
+    (*g->frealloc)(g->ud, g->zlua_longk_cache,
+                   (size_t)ZLUA_LONGK_CACHE_SIZE * sizeof(TString *), 0);
+    g->zlua_longk_cache = NULL;
+  }
+#endif
 #endif
   if (g->version)  /* closing a fully built state? */
     luai_userstateclose(L);
@@ -348,10 +363,15 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
 #if ZLUA_FAST_METATABLE
   g->zlua_ud_freelist = NULL;
   g->zlua_ud_pool_count = 0;
+  g->zlua_mt_caches = NULL;
+  g->zlua_mt_cache_cap = 0;
+  g->zlua_mt_cache_len = 0;
+  g->zlua_mt_cache_free = 0;
 #if defined(ZLUA_VM)
   g->xzLayouts = NULL;
   g->zlua_ic_epoch = 1;
   g->xzKey = NULL;
+  g->zlua_longk_cache = NULL;
   memset(g->zlua_cs_str_key, 0, sizeof(g->zlua_cs_str_key));
   memset(g->zlua_cs_str_val, 0, sizeof(g->zlua_cs_str_val));
 #if ZLUA_VM_INLINE_VEC

@@ -76,7 +76,7 @@
 
 static const Node dummynode_ = {
   {NILCONSTANT},  /* value */
-  {{NILCONSTANT, 0}}  /* key */
+  {{{NULL}, LUA_TNIL, 0}}  /* key */
 };
 
 
@@ -110,6 +110,20 @@ static int l_hashfloat (lua_Number n) {
 #endif
 
 
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+static Node *hashzvec (const Table *t, int fullTt, float x, float y, float z) {
+  uint32_t hx = 0, hy = 0, hz = 0;
+  float fx = (x == 0.0f) ? 0.0f : x;
+  float fy = (y == 0.0f) ? 0.0f : y;
+  float fz = (z == 0.0f) ? 0.0f : z;
+  memcpy(&hx, &fx, sizeof(hx));
+  memcpy(&hy, &fy, sizeof(hy));
+  memcpy(&hz, &fz, sizeof(hz));
+  uint32_t h = hx ^ (hy * 2654435761u) ^ (hz * 2246822519u) ^ ((uint32_t)fullTt * 3266489917u);
+  return hashmod(t, (int)(h & 0x7FFFFFFFu));
+}
+#endif
+
 /*
 ** returns the 'main' position of an element in a table (that is, the index
 ** of its hash value)
@@ -132,16 +146,12 @@ static Node *mainposition (const Table *t, const TValue *key) {
       return hashpointer(t, fvalue(key));
 #if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
     case LUA_TZVEC3_TAG:
-    case LUA_TZVEC2_TAG: {
-      uint32_t hx = 0, hy = 0, hz = 0;
-      float fx = (key->value_.v2.x == 0.0f) ? 0.0f : key->value_.v2.x;
-      float fy = (key->value_.v2.y == 0.0f) ? 0.0f : key->value_.v2.y;
-      float fz = (ttis_zvec3(key) && key->z_ != 0.0f) ? key->z_ : 0.0f;
-      memcpy(&hx, &fx, sizeof(hx));
-      memcpy(&hy, &fy, sizeof(hy));
-      memcpy(&hz, &fz, sizeof(hz));
-      uint32_t h = hx ^ (hy * 2654435761u) ^ (hz * 2246822519u) ^ ((uint32_t)rttype(key) * 3266489917u);
-      return hashmod(t, (int)(h & 0x7FFFFFFFu));
+      return hashzvec(t, rttype(key), key->value_.v2.x, key->value_.v2.y, key->z_);
+    case LUA_TZVEC2_TAG:
+      return hashzvec(t, rttype(key), key->value_.v2.x, key->value_.v2.y, 0.0f);
+    case LUA_TZVEC3KEY: {
+      const ZVec3Key *vk = zv3kvalue(key);
+      return hashzvec(t, vk->fullTt, vk->x, vk->y, vk->z);
     }
 #endif
     default:
@@ -208,7 +218,20 @@ int luaH_next (lua_State *L, Table *t, StkId key) {
   }
   for (i -= t->sizearray; cast_int(i) < sizenode(t); i++) {  /* hash part */
     if (!ttisnil(gval(gnode(t, i)))) {  /* a non-nil value? */
-      setobj2s(L, key, gkey(gnode(t, i)));
+      const TValue *nk = gkey(gnode(t, i));
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+      if (ttis_zvec3key(nk)) {
+        const ZVec3Key *vk = zv3kvalue(nk);
+        setzvec3value(key, vk->fullTt, vk->x, vk->y, vk->z);
+      }
+      else if (ttis_zvec2(nk)) {
+        setzvec2value(key, rttype(nk), nk->value_.v2.x, nk->value_.v2.y);
+      }
+      else
+#endif
+      {
+        setobj2s(L, key, nk);
+      }
       setobj2s(L, key+1, gval(gnode(t, i)));
       return 1;
     }
@@ -363,6 +386,9 @@ static void auxsetnode (lua_State *L, void *ud) {
 
 void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
                                           unsigned int nhsize) {
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+  zlua_check_not_frozen(L, t);
+#endif
   unsigned int i;
   int j;
   AuxsetnodeT asn;
@@ -448,8 +474,7 @@ Table *luaH_new (lua_State *L) {
   t->zlua_ic_cached = 0;
   t->zlua_shape_ver = 0;
 #endif
-  setnilvalue(&t->zlua_index);
-  setnilvalue(&t->zlua_newindex);
+  t->zlua_mt_slot = 0;
 #endif
   setnodevector(L, t, 0);
   return t;
@@ -457,8 +482,11 @@ Table *luaH_new (lua_State *L) {
 
 
 void luaH_free (lua_State *L, Table *t) {
-#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+#if ZLUA_FAST_METATABLE
+#if defined(ZLUA_VM)
   zlua_ic_on_collect(L, t->zlua_ic_cached);
+#endif
+  zlua_mt_release_cache(G(L), t);
 #endif
   if (!isdummy(t))
     luaM_freearray(L, t->node, cast(size_t, sizenode(t)));
@@ -491,6 +519,7 @@ TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
   Node *mp;
   TValue aux;
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+  zlua_check_not_frozen(L, t);
   /* New key insertion may relocate colliding hash nodes; invalidate shape version. */
   zlua_table_advance_version(L, t);
 #endif
@@ -521,28 +550,54 @@ TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
       return luaH_set(L, t, key);  /* insert key into grown table */
     }
     lua_assert(!isdummy(t));
-    othern = mainposition(t, gkey(mp));
-    if (othern != mp) {  /* is colliding node out of its main position? */
-      /* yes; move colliding node into free position */
-      while (othern + gnext(othern) != mp)  /* find previous */
-        othern += gnext(othern);
-      gnext(othern) = cast_int(f - othern);  /* rechain to point to 'f' */
-      *f = *mp;  /* copy colliding node into free pos. (mp->next also goes) */
-      if (gnext(mp) != 0) {
-        gnext(f) += cast_int(mp - f);  /* correct 'next' */
-        gnext(mp) = 0;  /* now 'mp' is free */
-      }
-      setnilvalue(gval(mp));
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+    if (ttis_zvec3(key)) {
+      GCObject *o = luaC_newobj(L, LUA_TZVEC3KEY, sizeof(ZVec3Key));
+      ZVec3Key *vk = gco2zv3k(o);
+      vk->fullTt = rttype(key);
+      vk->x = key->value_.v2.x;
+      vk->y = key->value_.v2.y;
+      vk->z = key->z_;
+      setzv3kvalue(L, &aux, vk);
+      key = &aux;
     }
-    else {  /* colliding node is in its own main position */
-      /* new node will go into free position */
-      if (gnext(mp) != 0)
-        gnext(f) = cast_int((mp + gnext(mp)) - f);  /* chain new position */
-      else lua_assert(gnext(f) == 0);
-      gnext(mp) = cast_int(f - mp);
-      mp = f;
+#endif
+    if (!ttisnil(gval(mp))) {
+      othern = mainposition(t, gkey(mp));
+      if (othern != mp) {  /* is colliding node out of its main position? */
+        /* yes; move colliding node into free position */
+        while (othern + gnext(othern) != mp)  /* find previous */
+          othern += gnext(othern);
+        gnext(othern) = cast_int(f - othern);  /* rechain to point to 'f' */
+        *f = *mp;  /* copy colliding node into free pos. (mp->next also goes) */
+        if (gnext(mp) != 0) {
+          gnext(f) += cast_int(mp - f);  /* correct 'next' */
+          gnext(mp) = 0;  /* now 'mp' is free */
+        }
+        setnilvalue(gval(mp));
+      }
+      else {  /* colliding node is in its own main position */
+        /* new node will go into free position */
+        if (gnext(mp) != 0)
+          gnext(f) = cast_int((mp + gnext(mp)) - f);  /* chain new position */
+        else lua_assert(gnext(f) == 0);
+        gnext(mp) = cast_int(f - mp);
+        mp = f;
+      }
     }
   }
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+  else if (ttis_zvec3(key)) {
+    GCObject *o = luaC_newobj(L, LUA_TZVEC3KEY, sizeof(ZVec3Key));
+    ZVec3Key *vk = gco2zv3k(o);
+    vk->fullTt = rttype(key);
+    vk->x = key->value_.v2.x;
+    vk->y = key->value_.v2.y;
+    vk->z = key->z_;
+    setzv3kvalue(L, &aux, vk);
+    key = &aux;
+  }
+#endif
   setnodekey(L, &mp->i_key, key);
   luaC_barrierback(L, t, key);
   lua_assert(ttisnil(gval(mp)));
@@ -623,6 +678,9 @@ const TValue *luaH_get (Table *t, const TValue *key) {
 ** barrier and invalidate the TM cache.
 */
 TValue *luaH_set (lua_State *L, Table *t, const TValue *key) {
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+  zlua_check_not_frozen(L, t);
+#endif
   const TValue *p = luaH_get(t, key);
   if (p != luaO_nilobject)
     return cast(TValue *, p);
@@ -631,6 +689,9 @@ TValue *luaH_set (lua_State *L, Table *t, const TValue *key) {
 
 
 void luaH_setint (lua_State *L, Table *t, lua_Integer key, TValue *value) {
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+  zlua_check_not_frozen(L, t);
+#endif
   const TValue *p = luaH_getint(t, key);
   TValue *cell;
   if (p != luaO_nilobject)

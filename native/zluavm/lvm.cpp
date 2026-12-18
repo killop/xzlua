@@ -313,12 +313,14 @@ ZLUA_VM_FORCEINLINE int zlua_ic_try_get (lua_State *L, const ZLuaICSlot *ic,
   }
   if (kind == ZLUA_IC_OBJ_METHOD) {
     if (ZLUA_VM_LIKELY(ttisfulluserdata(tbl) && uvalue(tbl)->metatable == (const Table *)ic->ptrA &&
-                       zlua_ic_dispatchable(uvalue(tbl)->metatable) &&
-                       hvalue(&uvalue(tbl)->metatable->zlua_index)->zlua_shape_ver == ic->u32A)) {
-      const TValue *sv = (const TValue *)ic->ptrB;
-      if (ZLUA_VM_LIKELY(!ttisnil(sv))) {
-        setobj2s(L, out, sv);
-        return 1;
+                       zlua_ic_dispatchable(uvalue(tbl)->metatable))) {
+      const Table *idxTbl = zlua_mt_index_tbl(G(L), uvalue(tbl)->metatable);
+      if (ZLUA_VM_LIKELY(idxTbl != NULL && idxTbl->zlua_shape_ver == ic->u32A)) {
+        const TValue *sv = (const TValue *)ic->ptrB;
+        if (ZLUA_VM_LIKELY(!ttisnil(sv))) {
+          setobj2s(L, out, sv);
+          return 1;
+        }
       }
     }
     return 0;
@@ -327,12 +329,14 @@ ZLUA_VM_FORCEINLINE int zlua_ic_try_get (lua_State *L, const ZLuaICSlot *ic,
     if (ZLUA_VM_LIKELY(ttistable(tbl))) {
       Table *h = hvalue(tbl);
       if (ZLUA_VM_LIKELY(h == (const Table *)ic->ptrA && h->zlua_shape_ver == ic->u32A &&
-                         h->metatable != NULL && h->metatable->zlua_mt_kind != 0 &&
-                         hvalue(&h->metatable->zlua_index)->zlua_shape_ver == ic->u32B)) {
-        const TValue *sv = (const TValue *)ic->ptrB;
-        if (ZLUA_VM_LIKELY(!ttisnil(sv))) {
-          setobj2s(L, out, sv);
-          return 1;
+                         h->metatable != NULL && h->metatable->zlua_mt_kind != 0)) {
+        const Table *idxTbl = zlua_mt_index_tbl(G(L), h->metatable);
+        if (ZLUA_VM_LIKELY(idxTbl != NULL && idxTbl->zlua_shape_ver == ic->u32B)) {
+          const TValue *sv = (const TValue *)ic->ptrB;
+          if (ZLUA_VM_LIKELY(!ttisnil(sv))) {
+            setobj2s(L, out, sv);
+            return 1;
+          }
         }
       }
     }
@@ -454,7 +458,8 @@ ZLUA_VM_NOINLINE static void zlua_ic_populate_access (lua_State *L, ZLuaICSlot *
       if (!zlua_ic_prepare_index(&candidate, write)) return;
     }
     if (candidate.kind == ZLUA_IC_OBJ_METHOD) {
-      Table *idx = hvalue(&mt->zlua_index);
+      Table *idx = zlua_mt_index_tbl(G(L), mt);
+      if (idx == NULL) return;
       candidate.u32A = idx->zlua_shape_ver;
       idx->zlua_ic_cached |= ZLUA_WATCH_ADDRESS | ZLUA_WATCH_VERSION;
     }
@@ -467,7 +472,8 @@ ZLUA_VM_NOINLINE static void zlua_ic_populate_access (lua_State *L, ZLuaICSlot *
     h->zlua_ic_cached |= ZLUA_WATCH_ADDRESS | ZLUA_WATCH_VERSION;
     candidate.u32A = h->zlua_shape_ver;
     if (candidate.kind == ZLUA_IC_STATIC_METHOD) {
-      Table *idx = hvalue(&h->metatable->zlua_index);
+      Table *idx = zlua_mt_index_tbl(G(L), h->metatable);
+      if (idx == NULL) return;
       candidate.u32B = idx->zlua_shape_ver;
       idx->zlua_ic_cached |= ZLUA_WATCH_ADDRESS | ZLUA_WATCH_VERSION;
       h->metatable->zlua_ic_cached |= ZLUA_WATCH_ADDRESS;
@@ -650,7 +656,8 @@ void luaV_finishget (lua_State *L, const TValue *t, TValue *key, StkId val,
           }
         }
         {
-          Table *idx = hvalue(&mt->zlua_index);
+          Table *idx = zlua_mt_index_tbl(G(L), mt);
+          if (idx != NULL) {
           const TValue *slotv = ttisshrstring(key) ? luaH_getshortstr(idx, tsvalue(key)) : luaH_get(idx, key);
           if (!ttisnil(slotv)) {
             if (zlua_is_getter(slotv))
@@ -761,6 +768,7 @@ void luaV_finishget (lua_State *L, const TValue *t, TValue *key, StkId val,
             const char *memberName = ttisstring(kAnchor) ? getstr(tsvalue(kAnchor)) : "?";
             luaG_runerror(L, "zlua: member not found: %s.%s", typeName, memberName);
           }
+          }
         }
       }
     }
@@ -855,7 +863,9 @@ void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
           }
         }
         {
-          Table *setters = hvalue(&mt->zlua_newindex);
+          Table *setters = zlua_mt_newindex_tbl(G(L), mt);
+          Table *idx = zlua_mt_index_tbl(G(L), mt);
+          if (setters != NULL && idx != NULL) {
           const TValue *slotv = ttisshrstring(key) ? luaH_getshortstr(setters, tsvalue(key)) : luaH_get(setters, key);
           if (!ttisnil(slotv) && zlua_is_setter(slotv)) {
             zlua_vm_call_setter(L, slotv, t, val);
@@ -863,7 +873,6 @@ void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
           }
           {
             /* idx lookup only on failure: distinguish read-only vs missing member / string indexer. */
-            Table *idx = hvalue(&mt->zlua_index);
             const TValue *idxv = ttisshrstring(key) ? luaH_getshortstr(idx, tsvalue(key)) : luaH_get(idx, key);
             if (ttisnil(idxv)) {
               if (mt->zlua_mt_kind == 2) {
@@ -899,6 +908,7 @@ void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
               luaG_runerror(L, "zlua: member not writable: %s.%s", typeName, memberName);
             }
           }
+          }
         }
       }
     }
@@ -906,6 +916,9 @@ void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
     const TValue *tm;  /* '__newindex' metamethod */
     if (slot != NULL) {  /* is 't' a table? */
       Table *h = hvalue(t);  /* save 't' table */
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+      zlua_check_not_frozen(L, h);
+#endif
       lua_assert(ttisnil(slot));  /* old value must be nil */
       tm = fasttm(L, h->metatable, TM_NEWINDEX);  /* get metamethod */
       if (tm == NULL) {  /* no metamethod? */
@@ -1111,7 +1124,23 @@ int luaV_equalobj (lua_State *L, const TValue *t1, const TValue *t2) {
   if (ttype(t1) != ttype(t2)) {  /* not the same variant? */
 #if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
     if (ttnov(t1) == LUA_TUSERDATA && ttnov(t2) == LUA_TUSERDATA) {
-      if (L == NULL) return 0;
+      if (L == NULL) {
+        if (ttis_zvec3key(t1) && ttis_zvec3(t2)) {
+          const ZVec3Key *vk = zv3kvalue(t1);
+          return (vk->fullTt == rttype(t2)) &&
+                 (vk->x == t2->value_.v2.x) &&
+                 (vk->y == t2->value_.v2.y) &&
+                 (vk->z == t2->z_);
+        }
+        if (ttis_zvec3(t1) && ttis_zvec3key(t2)) {
+          const ZVec3Key *vk = zv3kvalue(t2);
+          return (vk->fullTt == rttype(t1)) &&
+                 (vk->x == t1->value_.v2.x) &&
+                 (vk->y == t1->value_.v2.y) &&
+                 (vk->z == t1->z_);
+        }
+        return 0;
+      }
       Table *mt1 = ttis_zvec(t1) ? G(L)->zlua_vtypes[zvec_id(t1)].mt : uvalue(t1)->metatable;
       Table *mt2 = ttis_zvec(t2) ? G(L)->zlua_vtypes[zvec_id(t2)].mt : uvalue(t2)->metatable;
       tm = fasttm(L, mt1, TM_EQ);
@@ -1147,6 +1176,12 @@ int luaV_equalobj (lua_State *L, const TValue *t1, const TValue *t2) {
       break;  /* will try TM */
     }
 #if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+    case LUA_TZVEC3KEY: {
+      const ZVec3Key *v1 = zv3kvalue(t1);
+      const ZVec3Key *v2 = zv3kvalue(t2);
+      return (v1 == v2) ||
+             (v1->fullTt == v2->fullTt && v1->x == v2->x && v1->y == v2->y && v1->z == v2->z);
+    }
     case LUA_TZVEC3_TAG:
     case LUA_TZVEC2_TAG: {
       if (L == NULL) {
@@ -1365,6 +1400,10 @@ static void pushclosure (lua_State *L, Proto *p, UpVal **encup, StkId base,
     ncl->upvals[i]->refcount++;
     /* new closure is white, so we do not need a barrier here */
   }
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+  if (p->zlua_jit_state & 0x40u)  /* frozen proto on fixedgc must never cache closures */
+    return;
+#endif
   if (!isblack(p))  /* cache will not break GC invariant? */
     p->cache = ncl;  /* save it on cache for reuse */
 }
@@ -1512,6 +1551,17 @@ void luaV_finishOp (lua_State *L) {
 
 
 
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+static ZLUA_VM_NOINLINE ZLuaICSlot *zlua_alloc_proto_ic (lua_State *L, Proto *p) {
+  if (p->zlua_ic != NULL || p->sizecode <= 0)
+    return p->zlua_ic;
+  ZLuaICSlot *ic = luaM_newvector(L, p->sizecode, ZLuaICSlot);
+  memset(ic, 0, sizeof(ZLuaICSlot) * (size_t)p->sizecode);
+  p->zlua_ic = ic;
+  return ic;
+}
+#endif
+
 void luaV_execute (lua_State *L) {
   CallInfo *ci = L->ci;
   LClosure *cl;
@@ -1547,9 +1597,12 @@ void luaV_execute (lua_State *L) {
   codeStart = cl->p->code;
   icTable = cl->p->zlua_ic;
   if (ZLUA_VM_UNLIKELY(icTable == NULL && cl->p->sizecode > 0)) {
-    icTable = luaM_newvector(L, cl->p->sizecode, ZLuaICSlot);
-    memset(icTable, 0, sizeof(ZLuaICSlot) * (size_t)cl->p->sizecode);
-    cl->p->zlua_ic = icTable;
+    if (cl->p->zlua_ic_hot < ZLUA_IC_HOT_THRESHOLD)
+      cl->p->zlua_ic_hot++;
+    if (cl->p->zlua_ic_hot >= ZLUA_IC_HOT_THRESHOLD) {
+      icTable = zlua_alloc_proto_ic(L, cl->p);
+      base = ci->u.l.base;
+    }
   }
 #endif
   /* main loop of interpreter */
@@ -1600,6 +1653,10 @@ void luaV_execute (lua_State *L) {
         TValue *upval = cl->upvals[GETARG_B(i)]->v;
         TValue *rc = RKC(i);
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+        if (ZLUA_VM_UNLIKELY(icTable == NULL)) {
+          gettableProtected(L, upval, rc, ra);
+          vmbreak;
+        }
         ZLuaICSlot *ic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);
         const uint32_t curEpoch = G(L)->zlua_ic_epoch;
         if (ZLUA_VM_LIKELY(ic->epoch == curEpoch && zlua_ic_try_get(L, ic, upval, rc, ra))) {
@@ -1676,6 +1733,10 @@ void luaV_execute (lua_State *L) {
           gettableProtected(L, rb, rc, ra);
           vmbreak;
         }
+        if (ZLUA_VM_UNLIKELY(icTable == NULL)) {
+          gettableProtected(L, rb, rc, ra);
+          vmbreak;
+        }
         {
           ZLuaICSlot *ic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);
           const uint32_t curEpoch = G(L)->zlua_ic_epoch;
@@ -1742,6 +1803,10 @@ void luaV_execute (lua_State *L) {
           settableProtected(L, upval, rb, rc);
           vmbreak;
         }
+        if (ZLUA_VM_UNLIKELY(icTable == NULL)) {
+          settableProtected(L, upval, rb, rc);
+          vmbreak;
+        }
         {
           ZLuaICSlot *ic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);
           if (ZLUA_VM_LIKELY(ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(L, ic, upval, rb, rc))) {
@@ -1788,6 +1853,10 @@ void luaV_execute (lua_State *L) {
           settableProtected(L, ra, rb, rc);
           vmbreak;
         }
+        if (ZLUA_VM_UNLIKELY(icTable == NULL)) {
+          settableProtected(L, ra, rb, rc);
+          vmbreak;
+        }
         {
           ZLuaICSlot *ic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);
           if (ZLUA_VM_LIKELY(ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(L, ic, ra, rb, rc))) {
@@ -1823,7 +1892,7 @@ void luaV_execute (lua_State *L) {
         StkId rb = RB(i);
         TValue *rc = RKC(i);
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
-        if (ZLUA_VM_LIKELY(ttistable(rb))) {
+        if (ZLUA_VM_LIKELY(ttistable(rb) || icTable == NULL)) {
           TString *key = tsvalue(rc);  /* key must be a string */
           setobjs2s(L, ra + 1, rb);
           if (luaV_fastget(L, rb, key, aux, luaH_getstr)) {
@@ -1838,7 +1907,8 @@ void luaV_execute (lua_State *L) {
           if (ZLUA_VM_LIKELY(ic->epoch == curEpoch && ic->kind == ZLUA_IC_OBJ_METHOD &&
                              ttisfulluserdata(rb) && uvalue(rb)->metatable == (const Table *)ic->ptrA &&
                              zlua_ic_dispatchable(uvalue(rb)->metatable) &&
-                             hvalue(&uvalue(rb)->metatable->zlua_index)->zlua_shape_ver == ic->u32A &&
+                             zlua_mt_index_tbl(G(L), uvalue(rb)->metatable) != NULL &&
+                             zlua_mt_index_tbl(G(L), uvalue(rb)->metatable)->zlua_shape_ver == ic->u32A &&
                              !ttisnil((const TValue *)ic->ptrB))) {
             setobjs2s(L, ra + 1, rb);
             setobj2s(L, ra, (const TValue *)ic->ptrB);
@@ -2101,6 +2171,14 @@ void luaV_execute (lua_State *L) {
       }
       vmcase(OP_JMP) {
         dojump(ci, i, 0);
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+        if (ZLUA_VM_UNLIKELY(GETARG_sBx(i) < 0 && icTable == NULL && cl->p->sizecode > 0)) {
+          if (++cl->p->zlua_ic_hot >= ZLUA_IC_LOOP_THRESHOLD) {
+            icTable = zlua_alloc_proto_ic(L, cl->p);
+            base = ci->u.l.base;
+          }
+        }
+#endif
         vmbreak;
       }
       vmcase(OP_EQ) {
@@ -2155,7 +2233,7 @@ void luaV_execute (lua_State *L) {
         int nresults = GETARG_C(i) - 1;
         if (b != 0) L->top = ra+b;  /* else previous instruction set top */
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
-        if (ZLUA_VM_UNLIKELY(ttisCclosure(ra)) && ZLUA_VM_LIKELY(L->hookmask == 0 && b != 0)) {
+        if (ZLUA_VM_UNLIKELY(ttisCclosure(ra)) && ZLUA_VM_LIKELY(icTable != NULL && L->hookmask == 0 && b != 0)) {
           ZLuaICSlot *ic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);
           const uint32_t curEpoch = G(L)->zlua_ic_epoch;
           CClosure *ccl = clCvalue(ra);
@@ -2187,7 +2265,7 @@ void luaV_execute (lua_State *L) {
           }
         }
 #if ZLUA_VM_INLINE_VEC
-        else if (ZLUA_VM_UNLIKELY(ttistable(ra)) && ZLUA_VM_LIKELY(L->hookmask == 0 && b != 0)) {
+        else if (ZLUA_VM_UNLIKELY(ttistable(ra)) && ZLUA_VM_LIKELY(icTable != NULL && L->hookmask == 0 && b != 0)) {
           ZLuaICSlot *ic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);
           const uint32_t curEpoch = G(L)->zlua_ic_epoch;
           Table *h = hvalue(ra);
@@ -2221,6 +2299,9 @@ void luaV_execute (lua_State *L) {
             if (nresults >= 0)
               L->top = ci->top;  /* adjust results */
             Protect((void)0);  /* update 'base' */
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+            icTable = cl->p->zlua_ic;
+#endif
           }
           else {  /* Lua function */
             ci = L->ci;
@@ -2239,6 +2320,9 @@ void luaV_execute (lua_State *L) {
             return;  /* fast yield */
           if (pr) {  /* C function? */
             Protect((void)0);  /* update 'base' */
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+            icTable = cl->p->zlua_ic;
+#endif
           }
           else {
             /* tail call: put called frame (n) in place of caller one (o) */
@@ -2290,6 +2374,14 @@ void luaV_execute (lua_State *L) {
             ci->u.l.savedpc += GETARG_sBx(i);  /* jump back */
             chgivalue(ra, idx);  /* update internal index... */
             setivalue(ra + 3, idx);  /* ...and external index */
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+            if (ZLUA_VM_UNLIKELY(icTable == NULL && cl->p->sizecode > 0)) {
+              if (++cl->p->zlua_ic_hot >= ZLUA_IC_LOOP_THRESHOLD) {
+                icTable = zlua_alloc_proto_ic(L, cl->p);
+                base = ci->u.l.base;
+              }
+            }
+#endif
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE && ZLUA_VM_NATIVE_JIT
             if (ZLUA_VM_LIKELY(icTable != NULL) && L->hookmask == 0) {
               Proto *fp = cl->p;
@@ -2317,6 +2409,14 @@ void luaV_execute (lua_State *L) {
             ci->u.l.savedpc += GETARG_sBx(i);  /* jump back */
             chgfltvalue(ra, idx);  /* update internal index... */
             setfltvalue(ra + 3, idx);  /* ...and external index */
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+            if (ZLUA_VM_UNLIKELY(icTable == NULL && cl->p->sizecode > 0)) {
+              if (++cl->p->zlua_ic_hot >= ZLUA_IC_LOOP_THRESHOLD) {
+                icTable = zlua_alloc_proto_ic(L, cl->p);
+                base = ci->u.l.base;
+              }
+            }
+#endif
           }
         }
         vmbreak;
@@ -2356,6 +2456,9 @@ void luaV_execute (lua_State *L) {
         setobjs2s(L, cb, ra);
         L->top = cb + 3;  /* func. + 2 args (state and index) */
         Protect(luaD_call(L, cb, GETARG_C(i)));
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+        icTable = cl->p->zlua_ic;
+#endif
         L->top = ci->top;
         i = *(ci->u.l.savedpc++);  /* go to next instruction */
         ra = RA(i);
@@ -2367,6 +2470,14 @@ void luaV_execute (lua_State *L) {
         if (!ttisnil(ra + 1)) {  /* continue loop? */
           setobjs2s(L, ra, ra + 1);  /* save control variable */
            ci->u.l.savedpc += GETARG_sBx(i);  /* jump back */
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+          if (ZLUA_VM_UNLIKELY(icTable == NULL && cl->p->sizecode > 0)) {
+            if (++cl->p->zlua_ic_hot >= ZLUA_IC_LOOP_THRESHOLD) {
+              icTable = zlua_alloc_proto_ic(L, cl->p);
+              base = ci->u.l.base;
+            }
+          }
+#endif
         }
         vmbreak;
       }
@@ -2381,6 +2492,9 @@ void luaV_execute (lua_State *L) {
           c = GETARG_Ax(*ci->u.l.savedpc++);
         }
         h = hvalue(ra);
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+        zlua_check_not_frozen(L, h);
+#endif
         last = ((c-1)*LFIELDS_PER_FLUSH) + n;
         if (last > h->sizearray)  /* needs more space? */
           luaH_resizearray(L, h, last);  /* preallocate it at once */

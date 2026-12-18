@@ -13,9 +13,13 @@
 
 #define pcRel(pc, p)	(cast(int, (pc) - (p)->code) - 1)
 
-#define getfuncline(f,pc)	(((f)->lineinfo) ? (f)->lineinfo[pc] : -1)
+#define getfuncline(f,pc)	luaG_getfuncline(f, pc)
 
 #define resethookcount(L)	(L->hookcount = L->basehookcount)
+
+
+LUAI_FUNC int luaG_getfuncline (const Proto *f, int pc);
+LUAI_FUNC int luaG_getfuncline_nabs (const Proto *f, int pc, int nabs);
 
 
 LUAI_FUNC l_noret luaG_typeerror (lua_State *L, const TValue *o,

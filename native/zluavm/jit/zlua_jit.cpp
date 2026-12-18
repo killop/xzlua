@@ -1420,7 +1420,8 @@ struct LoopBuilder {
             return false;
           if (!GuardUpvalTable(uvIdx, ic->ptrA)) return false;
           if (!GuardTableShape(ht, ic->u32A)) return false;
-          if (!GuardTableShape(hvalue(&ht->metatable->zlua_index), ic->u32B)) return false;
+          const TValue *mtIdx = zlua_mt_index(G(L), ht->metatable);
+          if (!ttistable(mtIdx) || !GuardTableShape(hvalue(mtIdx), ic->u32B)) return false;
           const TValue *sv = (const TValue *)ic->ptrB;
           if (!ttisCclosure(sv)) return false;
           regs[a] = {};
@@ -1596,7 +1597,8 @@ struct LoopBuilder {
         const Table *mt = (const Table *)ic->ptrA;
         if (mt == NULL || !zlua_ic_dispatchable(mt))
           return false;
-        if (!GuardTableShape(hvalue(&mt->zlua_index), ic->u32A))
+        const TValue *mtIdx = zlua_mt_index(G(L), mt);
+        if (!ttistable(mtIdx) || !GuardTableShape(hvalue(mtIdx), ic->u32A))
           return false;
         const TValue *mv = (const TValue *)ic->ptrB;
         if (!ttisCclosure(mv)) return false;
@@ -1945,8 +1947,9 @@ static bool AnalyzeDirectC (const Proto *p, DirectCIR &ir) {
 static void SyncLoops (Proto *p, bool failed = false) {
   auto *head = (CompiledLoopMeta *)p->zlua_jit_code;
   p->zlua_jit_loop_pc = head ? head->forLoopPc : -1;
-  p->zlua_jit_state = head ? ZLUA_JIT_STATE_COMPILED :
-                       (failed ? ZLUA_JIT_STATE_FAILED : ZLUA_JIT_STATE_NONE);
+  p->zlua_jit_state = (lu_byte)((p->zlua_jit_state & 0xC0u) |
+                       (head ? ZLUA_JIT_STATE_COMPILED :
+                               (failed ? ZLUA_JIT_STATE_FAILED : ZLUA_JIT_STATE_NONE)));
 }
 
 static void RetireLoop (CodePool *pool, Proto *p, CompiledLoopMeta *meta) {

@@ -225,9 +225,11 @@ void dependency(lua_State *L, Table *owner, TMS event, int index) {
     if (!ttistable(v)) return;
     Table *source = hvalue(v);
     if (source == owner || zlua_ic_dispatchable(source)) return;
+    ZLuaMtCache *mc = zlua_mt_ensure_cache(L, source);
+    if (!mc) return;
     source->zlua_ic_cached |= ZLUA_WATCH_SOURCE | ZLUA_WATCH_MUTATION;
-    sethvalue(L,&source->zlua_newindex,owner);
-    luaC_barrierback(L,source,&source->zlua_newindex);
+    sethvalue(L, &mc->zlua_newindex, owner);
+    luaC_barrierback(L, source, &mc->zlua_newindex);
 }
 
 #endif
@@ -689,9 +691,11 @@ LUA_API void xzlua_publish_class(lua_State *L, Layout *p, int methods) {
         dependency(L,p->mt,TM_INDEX,0);
         dependency(L,p->mt,TM_INDEX,1);
         dependency(L,p->mt,TM_NEWINDEX,0);
-        const auto *v = zlua_index2value(L,methods);
-        setobj(L,&p->mt->zlua_index,v);
-        luaC_barrierback(L,p->mt,v);
+        if (ZLuaMtCache *mc = zlua_mt_ensure_cache(L, p->mt)) {
+            const auto *v = zlua_index2value(L,methods);
+            setobj(L,&mc->zlua_index,v);
+            luaC_barrierback(L,p->mt,v);
+        }
 #endif
     }
 #ifdef XZ_STANDARD
@@ -886,8 +890,9 @@ static int accessPlan(lua_State *L, const void *tablePtr, const void *ud, const 
         const TValue *raw = luaH_getshortstr(const_cast<Table *>(cls), const_cast<TString *>(str));
         if (!ttisnil(raw)) return 0;
     }
-    if (!shared && !writing && ttistable(&plan->mt->zlua_index)) {
-        auto *methods = hvalue(&plan->mt->zlua_index);
+    const TValue *mtIdx = zlua_mt_index(G(L), plan->mt);
+    if (!shared && !writing && ttistable(mtIdx)) {
+        auto *methods = hvalue(mtIdx);
         const auto *value = luaH_getshortstr(methods,const_cast<TString *>(str));
         if (ttisCclosure(value)) {
             slot->kind = ZLUA_IC_OBJ_METHOD;

@@ -172,10 +172,15 @@ typedef struct global_State {
 #if ZLUA_FAST_METATABLE
   GCObject *zlua_ud_freelist;  /* freelist of recycled small userdata blocks */
   unsigned int zlua_ud_pool_count;
+  ZLuaMtCache *zlua_mt_caches;  /* 1-based side-table for sealed/xLua mt __index/__newindex */
+  uint32_t zlua_mt_cache_cap;
+  uint32_t zlua_mt_cache_len;
+  uint32_t zlua_mt_cache_free;
 #if defined(ZLUA_VM)
   struct XZLayouts *xzLayouts;  /* one set of descriptors per Lua environment */
   uint32_t zlua_ic_epoch;      /* global IC invalidation epoch (starts at 1) */
   TString *xzKey;  /* single strongly rooted, shared short key */
+  TString **zlua_longk_cache;      /* weak open-addressed cache for 41..256B load-time constants */
   const void *zlua_cs_str_key[64]; /* C# Il2CppString* -> Lua TString* direct-mapped cache */
   TString *zlua_cs_str_val[64];    /* weak-swept by luaS_clearcache */
 #if ZLUA_VM_INLINE_VEC
@@ -233,6 +238,38 @@ struct lua_State {
 #define G(L)	(L->l_G)
 
 
+#if ZLUA_FAST_METATABLE
+static inline ZLuaMtCache *zlua_mt_cache (const global_State *g, const Table *t) {
+  uint16_t slot = t->zlua_mt_slot;
+  return (slot != 0 && slot < g->zlua_mt_cache_len) ? &g->zlua_mt_caches[slot] : NULL;
+}
+
+static inline const TValue *zlua_mt_index (const global_State *g, const Table *t) {
+  const ZLuaMtCache *mc = zlua_mt_cache(g, t);
+  return mc != NULL ? &mc->zlua_index : luaO_nilobject;
+}
+
+static inline const TValue *zlua_mt_newindex (const global_State *g, const Table *t) {
+  const ZLuaMtCache *mc = zlua_mt_cache(g, t);
+  return mc != NULL ? &mc->zlua_newindex : luaO_nilobject;
+}
+
+static inline void zlua_mt_release_cache (global_State *g, Table *t) {
+  uint16_t slot = t->zlua_mt_slot;
+  if (slot != 0) {
+    t->zlua_mt_slot = 0;
+    if (g->zlua_mt_caches != NULL && slot < g->zlua_mt_cache_len) {
+      ZLuaMtCache *mc = &g->zlua_mt_caches[slot];
+      setivalue(&mc->zlua_index, (lua_Integer)g->zlua_mt_cache_free);
+      setnilvalue(&mc->zlua_newindex);
+      g->zlua_mt_cache_free = slot;
+    }
+  }
+}
+
+LUAI_FUNC ZLuaMtCache *zlua_mt_ensure_cache (lua_State *L, Table *t);
+#endif
+
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
 /* Epoch zero is reserved for unpopulated IC slots. */
 static inline void zlua_ic_bump_epoch (lua_State *L) {
@@ -255,7 +292,14 @@ static inline void zlua_table_advance_version (lua_State *L, Table *h) {
 }
 
 static inline int zlua_table_watches_mutation (const Table *h) {
-  return h->zlua_mt_kind | (h->zlua_ic_cached & ZLUA_WATCH_MUTATION);
+  return h->zlua_mt_kind | (h->zlua_ic_cached & (ZLUA_WATCH_MUTATION | ZLUA_WATCH_FROZEN));
+}
+
+LUAI_FUNC l_noret zlua_frozen_table_error (lua_State *L);
+
+static inline void zlua_check_not_frozen (lua_State *L, const Table *h) {
+  if ((h->zlua_ic_cached & ZLUA_WATCH_FROZEN) != 0)
+    zlua_frozen_table_error(L);
 }
 #endif
 
@@ -282,6 +326,9 @@ union GCUnion {
   struct Table h;
   struct Proto p;
   struct lua_State th;  /* thread */
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+  struct ZVec3Key zv3k;
+#endif
 };
 
 
@@ -298,6 +345,21 @@ union GCUnion {
 #define gco2t(o)  check_exp((o)->tt == LUA_TTABLE, &((cast_u(o))->h))
 #define gco2p(o)  check_exp((o)->tt == LUA_TPROTO, &((cast_u(o))->p))
 #define gco2th(o)  check_exp((o)->tt == LUA_TTHREAD, &((cast_u(o))->th))
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+#define gco2zv3k(o)  check_exp((o)->tt == LUA_TZVEC3KEY, &((cast_u(o))->zv3k))
+#endif
+
+#if ZLUA_FAST_METATABLE
+static inline Table *zlua_mt_index_tbl (const global_State *g, const Table *t) {
+  const TValue *tv = zlua_mt_index(g, t);
+  return ttistable(tv) ? hvalue(tv) : NULL;
+}
+
+static inline Table *zlua_mt_newindex_tbl (const global_State *g, const Table *t) {
+  const TValue *tv = zlua_mt_newindex(g, t);
+  return ttistable(tv) ? hvalue(tv) : NULL;
+}
+#endif
 
 
 /* macro to convert a Lua object into a GCObject */

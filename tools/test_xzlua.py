@@ -24,7 +24,11 @@ class CandidateChecks(unittest.TestCase):
         with scratch() as tmp:
             source, files = native.standard_sources(Path(tmp))
             self.assertEqual([p for p in files if p.name=='lgc.c'], [Path(tmp)/'lgc.c'])
-            self.assertEqual([p for p in files if p.parent!=source], [Path(tmp)/'lgc.c',Path(tmp)/'lobject.c',Path(tmp)/'lvm.c'])
+            self.assertEqual([p for p in files if p.parent!=source], [Path(tmp)/'lauxlib.c',Path(tmp)/'lgc.c',Path(tmp)/'lobject.c',Path(tmp)/'lvm.c'])
+            laux = (Path(tmp)/'lauxlib.c').read_text('utf8')
+            self.assertIn('#include "xz_alloc.h"', laux)
+            self.assertIn('xzlua_newstate()', laux)
+            self.assertEqual(laux, native.patch_slab_newstate((source/'lauxlib.c').read_text('utf8')))
             lobj = (Path(tmp)/'lobject.c').read_text('utf8')
             self.assertEqual(lobj.replace('case LUA_OPSHR: return luaV_shiftl(v1, intop(-, 0, v2));',
                                           'case LUA_OPSHR: return luaV_shiftl(v1, -v2);'),

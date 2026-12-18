@@ -96,6 +96,13 @@ static TString *LoadString (LoadState *S) {
     LoadVector(S, buff, size);
     return luaS_newlstr(S->L, buff, size);
   }
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+  else if (size <= ZLUA_LONGK_MAX_LEN) {  /* medium long constant: dedup across loaded chunks */
+    char buff[ZLUA_LONGK_MAX_LEN];
+    LoadVector(S, buff, size);
+    return luaS_intern_long_const(S->L, buff, size);
+  }
+#endif
   else {  /* long string */
     TString *ts = luaS_createlngstrobj(S->L, size);
     LoadVector(S, getstr(ts), size);  /* load directly in final place */
@@ -180,9 +187,33 @@ static void LoadUpvalues (LoadState *S, Proto *f) {
 static void LoadDebug (LoadState *S, Proto *f) {
   int i, n;
   n = LoadInt(S);
-  f->lineinfo = luaM_newvector(S->L, n, int);
-  f->sizelineinfo = n;
-  LoadVector(S, f->lineinfo, n);
+  if (n > 0) {
+    int prevline = f->linedefined;
+    int iwthabs = 0;
+    int nabs = 0;
+    f->lineinfo = luaM_newvector(S->L, n, ls_byte);
+    f->sizelineinfo = n;
+    for (i = 0; i < n; i++) {
+      int line = LoadInt(S);
+      int lim = line - prevline;
+      if (i == 0 || iwthabs++ >= MAXIWTHABS || lim < -MAXLINEDIFF || lim > MAXLINEDIFF) {
+        luaM_growvector(S->L, f->abslineinfo, nabs, f->sizeabslineinfo, AbsLineInfo,
+                        MAX_INT, "lines");
+        f->abslineinfo[nabs].pc = i;
+        f->abslineinfo[nabs++].line = line;
+        f->lineinfo[i] = ABSLINEINFO;
+        iwthabs = 1;
+      }
+      else {
+        f->lineinfo[i] = cast(ls_byte, lim);
+      }
+      prevline = line;
+    }
+    if (nabs > 0) {
+      luaM_reallocvector(S->L, f->abslineinfo, f->sizeabslineinfo, nabs, AbsLineInfo);
+      f->sizeabslineinfo = nabs;
+    }
+  }
   n = LoadInt(S);
   f->locvars = luaM_newvector(S->L, n, LocVar);
   f->sizelocvars = n;

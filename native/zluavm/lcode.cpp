@@ -287,6 +287,45 @@ void luaK_patchclose (FuncState *fs, int list, int level) {
 
 
 /*
+** Save line information for instruction at 'fs->pc' using 1-byte deltas
+** plus periodic absolute anchors (Lua 5.4 style compression).
+*/
+static void savelineinfo (FuncState *fs, Proto *f, int line) {
+  int linedif = line - fs->prevline;
+  int pc = fs->pc;
+  if (pc == 0 || linedif < -MAXLINEDIFF || linedif > MAXLINEDIFF ||
+      fs->iwthabs++ >= MAXIWTHABS) {
+    luaM_growvector(fs->ls->L, f->abslineinfo, fs->nabslineinfo,
+                    f->sizeabslineinfo, AbsLineInfo, MAX_INT, "lines");
+    f->abslineinfo[fs->nabslineinfo].pc = pc;
+    f->abslineinfo[fs->nabslineinfo++].line = line;
+    linedif = ABSLINEINFO;  /* signal that line follows absolute one */
+    fs->iwthabs = 1;  /* restart counter */
+  }
+  luaM_growvector(fs->ls->L, f->lineinfo, pc, f->sizelineinfo, ls_byte,
+                  MAX_INT, "opcodes");
+  f->lineinfo[pc] = cast(ls_byte, linedif);
+  fs->prevline = line;  /* last line saved */
+}
+
+
+static void removelastlineinfo (FuncState *fs) {
+  Proto *f = fs->f;
+  int pc = fs->pc - 1;  /* last instruction coded */
+  if (f->lineinfo[pc] != ABSLINEINFO) {  /* relative lineinfo? */
+    fs->prevline -= f->lineinfo[pc];  /* undo delta */
+    if (fs->iwthabs > 0) fs->iwthabs--;
+  }
+  else {  /* absolute lineinfo */
+    lua_assert(fs->nabslineinfo > 0 && f->abslineinfo[fs->nabslineinfo - 1].pc == pc);
+    fs->nabslineinfo--;
+    fs->prevline = (pc > 0) ? luaG_getfuncline_nabs(f, pc - 1, fs->nabslineinfo) : f->linedefined;
+    fs->iwthabs = MAXIWTHABS;
+  }
+}
+
+
+/*
 ** Emit instruction 'i', checking for array sizes and saving also its
 ** line information. Return 'i' position.
 */
@@ -298,9 +337,7 @@ static int luaK_code (FuncState *fs, Instruction i) {
                   MAX_INT, "opcodes");
   f->code[fs->pc] = i;
   /* save corresponding line information */
-  luaM_growvector(fs->ls->L, f->lineinfo, fs->pc, f->sizelineinfo, int,
-                  MAX_INT, "opcodes");
-  f->lineinfo[fs->pc] = fs->ls->lastline;
+  savelineinfo(fs, f, fs->ls->lastline);
   return fs->pc++;
 }
 
@@ -840,6 +877,7 @@ static int jumponcond (FuncState *fs, expdesc *e, int cond) {
   if (e->k == VRELOCABLE) {
     Instruction ie = getinstruction(fs, e);
     if (GET_OPCODE(ie) == OP_NOT) {
+      removelastlineinfo(fs);
       fs->pc--;  /* remove previous OP_NOT */
       return condjump(fs, OP_TEST, GETARG_B(ie), 0, !cond);
     }
@@ -1175,7 +1213,10 @@ void luaK_posfix (FuncState *fs, BinOpr op,
 ** Change line information associated with current position.
 */
 void luaK_fixline (FuncState *fs, int line) {
-  fs->f->lineinfo[fs->pc - 1] = line;
+  removelastlineinfo(fs);
+  fs->pc--;
+  savelineinfo(fs, fs->f, line);
+  fs->pc++;
 }
 
 

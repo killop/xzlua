@@ -174,15 +174,31 @@ typedef struct lua_TValue {
 /* Non-collectable inline value-type tags (ttnov == LUA_TUSERDATA, BIT_ISCOLLECTABLE == 0). */
 #define LUA_TZVEC3_TAG		(LUA_TUSERDATA | (1 << 4))
 #define LUA_TZVEC2_TAG		(LUA_TUSERDATA | (2 << 4))
+/* Internal collectable boxed zvec3 table key (ONLY lives in Node.i_key; never exposed on stack). */
+#define LUA_TZVEC3KEY		(LUA_TUSERDATA | (3 << 4))
 #define zvec_make_tt(tag, id)	((int)((unsigned int)(tag) | ((unsigned int)(id) << 8)))
 #define zvec_id(o)		((uint16_t)(((unsigned int)rttype(o)) >> 8))
 #define ttis_zvec3(o)		((rttype(o) & 0xFF) == LUA_TZVEC3_TAG)
 #define ttis_zvec2(o)		((rttype(o) & 0xFF) == LUA_TZVEC2_TAG)
 #define ttis_zvec(o)		(ttis_zvec3(o) || ttis_zvec2(o))
+#define ttis_zvec3key(o)	checktag((o), ctb(LUA_TZVEC3KEY))
+#define zv3kvalue(o)		check_exp(ttis_zvec3key(o), gco2zv3k(val_(o).gc))
 #define setzvec3value(obj, fulltt, vx, vy, vz) \
   do { TValue *io_v=(obj); io_v->value_.v2.x=(vx); io_v->value_.v2.y=(vy); io_v->tt_=(fulltt); io_v->z_=(vz); } while (0)
 #define setzvec2value(obj, fulltt, vx, vy) \
   do { TValue *io_v=(obj); io_v->value_.v2.x=(vx); io_v->value_.v2.y=(vy); io_v->tt_=(fulltt); io_v->z_=0.0f; } while (0)
+#define setzv3kvalue(L,obj,x) \
+  { TValue *io = (obj); ZVec3Key *x_ = (x); \
+    val_(io).gc = obj2gco(x_); settt_(io, ctb(LUA_TZVEC3KEY)); \
+    checkliveness(L,io); }
+
+typedef struct ZVec3Key {
+  CommonHeader;
+  int fullTt;
+  float x;
+  float y;
+  float z;
+} ZVec3Key;
 #endif
 
 
@@ -287,7 +303,7 @@ typedef struct lua_TValue {
 #define setobj(L,obj1,obj2) \
 	{ TValue *io1=(obj1); const TValue *io2=(obj2); \
 	  io1->value_ = io2->value_; io1->tt_ = io2->tt_; \
-	  if (ttis_zvec(io2)) io1->z_ = io2->z_; \
+	  if (ttis_zvec3(io2)) io1->z_ = io2->z_; \
 	  (void)L; checkliveness(L,io1); }
 #else
 #define setobj(L,obj1,obj2) \
@@ -317,7 +333,7 @@ typedef struct lua_TValue {
 #if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
 #define setobj2t(L,o1,o2) \
   ((void)L, (o1)->value_ = (o2)->value_, (o1)->tt_ = (o2)->tt_, \
-   (ttis_zvec(o2) ? ((o1)->z_ = (o2)->z_) : 0.0f), checkliveness(L,(o1)))
+   (ttis_zvec3(o2) ? ((o1)->z_ = (o2)->z_) : 0.0f), checkliveness(L,(o1)))
 #else
 #define setobj2t(L,o1,o2)  ((void)L, *(o1)=*(o2), checkliveness(L,(o1)))
 #endif
@@ -420,14 +436,14 @@ typedef union UUdata {
 #define setuservalue(L,u,o) \
 	{ const TValue *io=(o); Udata *iu = (u); \
 	  iu->user_ = io->value_; iu->ttuv_ = rttype(io); \
-	  iu->user_z_ = ttis_zvec(io) ? io->z_ : 0.0f; \
+	  iu->user_z_ = ttis_zvec3(io) ? io->z_ : 0.0f; \
 	  checkliveness(L,io); }
 
 
 #define getuservalue(L,u,o) \
 	{ TValue *io=(o); const Udata *iu = (u); \
 	  io->value_ = iu->user_; settt_(io, iu->ttuv_); \
-	  if (ttis_zvec(io)) io->z_ = iu->user_z_; \
+	  if (ttis_zvec3(io)) io->z_ = iu->user_z_; \
 	  checkliveness(L,io); }
 #else
 #define setuservalue(L,u,o) \
@@ -465,6 +481,19 @@ typedef struct LocVar {
 
 
 /*
+** Absolute line-info anchor for Lua 5.4 style 1-byte delta lineinfo compression.
+*/
+#define ABSLINEINFO	(-0x80)
+#define MAXLINEDIFF	127
+#define MAXIWTHABS	128
+
+typedef struct AbsLineInfo {
+  int pc;
+  int line;
+} AbsLineInfo;
+
+
+/*
 ** Function Prototypes
 */
 struct ZLuaICSlot;
@@ -478,6 +507,7 @@ typedef struct Proto {
   int sizek;  /* size of 'k' */
   int sizecode;
   int sizelineinfo;
+  int sizeabslineinfo;  /* size of 'abslineinfo' */
   int sizep;  /* size of 'p' */
   int sizelocvars;
   int linedefined;  /* debug information  */
@@ -485,7 +515,8 @@ typedef struct Proto {
   TValue *k;  /* constants used by the function */
   Instruction *code;  /* opcodes */
   struct Proto **p;  /* functions defined inside the function */
-  int *lineinfo;  /* map from opcodes to source lines (debug information) */
+  ls_byte *lineinfo;  /* relative line offsets from opcodes to source lines */
+  AbsLineInfo *abslineinfo;  /* absolute line anchors for large jumps / intervals */
   LocVar *locvars;  /* information about local variables (debug information) */
   Upvaldesc *upvalues;  /* upvalue information */
   struct LClosure *cache;  /* last-created closure with this prototype */
@@ -497,6 +528,7 @@ typedef struct Proto {
   int32_t  zlua_jit_loop_pc;   /* compiled loop OP_FORLOOP pc (-1 if none) */
   lu_byte  zlua_jit_state;     /* 0=cold, 1=compiled, 2=blacklisted */
   lu_byte  zlua_jit_c_sig;     /* direct C ABI entrypoint signature tag */
+  uint16_t zlua_ic_hot;        /* lazy IC warm-up counter (reuses 2B padding) */
   void    *zlua_jit_code;      /* head of the published loop metadata list */
   void    *zlua_jit_native_c;  /* direct C ABI delegate entrypoint */
 #endif
@@ -526,6 +558,7 @@ enum {
   ZLUA_WATCH_XLUA = 8,     /* xLua function metatable with a verified access plan */
   ZLUA_WATCH_REVOKED = 16,
   ZLUA_WATCH_SOURCE = 32,  /* private xLua method/getter/setter table */
+  ZLUA_WATCH_FROZEN = 64,  /* immutable read-only table (may reside on g->fixedgc) */
   ZLUA_WATCH_MUTATION = ZLUA_WATCH_VERSION | ZLUA_WATCH_BINDING
 };
 #endif
@@ -570,34 +603,42 @@ typedef union Closure {
 ** Tables
 */
 
+/* Compact 16-byte TKey: inline zvec3 keys are transparently boxed into ZVec3Key
+** inside luaH_newkey, keeping Node at 32 bytes (down from 40 B) while TValue
+** in stacks, array parts, and Node.i_val retains full 0-GC inline zvec3. */
 typedef union TKey {
   struct {
-    TValuefields;
+    Value value_;
+    int tt_;
     int next;  /* for chaining (offset for next node) */
   } nk;
-  TValue tvk;
+  TValue tvk;  /* NEVER access tvk.z_ on a TKey (overlaps nk.next)! */
 } TKey;
 
 
 /* copy a value into a key without messing up field 'next' */
-#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
-#define setnodekey(L,key,obj) \
-	{ TKey *k_=(key); const TValue *io_=(obj); \
-	  k_->nk.value_ = io_->value_; k_->nk.tt_ = io_->tt_; \
-	  if (ttis_zvec(io_)) k_->nk.z_ = io_->z_; \
-	  (void)L; checkliveness(L,io_); }
-#else
 #define setnodekey(L,key,obj) \
 	{ TKey *k_=(key); const TValue *io_=(obj); \
 	  k_->nk.value_ = io_->value_; k_->nk.tt_ = io_->tt_; \
 	  (void)L; checkliveness(L,io_); }
-#endif
 
 
 typedef struct Node {
   TValue i_val;
   TKey i_key;
 } Node;
+
+#if defined(__cplusplus)
+static_assert(sizeof(void *) != 8 || sizeof(Node) == 32, "Node must stay 32 bytes on 64-bit");
+#endif
+
+
+#if ZLUA_FAST_METATABLE
+typedef struct ZLuaMtCache {
+  TValue zlua_index;     /* cached __index (table); integer next_free when on freelist */
+  TValue zlua_newindex;  /* cached __newindex (table) */
+} ZLuaMtCache;
+#endif
 
 
 typedef struct Table {
@@ -608,7 +649,10 @@ typedef struct Table {
   lu_byte zlua_mt_kind;  /* 0 = normal; non-0 = ZLua sealed IMT/SMT */
 #if defined(ZLUA_VM)
   lu_byte zlua_ic_cached; /* ZLUA_WATCH_* dependencies */
+  uint16_t zlua_mt_slot;  /* 1-based index into G(L)->zlua_mt_caches (0 = none) */
   uint32_t zlua_shape_ver; /* layout changes and watched writes */
+#else
+  uint16_t zlua_mt_slot;  /* 1-based index into G(L)->zlua_mt_caches (0 = none) */
 #endif
 #endif
   unsigned int sizearray;  /* size of 'array' array */
@@ -617,11 +661,11 @@ typedef struct Table {
   Node *lastfree;  /* any free position is before this position */
   struct Table *metatable;
   GCObject *gclist;
-#if ZLUA_FAST_METATABLE
-  TValue zlua_index;     /* cached __index (table) */
-  TValue zlua_newindex;  /* cached __newindex (table) */
-#endif
 } Table;
+
+#if defined(__cplusplus) && ZLUA_FAST_METATABLE
+static_assert(sizeof(void *) != 8 || sizeof(Table) == 64, "Table must stay 64 bytes on 64-bit");
+#endif
 
 #if ZLUA_FAST_METATABLE && defined(ZLUA_VM)
 /* xLua leaves its function-based metamethods intact on a cache miss. */

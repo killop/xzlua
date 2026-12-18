@@ -143,6 +143,12 @@ static int iscleared (global_State *g, const TValue *o) {
     markobject(g, tsvalue(o));  /* strings are 'values', so are never weak */
     return 0;
   }
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+  else if (ttis_zvec3key(o)) {
+    markobject(g, gcvalue(o));  /* inline vector keys are value types, never weak */
+    return 0;
+  }
+#endif
   else return iswhite(gcvalue(o));
 }
 
@@ -247,6 +253,13 @@ static void reallymarkobject (global_State *g, GCObject *o) {
       g->GCmemtrav += sizelstring(gco2ts(o)->u.lnglen);
       break;
     }
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+    case LUA_TZVEC3KEY: {
+      gray2black(o);
+      g->GCmemtrav += sizeof(ZVec3Key);
+      break;
+    }
+#endif
     case LUA_TUSERDATA: {
       TValue uvalue;
       markobjectN(g, gco2u(o)->metatable);  /* mark its metatable */
@@ -467,8 +480,11 @@ static lu_mem traversetable (global_State *g, Table *h) {
   ** discards the copies before either referenced table can be freed. */
 #if ZLUA_FAST_METATABLE && !defined(ZLUA_VM)
   if (zlua_ic_dispatchable(h) || (h->zlua_ic_cached & ZLUA_WATCH_SOURCE)) {
-    markvalue(g, &h->zlua_index);
-    markvalue(g, &h->zlua_newindex);
+    ZLuaMtCache *mc = zlua_mt_cache(g, h);
+    if (mc != NULL) {
+      markvalue(g, &mc->zlua_index);
+      markvalue(g, &mc->zlua_newindex);
+    }
   }
 #endif
   if (mode && ttisstring(mode) &&  /* is there a weak mode? */
@@ -511,7 +527,8 @@ static int traverseproto (global_State *g, Proto *f) {
   return sizeof(Proto) + sizeof(Instruction) * f->sizecode +
                          sizeof(Proto *) * f->sizep +
                          sizeof(TValue) * f->sizek +
-                         sizeof(int) * f->sizelineinfo +
+                         sizeof(ls_byte) * f->sizelineinfo +
+                         sizeof(AbsLineInfo) * f->sizeabslineinfo +
                          sizeof(LocVar) * f->sizelocvars +
                          sizeof(Upvaldesc) * f->sizeupvalues;
 }
@@ -764,6 +781,11 @@ static void freeobj (lua_State *L, GCObject *o) {
       luaS_remove(L, gco2ts(o));  /* remove it from hash table */
       luaM_freemem(L, o, sizelstring(gco2ts(o)->shrlen));
       break;
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+    case LUA_TZVEC3KEY:
+      luaM_free(L, gco2zv3k(o));
+      break;
+#endif
     case LUA_TLNGSTR: {
       luaM_freemem(L, o, sizelstring(gco2ts(o)->u.lnglen));
       break;

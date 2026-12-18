@@ -1963,6 +1963,40 @@ namespace DiffOracle
                 TranslatorOf(env7b).ClearDelegateBridges();
                 env7b.Dispose();
                 GC.KeepAlive(held7b);
+
+                // 0.2.28 P0 #4: Unified ThrowOnUntrackedDelegatesOnDispose = false allows `using`/Dispose()
+                // to detach events BEFORE clearing delegate bridges, close L, clear _G, and avoid full-VM leak!
+                var evPub = new V06DerivedPub();
+                Action heldP0 = null;
+                LuaEnv envP0 = null;
+                using (envP0 = new LuaEnv { ThrowOnUntrackedDelegatesOnDispose = false, MaxCheckPerTick = 50 })
+                {
+                    Assert(envP0.MaxCheckPerTick == 50, "0.2.28 MaxCheckPerTick getter/setter mismatch!");
+                    envP0.MaxCheckPerTick = 0;
+                    Assert(envP0.MaxCheckPerTick == 1, "0.2.28 MaxCheckPerTick must clamp < 1 to 1!");
+                    envP0.Global.Set("evPub", evPub);
+                    envP0.DoString("evPub:Ready('+', function(v) end)");
+                    var fnP0 = envP0.DoString("return function() end")[0] as LuaFunction;
+                    heldP0 = fnP0.Cast<Action>();
+                    fnP0.Dispose();
+                    // Also exercise xlua.trim_ic / xlua.freeze / xlua.freeze_protos across all 3 engines
+                    var memRes = envP0.DoString(@"
+                        local t = { k = 42, s = '0123456789012345678901234567890123456789_long_const_value' }
+                        local ret, nf = xlua.freeze(t, true)
+                        assert(ret == t and t.k == 42)
+                        local fp, fb = xlua.trim_ic()
+                        local pf = xlua.freeze_protos()
+                        return fp >= 0 and fb >= 0 and pf >= 0 and nf >= 0
+                    ");
+                    Assert((bool)memRes[0], "0.2.28 xlua memory APIs failed!");
+                }
+                Assert(envP0.Global == null, "0.2.28 P0 #4 Dispose must clear _G to null!");
+                Assert(evPub.RemoveCalls >= 1, "0.2.28 P0 #4 Dispose must DetachEvents() before ClearDelegateBridges()!");
+                bool p0DisposedThrew = false;
+                try { heldP0(); }
+                catch (ObjectDisposedException) { p0DisposedThrew = true; }
+                Assert(p0DisposedThrew, "0.2.28 P0 #4 calling cleared delegate after ThrowOnUntrackedDelegatesOnDispose=false must throw ObjectDisposedException!");
+                GC.KeepAlive(heldP0);
             }
 
             // V12: Deep alternating C#<->Lua GC ring (33 and 40 layers) converges on FIRST Dispose()
@@ -2136,6 +2170,11 @@ def lint_architecture():
         assert 'public void OverridePushAndGetAndUpdate<T>(' in ot, 'WorldX #5 ObjectTranslator missing OverridePushAndGetAndUpdate<T>!'
         assert 'public void ClearDelegateBridges()' in ot, 'WorldX #7 ObjectTranslator missing ClearDelegateBridges()!'
         assert 'public void Dispose(bool dispose, bool clearDelegateBridges)' in le, 'WorldX #7 LuaEnv missing opt-in Dispose(bool, bool)!'
+        assert 'public bool ThrowOnUntrackedDelegatesOnDispose { get; set; } = true;' in le, '0.2.28 P0 #4 LuaEnv missing ThrowOnUntrackedDelegatesOnDispose!'
+        assert 'public int MaxCheckPerTick' in le, '0.2.28 LuaEnv missing MaxCheckPerTick property!'
+        detach_pos = le.find('DetachEvents();\n                    translator.ClearDelegateBridges();')
+        assert detach_pos > 0, '0.2.28 P0 #4 Dispose(bool, bool) must run DetachEvents() BEFORE ClearDelegateBridges()!'
+        assert '_G = null;' in le, '0.2.28 P0 #4 Dispose must clear _G = null!'
         assert 'ObjectTranslator_HasAnyCustomCaster' in ce, 'X03 CodeEmit missing HasAnyCustomCaster check!'
         assert 'method.IsSpecialName && accessorMethods.Contains(method)' in ce, 'X08 CodeEmit.EmitInterfaceImpl still uses prefix-only skip!'
         assert 'indexer:GetGetMethod(false)' in ib_tpl and 'indexer:GetSetMethod(false)' in ib_tpl, 'X04 LuaInterfaceBridge.tpl.txt missing explicit GetGetMethod(false)/GetSetMethod(false)!'
@@ -2240,6 +2279,56 @@ def _run_variant(dotnet: Path, vdir: Path, drv_dll: Path, dll_path: Path, mode: 
     return proc.stdout.strip()
 
 
+def _verify_production_slab(dll_path: Path):
+    """Verify #13 aligned Slab allocator is genuinely active on non-ASan production DLLs and returns empty slabs."""
+    import ctypes
+    lib = ctypes.CDLL(str(dll_path))
+    lib.luaL_newstate.restype = ctypes.c_void_p
+    lib.luaL_openlibs.argtypes = [ctypes.c_void_p]
+    lib.lua_close.argtypes = [ctypes.c_void_p]
+    lib.luaL_loadstring.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    lib.luaL_loadstring.restype = ctypes.c_int
+    lib.lua_pcallk.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_void_p]
+    lib.lua_pcallk.restype = ctypes.c_int
+    lib.xzlua_alloc_stats.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_size_t),
+        ctypes.POINTER(ctypes.c_size_t),
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    lib.xzlua_alloc_stats.restype = ctypes.c_int
+
+    L = lib.luaL_newstate()
+    assert L, f'{dll_path}: luaL_newstate failed'
+    try:
+        lib.luaL_openlibs(L)
+        slabs0, bytes0, used0 = ctypes.c_size_t(), ctypes.c_size_t(), ctypes.c_size_t()
+        active = lib.xzlua_alloc_stats(L, ctypes.byref(slabs0), ctypes.byref(bytes0), ctypes.byref(used0))
+        assert active == 1, f'{dll_path}: expected active non-ASan Slab allocator (got {active})'
+        assert slabs0.value >= 1 and bytes0.value == slabs0.value * 16384
+
+        script_grow = (
+            b"local t = {}\n"
+            b"for i = 1, 8000 do t[i] = { a = i, b = i * 2, s = 'slab_' .. i } end\n"
+            b"_G.__slab_t = t\n"
+        )
+        assert lib.luaL_loadstring(L, script_grow) == 0 and lib.lua_pcallk(L, 0, 0, 0, 0, None) == 0
+        slabs1, bytes1, used1 = ctypes.c_size_t(), ctypes.c_size_t(), ctypes.c_size_t()
+        assert lib.xzlua_alloc_stats(L, ctypes.byref(slabs1), ctypes.byref(bytes1), ctypes.byref(used1)) == 1
+        assert slabs1.value > slabs0.value + 10, f'{dll_path}: Slab did not grow ({slabs0.value} -> {slabs1.value})'
+
+        script_free = b"_G.__slab_t = nil; collectgarbage('collect'); collectgarbage('collect')\n"
+        assert lib.luaL_loadstring(L, script_free) == 0 and lib.lua_pcallk(L, 0, 0, 0, 0, None) == 0
+        slabs2, bytes2, used2 = ctypes.c_size_t(), ctypes.c_size_t(), ctypes.c_size_t()
+        assert lib.xzlua_alloc_stats(L, ctypes.byref(slabs2), ctypes.byref(bytes2), ctypes.byref(used2)) == 1
+        assert slabs2.value < slabs1.value // 2, (
+            f'{dll_path}: Slab did not return empty slabs to OS ({slabs1.value} -> {slabs2.value})'
+        )
+        return {'slabsInit': slabs0.value, 'slabsPeak': slabs1.value, 'slabsAfterGc': slabs2.value}
+    finally:
+        lib.lua_close(L)
+
+
 def run_managed_differential_gate():
     lint_architecture()
     if os.name != 'nt':
@@ -2251,6 +2340,7 @@ def run_managed_differential_gate():
             return {'skipped': True, 'lintOk': True, 'ok': True}
         ed, dotnet, rt_files, base_refs, shim_dll, tpl_dir = env_info
         dlls = funplus_upm.resolve_win64_dlls()
+        slab_stats = {tag: _verify_production_slab(dlls[tag]) for tag in ('bridge', 'aot', 'jit')}
         base_defs = [
             'UNITY_2022_3_OR_NEWER', 'UNITY_STANDALONE_WIN', 'UNITY_64',
             'NET_STANDARD', 'NET_STANDARD_2_0', 'NET_STANDARD_2_1', 'THREAD_SAFE',
@@ -2285,7 +2375,7 @@ def run_managed_differential_gate():
         assert 'ORACLE_PASS=1' in out_nots, out_nots
         results['aot_no_ts_w15'] = out_nots
 
-        return {'skipped': False, 'lintOk': True, 'ok': True, 'runs': len(results), 'results': results}
+        return {'skipped': False, 'lintOk': True, 'ok': True, 'slabStats': slab_stats, 'runs': len(results), 'results': results}
 
 
 if __name__ == '__main__':

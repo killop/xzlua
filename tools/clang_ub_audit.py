@@ -74,7 +74,7 @@ def run_audit(work=None, ndk=None):
             ]
         common += ['-I', str(ROOT / 'native')]
 
-        sources = ['native/host.cpp', 'native/layout.cpp']
+        sources = ['native/host.cpp', 'native/layout.cpp', 'native/xz_alloc.cpp']
         if label in ('arm64_bridge', 'x86_64_bridge'):
             sources.append('native/XZLuaIl2CppGuard.cpp')
 

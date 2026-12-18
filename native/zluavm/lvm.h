@@ -103,7 +103,7 @@ static inline void zlua_check_table_mutated (lua_State *L, Table *h) {
   (!ttistable(t) \
    ? (slot = NULL, 0) \
    : (slot = f(hvalue(t), k), \
-     ttisnil(slot) ? 0 \
+     (ttisnil(slot) || (hvalue(t)->zlua_ic_cached & ZLUA_WATCH_FROZEN)) ? 0 \
      : (luaC_barrierback(L, hvalue(t), v), \
         setobj2t(L, cast(TValue *,slot), v), \
         zlua_check_table_mutated(L, hvalue(t)), \

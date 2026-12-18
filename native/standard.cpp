@@ -15,3 +15,21 @@ TValue *zlua_index2value(lua_State *L, int index) {
 #define LUA_API extern "C" XZ_EXPORT
 #include "userdata.inl"
 #include "reverse.inl"
+
+LUA_API int xzlua_trim_ic(lua_State *L) {
+    lua_pushinteger(L, 0);
+    lua_pushinteger(L, 0);
+    return 2;
+}
+
+LUA_API int xzlua_freeze(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_pushvalue(L, 1);
+    lua_pushinteger(L, 0);
+    return 2;
+}
+
+LUA_API int xzlua_freeze_protos(lua_State *L) {
+    lua_pushinteger(L, 0);
+    return 1;
+}

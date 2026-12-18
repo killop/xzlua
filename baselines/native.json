@@ -218,7 +218,7 @@
         "jit/zlua_jit.cpp": {
           "origin": "ZLua~/zlua-vm/jit/zlua_jit.cpp",
           "original": "f6118a301387132105f7174d2e350d9172f4396bdaff0904bb6c88661f4229f3",
-          "local": "7f78bcaf6b58a2ec221c5cab1d9f6ebaaf4c8cfc02fc963cc6e8e54ee0ad99ea",
+          "local": "bb0315d539037353a24da7595673ba3b096bfb66154916faa8db63bbc65c6967",
           "role": "adapted"
         },
         "jit/zlua_jit.h": {
@@ -248,7 +248,7 @@
         "lapi.cpp": {
           "origin": "ZLua~/zlua-vm/lapi.cpp",
           "original": "42d496f5fb9eefaeb3bfaed5c51e4f6d85fac236476030504aab971764bfa80f",
-          "local": "9846ce7ed5dd4fbaf06ea4cd8cafb4591b083742cccc3ba8cf8f0efbe0e2bee2",
+          "local": "fe07a6bca477b1011ab5ed0974609dca98823b798111cc607094505e40a9ac6e",
           "role": "adapted"
         },
         "lapi.h": {
@@ -260,8 +260,8 @@
         "lauxlib.cpp": {
           "origin": "ZLua~/zlua-vm/lauxlib.cpp",
           "original": "157935291f95a9b936c4a02c361bc9fdfd6f6c5279de9e5e4fba45b05181cd78",
-          "local": "157935291f95a9b936c4a02c361bc9fdfd6f6c5279de9e5e4fba45b05181cd78",
-          "role": "verbatim"
+          "local": "14efa58c1be9808d8eb7b6fdd58f422983068427ae2e7543c4025abdd1326faf",
+          "role": "adapted"
         },
         "lauxlib.h": {
           "origin": "ZLua~/zlua-vm/lauxlib.h",
@@ -284,8 +284,8 @@
         "lcode.cpp": {
           "origin": "ZLua~/zlua-vm/lcode.cpp",
           "original": "02d9cc7b8dde2cd35dc6118d6a810710d4a3fae80a513091f6bcd7ad4bde9f40",
-          "local": "02d9cc7b8dde2cd35dc6118d6a810710d4a3fae80a513091f6bcd7ad4bde9f40",
-          "role": "verbatim"
+          "local": "2fdc9b1c891631d0e87ac9819216f6cd1d149d6f9f21a561ecbbcc15c7bffef8",
+          "role": "adapted"
         },
         "lcode.h": {
           "origin": "ZLua~/zlua-vm/lcode.h",
@@ -320,14 +320,14 @@
         "ldebug.cpp": {
           "origin": "ZLua~/zlua-vm/ldebug.cpp",
           "original": "32c97c9caadbd4f82d7c5f6fc57fd2eacb300e6f42eb023ec1e4cbdcf4fa39ea",
-          "local": "32c97c9caadbd4f82d7c5f6fc57fd2eacb300e6f42eb023ec1e4cbdcf4fa39ea",
-          "role": "verbatim"
+          "local": "2e0f7c54b841c04b2244ee60787ee831dc75935ab66ce7148db52ce304f335be",
+          "role": "adapted"
         },
         "ldebug.h": {
           "origin": "ZLua~/zlua-vm/ldebug.h",
           "original": "79c3ffcf75a66b1ee832ec7b3a2c4ecd9609b729eab0ed5bb4fe3807248cd261",
-          "local": "79c3ffcf75a66b1ee832ec7b3a2c4ecd9609b729eab0ed5bb4fe3807248cd261",
-          "role": "verbatim"
+          "local": "e379cee60abc1a71ea0967196064a50f0f66f7eac21dfddb08e88bcb5b298903",
+          "role": "adapted"
         },
         "ldo.cpp": {
           "origin": "ZLua~/zlua-vm/ldo.cpp",
@@ -344,13 +344,13 @@
         "ldump.cpp": {
           "origin": "ZLua~/zlua-vm/ldump.cpp",
           "original": "a49a25e1358d49cc18bbe1b9e2b58ac3b661bc59326299b16227db41c3530823",
-          "local": "a49a25e1358d49cc18bbe1b9e2b58ac3b661bc59326299b16227db41c3530823",
-          "role": "verbatim"
+          "local": "be7b01b3812d4bcbbc7f90d064ae3bc70f3155dda782e3ed2c2a8a5a6c37673c",
+          "role": "adapted"
         },
         "lfunc.cpp": {
           "origin": "ZLua~/zlua-vm/lfunc.cpp",
           "original": "7323f5c18ea0663f04fe783390029e794635a17acec6866783956b13d3f1fcb6",
-          "local": "0991d60267b68d7749ca17cf9719d7c33309cb3e1c1d516d1ce4682d48c4beaf",
+          "local": "a7b8c0f158c51a2423bdc2963464568fb2db2c7070a8191319b15ea1840c4142",
           "role": "adapted"
         },
         "lfunc.h": {
@@ -362,7 +362,7 @@
         "lgc.cpp": {
           "origin": "ZLua~/zlua-vm/lgc.cpp",
           "original": "dcaca9596ba6d277fd122968da48c5bbef434603b7cb765722f3af632f1b3769",
-          "local": "0c92f8ee25f5cef42cb2e228c7acb5f1d72c5a91177b6f80ee232d47266883d2",
+          "local": "18214447121e879c43bd0281918e4ede5733c02b164499f68cfd500171108344",
           "role": "adapted"
         },
         "lgc.h": {
@@ -392,8 +392,8 @@
         "llex.cpp": {
           "origin": "ZLua~/zlua-vm/llex.cpp",
           "original": "009afea852d2ebe541e6a9af5d80672a17116201b05eb6f467cc755a49f3a79e",
-          "local": "009afea852d2ebe541e6a9af5d80672a17116201b05eb6f467cc755a49f3a79e",
-          "role": "verbatim"
+          "local": "2bcc4fb555873a34cb12553f0795f66beb2c04804b43c6b77c3728dbc8869534",
+          "role": "adapted"
         },
         "llex.h": {
           "origin": "ZLua~/zlua-vm/llex.h",
@@ -404,8 +404,8 @@
         "llimits.h": {
           "origin": "ZLua~/zlua-vm/llimits.h",
           "original": "040e379fe01874d6955160d7cbbc4de8c6a603477282b46c09a030e8228cba8e",
-          "local": "040e379fe01874d6955160d7cbbc4de8c6a603477282b46c09a030e8228cba8e",
-          "role": "verbatim"
+          "local": "91e6f490b7d2ae7e34c8dd219a4297c143bac53fe4bc511f85c372afc7316ac7",
+          "role": "adapted"
         },
         "lmathlib.cpp": {
           "origin": "ZLua~/zlua-vm/lmathlib.cpp",
@@ -440,7 +440,7 @@
         "lobject.h": {
           "origin": "ZLua~/zlua-vm/lobject.h",
           "original": "4a980cfdf1dee5200dfc0c85d2b513b44ca0ddb30217e20705307625ab34f386",
-          "local": "a8b4c6879f539500c4670daff847cf89d50812f897617509a54e594b449449be",
+          "local": "d669f8104f67019ee9067eb2c8cc18a9a9d7b2b2b89ff87a262efe461bd40f11",
           "role": "adapted"
         },
         "lopcodes.cpp": {
@@ -464,14 +464,14 @@
         "lparser.cpp": {
           "origin": "ZLua~/zlua-vm/lparser.cpp",
           "original": "305c6895a1c587a480fb959dee635fcf83b89146b6d86955ba4a43909e2de466",
-          "local": "305c6895a1c587a480fb959dee635fcf83b89146b6d86955ba4a43909e2de466",
-          "role": "verbatim"
+          "local": "50d28b38d63b6a14d18bf1aa854644854d5b6ebe64241f6acdbd44464306daa5",
+          "role": "adapted"
         },
         "lparser.h": {
           "origin": "ZLua~/zlua-vm/lparser.h",
           "original": "dd8a2820db595f5caf8df670bc95f4d98d09ebcc4614352283c5f14d71dc1881",
-          "local": "dd8a2820db595f5caf8df670bc95f4d98d09ebcc4614352283c5f14d71dc1881",
-          "role": "verbatim"
+          "local": "5f556e372a52486f055e0c68ccef1b14bad981c130dcfb1861f9c887b142d15c",
+          "role": "adapted"
         },
         "lprefix.h": {
           "origin": "ZLua~/zlua-vm/lprefix.h",
@@ -482,26 +482,26 @@
         "lstate.cpp": {
           "origin": "ZLua~/zlua-vm/lstate.cpp",
           "original": "6ca239d5eb7e09e120f74ca07cdc89b81b08128144715394f8ae8ab09eca5d04",
-          "local": "82df58abbb8af6039492c9eda4acd8a729a7e4b7f56c568b73c25bb88a88c364",
+          "local": "73bbb28869b383ff769bf6c0fc49b0e430c5ce08dffadab1086670bc159954e4",
           "role": "adapted"
         },
         "lstate.h": {
           "origin": "ZLua~/zlua-vm/lstate.h",
           "original": "06b90f4ce55552a2d81ec2a47060847d53b97bf5a65c6982e697318e6980e73d",
-          "local": "24d4108de9dd4229de1ffe08345e4dc65709b8a02bd895e5a697904868bca69c",
+          "local": "7c9e5acce4719ac1f22c272ea7898b12cfcbd487a74c5740f59ace338da7196a",
           "role": "adapted"
         },
         "lstring.cpp": {
           "origin": "ZLua~/zlua-vm/lstring.cpp",
           "original": "83da896c99dde64e84bc8e1e57d59f3b126e26dad9cebb94b403224b5ad6bbd4",
-          "local": "91faa8b86b3d8e0d6a37a44789b6186640ddf18ceb8b1f66b4e0c39681693b41",
+          "local": "a8ce2ec89cd88745aabd9d8d4aed00fb69e5a6a58538e6255ed7dfa1f163e413",
           "role": "adapted"
         },
         "lstring.h": {
           "origin": "ZLua~/zlua-vm/lstring.h",
           "original": "03cfbe4c219124f8515f36f800038ee595a8d1e8219c6c868db6e4c3ce633674",
-          "local": "03cfbe4c219124f8515f36f800038ee595a8d1e8219c6c868db6e4c3ce633674",
-          "role": "verbatim"
+          "local": "8445cc4a78b53d3bf1af1acfb3b7843ae7777d471c78f8b5f4eb2800197ccee6",
+          "role": "adapted"
         },
         "lstrlib.cpp": {
           "origin": "ZLua~/zlua-vm/lstrlib.cpp",
@@ -512,7 +512,7 @@
         "ltable.cpp": {
           "origin": "ZLua~/zlua-vm/ltable.cpp",
           "original": "411986fc21775b94fbf6971d10507fba596026792ecdc0e87124562ad146649e",
-          "local": "e1c06f7be3009c2a59ef2c1119e782204512465872efeb9403b0e2a2afcac8b6",
+          "local": "634cb5feb31aa82e66deb70d2cfda3f860f0cb8aa96516cae53a986129e4a7f7",
           "role": "adapted"
         },
         "ltable.h": {
@@ -566,8 +566,8 @@
         "lundump.cpp": {
           "origin": "ZLua~/zlua-vm/lundump.cpp",
           "original": "83e3cfb1bed9390e814a23bb5388620125868b1eb1b9a3e6516cfcd9ec137702",
-          "local": "83e3cfb1bed9390e814a23bb5388620125868b1eb1b9a3e6516cfcd9ec137702",
-          "role": "verbatim"
+          "local": "32021535c71f36b8c23ad75283035af944bf491bad29f618fa47a3529112b895",
+          "role": "adapted"
         },
         "lundump.h": {
           "origin": "ZLua~/zlua-vm/lundump.h",
@@ -584,14 +584,14 @@
         "lvm.cpp": {
           "origin": "ZLua~/zlua-vm/lvm.cpp",
           "original": "5b5a77de58a7ae8f807d3b5eb1b728f0886f420f9f1390145baec89e7167d5a0",
-          "local": "a6dbab54f49a3ced9ff1c6f61ebfe8fcb15b7b796151b78a628e9470545750a3",
+          "local": "caf19d21f0f9e5a2b2dfb5f83403801041a1dc52122c09b67b535e2904861a18",
           "role": "adapted"
         },
         "lvm.h": {
           "origin": "ZLua~/zlua-vm/lvm.h",
           "original": "0b0eba3001183b0bf25e54f2f57b27678fbde22cedbf0665546584475e6e74b8",
-          "local": "0b0eba3001183b0bf25e54f2f57b27678fbde22cedbf0665546584475e6e74b8",
-          "role": "verbatim"
+          "local": "53ba767a0803a42a13f955b1d071e72c910c469f97816aeb58df163fb674de78",
+          "role": "adapted"
         },
         "lzio.cpp": {
           "origin": "ZLua~/zlua-vm/lzio.cpp",
@@ -608,19 +608,19 @@
         "zlua_fastmt.cpp": {
           "origin": "ZLua~/zlua-vm/zlua_fastmt.cpp",
           "original": "cf5183552e4a49d2581273ca327f353e452b3e37805d04d85ffd80fa9567be75",
-          "local": "614acec4a28ac123deb0f79cf324f37ef47c2ee070ec4d2442e2955b470dce26",
+          "local": "26a50118cef6ac8b9353011f3a1dc128d76892b8c34ada8af97441b23d51dd98",
           "role": "adapted"
         },
         "zlua_fastmt.h": {
           "origin": "ZLua~/zlua-vm/zlua_fastmt.h",
           "original": "ce801e13e45c09cf86e49e11674e95608fffb053a6b6fb1ba3b2b4dbe22ba5d5",
-          "local": "1f83f7d916bd5fc79dedbfbbfe12c218d89ae452a7a4e5a4cce57208a2938354",
+          "local": "c536575abf153dcbd0644abd2319c7515c824f772f66b20e6fe780ac2e9a76f2",
           "role": "adapted"
         },
         "zlua_ic.h": {
           "origin": "ZLua~/zlua-vm/zlua_ic.h",
           "original": "c4a7010f55a7bce93dc4369d78f045678e87ad4664f399f754ce0ae384f48e64",
-          "local": "ad14b8336f5b55a717ee1d96ef2874a4a462af3a15bbe60f2015c1ff2cee4ea2",
+          "local": "22ba7dba81ffdd25dd9351c978e05a2681a6cd2ae6198f7f07e3e0024f2ee07d",
           "role": "adapted"
         },
         "zlua_vm_config.h": {

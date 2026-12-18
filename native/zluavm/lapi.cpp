@@ -918,6 +918,9 @@ LUA_API int lua_setmetatable (lua_State *L, int objindex) {
   switch (ttnov(obj)) {
     case LUA_TTABLE: {
       Table *h = hvalue(obj);
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+      zlua_check_not_frozen(L, h);
+#endif
       h->metatable = mt;
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
       if (h->zlua_ic_cached & ZLUA_WATCH_SOURCE) zlua_on_table_mutated(L,h);

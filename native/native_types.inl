@@ -969,9 +969,11 @@ static bool publishNativeTypeLua(lua_State *L, XZLayouts *p, Layout *plan, int f
         dependency(L, plan->mt, TM_INDEX, 0);
         dependency(L, plan->mt, TM_INDEX, 1);
         dependency(L, plan->mt, TM_NEWINDEX, 0);
-        const auto *mv = zlua_index2value(L, methodsIdx);
-        setobj(L, &plan->mt->zlua_index, mv);
-        luaC_barrierback(L, plan->mt, mv);
+        if (ZLuaMtCache *mc = zlua_mt_ensure_cache(L, plan->mt)) {
+            const auto *mv = zlua_index2value(L, methodsIdx);
+            setobj(L, &mc->zlua_index, mv);
+            luaC_barrierback(L, plan->mt, mv);
+        }
     }
 #endif
 

@@ -48,6 +48,51 @@ static int currentpc (CallInfo *ci) {
 }
 
 
+static int getbaseline (const Proto *f, int pc, int nabs, int *basepc) {
+  if (nabs == 0 || pc < f->abslineinfo[0].pc) {
+    *basepc = -1;  /* start from the beginning */
+    return f->linedefined;
+  }
+  else {
+    int i;
+    if (pc >= f->abslineinfo[nabs - 1].pc)
+      i = nabs - 1;  /* fast path: last entry */
+    else {
+      int lo = 0;
+      int hi = nabs - 1;
+      while (lo < hi) {
+        int mid = (lo + hi + 1) >> 1;
+        if (f->abslineinfo[mid].pc <= pc) lo = mid;
+        else hi = mid - 1;
+      }
+      i = lo;
+    }
+    *basepc = f->abslineinfo[i].pc;
+    return f->abslineinfo[i].line;
+  }
+}
+
+
+int luaG_getfuncline_nabs (const Proto *f, int pc, int nabs) {
+  if (f->lineinfo == NULL || pc < 0 || pc >= f->sizelineinfo)
+    return -1;
+  else {
+    int basepc;
+    int baseline = getbaseline(f, pc, nabs, &basepc);
+    while (basepc++ < pc) {
+      lua_assert(f->lineinfo[basepc] != ABSLINEINFO);
+      baseline += f->lineinfo[basepc];
+    }
+    return baseline;
+  }
+}
+
+
+int luaG_getfuncline (const Proto *f, int pc) {
+  return luaG_getfuncline_nabs(f, pc, f->sizeabslineinfo);
+}
+
+
 static int currentline (CallInfo *ci) {
   return getfuncline(ci_func(ci)->p, currentpc(ci));
 }
@@ -235,13 +280,25 @@ static void collectvalidlines (lua_State *L, Closure *f) {
   else {
     int i;
     TValue v;
-    int *lineinfo = f->l.p->lineinfo;
+    Proto *p = f->l.p;
     Table *t = luaH_new(L);  /* new table to store active lines */
     sethvalue(L, L->top, t);  /* push it on stack */
     api_incr_top(L);
     setbvalue(&v, 1);  /* boolean 'true' to be the value of all indices */
-    for (i = 0; i < f->l.p->sizelineinfo; i++)  /* for all lines with code */
-      luaH_setint(L, t, lineinfo[i], &v);  /* table[line] = true */
+    if (p->lineinfo != NULL) {
+      int line = p->linedefined;
+      int absidx = 0;
+      for (i = 0; i < p->sizelineinfo; i++) {  /* for all lines with code */
+        if (p->lineinfo[i] == ABSLINEINFO) {
+          lua_assert(absidx < p->sizeabslineinfo && p->abslineinfo[absidx].pc == i);
+          line = p->abslineinfo[absidx++].line;
+        }
+        else {
+          line += p->lineinfo[i];
+        }
+        luaH_setint(L, t, line, &v);  /* table[line] = true */
+      }
+    }
   }
 }
 

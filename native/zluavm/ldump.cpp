@@ -148,7 +148,20 @@ static void DumpDebug (const Proto *f, DumpState *D) {
   int i, n;
   n = (D->strip) ? 0 : f->sizelineinfo;
   DumpInt(n, D);
-  DumpVector(f->lineinfo, n, D);
+  if (n > 0 && f->lineinfo != NULL) {
+    int line = f->linedefined;
+    int absidx = 0;
+    for (i = 0; i < n; i++) {
+      if (f->lineinfo[i] == ABSLINEINFO) {
+        lua_assert(absidx < f->sizeabslineinfo && f->abslineinfo[absidx].pc == i);
+        line = f->abslineinfo[absidx++].line;
+      }
+      else {
+        line += f->lineinfo[i];
+      }
+      DumpInt(line, D);
+    }
+  }
   n = (D->strip) ? 0 : f->sizelocvars;
   DumpInt(n, D);
   for (i = 0; i < n; i++) {
