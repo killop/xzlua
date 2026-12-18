@@ -1,0 +1,154 @@
+{
+  "packageName": "com.funplus.xzlua",
+  "packageVersion": "0.2.28",
+  "protocol": 2,
+  "defaultEngine": "E1",
+  "nativeInputs": "94e59d74757cb6ba0fab51e706cfb56dd6412c29972ff8c5a7aa38b0927ec912",
+  "engines": [
+    {
+      "id": "D+",
+      "tag": "bridge",
+      "displayName": "D+ (Standard Lua 5.3.5 + Native Bridge)",
+      "summary": "Standard Lua 5.3.5 VM with XZLua shared native bridge, zero-alloc demand binding, and boxed Vector2/3 aliasing. No JIT.",
+      "inlineVectors": false,
+      "defaultVectorMode": "boxed",
+      "jit": false,
+      "platforms": [
+        "Win64",
+        "macOS",
+        "Linux",
+        "Android",
+        "iOS",
+        "PS5"
+      ],
+      "blockedPlatforms": [],
+      "xluaVersion": "v2.1.16",
+      "xluaCommit": "e961a93675468fb402acbe34e42d4f559c89fc46",
+      "xluaRepo": "https://github.com/Tencent/xLua.git",
+      "zluaVersion": "1.2.0",
+      "zluaCommit": "53c47d025ab8005140623c429771083234f6bfbb",
+      "zluaRepo": "https://github.com/focus-creative-games/zlua.git",
+      "zluavmCommit": "",
+      "zluavmRepo": "",
+      "zluaUsage": "ObjectRegistry slot storage, CodeWriter, ExtensionMethodUtil, ParamsArrayUtil, demand-binding design",
+      "luaVersion": "5.3.5",
+      "files": [
+        {
+          "path": "x86_64/xlua.dll",
+          "platform": "Win64 (Editor + Player)",
+          "bytes": 354816,
+          "sha256": "c04167baf423ef0c4eb62e5556afc068570fdee8dd1f758c69c4e6d88fdbcc00"
+        },
+        {
+          "path": "Android/libs/arm64-v8a/libxlua.so",
+          "platform": "Android ARM64",
+          "bytes": 632368,
+          "sha256": "f12d7536767eeba49c8d0989c54d589c84468da87b17f4ab88be0425d1bf6a55"
+        },
+        {
+          "path": "Android/libs/x86_64/libxlua.so",
+          "platform": "Android x86_64",
+          "bytes": 660312,
+          "sha256": "70914f605d7713da84aa7a7f5cbe22f1cdc01d5fcdc521f7b7b051db6341d28c"
+        }
+      ]
+    },
+    {
+      "id": "E1",
+      "tag": "aot",
+      "displayName": "E1 (ZLuaVM AOT — Recommended Default)",
+      "summary": "ZLuaVM interpreter with bytecode inline caches and strict xLua boxed Vector2/Vector3 semantics by default (opt-in XZLUA_INLINE_VECTORS). All-platform W^X safe, 0 B steady-frame alloc, no JIT.",
+      "inlineVectors": true,
+      "defaultVectorMode": "boxed",
+      "jit": false,
+      "platforms": [
+        "Win64",
+        "macOS",
+        "Linux",
+        "Android",
+        "iOS",
+        "PS5"
+      ],
+      "blockedPlatforms": [],
+      "xluaVersion": "v2.1.16",
+      "xluaCommit": "e961a93675468fb402acbe34e42d4f559c89fc46",
+      "xluaRepo": "https://github.com/Tencent/xLua.git",
+      "zluaVersion": "1.2.0",
+      "zluaCommit": "53c47d025ab8005140623c429771083234f6bfbb",
+      "zluaRepo": "https://github.com/focus-creative-games/zlua.git",
+      "zluavmCommit": "36385f975020b0196109441da81f17b7ab2ac6e4",
+      "zluavmRepo": "https://github.com/killop/zxlua.git",
+      "zluaUsage": "ZLuaVM interpreter & inline caches, ObjectRegistry, CodeWriter, ExtensionMethodUtil, ParamsArrayUtil",
+      "luaVersion": "5.3.5",
+      "files": [
+        {
+          "path": "x86_64/xlua.dll",
+          "platform": "Win64 (Editor + Player)",
+          "bytes": 420352,
+          "sha256": "83a8d9651c61d5d7dcc2d009ba836f46f714e60adf46b4f8dfe69f085d023252"
+        },
+        {
+          "path": "Android/libs/arm64-v8a/libxlua.so",
+          "platform": "Android ARM64",
+          "bytes": 691712,
+          "sha256": "ba600f71d9cb40c0935919bf77cae616a091004267e31a5a607a6a40d4baf788"
+        },
+        {
+          "path": "Android/libs/x86_64/libxlua.so",
+          "platform": "Android x86_64",
+          "bytes": 719664,
+          "sha256": "5739e3db22b1e095e4650c97d1388fb5553228886e5213062e42038d457121b3"
+        }
+      ]
+    },
+    {
+      "id": "E2",
+      "tag": "jit",
+      "displayName": "E2 (ZLuaVM Native JIT)",
+      "summary": "ZLuaVM interpreter + inline caches + native x64/ARM64 JIT with strict xLua boxed Vector2/Vector3 semantics by default (opt-in XZLUA_INLINE_VECTORS). Blocked on iOS / PS5 (W^X).",
+      "inlineVectors": true,
+      "defaultVectorMode": "boxed",
+      "jit": true,
+      "platforms": [
+        "Win64",
+        "macOS",
+        "Linux",
+        "Android"
+      ],
+      "blockedPlatforms": [
+        "iOS",
+        "PS5"
+      ],
+      "xluaVersion": "v2.1.16",
+      "xluaCommit": "e961a93675468fb402acbe34e42d4f559c89fc46",
+      "xluaRepo": "https://github.com/Tencent/xLua.git",
+      "zluaVersion": "1.2.0",
+      "zluaCommit": "53c47d025ab8005140623c429771083234f6bfbb",
+      "zluaRepo": "https://github.com/focus-creative-games/zlua.git",
+      "zluavmCommit": "36385f975020b0196109441da81f17b7ab2ac6e4",
+      "zluavmRepo": "https://github.com/killop/zxlua.git",
+      "zluaUsage": "ZLuaVM interpreter, inline caches & native x64/ARM64 JIT, ObjectRegistry, CodeWriter, ExtensionMethodUtil, ParamsArrayUtil",
+      "luaVersion": "5.3.5",
+      "files": [
+        {
+          "path": "x86_64/xlua.dll",
+          "platform": "Win64 (Editor + Player)",
+          "bytes": 499200,
+          "sha256": "33333a9c10634d8008d1cb1fa5c704829e18a0ddf0553ef3ac164ecdf5d087bd"
+        },
+        {
+          "path": "Android/libs/arm64-v8a/libxlua.so",
+          "platform": "Android ARM64",
+          "bytes": 776880,
+          "sha256": "55978d38ed9a655256befa0c5be079a539e3750cc895001f7c6b141e2789e55c"
+        },
+        {
+          "path": "Android/libs/x86_64/libxlua.so",
+          "platform": "Android x86_64",
+          "bytes": 831376,
+          "sha256": "b202a3955ff777457b27dab3b630e601e25871a2efbb676e4d6cc59a4a04dd84"
+        }
+      ]
+    }
+  ]
+}
