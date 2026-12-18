@@ -799,10 +799,18 @@ namespace XLua
 
             if (indeterminate != null)
             {
-                var first = indeterminate[0].InnerException ?? indeterminate[0];
-                throw new InvalidOperationException(
+                var unwrapped = new Exception[indeterminate.Count];
+                for (int i = 0; i < indeterminate.Count; ++i)
+                    unwrapped[i] = indeterminate[i].InnerException ?? indeterminate[i];
+                var first = unwrapped[0];
+                var ex = new InvalidOperationException(
                     "Event detachment failed in an indeterminate state (" + indeterminate.Count + " error(s)): " + first.Message,
                     first);
+                if (unwrapped.Length > 1 && ex.Data != null && !ex.Data.IsReadOnly)
+                {
+                    ex.Data["XZLua.EventDetachExceptions"] = new AggregateException(unwrapped);
+                }
+                throw ex;
             }
         }
     }
@@ -875,56 +883,106 @@ namespace XLua
 #endif
         }
 
-        private bool HasLiveUntrackedDelegatesAfterGc(out string leakMessage)
+        private bool HasLiveUntrackedDelegatesAfterGc(out string leakMessage, out Exception gcError,
+            out System.Runtime.ExceptionServices.ExceptionDispatchInfo gcErrorDispatch)
         {
             leakMessage = null;
+            gcError = null;
+            gcErrorDispatch = null;
             // A finalized LuaTable/LuaFunction waiting in refQueue can keep a C# delegate alive
             // in Lua, and collecting that Lua object can in turn make DelegateBridge instances
             // eligible for CLR finalization (including arbitrarily deep alternating C#<->Lua chains).
             // Continue as long as progress is being made; fail fast (2 stagnant rounds) for real leaks.
+            // If a Lua __gc finalizer throws during pre-check, capture the error and STILL finish
+            // managed GC + refQueue convergence so already-unreferenced temporary delegates are not
+            // misclassified as strongly held external callbacks (AB01).
             const int MaxDisposeGcRounds = 4096;
             int prevUntracked = int.MaxValue;
             int stagnantRounds = 0;
             bool budgetExhausted = false;
             int round = 0;
-            for (; round < MaxDisposeGcRounds; ++round)
+            Exception firstGcError = null;
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo firstGcDispatch = null;
+
+            void CaptureGcError(Exception ex)
             {
-                bool drained = false;
-                int untracked = 0;
+                if (firstGcError == null)
+                {
+                    firstGcError = ex;
+                    firstGcDispatch = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+                }
+                else
+                {
+                    RecordDisposeCleanupError(firstGcError, ex);
+                }
+            }
+
+            void RunFullGcCatching()
+            {
+                try
+                {
+                    RunFullGcProtected();
+                }
+                catch (Exception ex)
+                {
+                    CaptureGcError(ex);
+                }
+            }
+
+            try
+            {
+                for (; round < MaxDisposeGcRounds; ++round)
+                {
+                    bool drained = false;
+                    int untracked = 0;
+#if THREAD_SAFE || HOTFIX_ENABLE
+                    lock (luaEnvLock)
+                    {
+                        if (disposed || translator == null) return false;
+                        drained = DrainRefQueueLocked();
+                        RunFullGcCatching();
+                        untracked = translator.CountUntrackedLiveDelegateBridges();
+                    }
+#else
+                    if (disposed || translator == null) return false;
+                    drained = DrainRefQueueLocked();
+                    RunFullGcCatching();
+                    untracked = translator.CountUntrackedLiveDelegateBridges();
+#endif
+                    if (untracked == 0 && !drained) return false;
+                    if (!drained && untracked >= prevUntracked)
+                    {
+                        if (++stagnantRounds >= 2) break;
+                    }
+                    else
+                    {
+                        stagnantRounds = 0;
+                    }
+                    prevUntracked = untracked;
+                    System.GC.Collect();
+                    System.GC.WaitForPendingFinalizers();
+                }
+                if (round == MaxDisposeGcRounds) budgetExhausted = true;
 #if THREAD_SAFE || HOTFIX_ENABLE
                 lock (luaEnvLock)
                 {
                     if (disposed || translator == null) return false;
-                    drained = DrainRefQueueLocked();
-                    RunFullGcProtected();
-                    untracked = translator.CountUntrackedLiveDelegateBridges();
+                    DrainRefQueueLocked();
+                    RunFullGcCatching();
+                    TickCore(false);
+                    if (translator.HasUntrackedLiveDelegateBridge())
+                    {
+                        leakMessage = budgetExhausted
+                            ? "try to dispose a LuaEnv with C# callback! (GC did not converge within " + MaxDisposeGcRounds + " rounds)"
+                            : "try to dispose a LuaEnv with C# callback!";
+                        return true;
+                    }
+                    return false;
                 }
 #else
                 if (disposed || translator == null) return false;
-                drained = DrainRefQueueLocked();
-                RunFullGcProtected();
-                untracked = translator.CountUntrackedLiveDelegateBridges();
-#endif
-                if (untracked == 0 && !drained) return false;
-                if (!drained && untracked >= prevUntracked)
-                {
-                    if (++stagnantRounds >= 2) break;
-                }
-                else
-                {
-                    stagnantRounds = 0;
-                }
-                prevUntracked = untracked;
-                System.GC.Collect();
-                System.GC.WaitForPendingFinalizers();
-            }
-            if (round == MaxDisposeGcRounds) budgetExhausted = true;
-#if THREAD_SAFE || HOTFIX_ENABLE
-            lock (luaEnvLock)
-            {
-                if (disposed || translator == null) return false;
                 DrainRefQueueLocked();
-                RunFullGcProtected();
+                RunFullGcCatching();
                 TickCore(false);
                 if (translator.HasUntrackedLiveDelegateBridge())
                 {
@@ -934,21 +992,13 @@ namespace XLua
                     return true;
                 }
                 return false;
-            }
-#else
-            if (disposed || translator == null) return false;
-            DrainRefQueueLocked();
-            RunFullGcProtected();
-            TickCore(false);
-            if (translator.HasUntrackedLiveDelegateBridge())
-            {
-                leakMessage = budgetExhausted
-                    ? "try to dispose a LuaEnv with C# callback! (GC did not converge within " + MaxDisposeGcRounds + " rounds)"
-                    : "try to dispose a LuaEnv with C# callback!";
-                return true;
-            }
-            return false;
 #endif
+            }
+            finally
+            {
+                gcError = firstGcError;
+                gcErrorDispatch = firstGcDispatch;
+            }
         }
     }
 }

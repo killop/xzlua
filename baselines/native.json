@@ -608,7 +608,7 @@
         "zlua_fastmt.cpp": {
           "origin": "ZLua~/zlua-vm/zlua_fastmt.cpp",
           "original": "cf5183552e4a49d2581273ca327f353e452b3e37805d04d85ffd80fa9567be75",
-          "local": "389fbc39fd1cfc739cfeccff159d8b2a91c1da37117a54a7d963df2f908d265c",
+          "local": "22505b832ce58c1120d38633dd5643ac806da9ae62c2f5ef28ce90f18bf38603",
           "role": "adapted"
         },
         "zlua_fastmt.h": {

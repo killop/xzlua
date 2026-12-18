@@ -693,6 +693,7 @@ namespace DiffOracle
     {
         private readonly List<Action<int>> listeners = new List<Action<int>>();
         public bool ThrowAfter;
+        public string ErrorMessage = "ev failed";
         public int RemoveCalls;
         public int ListenerCount => listeners.Count;
         public void ClearAll() => listeners.Clear();
@@ -703,8 +704,20 @@ namespace DiffOracle
             {
                 RemoveCalls++;
                 if (ThrowAfter) listeners.Remove(value);
-                throw new Exception("ev failed");
+                throw new Exception(ErrorMessage);
             }
+        }
+    }
+
+    public class AB01NormalEventPub
+    {
+        private Action<int> handlers;
+        public int RemoveCalls;
+        public int ListenerCount => handlers == null ? 0 : handlers.GetInvocationList().Length;
+        public event Action<int> Changed
+        {
+            add { handlers += value; }
+            remove { RemoveCalls++; handlers -= value; }
         }
     }
 
@@ -734,6 +747,42 @@ namespace DiffOracle
 
         static ObjectTranslator TranslatorOf(LuaEnv env) =>
             (ObjectTranslator)typeof(LuaEnv).GetField("translator", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(env);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference DropTempDelegateAB01(LuaEnv env)
+        {
+            var fn = (LuaFunction)env.DoString("return function() end")[0];
+            var cb = fn.Cast<Action>();
+            fn.Dispose();
+            cb();
+            return new WeakReference(cb);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void RunAB01HeldDelegateWithGcThrow(LuaEnv env, AB01NormalEventPub normalPub)
+        {
+            var fn = (LuaFunction)env.DoString("return function() ab01_hit = 99 end")[0];
+            var held = fn.Cast<Action>();
+            fn.Dispose();
+            env.Global.Set("np", normalPub);
+            env.DoString(@"
+                np:Changed('+', function(x) end)
+                collectgarbage('stop')
+                local t = setmetatable({}, { __gc = function() error('gc failed') end })
+            ");
+            LuaException caught = null;
+            try { env.Dispose(); }
+            catch (LuaException ex) { caught = ex; }
+            Assert(caught != null && caught.Message.Contains("gc failed"),
+                $"AB01-held expected primary LuaException('gc failed'), got: {caught}");
+            Assert(caught.Data["XZLua.DisposeCleanupException"] is InvalidOperationException,
+                "AB01-held expected callback leak error attached in Data!");
+            Assert(RawLField(env) != IntPtr.Zero, "AB01-held must keep VM open while C# holds delegate!");
+            Assert(normalPub.RemoveCalls == 0, "AB01-held must not detach events when keeping VM open for retry!");
+            held();
+            Assert(env.Global.Get<int>("ab01_hit") == 99, "AB01-held delegate must remain callable while VM stays open!");
+            GC.KeepAlive(held);
+        }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         static void EnqueueFinalizableLuaTables(LuaEnv env, int count)
@@ -2180,6 +2229,79 @@ namespace DiffOracle
                     envAA1b.Dispose();
                     Assert(RawLField(envAA1b) == IntPtr.Zero && envAA1b.Global == null && pubAA1b.RemoveCalls == 1,
                         "AA01b retry Dispose failed!");
+
+                    // AB01a: Already-unreferenced temporary delegate + throwing Lua __gc + normal event subscription
+                    // (NO manual GC before Dispose!): precheck MUST finish managed GC + refQueue convergence,
+                    // detach the normal event, close rawL on FIRST Dispose(), and rethrow LuaException('gc failed')!
+                    var normPub1 = new AB01NormalEventPub();
+                    var envAB1a = new LuaEnv();
+                    IntPtr savedAB1a = RawLField(envAB1a);
+                    var weakTemp = DropTempDelegateAB01(envAB1a);
+                    envAB1a.Global.Set("np", normPub1);
+                    envAB1a.DoString(@"
+                        np:Changed('+', function(x) end)
+                        collectgarbage('stop')
+                        local t = setmetatable({}, { __gc = function() error('gc failed') end })
+                    ");
+                    LuaException caughtAB1a = null;
+                    try { envAB1a.Dispose(); }
+                    catch (LuaException ex) { caughtAB1a = ex; }
+                    Assert(caughtAB1a != null && caughtAB1a.Message.Contains("gc failed"),
+                        $"AB01a expected LuaException('gc failed'), got: {caughtAB1a}");
+                    Assert(RawLField(envAB1a) == IntPtr.Zero && envAB1a.Global == null &&
+                           ObjectTranslatorPool.Instance.Find(savedAB1a) == null,
+                        "AB01a FIRST Dispose() must close VM when temporary delegate has no strong refs!");
+                    Assert(normPub1.RemoveCalls == 1 && normPub1.ListenerCount == 0,
+                        $"AB01a normal event must be detached once, got RemoveCalls={normPub1.RemoveCalls}");
+                    Assert(!weakTemp.IsAlive, "AB01a dropped temporary delegate should have been collected!");
+
+                    // AB01b: Reverse control — genuinely held C# delegate + throwing __gc keeps VM open,
+                    // keeps delegate callable, does not detach events; once released, retry Dispose closes cleanly!
+                    var normPub2 = new AB01NormalEventPub();
+                    var envAB1b = new LuaEnv();
+                    RunAB01HeldDelegateWithGcThrow(envAB1b, normPub2);
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    envAB1b.Dispose();
+                    Assert(RawLField(envAB1b) == IntPtr.Zero && envAB1b.Global == null &&
+                           normPub2.RemoveCalls == 1 && normPub2.ListenerCount == 0,
+                        "AB01b retry Dispose must detach normal event and close VM!");
+
+                    // AB03: Multiple failing custom events in a single DetachEvents() call must expose ALL causes
+                    // via Data["XZLua.EventDetachExceptions"] (both standalone and combined with precheck __gc throw).
+                    foreach (bool withGcThrow in new[] { false, true })
+                    {
+                        var pubA = new Z02ListEventPub { ThrowAfter = true, ErrorMessage = "err-A" };
+                        var pubB = new Z02ListEventPub { ThrowAfter = true, ErrorMessage = "err-B" };
+                        var envAB3 = new LuaEnv();
+                        envAB3.Global.Set("pA", pubA);
+                        envAB3.Global.Set("pB", pubB);
+                        envAB3.DoString(@"
+                            pA:Changed('+', function(x) end)
+                            pB:Changed('+', function(x) end)
+                        " + (withGcThrow ? "collectgarbage('stop'); local t = setmetatable({}, { __gc = function() error('gc failed') end })" : ""));
+                        Exception caughtAB3 = null;
+                        try { envAB3.Dispose(); }
+                        catch (Exception ex) { caughtAB3 = ex; }
+                        Assert(pubA.RemoveCalls == 1 && pubB.RemoveCalls == 1 &&
+                               pubA.ListenerCount == 0 && pubB.ListenerCount == 0,
+                            $"AB03(gc={withGcThrow}) remove/listener counts wrong!");
+                        Assert(RawLField(envAB3) == IntPtr.Zero && envAB3.Global == null,
+                            $"AB03(gc={withGcThrow}) VM must close when all listeners removed!");
+                        Exception detachEx = withGcThrow
+                            ? caughtAB3?.Data["XZLua.DisposeCleanupException"] as Exception
+                            : caughtAB3;
+                        if (withGcThrow)
+                            Assert(caughtAB3 is LuaException && caughtAB3.Message.Contains("gc failed"),
+                                $"AB03(gc=true) primary error mismatch: {caughtAB3}");
+                        var detachAgg = detachEx?.Data["XZLua.EventDetachExceptions"] as AggregateException;
+                        Assert(detachAgg != null && detachAgg.InnerExceptions.Count == 2,
+                            $"AB03(gc={withGcThrow}) missing EventDetachExceptions AggregateException: {detachEx}");
+                        var msgs = new HashSet<string>();
+                        foreach (var ie in detachAgg.InnerExceptions) msgs.Add(ie.Message);
+                        Assert(msgs.Contains("err-A") && msgs.Contains("err-B"),
+                            $"AB03(gc={withGcThrow}) expected both err-A and err-B, got: {string.Join(",", msgs)}");
+                    }
                 }
 
                 // Z05: MaxCheckPerTick bounds destroyed UnityEngine.Object checks in objects.Check,
