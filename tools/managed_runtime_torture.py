@@ -94,8 +94,9 @@ namespace UnityEngine
 
     public static class Resources
     {
-        public static Object Load(string path) => null;
-        public static T Load<T>(string path) where T : Object => null;
+        public static Func<string, Object> OnLoad;
+        public static Object Load(string path) => OnLoad != null ? OnLoad(path) : null;
+        public static T Load<T>(string path) where T : Object => (OnLoad != null ? OnLoad(path) : null) as T;
     }
 
     public static class Debug

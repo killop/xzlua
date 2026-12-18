@@ -183,6 +183,15 @@ namespace XLua
             return false;
         }
 
+        internal Array ReadParamsArgument(IntPtr L, int pos, int top)
+        {
+            if (TryGetDirectParamsArray(L, pos, top, out var directArr))
+                return translator.HasCustomCaster(paramsArrayType)
+                    ? (Array)translator.GetObject(L, pos, paramsArrayType)
+                    : directArr;
+            return translator.GetParams(L, pos, paramsType);
+        }
+
         internal void RebindCodecs()
         {
             if (translator == null) return;
@@ -271,9 +280,7 @@ namespace XLua
                 return receiver;
             }
             if (paramsType != null && input == inputTypes.Length-1)
-                return (state,slot) => TryGetDirectParamsArray(state, slot, Lua.lua_gettop(state), out var directArr)
-                    ? (T)(object)directArr
-                    : (T)(object)translator.GetParams(state,slot,paramsType);
+                return (state,slot) => (T)(object)ReadParamsArgument(state, slot, Lua.lua_gettop(state));
             if (HasDefalutValue && isOptionalArray[input])
             {
                 object value = defaultValueArray[input];
@@ -357,14 +364,20 @@ namespace XLua
                 if (!isInt)
                 {
                     double d = Lua.lua_tonumber(L, index);
-                    if (!double.IsNaN(d) && !double.IsInfinity(d) &&
-                        (d < -float.MaxValue || d > float.MaxValue || (d != 0.0 && (float)d == 0.0f)))
+                    if (!double.IsNaN(d) && !double.IsInfinity(d))
                     {
-                        lossy = true;
-                        return 6;
+                        if (d < -float.MaxValue || d > float.MaxValue || (d != 0.0 && (float)d == 0.0f))
+                        {
+                            lossy = true;
+                            return 6;
+                        }
+                        if ((double)(float)d != d)
+                            return 5;
                     }
+                    return 1;
                 }
-                return isInt ? 2 : 1;
+                long n = Lua.lua_toint64(L, index);
+                return (long)(float)n != n ? 5 : 2;
             }
             if (type == typeof(decimal))
             {
@@ -547,13 +560,106 @@ namespace XLua
             return 4;
         }
 
-        internal int Match(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values, bool single = false)
-            => Match(L, top, rank, ref values, out _, out _, single);
-
-        internal int Match(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values, out int impossibleCount, out int lossyCount, bool single = false)
+        internal struct MatchRank
         {
-            impossibleCount = 0;
-            lossyCount = 0;
+            internal int Impossible;
+            internal int Lossy;
+            internal int Coerced;
+            internal int Expanded;
+            internal int Omitted;
+            internal int Score;
+            internal bool DirectParams;
+            internal bool HasNilOrNullable;
+        }
+
+        internal Type IndexerKeyType => inputTypes != null && inputTypes.Length > 0 ? inputTypes[0] : null;
+
+        internal Type EffectiveParamType(int argIndex, bool directParams)
+        {
+            int last = inputTypes.Length - 1;
+            if (paramsType != null && argIndex >= last)
+                return directParams ? paramsArrayType : paramsType;
+            return inputTypes[argIndex];
+        }
+
+        internal static bool IsMoreSpecificTarget(Type candidate, Type other)
+        {
+            if (candidate == null || other == null || candidate == other) return false;
+            var c = Nullable.GetUnderlyingType(candidate) ?? candidate;
+            var o = Nullable.GetUnderlyingType(other) ?? other;
+            if (c == o) return false;
+            return o.IsAssignableFrom(c) && !c.IsAssignableFrom(o);
+        }
+
+        int ArgCost(IntPtr L, int slot, int argIndex, bool directParams)
+        {
+            if (paramsType != null && directParams && argIndex == inputTypes.Length - 1)
+            {
+                if (translator.SafeGetCSObj(L, slot) is Array arr)
+                    return ReferenceConversionCost(arr.GetType().GetElementType(), paramsType);
+                return 0;
+            }
+            return Cost(L, slot, EffectiveParamType(argIndex, directParams), translator, out _, out _);
+        }
+
+        internal static bool IsBetterMatch(IntPtr L, int top,
+            OverloadMethodWrap cand, in MatchRank candRank,
+            OverloadMethodWrap best, in MatchRank bestRank)
+        {
+            if (candRank.Impossible != bestRank.Impossible) return candRank.Impossible < bestRank.Impossible;
+            if (candRank.Lossy != bestRank.Lossy) return candRank.Lossy < bestRank.Lossy;
+            if (candRank.Coerced != bestRank.Coerced) return candRank.Coerced < bestRank.Coerced;
+
+            int start = cand.luaStackPosStart;
+            if (start == best.luaStackPosStart)
+            {
+                bool candBetter = false;
+                bool bestBetter = false;
+                for (int pos = start; pos <= top; ++pos)
+                {
+                    int argIdx = pos - start;
+                    var tCand = cand.EffectiveParamType(argIdx, candRank.DirectParams);
+                    var tBest = best.EffectiveParamType(argIdx, bestRank.DirectParams);
+                    if (tCand == tBest) continue;
+                    bool isNil = Lua.lua_isnil(L, pos);
+                    if (!isNil && Nullable.GetUnderlyingType(tBest) == tCand)
+                    {
+                        candBetter = true;
+                    }
+                    else if (!isNil && Nullable.GetUnderlyingType(tCand) == tBest)
+                    {
+                        bestBetter = true;
+                    }
+                    else if (IsMoreSpecificTarget(tCand, tBest))
+                    {
+                        candBetter = true;
+                    }
+                    else if (IsMoreSpecificTarget(tBest, tCand))
+                    {
+                        bestBetter = true;
+                    }
+                    else
+                    {
+                        int cCand = cand.ArgCost(L, pos, argIdx, candRank.DirectParams);
+                        int cBest = best.ArgCost(L, pos, argIdx, bestRank.DirectParams);
+                        if (cCand < cBest) candBetter = true;
+                        else if (cBest < cCand) bestBetter = true;
+                    }
+                }
+                if (candBetter != bestBetter) return candBetter;
+            }
+
+            if (candRank.Expanded != bestRank.Expanded) return candRank.Expanded < bestRank.Expanded;
+            if (candRank.Omitted != bestRank.Omitted) return candRank.Omitted < bestRank.Omitted;
+            return candRank.Score < bestRank.Score;
+        }
+
+        internal int Match(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values, bool single = false)
+            => Match(L, top, rank, ref values, out _, single);
+
+        internal int Match(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values, out MatchRank matchRank, bool single = false)
+        {
+            matchRank = default;
             int pos = luaStackPosStart, cost = 0;
             if (top < pos - 1) return -1;
             // Only fold a fixed plan whose actual checkers are all the built-in
@@ -577,17 +683,19 @@ namespace XLua
                 if (pos > top)
                 {
                     if (!rest && (!HasDefalutValue || !isOptionalArray[i])) return -1;
-                    cost += rest ? 2 : 1;
+                    if (rest) { matchRank.Expanded = 1; cost += 2; }
+                    else { ++matchRank.Omitted; cost += 1; }
                     continue;
                 }
                 if (rest && TryGetDirectParamsArray(L, pos, top, out var directArr))
                 {
+                    matchRank.DirectParams = true;
                     if (rank && directArr != null)
                         cost += ReferenceConversionCost(directArr.GetType().GetElementType(), paramsType);
                     ++pos;
                     continue;
                 }
-                if (rest) cost += 2;
+                if (rest) { matchRank.Expanded = 1; cost += 2; }
                 int first = pos;
                 do
                 {
@@ -607,18 +715,23 @@ namespace XLua
                         // For overloads xLua checks the first params element to
                         // choose the array type. Only the winner runs GetParams.
                         if (!rest || (pos == first && (!single || HasDefalutValue)) || !CanCoerceElement(L, pos, i)) return -1;
+                        ++matchRank.Coerced;
                         cost += 16;
                     }
                     if (rank)
                     {
+                        if (Lua.lua_isnil(L, pos) || Nullable.GetUnderlyingType(inputTypes[i]) != null)
+                            matchRank.HasNilOrNullable = true;
                         cost += Cost(L, pos, inputTypes[i], translator, out bool argImpossible, out bool argLossy);
-                        if (argImpossible) ++impossibleCount;
-                        if (argLossy) ++lossyCount;
+                        if (argImpossible) ++matchRank.Impossible;
+                        if (argLossy) ++matchRank.Lossy;
                     }
                     ++pos;
                 } while (rest && pos <= top);
             }
-            return pos == top + 1 ? cost : -1;
+            if (pos != top + 1) return -1;
+            matchRank.Score = cost;
+            return cost;
         }
 
         internal bool MatchIndexerKey(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values,
@@ -886,9 +999,7 @@ namespace XLua
         {
             if (IsIndexerSetter && !trailing)
                 return BestIndexerSetterMatch(L, top, rank, ref values);
-            int bestImpossible = int.MaxValue;
-            int bestLossy = int.MaxValue;
-            int best = int.MaxValue;
+            OverloadMethodWrap.MatchRank bestRank = default;
             OverloadMethodWrap selected = null;
             SignatureCalls.Inputs matched = default;
             for (int i = 0; i < CandidateCount; ++i)
@@ -901,23 +1012,39 @@ namespace XLua
                     inputs = candidate.FixedTop;
                 }
                 else if (candidate.FixedTop >= 0 && candidate.FixedTop != top) continue;
-                int score = candidate.Match(L, inputs, rank, ref matched, out int impossible, out int lossy);
-                if (score >= 0 && (impossible < bestImpossible ||
-                    (impossible == bestImpossible && (lossy < bestLossy || (lossy == bestLossy && score < best)))))
+                int score = candidate.Match(L, inputs, rank, ref matched, out var candRank);
+                if (score >= 0 && (selected == null || OverloadMethodWrap.IsBetterMatch(L, inputs, candidate, in candRank, selected, in bestRank)))
                 {
                     // A better candidate can also replace a saved object with
                     // a conversion. Do not carry a value across candidates.
                     if (candidate.ReusesInputs || (selected != null && selected.ReusesInputs))
                         values = matched;
                     selected = candidate;
-                    bestImpossible = impossible;
-                    bestLossy = lossy;
-                    best = score;
-                    if (impossible == 0 && lossy == 0 && score == 0) break;
+                    bestRank = candRank;
+                    if (!rank || (candRank.Impossible == 0 && candRank.Lossy == 0 && candRank.Coerced == 0 &&
+                        candRank.Expanded == 0 && candRank.Omitted == 0 && candRank.Score == 0 && !candRank.HasNilOrNullable))
+                        break;
                 }
                 if (candidate.ReusesInputs) matched = default;
             }
             return selected;
+        }
+
+        static bool IsBetterIndexerKey(IntPtr L, int keyPos,
+            int kImp, int kLossy, int kScore, Type keyType,
+            int bestImp, int bestLossy, int bestScore, Type bestType)
+        {
+            if (kImp != bestImp) return kImp < bestImp;
+            if (kLossy != bestLossy) return kLossy < bestLossy;
+            if (keyType != null && bestType != null && keyType != bestType)
+            {
+                bool isNil = Lua.lua_isnil(L, keyPos);
+                if (!isNil && Nullable.GetUnderlyingType(bestType) == keyType) return true;
+                if (!isNil && Nullable.GetUnderlyingType(keyType) == bestType) return false;
+                if (OverloadMethodWrap.IsMoreSpecificTarget(keyType, bestType)) return true;
+                if (OverloadMethodWrap.IsMoreSpecificTarget(bestType, keyType)) return false;
+            }
+            return kScore < bestScore;
         }
 
         // Indexer writes must resolve to the exact same property as indexer reads:
@@ -927,6 +1054,7 @@ namespace XLua
         OverloadMethodWrap BestIndexerSetterMatch(IntPtr L, int top, bool rank, ref SignatureCalls.Inputs values)
         {
             int bestKeyImp = int.MaxValue, bestKeyLossy = int.MaxValue, bestKeyScore = int.MaxValue;
+            Type bestKeyType = null;
             int winningCandidate = -1;
             bool hasWinner = false;
             SignatureCalls.Inputs winnerInputs = default;
@@ -940,6 +1068,7 @@ namespace XLua
                 {
                     ref var slot = ref IndexerSlots[i];
                     int kImp = 0, kLossy = 0, kScore = 0;
+                    Type keyType = slot.KeyType;
                     if (slot.CandidateIndex >= 0)
                     {
                         var candidate = Candidate(slot.CandidateIndex);
@@ -949,6 +1078,7 @@ namespace XLua
                             if (candidate.ReusesInputs) matched = default;
                             continue;
                         }
+                        if (keyType == null) keyType = candidate.IndexerKeyType;
                     }
                     else
                     {
@@ -961,17 +1091,18 @@ namespace XLua
                         if (!rank) { kImp = 0; kLossy = 0; }
                     }
 
-                    int keyCmp = kImp != bestKeyImp ? kImp.CompareTo(bestKeyImp)
-                        : (kLossy != bestKeyLossy ? kLossy.CompareTo(bestKeyLossy) : kScore.CompareTo(bestKeyScore));
-                    if (keyCmp < 0)
+                    if (!hasWinner || IsBetterIndexerKey(L, 2, kImp, kLossy, kScore, keyType, bestKeyImp, bestKeyLossy, bestKeyScore, bestKeyType))
                     {
                         bestKeyImp = kImp;
                         bestKeyLossy = kLossy;
                         bestKeyScore = kScore;
+                        bestKeyType = keyType;
                         hasWinner = true;
                         winningCandidate = slot.CandidateIndex;
                         winnerInputs = matched;
-                        if (kImp == 0 && kLossy == 0 && kScore == 0) break;
+                        if (!rank || (kImp == 0 && kLossy == 0 && kScore == 0 &&
+                            !Lua.lua_isnil(L, 2) && (keyType == null || Nullable.GetUnderlyingType(keyType) == null)))
+                            break;
                     }
                     matched = default;
                 }
@@ -979,7 +1110,8 @@ namespace XLua
                 if (winningCandidate < 0)
                     throw new InvalidOperationException("cannot set readonly indexer on " + (IndexerOwner != null ? IndexerOwner.FullName : methodName));
                 var winner = Candidate(winningCandidate);
-                if (!winner.MatchIndexerValue(L, top, ref winnerInputs)) return null;
+                if (!winner.MatchIndexerValue(L, top, ref winnerInputs))
+                    throw new InvalidOperationException("invalid value for indexer on " + (IndexerOwner != null ? IndexerOwner.FullName : methodName));
                 if (winner.ReusesInputs) values = winnerInputs;
                 return winner;
             }
@@ -993,23 +1125,26 @@ namespace XLua
                     if (candidate.ReusesInputs) matched = default;
                     continue;
                 }
-                int keyCmp = kImp != bestKeyImp ? kImp.CompareTo(bestKeyImp)
-                    : (kLossy != bestKeyLossy ? kLossy.CompareTo(bestKeyLossy) : kScore.CompareTo(bestKeyScore));
-                if (keyCmp < 0)
+                Type keyType = candidate.IndexerKeyType;
+                if (!hasWinner || IsBetterIndexerKey(L, 2, kImp, kLossy, kScore, keyType, bestKeyImp, bestKeyLossy, bestKeyScore, bestKeyType))
                 {
                     bestKeyImp = kImp;
                     bestKeyLossy = kLossy;
                     bestKeyScore = kScore;
+                    bestKeyType = keyType;
                     hasWinner = true;
                     winningCandidate = i;
                     winnerInputs = matched;
-                    if (kImp == 0 && kLossy == 0 && kScore == 0) break;
+                    if (!rank || (kImp == 0 && kLossy == 0 && kScore == 0 &&
+                        !Lua.lua_isnil(L, 2) && (keyType == null || Nullable.GetUnderlyingType(keyType) == null)))
+                        break;
                 }
                 if (candidate.ReusesInputs) matched = default;
             }
             if (!hasWinner || winningCandidate < 0) return null;
             var selected = Candidate(winningCandidate);
-            if (!selected.MatchIndexerValue(L, top, ref winnerInputs)) return null;
+            if (!selected.MatchIndexerValue(L, top, ref winnerInputs))
+                throw new InvalidOperationException("invalid value for indexer on " + (IndexerOwner != null ? IndexerOwner.FullName : methodName));
             if (selected.ReusesInputs) values = winnerInputs;
             return selected;
         }

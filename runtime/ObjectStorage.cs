@@ -208,8 +208,9 @@ namespace XLua
         void JournalCachedPush(object obj, int index, Type type)
         {
             if (registrationDepth <= 0 || obj == null || type == null) return;
+            if (type.IsArray || typeof(MulticastDelegate).IsAssignableFrom(type)) return;
             Type canonical = aliasCfg.TryGetValue(type, out var alias) ? alias : type;
-            if (registrations.TryGetValue(canonical, out var canonicalRow) && canonicalRow.Status == LoadStatus.Ready)
+            if (!registrations.TryGetValue(canonical, out var canonicalRow) || canonicalRow.Status != LoadStatus.Loading)
                 return;
             if (pushJournal == null) pushJournal = new List<PushJournalEntry>();
             pushJournal.Add(new PushJournalEntry { Obj = obj, Index = index, Canonical = canonical });

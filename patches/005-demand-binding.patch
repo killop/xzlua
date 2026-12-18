@@ -1,6 +1,6 @@
 --- a/Assets/XLua/Src/InternalGlobals.cs
 +++ b/Assets/XLua/Src/InternalGlobals.cs
-@@ -57,8 +57,21 @@
+@@ -57,8 +57,41 @@
          };
  
          internal static volatile Dictionary<Type, IEnumerable<MethodInfo>> extensionMethodMap = null;
@@ -19,6 +19,26 @@
 +#endif
  
 -#if GEN_CODE_MINIMIZE
++        internal static void InstallGeneratedExtensions(Dictionary<Type, IEnumerable<MethodInfo>> extensions)
++        {
++            lock (extensionScanLock)
++            {
++                extensionMethodMap = extensions;
++#if !((UNITY_WSA && !ENABLE_IL2CPP) && !UNITY_EDITOR)
++                if (extensions != null)
++                {
++                    int curVersion = System.Threading.Volatile.Read(ref assemblyLoadVersion);
++                    var assemblies = AppDomain.CurrentDomain.GetAssemblies();
++                    if (scannedExtensionAssemblies == null)
++                        scannedExtensionAssemblies = new HashSet<Assembly>();
++                    for (int i = 0; i < assemblies.Length; ++i)
++                        scannedExtensionAssemblies.Add(assemblies[i]);
++                    scannedExtensionVersion = curVersion;
++                }
++#endif
++            }
++        }
++
 +#if !USE_UNI_LUA || GEN_CODE_MINIMIZE
          internal static volatile LuaDLL.CSharpWrapperCaller CSharpWrapperCallerPtr = new LuaDLL.CSharpWrapperCaller(StaticLuaCallbacks.CSharpWrapperCallerImpl);
  #endif
@@ -126,7 +146,39 @@
          }
  
          [MonoPInvokeCallback(typeof(LuaCSFunction))]
-@@ -106,7 +115,7 @@
+@@ -54,7 +63,14 @@
+                 {
+                     return LuaAPI.luaL_error(L, "invalid argument for Enum BitwiseAnd");
+                 }
+-                translator.PushAny(L, Enum.ToObject(typeOfLeft, Convert.ToInt64(left) & Convert.ToInt64(right)));
++                if (Enum.GetUnderlyingType(typeOfLeft) == typeof(ulong))
++                {
++                    translator.PushAny(L, Enum.ToObject(typeOfLeft, Convert.ToUInt64(left) & Convert.ToUInt64(right)));
++                }
++                else
++                {
++                    translator.PushAny(L, Enum.ToObject(typeOfLeft, Convert.ToInt64(left) & Convert.ToInt64(right)));
++                }
+                 return 1;
+             }
+             catch (Exception e)
+@@ -76,7 +92,14 @@
+                 {
+                     return LuaAPI.luaL_error(L, "invalid argument for Enum BitwiseOr");
+                 }
+-                translator.PushAny(L, Enum.ToObject(typeOfLeft, Convert.ToInt64(left) | Convert.ToInt64(right)));
++                if (Enum.GetUnderlyingType(typeOfLeft) == typeof(ulong))
++                {
++                    translator.PushAny(L, Enum.ToObject(typeOfLeft, Convert.ToUInt64(left) | Convert.ToUInt64(right)));
++                }
++                else
++                {
++                    translator.PushAny(L, Enum.ToObject(typeOfLeft, Convert.ToInt64(left) | Convert.ToInt64(right)));
++                }
+                 return 1;
+             }
+             catch (Exception e)
+@@ -106,7 +129,7 @@
              try
              {
                  ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
@@ -135,7 +187,7 @@
                  LuaCSFunction func = (LuaCSFunction)translator.GetFixCSFunction(idx);
                  return func(L);
              }
-@@ -116,18 +125,22 @@
+@@ -116,18 +139,22 @@
              }
          }
  
@@ -164,7 +216,7 @@
              }
          }
  #endif
-@@ -330,6 +343,44 @@
+@@ -330,6 +357,44 @@
              return ok;
          }
  
@@ -209,7 +261,7 @@
  #if GEN_CODE_MINIMIZE
          public static int ArrayIndexer(RealStatePtr L, int top)
  #else
-@@ -347,11 +398,9 @@
+@@ -347,11 +412,9 @@
                      return LuaAPI.luaL_error(L, "#1 parameter is not a array!");
                  }
  
@@ -224,7 +276,7 @@
                  }
  
                  Type type = array.GetType();
-@@ -389,6 +438,14 @@
+@@ -389,6 +452,14 @@
  
          public static bool TryPrimitiveArraySet(Type type, RealStatePtr L, object obj, int array_idx, int obj_idx)
          {
@@ -239,7 +291,7 @@
              bool ok = true;
  
              LuaTypes lua_type = LuaAPI.lua_type(L, obj_idx);
-@@ -458,10 +515,11 @@
+@@ -458,10 +529,11 @@
                  decimal[] array = obj as decimal[];
                  if (lua_type == LuaTypes.LUA_TNUMBER)
                  {
@@ -255,7 +307,7 @@
                  {
                      ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
                      if (translator.IsDecimal(L, obj_idx))
-@@ -507,20 +565,20 @@
+@@ -507,20 +579,20 @@
                      return LuaAPI.luaL_error(L, "#1 parameter is not a array!");
                  }
  
@@ -283,7 +335,7 @@
                  {
                      try
                      {
-@@ -636,7 +694,7 @@
+@@ -636,7 +708,7 @@
          }
  #endif
  
@@ -292,7 +344,16 @@
          [MonoPInvokeCallback(typeof(LuaCSFunction))]
          internal static int LoadSocketCore(RealStatePtr L)
          {
-@@ -697,7 +755,7 @@
+@@ -689,7 +761,7 @@
+                 string filename = LuaAPI.lua_tostring(L, 1).Replace('.', '/') + ".lua";
+ 
+                 // Load with Unity3D resources
+-                UnityEngine.TextAsset file = (UnityEngine.TextAsset)UnityEngine.Resources.Load(filename);
++                UnityEngine.TextAsset file = UnityEngine.Resources.Load<UnityEngine.TextAsset>(filename);
+                 if (file == null)
+                 {
+                     LuaAPI.lua_pushstring(L, string.Format(
+@@ -697,7 +769,7 @@
                  }
                  else
                  {
@@ -301,7 +362,7 @@
                      {
                          return LuaAPI.luaL_error(L, String.Format("error loading module {0} from resource, {1}",
                              LuaAPI.lua_tostring(L, 1), LuaAPI.lua_tostring(L, -1)));
-@@ -734,7 +792,7 @@
+@@ -734,7 +806,7 @@
                          else
                          {
                              UnityEngine.Debug.LogWarning("load lua file from StreamingAssets is obsolete, filename:" + filename);
@@ -310,7 +371,7 @@
                              {
                                  return LuaAPI.luaL_error(L, String.Format("error loading module {0} from streamingAssetsPath, {1}",
                                      LuaAPI.lua_tostring(L, 1), LuaAPI.lua_tostring(L, -1)));
-@@ -750,7 +808,7 @@
+@@ -750,7 +822,7 @@
                      var bytes = File.ReadAllBytes(filepath);
  
                      UnityEngine.Debug.LogWarning("load lua file from StreamingAssets is obsolete, filename:" + filename);
@@ -319,7 +380,7 @@
                      {
                          return LuaAPI.luaL_error(L, String.Format("error loading module {0} from streamingAssetsPath, {1}",
                              LuaAPI.lua_tostring(L, 1), LuaAPI.lua_tostring(L, -1)));
-@@ -780,13 +838,15 @@
+@@ -780,13 +852,15 @@
  
                  LuaEnv self = ObjectTranslatorPool.Instance.Find(L).luaEnv;
  
@@ -338,7 +399,7 @@
                          {
                              return LuaAPI.luaL_error(L, String.Format("error loading module {0} from CustomLoader, {1}",
                                  LuaAPI.lua_tostring(L, 1), LuaAPI.lua_tostring(L, -1)));
-@@ -851,8 +911,9 @@
+@@ -851,8 +925,9 @@
              try
              {
                  ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
@@ -350,7 +411,26 @@
                  if (type != null)
                  {
                      if (translator.GetTypeId(L, type) >= 0)
-@@ -1087,6 +1148,7 @@
+@@ -1043,10 +1118,15 @@
+                     return LuaAPI.luaL_error(L, "xlua.private_accessible, can not find c# type");
+                 }
+ 
+-                while(type != null)
+-                {
+-                    translator.PrivateAccessible(L, type);
++                var chain = new System.Collections.Generic.List<Type>();
++                while (type != null)
++                {
++                    chain.Add(type);
+                     type = type.BaseType();
++                }
++                for (int i = chain.Count - 1; i >= 0; --i)
++                {
++                    translator.PrivateAccessible(L, chain[i]);
+                 }
+                 return 0;
+             }
+@@ -1087,6 +1167,7 @@
                      LuaAPI.lua_pushnumber(L, type_id);
                      LuaAPI.xlua_rawseti(L, 2, 1);
                      LuaAPI.xlua_rawseti(L, LuaIndexes.LUA_REGISTRYINDEX, type_id);
@@ -358,7 +438,7 @@
                      return 0;
                  }
                  else
-@@ -1132,8 +1194,7 @@
+@@ -1132,8 +1213,7 @@
                  {
                      return LuaAPI.luaL_error(L, "ToFunction: #1 argument must be a MethodBase");
                  }
@@ -368,7 +448,7 @@
                  return 1;
              }
              catch (Exception e)
-@@ -1162,8 +1223,7 @@
+@@ -1162,8 +1242,7 @@
                      typeArguments[i] = type;
                  }
                  var method = genericMethod.MakeGenericMethod(typeArguments);
@@ -378,7 +458,7 @@
                  return 1;
              }
              catch (Exception e)
-@@ -1198,6 +1258,15 @@
+@@ -1198,6 +1277,31 @@
                          matchMethods.Add(method);
                      }
                  }
@@ -391,10 +471,26 @@
 +                        matchMethods.Add(method);
 +                    }
 +                }
++                if (type.IsInterface())
++                {
++                    var ifaces = type.GetInterfaces();
++                    for (int i = 0; i < ifaces.Length; i++)
++                    {
++                        var ifaceMethods = ifaces[i].GetMethods(BindingFlags.Public | BindingFlags.Instance);
++                        for (int j = 0; j < ifaceMethods.Length; j++)
++                        {
++                            var method = ifaceMethods[j];
++                            if (method.Name == methodName && method.IsGenericMethodDefinition && !matchMethods.Contains(method))
++                            {
++                                matchMethods.Add(method);
++                            }
++                        }
++                    }
++                }
  
                  int methodIdx = 0;
  
-@@ -1207,9 +1276,26 @@
+@@ -1207,9 +1311,26 @@
                  }
                  else
                  {

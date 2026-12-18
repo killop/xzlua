@@ -554,7 +554,21 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -222,29 +244,44 @@
+@@ -216,35 +238,58 @@
+             }
+         }
+ 
++        static bool CanReadKey<T>(ObjectTranslator translator, RealStatePtr L, int keyIdx)
++        {
++            if (translator.HasCustomCaster(typeof(T)) || translator.Assignable<T>(L, keyIdx))
++                return true;
++            Type core = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);
++            return core.IsEnum() && ObjectCasters.CanReadEnumKey(L, keyIdx, core);
++        }
++
+         public void ForEach<TKey, TValue>(Action<TKey, TValue> action)
+         {
+ #if THREAD_SAFE || HOTFIX_ENABLE
              lock (luaEnv.luaEnvLock)
              {
  #endif
@@ -585,7 +599,7 @@
 -                            translator.Get(L, -2, out key);
 -                            translator.Get(L, -1, out val);
 -                            action(key, val);
-+                            if (translator.HasCustomCaster(typeof(TKey)) || translator.Assignable<TKey>(L, keyCopyIdx))
++                            if (CanReadKey<TKey>(translator, L, keyCopyIdx))
 +                            {
 +                                TKey key;
 +                                TValue val;
@@ -610,7 +624,7 @@
                  }
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
-@@ -259,12 +296,12 @@
+@@ -259,12 +304,12 @@
                  lock (luaEnv.luaEnvLock)
                  {
  #endif
@@ -629,7 +643,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
                  }
  #endif
-@@ -276,17 +313,33 @@
+@@ -276,17 +321,33 @@
  #endif
          public IEnumerable GetKeys()
          {
@@ -673,7 +687,7 @@
          }
  
  #if THREAD_SAFE || HOTFIX_ENABLE
-@@ -294,22 +347,39 @@
+@@ -294,22 +355,39 @@
  #endif
          public IEnumerable<T> GetKeys<T>()
          {
@@ -710,7 +724,7 @@
 +                    int keyCopyIdx = baseTop + 4;
 +                    try
 +                    {
-+                        if (translator.HasCustomCaster(typeof(T)) || translator.Assignable<T>(L, keyCopyIdx))
++                        if (CanReadKey<T>(translator, L, keyCopyIdx))
 +                        {
 +                            T v;
 +                            translator.Get(L, keyCopyIdx, out v);
@@ -728,7 +742,7 @@
          }
  
          [Obsolete("use no boxing version: Get<TKey, TValue> !")]
-@@ -340,10 +410,16 @@
+@@ -340,10 +418,16 @@
              lock (luaEnv.luaEnvLock)
              {
  #endif
@@ -749,7 +763,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -351,16 +427,17 @@
+@@ -351,16 +435,17 @@
  
          public T Cast<T>()
          {
@@ -772,7 +786,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -368,6 +445,7 @@
+@@ -368,6 +453,7 @@
  
          internal override void push(RealStatePtr L)
          {
@@ -1670,7 +1684,7 @@
          }
  
          public void Update(RealStatePtr L, int index, object obj)
-@@ -1314,12 +1491,33 @@
+@@ -1314,14 +1491,39 @@
  
              if (udata != -1)
              {
@@ -1705,8 +1719,14 @@
 +                if (obj != null && custom_update_funcs.TryGetValue(obj.GetType(), out update))
                  {
                      update(L, index, obj);
++                }
++                else if (LuaAPI.lua_type(L, index) == LuaTypes.LUA_TTABLE)
++                {
++                    return;
                  }
-@@ -1354,8 +1552,9 @@
+                 else
+                 {
+@@ -1354,8 +1556,9 @@
                      return null;
                  }
              }
@@ -1718,7 +1738,7 @@
  #if !UNITY_5 && !XLUA_GENERAL && !UNITY_2017 && !UNITY_2017_1_OR_NEWER && !UNITY_2018
                  if (obj != null && obj is UnityEngine.Object && ((obj as UnityEngine.Object) == null))
                  {
-@@ -1365,12 +1564,11 @@
+@@ -1365,12 +1568,11 @@
  #endif
                  return obj;
              }
@@ -1732,7 +1752,7 @@
          }
  
  		internal object FastGetCSObj(RealStatePtr L,int index)
-@@ -1378,24 +1576,34 @@
+@@ -1378,24 +1580,34 @@
              return getCsObj(L, index, LuaAPI.xlua_tocsobj_fast(L,index));
          }
  
@@ -1779,7 +1799,7 @@
          }
  
          internal void PushFixCSFunction(RealStatePtr L, LuaCSFunction func)
-@@ -1406,9 +1614,9 @@
+@@ -1406,9 +1618,9 @@
              }
              else
              {
@@ -1792,7 +1812,7 @@
              }
          }
  
-@@ -1458,45 +1666,73 @@
+@@ -1458,45 +1670,73 @@
  
          internal object[] popValues(RealStatePtr L,int oldTop)
  		{
@@ -1886,7 +1906,7 @@
  			}
  		}
  
-@@ -1520,99 +1756,230 @@
+@@ -1520,99 +1760,230 @@
              return custom_push_funcs.ContainsKey(type);
          }
  
@@ -2186,7 +2206,7 @@
              {
                  throw new InvalidOperationException("push or get of " + type + " has register!");
              }
-@@ -1636,16 +2003,38 @@
+@@ -1636,16 +2007,38 @@
                      update(L, idx, (T)obj);
                  }
              );

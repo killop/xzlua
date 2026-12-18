@@ -55,13 +55,13 @@ namespace XLua
                 if (Writing)
                 {
                     int ver = t.codecVersion;
-                    var read = t.Reader<V>();
+                    var read = t.FieldReader<V>();
                     Accessor = state =>
                     {
                         if (ver != t.codecVersion)
                         {
                             ver = t.codecVersion;
-                            read = t.Reader<V>();
+                            read = t.FieldReader<V>();
                         }
                         field.SetValue(Read(state), read(state, 2));
                         return 0;

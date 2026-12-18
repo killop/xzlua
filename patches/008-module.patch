@@ -1391,7 +1391,16 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
  				}
  #endif
-@@ -256,8 +291,8 @@
+@@ -249,15 +284,14 @@
+         <%end)%>
+ 		
+ 		<%ForEachCsList(indexers, function(indexer) 
+-		local ptype = (indexer:GetGetMethod() or indexer:GetSetMethod()):GetParameters()[0].ParameterType
+-		local pname = (indexer:GetGetMethod() or indexer:GetSetMethod()):GetParameters()[0].Name
++		local index_params = indexer:GetIndexParameters()
+ 		%>
+-        <%=CsFullTypeName(indexer.PropertyType)%> <%=CsFullTypeName(indexer.DeclaringType)%>.this[<%=CsFullTypeName(ptype)%> <%=pname%>]
++        <%=CsFullTypeName(indexer.PropertyType)%> <%=CsFullTypeName(indexer.DeclaringType)%>.this[<%ForEachCsList(index_params, function(parameter, pi) if pi ~= 0 then %>, <% end %><%if IsReadOnlyInParam(parameter) then %>in <%end%><%=CsFullTypeName(parameter.ParameterType)%> <%=parameter.Name%><%end)%>]
  		{<%if indexer:GetGetMethod() then
  			local method = indexer:GetGetMethod()		
              local parameters = method:GetParameters()
@@ -1402,7 +1411,7 @@
              local in_pos = 0
              local has_return = (method.ReturnType.FullName ~= "System.Void")
              local return_type_name = has_return and CsFullTypeName(method.ReturnType) or "void"
-@@ -267,50 +302,57 @@
+@@ -267,50 +301,57 @@
  		    get
  			{
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -1504,7 +1513,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
  				}
  #endif
-@@ -319,8 +361,8 @@
+@@ -319,8 +360,8 @@
  		<%if indexer:GetSetMethod() then
  			local method = indexer:GetSetMethod()		
              local parameters = method:GetParameters()
@@ -1515,7 +1524,7 @@
              local in_pos = 0
              local has_return = (method.ReturnType.FullName ~= "System.Void")
              local return_type_name = has_return and CsFullTypeName(method.ReturnType) or "void"
-@@ -330,50 +372,57 @@
+@@ -330,50 +371,57 @@
  			set
  			{
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -2477,57 +2486,78 @@
  #endif
  
          public LuaBase(int reference, LuaEnv luaenv)
-@@ -55,22 +67,27 @@
+@@ -55,22 +67,34 @@
              {
                  if (luaReference != 0)
                  {
+-#if THREAD_SAFE || HOTFIX_ENABLE
+-                    lock (luaEnv.luaEnvLock)
 +                    bool is_delegate = this is DelegateBridgeBase;
 +                    if (disposeManagedResources)
-+                    {
+                     {
+-#endif
+-                        bool is_delegate = this is DelegateBridgeBase;
+-                        if (disposeManagedResources)
++                        if (luaEnv == null || luaEnv.rawL == RealStatePtr.Zero)
+                         {
+-                            luaEnv.translator.ReleaseLuaBase(luaEnv.L, luaReference, is_delegate);
+-                        }
+-                        else //will dispse by LuaEnv.GC
+-                        {
+-                            luaEnv.equeueGCAction(new LuaEnv.GCAction { Reference = luaReference, IsDelegate = is_delegate });
++                            disposed = true;
++                            return;
+                         }
  #if THREAD_SAFE || HOTFIX_ENABLE
--                    lock (luaEnv.luaEnvLock)
 +                        lock (luaEnv.luaEnvLock)
 +                        {
 +#endif
 +                            if (!disposed)
 +                            {
-+                                luaEnv.translator.ReleaseLuaBase(luaEnv.L, luaReference, is_delegate);
++                                if (luaEnv.rawL != RealStatePtr.Zero && luaEnv.translator != null)
++                                    luaEnv.translator.ReleaseLuaBase(luaEnv.L, luaReference, is_delegate);
 +                                disposed = true;
 +                            }
 +#if THREAD_SAFE || HOTFIX_ENABLE
 +                        }
 +#endif
 +                        return;
-+                    }
-+                    else // Finalizer thread: NEVER acquire luaEnv.luaEnvLock (prevents lock inversion with GC.WaitForPendingFinalizers)
-                     {
--#endif
--                        bool is_delegate = this is DelegateBridgeBase;
--                        if (disposeManagedResources)
--                        {
--                            luaEnv.translator.ReleaseLuaBase(luaEnv.L, luaReference, is_delegate);
--                        }
--                        else //will dispse by LuaEnv.GC
--                        {
--                            luaEnv.equeueGCAction(new LuaEnv.GCAction { Reference = luaReference, IsDelegate = is_delegate });
--                        }
--#if THREAD_SAFE || HOTFIX_ENABLE
-+                        luaEnv.equeueGCAction(new LuaEnv.GCAction { Reference = luaReference, IsDelegate = is_delegate });
                      }
 -#endif
++                    else // Finalizer thread: NEVER acquire luaEnv.luaEnvLock (prevents lock inversion with GC.WaitForPendingFinalizers)
++                    {
++                        if (luaEnv != null)
++                            luaEnv.equeueGCAction(new LuaEnv.GCAction { Reference = luaReference, IsDelegate = is_delegate });
++                    }
                  }
                  disposed = true;
              }
-@@ -85,6 +102,8 @@
+@@ -78,13 +102,23 @@
+ 
+         public override bool Equals(object o)
+         {
++            if (ReferenceEquals(this, o)) return true;
+             if (o != null && this.GetType() == o.GetType())
+             {
++                LuaBase rhs = (LuaBase)o;
++                if (disposed || rhs.disposed)
++                    return false;
++                if (luaEnv == null || rhs.luaEnv == null ||
++                    luaEnv.rawL == RealStatePtr.Zero || rhs.luaEnv.rawL == RealStatePtr.Zero)
++                    return false;
+ #if THREAD_SAFE || HOTFIX_ENABLE
+                 lock (luaEnv.luaEnvLock)
                  {
  #endif
-                     LuaBase rhs = (LuaBase)o;
+-                    LuaBase rhs = (LuaBase)o;
 +                    if (disposed || rhs.disposed)
-+                        return ReferenceEquals(this, rhs);
++                        return false;
++                    if (luaEnv.rawL == RealStatePtr.Zero || rhs.luaEnv.rawL == RealStatePtr.Zero)
++                        return false;
                      var L = luaEnv.L;
                      if (L != rhs.luaEnv.L)
                          return false;
-@@ -103,14 +122,53 @@
+@@ -103,14 +137,53 @@
  
          public override int GetHashCode()
          {

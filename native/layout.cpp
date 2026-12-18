@@ -1660,6 +1660,14 @@ LUA_API int xzlua_pool_replace(lua_State *L, int index, int clearReverse) {
     if (!p->objectStore.replace(index, newObj, oldObj)) return 0;
     if (oldObj && oldObj != newObj) retireCachedSlot(L, p->objectStore.cacheRef, index);
     if (clearReverse && oldObj && oldObj != newObj) p->objectStore.reverse.removeIf(oldObj, index);
+    if (clearReverse && newObj && oldObj != newObj) {
+        const auto &api = runtime();
+        void *klass = api.klass ? api.klass(newObj) : nullptr;
+        bool isValue = klass && api.classIsValueType && api.classIsValueType(klass);
+        int existing = -1;
+        if (!isValue && !p->objectStore.reverse.find(newObj, existing))
+            p->objectStore.reverse.set(newObj, index);
+    }
     p->objectStore.writeBox(oldObj);
     return 1;
 }

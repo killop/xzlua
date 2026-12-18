@@ -57,6 +57,24 @@ namespace LateExtNs
 }
 '''
 
+LATE_ASM2_CS = r'''
+using XLua;
+
+namespace LateExtNs2
+{
+    public class LateBar
+    {
+        public int Value = 2;
+    }
+
+    [ReflectionUse]
+    public static class LateBarExtensions
+    {
+        public static int Pong(this LateBar self) => self.Value;
+    }
+}
+'''
+
 
 DRIVER_CS = r'''
 using System;
@@ -76,7 +94,8 @@ namespace XLua
         protected override int Protocol => ProtocolVersion;
         protected override bool ArrayGet(Type type, IntPtr L, ObjectTranslator translator, object obj, int index) => false;
         protected override bool ArraySet(Type type, IntPtr L, ObjectTranslator translator, object obj, int arrayIdx, int objIdx) => false;
-        protected override Dictionary<Type, IEnumerable<MethodInfo>> Extensions() => null;
+        protected override Dictionary<Type, IEnumerable<MethodInfo>> Extensions() =>
+            new Dictionary<Type, IEnumerable<MethodInfo>>();
         protected override void Initialize(LuaEnv env, ObjectTranslator translator)
         {
 #if XZLUA_INLINE_VECTORS
@@ -227,6 +246,7 @@ namespace DiffOracle
         public static float ReadVecSig(Vector3 v) => v.x;
         public static float ReadVecRefl(Vector3 v, int extra) => v.x + extra;
         public static int TakeBoxArray(V03Box[] arr) => arr[0].Id;
+        public static int TakeBoxParams(params V03Box[] arr) => arr[0].Id;
         public static float TakeVecArray(Vector3[] arr) => arr[0].x;
         public static int TakeIntArray(int[] arr) => arr[0];
         public static int TakeListDict(List<Dictionary<string, int?>> xs)
@@ -250,6 +270,108 @@ namespace DiffOracle
     {
         public new long Limit = 200;
         public new readonly int Keep = 99;
+    }
+
+    // --- 0.2.26 Oracle types (W02, W03, W06, W10, W15, W16, W17, W22, W24, W27, Lead #2) ---
+    public class W02FieldBox
+    {
+        public bool Flag = true;
+        public static bool StaticFlag = true;
+        public int Num = -1;
+        public static int StaticNum = -1;
+    }
+
+    public class W03BaseIdx
+    {
+        public bool b;
+        public bool this[double k] { get => b; set => b = value; }
+    }
+
+    public class W03DerivedIdx : W03BaseIdx
+    {
+        public int x;
+        public int this[int k] { get => x; set => x = value; }
+    }
+
+    public static class W06NumA
+    {
+        public static int F(float x) => (int)x;
+        public static int F(int x) => x;
+    }
+
+    public static class W06NumB
+    {
+        public static int F(int x) => x;
+        public static int F(float x) => (int)x;
+    }
+
+    public static class W06FloatObj
+    {
+        public static string F(float x) => "float";
+        public static string F(object x) => "object";
+    }
+
+    public enum W15Mode { Zero = 0, Alpha = 1, Beta = 2 }
+
+    public static class W16OrderA
+    {
+        public static int F(params object[] xs) => xs.Length;
+        public static int F(params Array[] xs) => xs.Length;
+    }
+
+    public static class W16OrderB
+    {
+        public static int F(params Array[] xs) => xs.Length;
+        public static int F(params object[] xs) => xs.Length;
+    }
+
+    public class W17Base
+    {
+        private int Pick() => 1;
+    }
+
+    public class W17Derived : W17Base
+    {
+        private int Pick(int n) => n;
+    }
+
+    public interface IW24Grid
+    {
+        int this[int row, int col] { get; set; }
+    }
+
+    // Compile-time verification matching LuaInterfaceBridge.tpl.txt multi-param indexer declaration (W24)
+    public sealed class W24GridCompileCheck : IW24Grid
+    {
+        int[,] _cells = new int[4, 4];
+        int IW24Grid.this[int row, int col]
+        {
+            get => _cells[row, col];
+            set => _cells[row, col] = value;
+        }
+    }
+
+    public interface IW27Base
+    {
+        T Id<T>(T x);
+    }
+
+    public interface IW27Derived : IW27Base { }
+
+    public sealed class W27Impl : IW27Derived
+    {
+        public T Id<T>(T x) => x;
+    }
+
+    public struct WLead2Point
+    {
+        public int x;
+    }
+
+    [CSharpCallLua]
+    public interface IW10Box
+    {
+        int Run(in int x);
     }
 
     // --- Oracle 2 types (V02, V13, V19) ---
@@ -336,6 +458,11 @@ namespace DiffOracle
     public interface IHier {}
     public class HBase : IHier {}
     public class HDerived : HBase {}
+    public class H1 : HDerived {}
+    public class H2 : H1 {}
+    public class H3 : H2 {}
+    public class H4 : H3 {}
+    public class H5 : H4 {}
     public static class HierOrderA
     {
         public static string Pick(object x) => "object";
@@ -495,13 +622,20 @@ namespace DiffOracle
             string mode = args.Length > 0 ? args[0] : "default";
             bool fastPath = args.Length <= 1 || args[1] != "0";
             string lateDll = args.Length > 2 ? args[2] : "";
+            string lateDll2 = args.Length > 3 ? args[3] : "";
             XZRuntimeOptions.EnableNativeFastPath = fastPath;
             int passed = 0;
 
             if (mode == "default")
             {
+                // W18: Touch SignatureCalls.ActiveId (installs non-null generated extensionMethodMap)
+                // BEFORE loading lateDll and BEFORE any LuaEnv / GetExtensionMethodsOf query!
+                _ = SignatureCalls.ActiveId;
+                if (!string.IsNullOrEmpty(lateDll))
+                    Assembly.LoadFrom(lateDll);
+
                 RunOracle1_ValueConversion(); passed++;
-                RunOracle2_MembersAndIndexers(lateDll); passed++;
+                RunOracle2_MembersAndIndexers(lateDll, lateDll2); passed++;
                 RunOracle3_OverloadDifferential(); passed++;
                 RunOracle4_LifecycleEventsAndHandles(); passed++;
             }
@@ -512,6 +646,10 @@ namespace DiffOracle
             else if (mode == "inline_v07")
             {
                 RunOracle4_InlineVectorV07(); passed++;
+            }
+            else if (mode == "no_ts_w15")
+            {
+                RunOracle_W15GetKeys(); passed++;
             }
             else
             {
@@ -562,6 +700,21 @@ namespace DiffOracle
                     "V01 ulong enum mismatch: " + r1[6] + " vs " + r1[7]);
                 env.Global.Set("enumNum", expectedLong);
                 Assert((long)env.Global.Get<FlagsLong>("enumNum") == expectedLong, "V01 Global.Get<FlagsLong> mismatch");
+
+                // W09: ulong enum bitwise & and | with bit 63 (1UL << 63) must NOT throw OverflowException
+                var w09 = env.DoString(@"
+                    local hi = CS.DiffOracle.FlagsULong.Top
+                    local lo = CS.DiffOracle.FlagsULong.Low
+                    local bor = hi | lo
+                    local band = hi & hi
+                    local bandLo = bor & lo
+                    return CS.DiffOracle.EnumReceiver.TakeULongStr(bor),
+                           CS.DiffOracle.EnumReceiver.TakeULongStr(band),
+                           CS.DiffOracle.EnumReceiver.TakeULongStr(bandLo)
+                ");
+                Assert((string)w09[0] == ((ulong)(FlagsULong.Top | FlagsULong.Low)).ToString(), "W09 ulong enum | mismatch: " + w09[0]);
+                Assert((string)w09[1] == ((ulong)FlagsULong.Top).ToString(), "W09 ulong enum & mismatch: " + w09[1]);
+                Assert((string)w09[2] == ((ulong)FlagsULong.Low).ToString(), "W09 ulong enum bor&lo mismatch: " + w09[2]);
 
                 // V03: Custom caster cross-path equivalence (both post-warmup and pre-warmup!)
                 // First warm up ReadSig (SignatureCalls), ReadRefl (Reflection), ReadVecSig, arrays
@@ -629,6 +782,95 @@ namespace DiffOracle
                 Assert(Convert.ToInt32(post[9]) == 105, "V03 ArrayNewIndexer primitive int custom caster bypassed: " + post[9]);
                 Assert(env.Global.Get<V03Box>("origBox").Id == 42, "V03 Global.Get<V03Box> mismatch");
                 Assert(env.Global.Get<Vector3>("origVec").x == 42f, "V03 Global.Get<Vector3> mismatch");
+
+                // W01: LuaTable fast native reads (int/long/double) & LuaFunction.Func<int,int,int> must obey RegisterCaster
+                tr.RegisterCaster<long>((IntPtr L, int idx, out long val) => { val = 99L; });
+                tr.RegisterCaster<double>((IntPtr L, int idx, out double val) => { val = 99.5; });
+                var w01Tbl = env.DoString("return { x = 1 }")[0] as LuaTable;
+                var w01Meta = env.DoString("return setmetatable({}, { __index = function() return 1 end })")[0] as LuaTable;
+                w01Tbl.Get("x", out int w01OutI);
+                w01Tbl.Get("x", out long w01OutL);
+                w01Tbl.Get("x", out double w01OutD);
+                Assert(w01Tbl.Get<int>("x") == 101 && w01OutI == 101 && w01Tbl.GetInPath<int>("x") == 101 && w01Meta.Get<int>("x") == 101,
+                    $"W01 int custom caster bypassed: Get={w01Tbl.Get<int>("x")} Out={w01OutI} Path={w01Tbl.GetInPath<int>("x")}");
+                Assert(w01Tbl.Get<long>("x") == 99L && w01OutL == 99L && w01Tbl.GetInPath<long>("x") == 99L && w01Meta.Get<long>("x") == 99L,
+                    $"W01 long custom caster bypassed: Get={w01Tbl.Get<long>("x")} Out={w01OutL}");
+                Assert(w01Tbl.Get<double>("x") == 99.5 && w01OutD == 99.5 && w01Tbl.GetInPath<double>("x") == 99.5 && w01Meta.Get<double>("x") == 99.5,
+                    $"W01 double custom caster bypassed: Get={w01Tbl.Get<double>("x")} Out={w01OutD}");
+                var w01Fn = env.DoString("return function(a, b) return a + b end")[0] as LuaFunction;
+                int w01FnRet = w01Fn.Func<int, int, int>(2, 3);
+                Assert(w01FnRet == 105, "W01 LuaFunction.Func<int,int,int> bypassed RegisterCaster<int>: got " + w01FnRet);
+                w01Fn.Dispose();
+                w01Tbl.Dispose();
+                w01Meta.Dispose();
+
+                // W05: Direct params array argument must obey RegisterCaster<V03Box[]>
+                tr.RegisterCaster<V03Box[]>((IntPtr L, int idx, out V03Box[] val) => { val = new[] { new V03Box(4242) }; });
+                var w05 = env.DoString(@"
+                    return CS.DiffOracle.V03Host.TakeBoxArray(boxArr),
+                           CS.DiffOracle.V03Host.TakeBoxParams(boxArr),
+                           CS.DiffOracle.V03Host.TakeBoxParams(origBox, origBox)
+                ");
+                Assert(Convert.ToInt32(w05[0]) == 4242 && Convert.ToInt32(w05[1]) == 4242,
+                    $"W05 direct params array bypassed RegisterCaster<V03Box[]>: normal={w05[0]} params={w05[1]}");
+                Assert(Convert.ToInt32(w05[2]) == 42, "W05 expanded params element caster mismatch: " + w05[2]);
+            }
+
+            // Fresh env for W02, W15, Lead #2, V09, V10, V18, V20 (clean default int caster)
+            using (var env = new LuaEnv())
+            {
+                // W02: Boxed (object)false / (object)42 userdata written to instance & static primitive fields
+                var tr = TranslatorOf(env);
+                var rawL = RawL(env);
+                tr.Push(rawL, (object)false);
+                LuaAPI.xlua_setglobal(rawL, "boxedFalse");
+                tr.Push(rawL, (object)42);
+                LuaAPI.xlua_setglobal(rawL, "boxedInt");
+                var w02Box = new W02FieldBox();
+                W02FieldBox.StaticFlag = true;
+                W02FieldBox.StaticNum = -1;
+                env.Global.Set("w02Box", w02Box);
+                env.DoString(@"
+                    assert(type(boxedFalse) == 'userdata', 'W02 setup boxedFalse not userdata')
+                    w02Box.Flag = boxedFalse
+                    CS.DiffOracle.W02FieldBox.StaticFlag = boxedFalse
+                    w02Box.Num = boxedInt
+                    CS.DiffOracle.W02FieldBox.StaticNum = boxedInt
+                ");
+                Assert(!w02Box.Flag && !W02FieldBox.StaticFlag,
+                    $"W02 boxed false field mismatch: inst={w02Box.Flag} static={W02FieldBox.StaticFlag}");
+                Assert(w02Box.Num == 42 && W02FieldBox.StaticNum == 42,
+                    $"W02 boxed int field mismatch: inst={w02Box.Num} static={W02FieldBox.StaticNum}");
+                // Normal Lua boolean & int writes still work
+                env.DoString("w02Box.Flag = true; w02Box.Flag = false; w02Box.Num = 77");
+                Assert(!w02Box.Flag && w02Box.Num == 77, "W02 normal primitive write regressed");
+
+                // W15: LuaTable.ForEach<W15Mode, int> parity with Dictionary<W15Mode, int> on string/numeric/mixed keys
+                foreach (var expr in new[] { "return { Alpha = 7 }", "return { [1] = 7 }", "return { Alpha = 7, unrelated = 9 }" })
+                {
+                    var t15 = env.DoString(expr)[0] as LuaTable;
+                    int cnt = 0;
+                    W15Mode gotKey = W15Mode.Zero;
+                    int gotVal = 0;
+                    t15.ForEach<W15Mode, int>((k, v) => { cnt++; gotKey = k; gotVal = v; });
+                    Assert(cnt == 1 && gotKey == W15Mode.Alpha && gotVal == 7,
+                        $"W15 ForEach<W15Mode,int> failed on '{expr}': cnt={cnt} key={gotKey} val={gotVal}");
+                    t15.Dispose();
+                }
+
+                // Lead #2: ObjectTranslator.Update on plain Lua table for non-GCOptimize struct must be no-op (not throw)
+                int topL2 = LuaAPI.lua_gettop(rawL);
+                env.DoString("wLead2Tbl = { x = 1 }; wLead2Num = 123");
+                LuaAPI.xlua_getglobal(rawL, "wLead2Tbl");
+                tr.Update(rawL, -1, new WLead2Point { x = 2 }); // Must NOT throw!
+                LuaAPI.lua_pop(rawL, 1);
+                LuaAPI.xlua_getglobal(rawL, "wLead2Num");
+                bool threwOnNum = false;
+                try { tr.Update(rawL, -1, new WLead2Point { x = 2 }); }
+                catch (Exception ex) { threwOnNum = ex.Message.Contains("can not update"); }
+                LuaAPI.lua_pop(rawL, 1);
+                Assert(threwOnNum, "Lead #2 Update on non-table/non-userdata did not throw!");
+                Assert(LuaAPI.lua_gettop(rawL) == topL2, "Lead #2 leaked Lua stack");
             }
 
             // Fresh env for V09, V10, V18, V20 (clean default int caster)
@@ -725,7 +967,7 @@ namespace DiffOracle
             }
         }
 
-        static void RunOracle2_MembersAndIndexers(string lateDll)
+        static void RunOracle2_MembersAndIndexers(string lateDll, string lateDll2)
         {
             using (var env = new LuaEnv())
             {
@@ -797,21 +1039,88 @@ namespace DiffOracle
                 ");
                 Assert(Convert.ToInt32(r19[0]) == 123 && Convert.ToInt32(r19[1]) == 456 && (string)r19[2] == "ok",
                     "V19 get_generic_method inherited static generic mismatch");
+
+                // W03: Derived indexer key matched + wrong value type MUST throw and NOT fall through to base indexer!
+                var w03 = new W03DerivedIdx();
+                env.Global.Set("w03d", w03);
+                var r03 = env.DoString(@"
+                    local okBad = pcall(function() w03d[1] = true end)
+                    local afterBadX = w03d[1]
+                    local afterBadB = w03d.b
+                    w03d[1] = 17
+                    local afterGoodX = w03d[1]
+                    return okBad, afterBadX, afterBadB, afterGoodX
+                ");
+                Assert(!(bool)r03[0], "W03 derived indexer accepted invalid bool value without error!");
+                Assert(Convert.ToInt32(r03[1]) == 0 && !(bool)r03[2],
+                    $"W03 derived indexer value mismatch fell through to base: x={r03[1]} b={r03[2]}");
+                Assert(Convert.ToInt32(r03[3]) == 17 && !w03.b, "W03 valid derived indexer write failed");
+
+                // W17: xlua.private_accessible(Derived) after Derived is instantiated must expose base private overloads too!
+                var r17 = env.DoString(@"
+                    local d = CS.DiffOracle.W17Derived()
+                    xlua.private_accessible(CS.DiffOracle.W17Derived)
+                    return d:Pick(), d:Pick(2)
+                ");
+                Assert(Convert.ToInt32(r17[0]) == 1 && Convert.ToInt32(r17[1]) == 2,
+                    $"W17 private_accessible(Derived) lost base private overload: ({r17[0]}, {r17[1]})");
+
+                // W27: xlua.get_generic_method on sub-interface finds parent interface generic instance method
+                env.Global.Set("w27Impl", (IW27Derived)new W27Impl());
+                var r27 = env.DoString(@"
+                    local gb = xlua.get_generic_method(CS.DiffOracle.IW27Base, 'Id')
+                    local gd = xlua.get_generic_method(CS.DiffOracle.IW27Derived, 'Id')
+                    assert(gb ~= nil, 'W27 base interface Id nil')
+                    assert(gd ~= nil, 'W27 derived interface inherited Id nil')
+                    return gb(CS.System.Int32)(w27Impl, 77), gd(CS.System.Int32)(w27Impl, 88)
+                ");
+                Assert(Convert.ToInt32(r27[0]) == 77 && Convert.ToInt32(r27[1]) == 88,
+                    $"W27 interface get_generic_method failed: ({r27[0]}, {r27[1]})");
+
+                // W23: Non-TextAsset returned from Resources.Load must not crash LoadFromResource or block later searchers
+                UnityEngine.Resources.OnLoad = p => p == "w23_non_text.lua" ? new UnityEngine.Object() : null;
+                try
+                {
+                    var r23 = env.DoString(@"
+                        table.insert(package.searchers, function(name)
+                            if name == 'w23_non_text' then
+                                return function() return 42 end
+                            end
+                        end)
+                        return require('w23_non_text')
+                    ");
+                    Assert(Convert.ToInt32(r23[0]) == 42, "W23 non-TextAsset blocked fallback searcher: " + r23[0]);
+                }
+                finally
+                {
+                    UnityEngine.Resources.OnLoad = null;
+                }
+
+                // W24: Verify multi-param explicit interface indexer compiles & works
+                IW24Grid grid = new W24GridCompileCheck();
+                grid[1, 2] = 55;
+                Assert(grid[1, 2] == 55, "W24 grid sanity check failed");
             }
 
-            // V17: Late-loaded assembly extension method visible in new LuaEnv after Env A already scanned
+            // W18: LateExtAsm was loaded AFTER SignatureCalls.ActiveId installed non-null Extensions()
+            // and BEFORE any GetExtensionMethodsOf query — Ping() MUST still be visible!
             if (!string.IsNullOrEmpty(lateDll))
             {
-                using (var envA = new LuaEnv())
+                using (var envW18 = new LuaEnv())
                 {
-                    // Warm up reflection extension table BEFORE lateDll is loaded
-                    envA.DoString("local _ = CS.DiffOracle.V11A()");
+                    var rw18 = envW18.DoString("local foo = CS.LateExtNs.LateFoo(); return foo:Ping()");
+                    Assert(Convert.ToInt32(rw18[0]) == 1, "W18 post-module pre-query late extension Ping() failed: " + rw18[0]);
                 }
-                Assembly.LoadFrom(lateDll);
+            }
+
+            // V17: Second late DLL loaded AFTER envW18 already ran GetExtensionMethodsOf must also be visible
+            if (!string.IsNullOrEmpty(lateDll2))
+            {
+                Assembly.LoadFrom(lateDll2);
                 using (var envB = new LuaEnv())
                 {
-                    var r17 = envB.DoString("local foo = CS.LateExtNs.LateFoo(); return foo:Ping()");
-                    Assert(Convert.ToInt32(r17[0]) == 1, "V17 late-loaded assembly extension method Ping() failed: " + r17[0]);
+                    var rv17 = envB.DoString("local bar = CS.LateExtNs2.LateBar(); return bar:Pong()");
+                    Assert(Convert.ToInt32(rv17[0]) == 2, "V17 post-query late extension Pong() failed: " + rv17[0]);
                 }
             }
         }
@@ -828,9 +1137,14 @@ namespace DiffOracle
                 int csV15B = new V15CtorB(arr).Tag;
                 string csHierA = HierOrderA.Pick(new HDerived());
                 string csHierB = HierOrderB.Pick(new HDerived());
+                string csH5A = HierOrderA.Pick(new H5());
+                string csH5B = HierOrderB.Pick(new H5());
+                int csW16A = W16OrderA.F(arr);
+                int csW16B = W16OrderB.F(arr);
 
                 env.Global.Set("arr", arr);
                 env.Global.Set("hd", new HDerived());
+                env.Global.Set("h5", new H5());
                 var r = env.DoString(@"
                     local v14a = CS.DiffOracle.V14OrderA.F(arr)
                     local v14b = CS.DiffOracle.V14OrderB.F(arr)
@@ -842,7 +1156,19 @@ namespace DiffOracle
                     local v16b_tiny  = CS.DiffOracle.V16DecB.F(1e-100)
                     local ha = CS.DiffOracle.HierOrderA.Pick(hd)
                     local hb = CS.DiffOracle.HierOrderB.Pick(hd)
-                    return v14a, v14b, v15a, v15b, v16a_small, v16a_tiny, v16b_small, v16b_tiny, ha, hb
+                    local h5a = CS.DiffOracle.HierOrderA.Pick(h5)
+                    local h5b = CS.DiffOracle.HierOrderB.Pick(h5)
+                    local w16a = CS.DiffOracle.W16OrderA.F(arr)
+                    local w16b = CS.DiffOracle.W16OrderB.F(arr)
+                    local w06a_flt = CS.DiffOracle.W06NumA.F(16777217.0)
+                    local w06b_flt = CS.DiffOracle.W06NumB.F(16777217.0)
+                    local w06a_int = CS.DiffOracle.W06NumA.F(16777217)
+                    local w06a_lo  = CS.DiffOracle.W06NumA.F(16777216.0)
+                    local w06a_hi  = CS.DiffOracle.W06NumA.F(16777218.0)
+                    local w06_dec  = CS.DiffOracle.W06FloatObj.F(0.1)
+                    local w06_ovf  = CS.DiffOracle.W06FloatObj.F(1e300)
+                    return v14a, v14b, v15a, v15b, v16a_small, v16a_tiny, v16b_small, v16b_tiny, ha, hb,
+                           h5a, h5b, w16a, w16b, w06a_flt, w06b_flt, w06a_int, w06a_lo, w06a_hi, w06_dec, w06_ovf
                 ");
                 Assert(Convert.ToInt32(r[0]) == csV14A && Convert.ToInt32(r[1]) == csV14B && csV14A == 2,
                     "V14 params normal-vs-expanded order mismatch: " + r[0] + " vs " + r[1]);
@@ -854,6 +1180,16 @@ namespace DiffOracle
                     "V16 1e-100 decimal underflow should select object: " + r[5] + " / " + r[7]);
                 Assert((string)r[8] == csHierA && (string)r[9] == csHierB && csHierA == "derived",
                     "Hierarchy overload order mismatch: " + r[8] + " vs " + r[9]);
+                Assert((string)r[10] == csH5A && (string)r[11] == csH5B && csH5A == "derived",
+                    "W22 deep H5 hierarchy overload mismatch: " + r[10] + " vs " + r[11]);
+                Assert(Convert.ToInt32(r[12]) == csW16A && Convert.ToInt32(r[13]) == csW16B && csW16A == 2,
+                    "W16 array covariance vs expanded params mismatch: " + r[12] + " vs " + r[13]);
+                Assert(Convert.ToInt32(r[14]) == 16777217 && Convert.ToInt32(r[15]) == 16777217 && Convert.ToInt32(r[16]) == 16777217,
+                    $"W06 16777217.0 float rounding precision loss: A={r[14]} B={r[15]} int={r[16]}");
+                Assert(Convert.ToInt32(r[17]) == 16777216 && Convert.ToInt32(r[18]) == 16777218,
+                    $"W06 exact float neighbors mismatch: {r[17]} / {r[18]}");
+                Assert((string)r[19] == "float" && (string)r[20] == "object",
+                    $"W06 float-vs-object regression: 0.1->{r[19]}, 1e300->{r[20]}");
             }
         }
 
@@ -876,7 +1212,16 @@ namespace DiffOracle
             int ret = del2(in a, ref b, out string c);
             Assert(ret == 70 && a == 7 && b == 15 && c == "ok",
                 "V04 CodeEmit mixed (ret,in,ref,out) mismatch: ret=" + ret + " a=" + a + " b=" + b + " c=" + c);
-            Assert(LuaAPI.lua_gettop(RawL(env)) == top0, "V04 CodeEmit leaked Lua stack");
+
+            // W10: Dynamic interface proxy with readonly `in` parameter must copy modreq(InAttribute)
+            var t10 = env.DoString("return { Run = function(self, v) return v + 10 end }")[0] as LuaTable;
+            var box10 = t10.Cast<IW10Box>();
+            t10.Dispose();
+            int iv = 7;
+            int r10 = box10.Run(in iv);
+            Assert(r10 == 17 && iv == 7, "W10 CodeEmit interface `in` param failed: r10=" + r10 + " iv=" + iv);
+            ((IDisposable)box10).Dispose();
+            Assert(LuaAPI.lua_gettop(RawL(env)) == top0, "V04/W10 CodeEmit leaked Lua stack");
         }
 
         static void RunOracle3_CodeEmitV04()
@@ -1013,18 +1358,46 @@ namespace DiffOracle
                 catch (ObjectDisposedException) { threwDisposed = true; }
                 Assert(threwDisposed, "V21 disposed g wrapper did not throw ObjectDisposedException");
                 Assert(env.Global.Get<int>("v21x") == 123, "V21 env.Global failed after prior wrapper was disposed!");
+
+                // W20: Rebuilding env.Global after Lua overwrites `_G` must still return the real global table!
+                env.DoString("w20x = 1; _G = { w20x = 2 }");
+                Assert(env.Global.Get<int>("w20x") == 1, "W20 initial Global.Get w20x != 1");
+                env.Global.Dispose();
+                Assert(env.Global.Get<int>("w20x") == 1, "W20 rebuilt env.Global returned overwritten _G table!");
+                Assert(Convert.ToInt32(env.DoString("return w20x")[0]) == 1, "W20 DoString w20x != 1");
             }
 
-            // V11: Nested failing delay loader rolls back cached userdata so retry re-enters loader
+            // W13: Dictionary.Remove(t) and t.Dispose() must succeed cleanly AFTER LuaEnv.Dispose()!
+            {
+                LuaTable t13a, t13b;
+                var map13 = new Dictionary<LuaTable, int>();
+                using (var env13 = new LuaEnv())
+                {
+                    t13a = env13.NewTable();
+                    t13b = env13.NewTable();
+                    map13[t13a] = 10;
+                    map13[t13b] = 20;
+                    Assert(map13.ContainsKey(t13a), "W13 pre-dispose ContainsKey failed");
+                }
+                Assert(t13a.Equals(t13a) && !t13a.Equals(t13b), "W13 post-env-dispose Equals failed");
+                Assert(map13.Remove(t13a) && map13.Remove(t13b) && map13.Count == 0, "W13 post-env-dispose Dictionary.Remove failed!");
+                t13a.Dispose();
+                t13b.Dispose();
+            }
+
+            // V11 + W07: Nested failing delay loader rolls back failing-type cached userdata (V11)
+            //            while PRESERVING shared-metatable arrays pushed during the failing loader (W07)!
             using (var env = new LuaEnv())
             {
                 var tr = TranslatorOf(env);
                 var instA = new V11A();
+                var arrW07 = new int[1];
                 int loadCountA = 0;
                 tr.DelayWrapLoader(typeof(V11B), L =>
                 {
                     Utils.ReflectionWrap(L, typeof(V11B), false);
                     env.Global.Set("held", instA);
+                    env.Global.Set("w07a", arrW07);
                 });
                 tr.DelayWrapLoader(typeof(V11A), L =>
                 {
@@ -1041,6 +1414,12 @@ namespace DiffOracle
                 try { tr.GetTypeId(RawL(env), typeof(V11A)); }
                 catch (InvalidOperationException) { threwLoad = true; }
                 Assert(threwLoad && loadCountA == 1, "V11 first load did not fail as expected");
+
+                // W07 check: re-pushing arrW07 must preserve Lua userdata identity & table key lookup!
+                env.Global.Set("w07b", arrW07);
+                var rw07 = env.DoString("local d = { [w07a] = 42 }; return rawequal(w07a, w07b), d[w07b]");
+                Assert((bool)rw07[0] && Convert.ToInt32(rw07[1]) == 42,
+                    $"W07 REGRESSION: failed type loader corrupted shared-metatable array identity! eq={rw07[0]} val={rw07[1]}");
 
                 env.Global.Set("retry", instA);
                 Assert(loadCountA == 2, "V11 retry did not re-enter A delay loader (loadCountA=" + loadCountA + ")");
@@ -1097,6 +1476,23 @@ namespace DiffOracle
                 var eq = env.DoString("return (reentered == nil) or rawequal(outer, reentered)")[0];
                 Assert((bool)eq, "Static Lead #2 REGRESSION: reentrant Push produced distinct userdata!");
             }
+        }
+
+        static void RunOracle_W15GetKeys()
+        {
+#if !THREAD_SAFE && !HOTFIX_ENABLE
+            using (var env = new LuaEnv())
+            {
+                foreach (var expr in new[] { "return { Alpha = 7 }", "return { [1] = 7 }", "return { Alpha = 7, skip = 9 }" })
+                {
+                    var tbl = env.DoString(expr)[0] as LuaTable;
+                    var keys = new List<W15Mode>(tbl.GetKeys<W15Mode>());
+                    Assert(keys.Count == 1 && keys[0] == W15Mode.Alpha,
+                        $"W15 GetKeys<W15Mode>() failed on '{expr}': count={keys.Count}");
+                    tbl.Dispose();
+                }
+            }
+#endif
         }
 
         static void RunOracle4_InlineVectorV07()
@@ -1182,6 +1578,21 @@ def lint_architecture():
         assert lt.count('LuaAPI.lua_pushvalue(L, keyIdx);') >= 3, 'LuaTable lua_next loops missing key copy!'
         assert 'LuaAPI.lua_pushvalue(L, keyIdx);' in oc, 'ObjectCasters IDictionary lua_next missing key copy!'
 
+        # 8. 0.2.26 Single-Source-of-Truth architectural invariants
+        assert 'HasCustomCaster(typeof(TValue))' in lt, 'W01 LuaTable.TryRead missing HasCustomCaster guard!'
+        lf = (src / 'LuaFunction.cs').read_text('utf8', errors='replace')
+        assert 'HasCustomCaster(typeof(TResult))' in lf, 'W01 LuaFunction.Func VmPair missing HasCustomCaster guard!'
+        assert 'Resources.Load<UnityEngine.TextAsset>(' in slc, 'W23 StaticLuaCallbacks.LoadFromResource missing typed Resources.Load<TextAsset>!'
+        assert 'Enum.GetUnderlyingType(typeOfLeft) == typeof(ulong)' in slc, 'W09 StaticLuaCallbacks EnumAnd/EnumOr missing ulong branch!'
+        assert 'if (type.IsInterface())' in slc and 'type.GetInterfaces()' in slc, 'W27 GetGenericMethod missing parent interface scan!'
+        assert 'GetRequiredCustomModifiers()' in ce, 'W10 CodeEmit.defineImplementMethod missing custom modifiers!'
+        assert 'if (ReferenceEquals(this, o)) return true;' in lb, 'W13 LuaBase.Equals missing fast ReferenceEquals check!'
+        assert 'globalRef' in le, 'W20 LuaEnv missing dedicated globalRef for Global rebuild!'
+        assert 'else if (LuaAPI.lua_type(L, index) == LuaTypes.LUA_TTABLE)' in ot, 'Lead #2 ObjectTranslator.Update missing plain table no-op!'
+        ib_tpl = (src / 'Editor/Template/LuaInterfaceBridge.tpl.txt').read_text('utf8', errors='replace')
+        assert 'indexer:GetIndexParameters()' in ib_tpl, 'W24 LuaInterfaceBridge.tpl.txt missing GetIndexParameters()!'
+        assert ':GetParameters()[0]' not in ib_tpl, 'W24 LuaInterfaceBridge.tpl.txt still hardcodes first indexer param!'
+
     return True
 
 
@@ -1217,12 +1628,18 @@ def _build_variant(ed: Path, work: Path, tag: str, rt_files, base_refs, shim_dll
         raise AssertionError(f'{tag} Runtime compile failed:\n{out_r}')
 
     late_dll = None
+    late_dll2 = None
     if tag == 'default':
         late_cs = vdir / 'LateExtAsm.cs'
         late_cs.write_text(LATE_ASM_CS, encoding='utf8')
         rc_l, out_l, late_dll = csc_matrix._run_csc(ed, vdir, 'LateExtAsm', [late_cs], [*base_refs, rt_dll], defines)
         if rc_l != 0:
             raise AssertionError(f'LateExtAsm compile failed:\n{out_l}')
+        late_cs2 = vdir / 'LateExtAsm2.cs'
+        late_cs2.write_text(LATE_ASM2_CS, encoding='utf8')
+        rc_l2, out_l2, late_dll2 = csc_matrix._run_csc(ed, vdir, 'LateExtAsm2', [late_cs2], [*base_refs, rt_dll], defines)
+        if rc_l2 != 0:
+            raise AssertionError(f'LateExtAsm2 compile failed:\n{out_l2}')
 
     drv_cs = vdir / f'DiffOracle_{tag}.cs'
     drv_cs.write_text(DRIVER_CS, encoding='utf8')
@@ -1238,14 +1655,16 @@ def _build_variant(ed: Path, work: Path, tag: str, rt_files, base_refs, shim_dll
             'framework': {'name': 'Microsoft.NETCore.App', 'version': '6.0.21'},
         }
     }, indent=2) + '\n', encoding='utf8')
-    return vdir, drv_dll, late_dll
+    return vdir, drv_dll, late_dll, late_dll2
 
 
-def _run_variant(dotnet: Path, vdir: Path, drv_dll: Path, dll_path: Path, mode: str, fast: bool = True, late_dll: Path | None = None):
+def _run_variant(dotnet: Path, vdir: Path, drv_dll: Path, dll_path: Path, mode: str, fast: bool = True, late_dll: Path | None = None, late_dll2: Path | None = None):
     shutil.copy2(dll_path, vdir / 'xlua.dll')
     cmd = [str(dotnet), str(drv_dll), mode, '1' if fast else '0']
     if late_dll is not None:
         cmd.append(str(late_dll))
+    if late_dll2 is not None:
+        cmd.append(str(late_dll2))
     proc = subprocess.run(
         cmd,
         cwd=vdir,
@@ -1282,25 +1701,32 @@ def run_managed_differential_gate():
 
         results = {}
         # 1. Default 3-engine x FastPath ON/OFF (Oracles 1-4)
-        def_dir, def_drv, late_dll = _build_variant(ed, work, 'default', rt_files, base_refs, shim_dll, base_defs)
+        def_dir, def_drv, late_dll, late_dll2 = _build_variant(ed, work, 'default', rt_files, base_refs, shim_dll, base_defs)
         for tag in ('bridge', 'aot', 'jit'):
             for fast in (True, False):
-                out = _run_variant(dotnet, def_dir, def_drv, dlls[tag], 'default', fast=fast, late_dll=late_dll)
+                out = _run_variant(dotnet, def_dir, def_drv, dlls[tag], 'default', fast=fast, late_dll=late_dll, late_dll2=late_dll2)
                 assert 'ORACLE_PASS=4' in out, out
                 results[f'{tag}_fast{int(fast)}'] = out
 
-        # 2. UNITY_EDITOR non-Gen CodeEmit (Oracle 3 V04)
-        ed_dir, ed_drv, _ = _build_variant(ed, work, 'editor', rt_files, base_refs, shim_dll, [*base_defs, 'UNITY_EDITOR'])
+        # 2. UNITY_EDITOR non-Gen CodeEmit (Oracle 3 V04 + W10)
+        ed_dir, ed_drv, _, _ = _build_variant(ed, work, 'editor', rt_files, base_refs, shim_dll, [*base_defs, 'UNITY_EDITOR'])
         out_ed = _run_variant(dotnet, ed_dir, ed_drv, dlls['aot'], 'editor_v04', fast=True)
         assert 'ORACLE_PASS=1' in out_ed, out_ed
         results['editor_v04'] = out_ed
 
         # 3. XZLUA_INLINE_VECTORS opt-in (Oracle 4 V07 across E1 & E2)
-        inl_dir, inl_drv, _ = _build_variant(ed, work, 'inline', rt_files, base_refs, shim_dll, [*base_defs, 'XZLUA_INLINE_VECTORS'])
+        inl_dir, inl_drv, _, _ = _build_variant(ed, work, 'inline', rt_files, base_refs, shim_dll, [*base_defs, 'XZLUA_INLINE_VECTORS'])
         for tag in ('aot', 'jit'):
             out_inl = _run_variant(dotnet, inl_dir, inl_drv, dlls[tag], 'inline_v07', fast=True)
             assert 'ORACLE_PASS=1' in out_inl, out_inl
             results[f'{tag}_inline_v07'] = out_inl
+
+        # 4. Non-THREAD_SAFE variant (W15 GetKeys<W15Mode>() parity)
+        nots_defs = [d for d in base_defs if d != 'THREAD_SAFE']
+        nots_dir, nots_drv, _, _ = _build_variant(ed, work, 'nots', rt_files, base_refs, shim_dll, nots_defs)
+        out_nots = _run_variant(dotnet, nots_dir, nots_drv, dlls['aot'], 'no_ts_w15', fast=True)
+        assert 'ORACLE_PASS=1' in out_nots, out_nots
+        results['aot_no_ts_w15'] = out_nots
 
         return {'skipped': False, 'lintOk': True, 'ok': True, 'runs': len(results), 'results': results}
 

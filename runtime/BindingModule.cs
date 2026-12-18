@@ -47,7 +47,7 @@ namespace XLua
             var extensions = candidate.Extensions();
             InternalGlobals.genTryArrayGetPtr = candidate.ArrayGet;
             InternalGlobals.genTryArraySetPtr = candidate.ArraySet;
-            InternalGlobals.extensionMethodMap = extensions;
+            InternalGlobals.InstallGeneratedExtensions(extensions);
             module = candidate;
         }
 

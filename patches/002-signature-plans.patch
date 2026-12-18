@@ -128,7 +128,7 @@
  #if UNITY_EDITOR && !DISABLE_OBSOLETE_WARNING
                  if (method.IsDefined(typeof(ObsoleteAttribute), true))
                  {
-@@ -218,14 +116,16 @@
+@@ -218,14 +116,14 @@
                          }
                          else
                          {
@@ -141,13 +141,11 @@
                          if (paramsType != null && i == castArray.Length - 1)
                          {
 -                            args[inPosArray[i]] = translator.GetParams(L, luaStackPos, paramsType);
-+                            args[inPosArray[i]] = TryGetDirectParamsArray(L, luaStackPos, luaTop, out var directArr)
-+                                ? directArr
-+                                : translator.GetParams(L, luaStackPos, paramsType);
++                            args[inPosArray[i]] = ReadParamsArgument(L, luaStackPos, luaTop);
                          }
                          else
                          {
-@@ -246,6 +146,7 @@
+@@ -246,6 +144,7 @@
                      translator.Update(L, 1, target);
                  }
  
@@ -155,7 +153,7 @@
                  int nRet = 0;
  
                  if (!isVoid)
-@@ -257,30 +158,28 @@
+@@ -257,30 +156,28 @@
  
                  for (int i = 0; i < outPosArray.Length; i++)
                  {
@@ -199,7 +197,7 @@
          private bool forceCheck;
  
          public MethodWrap(string methodName, List<OverloadMethodWrap> overloads, bool forceCheck)
-@@ -290,34 +189,32 @@
+@@ -290,34 +187,32 @@
              this.forceCheck = forceCheck;
          }
  
@@ -244,7 +242,7 @@
      {
          ObjectTranslator translator;
          ObjectCheckers objCheckers;
-@@ -346,6 +243,10 @@
+@@ -346,6 +241,10 @@
                      {
                          constructorCache[type] = (L) =>
                          {
@@ -255,7 +253,7 @@
                              translator.PushAny(L, Activator.CreateInstance(type));
                              return 1;
                          };
-@@ -376,18 +277,12 @@
+@@ -376,18 +275,12 @@
                          }
                          else
                          {
@@ -279,7 +277,7 @@
                          }
                      }
                      else
-@@ -480,6 +375,8 @@
+@@ -480,6 +373,8 @@
                      bool is_static = add != null ? add.IsStatic : remove.IsStatic;
                      if (!is_static) start_idx = 1;
  
@@ -288,7 +286,7 @@
                      methodsOfType[eventName] = (L) =>
                      {
                          object obj = null;
-@@ -495,26 +392,27 @@
+@@ -495,26 +390,27 @@
  
                          try
                          {
@@ -323,7 +321,7 @@
                                      break;
                                  default:
                                      return LuaAPI.luaL_error(L, "invalid #" + (start_idx + 1) + ", needed: '+' or '-'" + eventInfo.EventHandlerType);
-@@ -534,7 +432,7 @@
+@@ -534,7 +430,7 @@
  
          public MethodWrap _GenMethodWrap(Type type, string methodName, IEnumerable<MemberInfo> methodBases, bool forceCheck = false)
          { 
@@ -332,7 +330,7 @@
              foreach(var methodBase in methodBases)
              {
                  var mb = methodBase as MethodBase;
-@@ -548,11 +446,9 @@
+@@ -548,11 +444,9 @@
                      )
                      continue;
  

@@ -213,7 +213,7 @@
              get
              {
                  if (rawL == RealStatePtr.Zero)
-@@ -96,6 +97,7 @@
+@@ -97,6 +98,7 @@
                  translator = new ObjectTranslator(this, rawL);
                  translator.createFunctionMetatable(rawL);
                  translator.OpenLib(rawL);
@@ -221,7 +221,7 @@
                  ObjectTranslatorPool.Instance.Add(rawL, translator);
  
                  LuaAPI.lua_atpanic(rawL, StaticLuaCallbacks.Panic);
-@@ -195,6 +197,7 @@
+@@ -198,6 +200,7 @@
                  translator.CreateArrayMetatable(rawL);
                  translator.CreateDelegateMetatable(rawL);
                  translator.CreateEnumerablePairs(rawL);
@@ -245,7 +245,7 @@
  #endif
                  var L = _L;
 +                var invoke = VmPair<T1,T2,TResult>.Call;
-+                if (invoke != null && luaEnv.translator.AllowFastVm) return invoke(luaEnv,luaEnv.errorFuncRef,luaReference,a1,a2);
++                if (invoke != null && luaEnv.translator.AllowFastVm && !luaEnv.translator.HasCustomCaster(typeof(TResult))) return invoke(luaEnv,luaEnv.errorFuncRef,luaReference,a1,a2);
                  var translator = luaEnv.translator;
                  int oldTop = LuaAPI.lua_gettop(L);
                  try
@@ -307,7 +307,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -399,9 +401,49 @@
+@@ -407,9 +409,54 @@
  
          public TValue Get<TValue>(string key)
          {
@@ -341,6 +341,11 @@
 +        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 +        bool TryRead<TValue>(RealStatePtr state, string key, VmRead<TValue> read, out TValue value)
 +        {
++            if (luaEnv.translator.HasCustomCaster(typeof(TValue)))
++            {
++                value = default(TValue);
++                return false;
++            }
 +            var token = luaEnv.translator.TableKey(state,key);
 +            if (token != IntPtr.Zero) return read(state,luaReference,token,out value)==1;
 +            value = default(TValue);
@@ -362,7 +367,7 @@
          public void SetMetaTable(LuaTable metaTable)
 --- a/Assets/XLua/Src/MethodWarpsCache.cs
 +++ b/Assets/XLua/Src/MethodWarpsCache.cs
-@@ -198,7 +198,7 @@
+@@ -196,7 +196,7 @@
                  if (defaultConstruct != null && top == 1) return defaultConstruct(L);
                  var selected = Select(L,top,out var inputs);
                  if (IsIndexer) return FinishIndex(L,selected,in inputs);
@@ -371,7 +376,7 @@
                  return LuaAPI.luaL_error(L, "invalid arguments to " + methodName);
              }
              catch (System.Reflection.TargetInvocationException e)
-@@ -377,7 +377,7 @@
+@@ -375,7 +375,7 @@
  
                      var events = new EventPlan(translator, add, remove);
                      ObjectCast castHandler = objCasters.GetCaster(eventInfo.EventHandlerType);
@@ -380,7 +385,7 @@
                      {
                          object obj = null;
  
-@@ -424,7 +424,7 @@
+@@ -422,7 +422,7 @@
                          }
  
                          return 0;
@@ -581,7 +586,7 @@
                          {
                              reverseMap[obj] = udata;
                              if (reverseMap.Count > identityPeak) identityPeak = reverseMap.Count;
-@@ -1601,6 +1629,8 @@
+@@ -1605,6 +1633,8 @@
              int udata = LuaAPI.xlua_tocsobj_safe(L, index);
              if (udata != -1)
              {
@@ -590,7 +595,7 @@
                  object o = objects.Replace(udata, null);
                  ClearCachedObjectMapping(o, udata);
              }
-@@ -1617,6 +1647,7 @@
+@@ -1621,6 +1651,7 @@
                  int index = Reserve(L,Role.Ready,func);
                  if (func.Target is MethodWrap plan && !plan.IsIndexer)
                      RegisterScalar(L,index,plan);
@@ -598,7 +603,7 @@
              }
          }
  
-@@ -1749,6 +1780,7 @@
+@@ -1753,6 +1784,7 @@
              if (push != null) custom_push_funcs.Add(type, push);
              if (get != null) custom_get_funcs.Add(type, get);
              if (update != null) custom_update_funcs.Add(type, update);
@@ -608,7 +613,7 @@
          public bool HasCustomOp(Type type)
 --- a/Assets/XLua/Src/StaticLuaCallbacks.cs
 +++ b/Assets/XLua/Src/StaticLuaCallbacks.cs
-@@ -179,6 +179,7 @@
+@@ -193,6 +193,7 @@
                      ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);
                      if ( translator != null )
                      {

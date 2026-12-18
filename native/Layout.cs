@@ -456,7 +456,7 @@ namespace XLua
 
         internal void BindPackedField(IntPtr state, int mt, Type type, FieldInfo field, bool writing)
         {
-            if (!AllowFastVm || field.IsStatic || !field.IsPublic || (writing && field.IsInitOnly) ||
+            if (!AllowFastVm || field.IsStatic || !field.IsPublic || (writing && (field.IsInitOnly || HasCustomCaster(field.FieldType))) ||
                 !TryPackedField(type,field.Name,out var f) || !SignatureCalls.HasField(field))
                 return;
             xzlua_packed_accessor(state,mt,f.Offset,f.Size,ElementOf(field.FieldType),writing ? 1 : 0);

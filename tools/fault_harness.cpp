@@ -2363,15 +2363,26 @@ static void suite13_review_0223_regressions(int expectInline) {
 
         uint64_t icBefore = G_API.layout_count(env.L, 0);
         const char *probeClean =
-            "local function readClean() return A.StaticInt end\n"
+            "function readClean13b() return A.StaticInt end\n"
             "for round = 1, 5 do\n"
-            "  assert(readClean() == 42, '13b clean static read != 42')\n"
+            "  assert(readClean13b() == 42, '13b clean static read != 42')\n"
             "end\n";
         REQUIRE(runLua(env.L, probeClean) == 0, "13b clean static IC probe failed!");
         uint64_t icAfter = G_API.layout_count(env.L, 0);
         if (expectInline) {
             REQUIRE(icAfter > icBefore, "Static Lead 3 REGRESSION: 13b clean static read did not populate static field IC!");
         }
+        // Lead #3 (0.2.26): SAME warmed function must observe rawset override 99 and deletion back to 42!
+        const char *sameFnMutate =
+            "rawset(A, 'StaticInt', 99)\n"
+            "for round = 1, 5 do\n"
+            "  assert(readClean13b() == 99, 'Lead #3 REGRESSION: same-fn IC shadowed rawset(A, StaticInt, 99), got ' .. tostring(readClean13b()))\n"
+            "end\n"
+            "rawset(A, 'StaticInt', nil)\n"
+            "for round = 1, 5 do\n"
+            "  assert(readClean13b() == 42, 'Lead #3 REGRESSION: same-fn read after clearing rawset != 42, got ' .. tostring(readClean13b()))\n"
+            "end\n";
+        REQUIRE(runLua(env.L, sameFnMutate) == 0, "13b Lead #3 same-function IC invalidation (42->99->42) failed!");
 
         const char *script =
             "rawset(A, 'StaticInt', 99)\n"
@@ -2427,6 +2438,9 @@ static void suite13_review_0223_regressions(int expectInline) {
         REQUIRE(G_MOCK.bridgeBox.items[0] == a, "13d replace did not return old a");
         REQUIRE(G_API.pool_find(env.L) == -1, "T06 REGRESSION: pool_replace left stale reverse entry for a!");
         REQUIRE(G_API.pool_get(env.L, slotA) == 1 && G_MOCK.bridgeBox.items[0] == b, "13d slot does not hold b");
+        // Lead #1 (0.2.26): pool_replace(slotA, b, 1) must record reverse mapping b -> slotA
+        G_MOCK.bridgeBox.items[0] = b;
+        REQUIRE(G_API.pool_find(env.L) == slotA, "Lead #1 REGRESSION: pool_replace did not register new reverse entry for b!");
         G_MOCK.bridgeBox.items[0] = nullptr;
         env.destroy();
     }
@@ -2535,13 +2549,24 @@ static void suite14_review_0224_regressions(int expectInline) {
         makeManagedCls(clsA, "SwapA", 111);
         makeManagedCls(clsB, "SwapB", 222);
 
+        // Lead #3 (0.2.26): warm readA() BEFORE swapping metatable (111), then verify SAME readA() returns 222!
+        uint64_t icBefore14b = G_API.layout_count(env.L, 0);
+        const char *warm14b =
+            "function readA14b() return SwapA.StaticInt end\n"
+            "for i = 1, 5 do\n"
+            "  assert(readA14b() == 111, '14b pre-swap readA != 111')\n"
+            "end\n";
+        REQUIRE(runLua(env.L, warm14b) == 0, "14b pre-swap warmup failed!");
+        uint64_t icAfter14b = G_API.layout_count(env.L, 0);
+        if (expectInline) {
+            REQUIRE(icAfter14b > icBefore14b, "14b pre-swap readA did not populate static field IC!");
+        }
         const char *script =
             "setmetatable(SwapA, getmetatable(SwapB))\n"
-            "local function readA() return SwapA.StaticInt end\n"
             "for i = 1, 20 do\n"
-            "  assert(readA() == 222, 'Static Lead 2 REGRESSION: swapped class metatable hit old static field IC!')\n"
+            "  assert(readA14b() == 222, 'Lead #3 REGRESSION: same-fn readA hit old static field IC after setmetatable, got ' .. tostring(readA14b()))\n"
             "end\n";
-        REQUIRE(runLua(env.L, script) == 0, "14b clsMeta swap static IC guard failed!");
+        REQUIRE(runLua(env.L, script) == 0, "14b clsMeta swap same-function static IC invalidation failed!");
         env.destroy();
     }
 
@@ -2653,6 +2678,51 @@ static void suite15_review_0225_regressions(int expectInline) {
             "a.x = 9\n"
             "assert(a.x == 9 and a.y == 2 and a.z == 3, 'U20 REGRESSION after V07 restore: a.x=' .. tostring(a.x))\n";
         REQUIRE(runLua(env.L, script) == 0, "15a V07 custom __newindex vector isolation failed!");
+        env.destroy();
+    }
+
+    // 15b (0.2.26 Lead #1): pool_replace reverse-map semantics (new ref inserted, existing ref preserved, value type skipped)
+    {
+        TestEnv env;
+        env.create();
+        void *a = m_object_new(&G_MOCK.sentinelClass);
+        void *b = m_object_new(&G_MOCK.sentinelClass);
+        void *c = m_object_new(&G_MOCK.sentinelClass);
+        MockClass valCls;
+        valCls.ns = "Mock"; valCls.name = "BoxedVal"; valCls.isValueType = true;
+        void *v = m_object_new(&valCls);
+
+        G_MOCK.bridgeBox.items[0] = a;
+        int slotA = G_API.pool_add(env.L, 1, 0);
+        G_MOCK.bridgeBox.items[0] = c;
+        int slotC = G_API.pool_add(env.L, 1, 0);
+        REQUIRE(slotA >= 0 && slotC >= 0 && slotA != slotC, "15b add failed");
+
+        // Replace slotA: a -> b (uncached ref) => reverse[a] removed, reverse[b] == slotA
+        G_MOCK.bridgeBox.items[0] = b;
+        REQUIRE(G_API.pool_replace(env.L, slotA, 1) == 1, "15b replace a->b failed");
+        G_MOCK.bridgeBox.items[0] = a;
+        REQUIRE(G_API.pool_find(env.L) == -1, "15b old a still in reverse");
+        G_MOCK.bridgeBox.items[0] = b;
+        REQUIRE(G_API.pool_find(env.L) == slotA, "15b new b missing from reverse");
+
+        // Replace slotA: b -> c (already cached at slotC) => reverse[b] removed, reverse[c] stays slotC
+        G_MOCK.bridgeBox.items[0] = c;
+        REQUIRE(G_API.pool_replace(env.L, slotA, 1) == 1, "15b replace b->c failed");
+        G_MOCK.bridgeBox.items[0] = b;
+        REQUIRE(G_API.pool_find(env.L) == -1, "15b old b still in reverse");
+        G_MOCK.bridgeBox.items[0] = c;
+        REQUIRE(G_API.pool_find(env.L) == slotC, "15b existing reverse[c] was overwritten!");
+
+        // Replace slotA: c -> boxed value type v => reverse[v] must NOT be inserted
+        G_MOCK.bridgeBox.items[0] = v;
+        REQUIRE(G_API.pool_replace(env.L, slotA, 1) == 1, "15b replace c->v failed");
+        G_MOCK.bridgeBox.items[0] = v;
+        REQUIRE(G_API.pool_find(env.L) == -1, "15b boxed value type wrongly entered reverse map!");
+        G_MOCK.bridgeBox.items[0] = c;
+        REQUIRE(G_API.pool_find(env.L) == slotC, "15b reverse[c] wrongly removed when replacing slotA!");
+
+        G_MOCK.bridgeBox.items[0] = nullptr;
         env.destroy();
     }
 

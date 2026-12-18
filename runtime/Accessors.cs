@@ -39,6 +39,22 @@ namespace XLua
             return (s, i) => (T)GetObject(s, i, typeof(T));
         }
 
+        internal Func<IntPtr, int, T> FieldReader<T>()
+        {
+            var read = Reader<T>();
+            if (!typeof(T).IsPrimitive || HasCustomCaster(typeof(T))) return read;
+            return (s, i) =>
+            {
+                if (LuaDLL.Lua.lua_type(s, i) == LuaTypes.LUA_TUSERDATA)
+                {
+                    object boxed = GetObject(s, i, typeof(T));
+                    if (boxed is T typed) return typed;
+                    throw new InvalidCastException("Expected type " + typeof(T));
+                }
+                return read(s, i);
+            };
+        }
+
         partial void ObserveField<T>(IntPtr state, T value);
 
         internal void WriteField<T>(IntPtr state, Action<IntPtr,T> write, T value)
@@ -83,14 +99,14 @@ namespace XLua
         {
             int ver = t.codecVersion;
             var read = t.Reader<O>(true);
-            var value = t.Reader<V>();
+            var value = t.FieldReader<V>();
             return s =>
             {
                 if (ver != t.codecVersion)
                 {
                     ver = t.codecVersion;
                     read = t.Reader<O>(true);
-                    value = t.Reader<V>();
+                    value = t.FieldReader<V>();
                 }
                 setter(read(s, 1), value(s, 2));
                 return 0;
@@ -116,13 +132,13 @@ namespace XLua
         protected static LuaCSFunction StaticSetter<V>(ObjectTranslator t, Action<V> setter)
         {
             int ver = t.codecVersion;
-            var read = t.Reader<V>();
+            var read = t.FieldReader<V>();
             return s =>
             {
                 if (ver != t.codecVersion)
                 {
                     ver = t.codecVersion;
-                    read = t.Reader<V>();
+                    read = t.FieldReader<V>();
                 }
                 setter(read(s, 1));
                 return 0;

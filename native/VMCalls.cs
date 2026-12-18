@@ -206,6 +206,7 @@ namespace XLua
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool Text(LuaEnv env, int err, int func, string text, out int result)
         {
+            if (env.translator.HasCustomCaster(typeof(int))) { result=0; return false; }
             var key=env.translator.TableKey(env.L,text);
             if (key==IntPtr.Zero) { result=0; return false; }
             int status=xzlua_call_text(env.L,err,func,key,out result);
@@ -216,6 +217,7 @@ namespace XLua
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool Member(LuaEnv env, int table, string name, int a, int b, out int result)
         {
+            if (env.translator.HasCustomCaster(typeof(int))) { result=0; return false; }
             var key=env.translator.TableKey(env.L,name);
             if (key==IntPtr.Zero) { result=0; return false; }
             int status=xzlua_call_pair_member(env.L,env.errorFuncRef,table,key,a,b,out result);
@@ -250,7 +252,7 @@ namespace XLua
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool TryPair(LuaEnv env, int err, int func, int a, int b, out int result)
         {
-            if (!env.translator.AllowFastVm) { result=0; return false; }
+            if (!env.translator.AllowFastVm || env.translator.HasCustomCaster(typeof(int))) { result=0; return false; }
             result=Pair(env,err,func,a,b);
             return true;
         }
@@ -258,7 +260,7 @@ namespace XLua
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool Vector(LuaEnv env, int err, int func, Vector3 input, out Vector3 result)
         {
-            if (!env.translator.AllowFastVm) { result=default; return false; }
+            if (!env.translator.AllowFastVm || env.translator.HasCustomCaster(typeof(Vector3))) { result=default; return false; }
             int tag=env.translator.InlineVector3;
             int status;
             if (tag!=0) status=xzlua_call_vector(env.L,err,func,tag,ref input,out result);

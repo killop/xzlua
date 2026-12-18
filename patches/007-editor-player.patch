@@ -124,7 +124,39 @@
                      {
                          if (property.CanRead)
                          {
-@@ -806,7 +824,7 @@
+@@ -626,12 +644,28 @@
+             var parameters = to_be_impl.GetParameters();
+ 
+             Type[] param_types = new Type[parameters.Length];
++            Type[][] param_req_mods = new Type[parameters.Length][];
++            Type[][] param_opt_mods = new Type[parameters.Length][];
+             for (int i = 0; i < parameters.Length; ++i)
+             {
+                 param_types[i] = parameters[i].ParameterType;
+-            }
+-
+-            var method_builder = type_builder.DefineMethod(methodName == null ? to_be_impl.Name : methodName, attributes, to_be_impl.ReturnType, param_types);
++                param_req_mods[i] = parameters[i].GetRequiredCustomModifiers();
++                param_opt_mods[i] = parameters[i].GetOptionalCustomModifiers();
++            }
++            var ret_param = to_be_impl.ReturnParameter;
++            Type[] ret_req_mods = ret_param != null ? ret_param.GetRequiredCustomModifiers() : null;
++            Type[] ret_opt_mods = ret_param != null ? ret_param.GetOptionalCustomModifiers() : null;
++
++            var method_builder = type_builder.DefineMethod(
++                methodName == null ? to_be_impl.Name : methodName,
++                attributes,
++                to_be_impl.CallingConvention,
++                to_be_impl.ReturnType,
++                ret_req_mods,
++                ret_opt_mods,
++                param_types,
++                param_req_mods,
++                param_opt_mods);
+             for (int i = 0; i < parameters.Length; ++i)
+             {
+                 method_builder.DefineParameter(i + 1, parameters[i].Attributes, parameters[i].Name);
+@@ -806,7 +840,7 @@
              for (int i = 0; i < parameters.Length; ++i)
              {
                  var pinfo = parameters[i];
@@ -133,7 +165,7 @@
                  {
                      var ptype = pinfo.ParameterType;
                      bool isParam = pinfo.IsDefined(typeof(ParamArrayAttribute), false);
-@@ -821,7 +839,7 @@
+@@ -821,7 +855,7 @@
                      }
                  }
  
@@ -142,7 +174,7 @@
                  {
                      ++out_param_count;
                  }
-@@ -866,7 +884,7 @@
+@@ -866,7 +900,7 @@
              {
                  var pinfo = parameters[i];
                  var ptype = pinfo.ParameterType;
@@ -151,7 +183,7 @@
                  {
                      il.Emit(OpCodes.Ldarg, (short)(i + 1));
                      var pelemtype = ptype.GetElementType();
-@@ -1130,9 +1148,11 @@
+@@ -1130,9 +1164,11 @@
              return methodBuilder;
          }
  
@@ -166,7 +198,7 @@
          {
              try
              {
-@@ -1161,19 +1181,20 @@
+@@ -1161,19 +1197,20 @@
                          }
                          if (paramsMatch)
                          {
@@ -191,7 +223,7 @@
              foreach (var t in Utils.GetAllTypes(true))
              {
                  if (!t.IsAbstract || !t.IsSealed) continue;
-@@ -1187,7 +1208,7 @@
+@@ -1187,7 +1224,7 @@
                      {
                          foreach (var info in (field.GetValue(null) as List<List<string>>))
                          {
@@ -200,7 +232,7 @@
                          }
                      }
                  }
-@@ -1201,11 +1222,12 @@
+@@ -1201,11 +1238,12 @@
                      {
                          foreach (var info in (prop.GetValue(null, null) as List<List<string>>))
                          {
@@ -214,7 +246,7 @@
          }
  
          static bool isMemberInBlackList(MemberInfo mb)
-@@ -1215,7 +1237,7 @@
+@@ -1215,7 +1253,7 @@
  
              if (mb.IsDefined(typeof(BlackListAttribute), false) || mb.IsDefined(typeof(ObsoleteAttribute), false)) return true;
  
@@ -223,7 +255,7 @@
          }
  
          static bool isMethodInBlackList(MethodBase mb)
-@@ -1225,7 +1247,7 @@
+@@ -1225,7 +1263,7 @@
  
              if (mb.IsDefined(typeof(BlackListAttribute), false) || mb.IsDefined(typeof(ObsoleteAttribute), false)) return true;
  
@@ -232,7 +264,7 @@
          }
  
          public Type EmitTypeWrap(Type toBeWrap)
-@@ -1651,7 +1673,7 @@
+@@ -1651,7 +1689,7 @@
  
                  for (int j = 0; j < paramInfos.Length; j++)
                  {
@@ -241,7 +273,7 @@
                      {
                          if (!paramInfos[j].IsOptional && (!hasParams || j != paramInfos.Length - 1))
                          {
-@@ -1663,7 +1685,7 @@
+@@ -1663,7 +1701,7 @@
                      {
                          hasOptional = true;
                      }
@@ -250,7 +282,7 @@
                      {
                          outParamCount++;
                      }
-@@ -1694,7 +1716,7 @@
+@@ -1694,7 +1732,7 @@
                      for (int j = 0; j < paramInfos.Length; j++)
                      {
                          var paramInfo = paramInfos[j];
@@ -259,7 +291,7 @@
                          {
                              var rawParamType = paramInfo.ParameterType;
                              if (rawParamType.IsByRef)
-@@ -1735,7 +1757,7 @@
+@@ -1735,7 +1773,7 @@
                      var paramInfo = paramInfos[j];
                      var paramRawType = paramInfo.ParameterType.IsByRef ? paramInfo.ParameterType.GetElementType() :
                          paramInfo.ParameterType;
@@ -268,7 +300,7 @@
                      {
                          Label endOfGetValue = il.DefineLabel();
                          if (paramInfo.IsOptional)
-@@ -1828,17 +1850,17 @@
+@@ -1828,17 +1866,17 @@
                  int luaIndex = isStatic ? 1 : 2;
                  for (int j = 0; j < paramInfos.Length; j++)
                  {

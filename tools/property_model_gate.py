@@ -299,8 +299,10 @@ def _execute_trace_and_check(driver_exe: Path, dll_path: Path, trace):
                 if expected_live:
                     if old != slots[slot]:
                         raise AssertionError(f'REPLACE({slot}) old value mismatch: native={old} model={slots[slot]}')
-                    if clear_rev and old > 0 and reverse.get(old) == slot:
+                    if clear_rev and old > 0 and old != new_obj and reverse.get(old) == slot:
                         del reverse[old]
+                    if clear_rev and new_obj > 0 and new_obj != old and new_obj not in reverse:
+                        reverse[new_obj] = slot
                     slots[slot] = new_obj
             elif kind == 'REMOVE':
                 _, slot_idx, collect_rev = op
