@@ -503,7 +503,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -371,53 +468,156 @@
+@@ -371,53 +468,178 @@
  #endif
                  var _L = L;
                  int oldTop = LuaAPI.lua_gettop(_L);
@@ -555,82 +555,100 @@
 -            FullGc();
 +            if (disposed) return;
 +            Exception primaryError = null;
-+            bool keepOpenForRetry = false;
-+            bool eventsDetached = false;
-+            try
++            System.Runtime.ExceptionServices.ExceptionDispatchInfo primaryDispatch = null;
++            bool strict = ThrowOnUntrackedDelegatesOnDispose;
++
++            void CaptureError(Exception ex)
 +            {
-+                if (ThrowOnUntrackedDelegatesOnDispose)
++                if (primaryError == null)
++                {
++                    primaryError = ex;
++                    primaryDispatch = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
++                }
++                else
++                {
++                    RecordDisposeCleanupError(primaryError, ex);
++                }
++            }
++
++            // Stage 1: Strict pre-check for genuinely live external (untracked) C# callbacks.
++            // Only abort teardown and keep VM open for retry when an untracked callback is live.
++            if (strict)
++            {
++                try
 +                {
 +                    if (HasLiveUntrackedDelegatesAfterGc(out string leakMessage))
 +                    {
-+                        keepOpenForRetry = true;
 +                        throw new InvalidOperationException(leakMessage);
 +                    }
 +                }
-+                eventsDetached = true;
-+                DetachEvents();
-+#if THREAD_SAFE || HOTFIX_ENABLE
-+                lock (luaEnvLock)
++                catch (Exception ex)
 +                {
-+                    if (!disposed) RunFullGcProtected();
++                    if (HasUntrackedLiveDelegateBridgeLocked())
++                    {
++                        throw;
++                    }
++                    CaptureError(ex);
 +                }
-+#else
-+                if (!disposed) RunFullGcProtected();
-+#endif
-+                System.GC.Collect();
-+                System.GC.WaitForPendingFinalizers();
 +            }
-+            catch (Exception ex)
++
++            // Stage 2: Detach tracked Lua event subscriptions (runs independently; never short-circuits Stage 3/4).
++            if (!disposed)
 +            {
-+                primaryError = ex;
-+                throw;
-+            }
-+            finally
-+            {
-+                if (!disposed && !keepOpenForRetry)
++                try
 +                {
-+                    if (primaryError == null)
++                    DetachEvents();
++                }
++                catch (Exception ex)
++                {
++                    CaptureError(ex);
++                }
++            }
++
++            // Stage 3: Final Lua GC + managed GC convergence so detached DelegateBridges finalize into refQueue.
++            if (!disposed)
++            {
++                try
++                {
++#if THREAD_SAFE || HOTFIX_ENABLE
++                    lock (luaEnvLock)
 +                    {
-+                        Dispose(true);
++                        if (!disposed) RunFullGcProtected();
 +                    }
-+                    else
-+                    {
-+                        try
-+                        {
-+                            if (!ThrowOnUntrackedDelegatesOnDispose)
-+                            {
-+                                Dispose(true);
-+                            }
-+                            else
-+                            {
-+                                if (!eventsDetached && !HasUntrackedLiveDelegateBridgeLocked())
-+                                {
-+                                    eventsDetached = true;
-+                                    DetachEvents();
-+                                }
-+                                System.GC.Collect();
-+                                System.GC.WaitForPendingFinalizers();
-+                                Dispose(true);
-+                            }
-+                        }
-+                        catch (Exception cleanupError)
-+                        {
-+                            if (primaryError.Data != null && !primaryError.Data.IsReadOnly)
-+                            {
-+                                primaryError.Data["XZLua.DisposeCleanupException"] = cleanupError;
-+                            }
-+                        }
-+                    }
++#else
++                    if (!disposed) RunFullGcProtected();
++#endif
++                }
++                catch (Exception ex)
++                {
++                    CaptureError(ex);
 +                }
 +            }
 +
              System.GC.Collect();
              System.GC.WaitForPendingFinalizers();
--
+ 
 -            Dispose(true);
--
--            System.GC.Collect();
--            System.GC.WaitForPendingFinalizers();
++            // Stage 4: Close the Lua VM (in strict mode, refuses only if a C# callback is still live).
++            if (!disposed)
++            {
++                try
++                {
++                    Dispose(true);
++                }
++                catch (Exception ex)
++                {
++                    CaptureError(ex);
++                }
++            }
+ 
+             System.GC.Collect();
+             System.GC.WaitForPendingFinalizers();
++
++            if (primaryDispatch != null)
++            {
++                primaryDispatch.Throw();
++            }
          }
  
          public virtual void Dispose(bool dispose)
@@ -680,7 +698,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -450,13 +650,61 @@
+@@ -450,13 +672,61 @@
              public bool IsDelegate;
          }
  
@@ -744,7 +762,7 @@
              }
          }
  
-@@ -469,6 +717,13 @@
+@@ -469,6 +739,13 @@
              local load_assembly = xlua.load_assembly
  
              function metatable:__index(key) 
@@ -758,7 +776,7 @@
                  local fqn = rawget(self,'.fqn')
                  fqn = ((fqn and fqn .. '.') or '') .. key
  
-@@ -597,12 +852,30 @@
+@@ -597,12 +874,30 @@
          public delegate byte[] CustomLoader(ref string filepath);
  
          internal List<CustomLoader> customLoaders = new List<CustomLoader>();
@@ -790,7 +808,7 @@
          }
  
          internal Dictionary<string, LuaCSFunction> buildin_initer = new Dictionary<string, LuaCSFunction>();
-@@ -687,7 +960,7 @@
+@@ -687,7 +982,7 @@
              lock (luaEnvLock)
              {
  #endif
@@ -799,7 +817,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -723,7 +996,7 @@
+@@ -723,7 +1018,7 @@
              lock (luaEnvLock)
              {
  #endif

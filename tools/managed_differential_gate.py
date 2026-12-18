@@ -2121,6 +2121,65 @@ namespace DiffOracle
                         $"Z02c expected original 'ev failed' InnerException, got: {caught2c}");
                     Assert(pub2c.RemoveCalls == 1, $"Z02c expected RemoveCalls=1, got {pub2c.RemoveCalls}");
                     Assert(RawLField(env2c) == IntPtr.Zero && env2c.Global == null, "Z02c relaxed mode must close VM!");
+
+                    // AA01a: Consecutive __gc throw + event remove throw (ThrowAfter = true -> 0 listeners remain):
+                    // FIRST Dispose() must still close rawL, clear Global, unregister ObjectTranslatorPool,
+                    // preserve LuaException('gc failed'), and attach 'ev failed' in Data!
+                    var pubAA1a = new Z02ListEventPub { ThrowAfter = true };
+                    var envAA1a = new LuaEnv();
+                    IntPtr savedAA1a = RawLField(envAA1a);
+                    envAA1a.Global.Set("p", pubAA1a);
+                    envAA1a.DoString(@"
+                        p:Changed('+', function(x) end)
+                        collectgarbage('stop')
+                        local t = setmetatable({}, { __gc = function() error('gc failed') end })
+                    ");
+                    LuaException caughtAA1a = null;
+                    try { envAA1a.Dispose(); }
+                    catch (LuaException ex) { caughtAA1a = ex; }
+                    Assert(caughtAA1a != null && caughtAA1a.Message.Contains("gc failed"),
+                        $"AA01a expected primary LuaException('gc failed'), got: {caughtAA1a}");
+                    var secAA1a = caughtAA1a.Data["XZLua.DisposeCleanupException"] as Exception;
+                    Assert(secAA1a != null && secAA1a.InnerException != null && secAA1a.InnerException.Message == "ev failed",
+                        $"AA01a expected 'ev failed' in DisposeCleanupException, got: {secAA1a}");
+                    Assert(pubAA1a.RemoveCalls == 1 && pubAA1a.ListenerCount == 0,
+                        $"AA01a expected RemoveCalls=1 ListenerCount=0, got {pubAA1a.RemoveCalls}/{pubAA1a.ListenerCount}");
+                    Assert(RawLField(envAA1a) == IntPtr.Zero && envAA1a.Global == null &&
+                           ObjectTranslatorPool.Instance.Find(savedAA1a) == null,
+                        "AA01a FIRST Dispose() must close VM when no external callback remains!");
+                    envAA1a.Dispose(); // Idempotent 2nd Dispose
+                    Assert(pubAA1a.RemoveCalls == 1, "AA01a 2nd Dispose must not call remove again!");
+
+                    // AA01b: Consecutive __gc throw + event remove throw (ThrowAfter = false -> listener STILL held):
+                    // Strict mode preserves primary 'gc failed', records BOTH secondary errors in AggregateException,
+                    // keeps VM open for retry, and closes cleanly once listener is cleared!
+                    var pubAA1b = new Z02ListEventPub { ThrowAfter = false };
+                    var envAA1b = new LuaEnv();
+                    envAA1b.Global.Set("p", pubAA1b);
+                    envAA1b.DoString(@"
+                        p:Changed('+', function(x) end)
+                        collectgarbage('stop')
+                        local t = setmetatable({}, { __gc = function() error('gc failed') end })
+                    ");
+                    LuaException caughtAA1b = null;
+                    try { envAA1b.Dispose(); }
+                    catch (LuaException ex) { caughtAA1b = ex; }
+                    Assert(caughtAA1b != null && caughtAA1b.Message.Contains("gc failed"),
+                        $"AA01b expected primary LuaException('gc failed'), got: {caughtAA1b}");
+                    var aggAA1b = caughtAA1b.Data["XZLua.DisposeCleanupException"] as AggregateException;
+                    Assert(aggAA1b != null && aggAA1b.InnerExceptions.Count == 2 &&
+                           aggAA1b.InnerExceptions[0].InnerException?.Message == "ev failed" &&
+                           aggAA1b.InnerExceptions[1] is InvalidOperationException,
+                        $"AA01b expected AggregateException(ev failed, callback alive), got: {caughtAA1b.Data["XZLua.DisposeCleanupException"]}");
+                    Assert(pubAA1b.RemoveCalls == 1 && pubAA1b.ListenerCount == 1,
+                        $"AA01b expected RemoveCalls=1 ListenerCount=1, got {pubAA1b.RemoveCalls}/{pubAA1b.ListenerCount}");
+                    Assert(RawLField(envAA1b) != IntPtr.Zero, "AA01b strict mode must keep VM open while listener held!");
+                    pubAA1b.ClearAll();
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    envAA1b.Dispose();
+                    Assert(RawLField(envAA1b) == IntPtr.Zero && envAA1b.Global == null && pubAA1b.RemoveCalls == 1,
+                        "AA01b retry Dispose failed!");
                 }
 
                 // Z05: MaxCheckPerTick bounds destroyed UnityEngine.Object checks in objects.Check,

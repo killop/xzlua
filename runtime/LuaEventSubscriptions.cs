@@ -841,6 +841,28 @@ namespace XLua
             return drained;
         }
 
+        private static void RecordDisposeCleanupError(Exception primaryError, Exception cleanupError)
+        {
+            if (primaryError == null || cleanupError == null) return;
+            if (primaryError.Data == null || primaryError.Data.IsReadOnly) return;
+            object existing = primaryError.Data["XZLua.DisposeCleanupException"];
+            if (existing == null)
+            {
+                primaryError.Data["XZLua.DisposeCleanupException"] = cleanupError;
+            }
+            else if (existing is AggregateException agg)
+            {
+                var all = new List<Exception>(agg.InnerExceptions.Count + 1);
+                all.AddRange(agg.InnerExceptions);
+                all.Add(cleanupError);
+                primaryError.Data["XZLua.DisposeCleanupException"] = new AggregateException(all);
+            }
+            else if (existing is Exception prev)
+            {
+                primaryError.Data["XZLua.DisposeCleanupException"] = new AggregateException(prev, cleanupError);
+            }
+        }
+
         private bool HasUntrackedLiveDelegateBridgeLocked()
         {
 #if THREAD_SAFE || HOTFIX_ENABLE

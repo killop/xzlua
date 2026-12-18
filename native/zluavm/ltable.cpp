@@ -147,9 +147,14 @@ static Node *compact_mainposition (const Table *t, const TValue *key) {
     case LUA_TNUMINT:
       h = zlua_compact_hash_int(ivalue(key));
       break;
-    case LUA_TNUMFLT:
-      h = (uint32_t)l_hashfloat(fltvalue(key)) * 2654435761u;
+    case LUA_TNUMFLT: {
+      lua_Integer ik;
+      if (luaV_tointeger(key, &ik, 0))
+        h = zlua_compact_hash_int(ik);
+      else
+        h = (uint32_t)l_hashfloat(fltvalue(key)) * 2654435761u;
       break;
+    }
     case LUA_TSHRSTR:
       h = zlua_compact_str_hash(tsvalue(key)->hash);
       break;
@@ -202,8 +207,12 @@ static Node *mainposition (const Table *t, const TValue *key) {
   switch (ttype(key)) {
     case LUA_TNUMINT:
       return hashint(t, ivalue(key));
-    case LUA_TNUMFLT:
+    case LUA_TNUMFLT: {
+      lua_Integer ik;
+      if (luaV_tointeger(key, &ik, 0))
+        return hashint(t, ik);
       return hashmod(t, l_hashfloat(fltvalue(key)));
+    }
     case LUA_TSHRSTR:
       return hashstr(t, tsvalue(key));
     case LUA_TLNGSTR:
@@ -239,11 +248,13 @@ static Node *mainposition (const Table *t, const TValue *key) {
 ** the array part of the table, 0 otherwise.
 */
 static unsigned int arrayindex (const TValue *key) {
-  if (ttisinteger(key)) {
-    lua_Integer k = ivalue(key);
-    if (0 < k && (lua_Unsigned)k <= MAXASIZE)
-      return cast(unsigned int, k);  /* 'key' is an appropriate array index */
-  }
+  lua_Integer k;
+  if (ttisinteger(key))
+    k = ivalue(key);
+  else if (!ttisfloat(key) || !luaV_tointeger(key, &k, 0))
+    return 0;
+  if (0 < k && (lua_Unsigned)k <= MAXASIZE)
+    return cast(unsigned int, k);  /* 'key' is an appropriate array index */
   return 0;  /* 'key' did not match some condition */
 }
 
@@ -261,8 +272,23 @@ static unsigned int findindex (lua_State *L, Table *t, StkId key) {
     return i;  /* yes; that's the index */
   else {
     int nx;
-    Node *n = mainposition(t, key);
-    for (;;) {  /* check whether 'key' is somewhere in the chain */
+    Node *head = mainposition(t, key);
+    Node *n = head;
+    /* Pass 1: exact match against live keys first so a dead-key slot earlier
+    ** in the chain can never shadow a still-live key further down (AA03). */
+    for (;;) {
+      if (!ttisnil(gval(n)) && luaV_rawequalobj(gkey(n), key)) {
+        i = cast_int(n - gnode(t, 0));  /* key index in hash table */
+        /* hash elements are numbered after array ones */
+        return (i + 1) + t->sizearray;
+      }
+      nx = gnext(n);
+      if (nx == 0) break;
+      n += nx;
+    }
+    /* Pass 2: key was deleted (nil value or GC-marked dead key); match dead slot. */
+    n = head;
+    for (;;) {
       /* key may be dead already, but it is ok to use it in 'next' */
       if (luaV_rawequalobj(gkey(n), key) ||
             (ttisdeadkey(gkey(n)) && iscollectable(key) &&
@@ -273,7 +299,8 @@ static unsigned int findindex (lua_State *L, Table *t, StkId key) {
                 key->value_.v2.y == key->value_.v2.y &&
                 key->z_ == key->z_ &&
                 deadzvec3sig(gkey(n)) ==
-                  zlua_zvec3_dead_sig(rttype(key), key->value_.v2.x, key->value_.v2.y, key->z_))
+                  zlua_zvec3_dead_sig(G(L)->seed, rttype(key),
+                                      key->value_.v2.x, key->value_.v2.y, key->z_))
 #endif
           ) {
         i = cast_int(n - gnode(t, 0));  /* key index in hash table */

@@ -127,14 +127,15 @@ static void reallymarkobject (global_State *g, GCObject *o);
 ** associated nil value is enough to signal that the entry is logically
 ** empty.
 */
-static void removeentry (Node *n) {
+static void removeentry (global_State *g, Node *n) {
   lua_assert(ttisnil(gval(n)));
+  (void)g;
   if (valiswhite(gkey(n))) {
 #if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
     if (ttis_zvec3key(gkey(n))) {
       const ZVec3Key *vk = zv3kvalue(gkey(n));
       if (vk->x == vk->x && vk->y == vk->y && vk->z == vk->z) {
-        setdeadzvec3value(wgkey(n), zlua_zvec3_dead_sig(vk->fullTt, vk->x, vk->y, vk->z));
+        setdeadzvec3value(wgkey(n), zlua_zvec3_dead_sig(g->seed, vk->fullTt, vk->x, vk->y, vk->z));
         return;
       }
     }
@@ -403,7 +404,7 @@ static void traverseweakvalue (global_State *g, Table *h) {
   for (n = gnode(h, 0); n < limit; n++) {  /* traverse hash part */
     checkdeadkey(n);
     if (ttisnil(gval(n)))  /* entry is empty? */
-      removeentry(n);  /* remove it */
+      removeentry(g, n);  /* remove it */
     else {
       lua_assert(!ttisnil(gkey(n)));
       markvalue(g, gkey(n));  /* mark key */
@@ -445,7 +446,7 @@ static int traverseephemeron (global_State *g, Table *h) {
   for (n = gnode(h, 0); n < limit; n++) {
     checkdeadkey(n);
     if (ttisnil(gval(n)))  /* entry is empty? */
-      removeentry(n);  /* remove it */
+      removeentry(g, n);  /* remove it */
     else if (iscleared(g, gkey(n))) {  /* key is not marked (yet)? */
       hasclears = 1;  /* table must be cleared */
       if (valiswhite(gval(n)))  /* value not marked yet? */
@@ -475,7 +476,7 @@ static void traversestrongtable (global_State *g, Table *h) {
   for (n = gnode(h, 0); n < limit; n++) {  /* traverse hash part */
     checkdeadkey(n);
     if (ttisnil(gval(n)))  /* entry is empty? */
-      removeentry(n);  /* remove it */
+      removeentry(g, n);  /* remove it */
     else {
       lua_assert(!ttisnil(gkey(n)));
       markvalue(g, gkey(n));  /* mark key */
@@ -697,7 +698,7 @@ static void clearkeys (global_State *g, GCObject *l, GCObject *f) {
         changed = 1;
       }
       if (ttisnil(gval(n)))  /* is entry empty? */
-        removeentry(n);  /* remove entry from table */
+        removeentry(g, n);  /* remove entry from table */
     }
     if (changed)
       zlua_check_table_mutated(g->mainthread, h);
@@ -726,7 +727,7 @@ static void clearvalues (global_State *g, GCObject *l, GCObject *f) {
       if (!ttisnil(gval(n)) && iscleared(g, gval(n))) {
         setnilvalue(gval(n));  /* remove value ... */
         changed = 1;
-        removeentry(n);  /* and remove entry from table */
+        removeentry(g, n);  /* and remove entry from table */
       }
     }
     if (changed)

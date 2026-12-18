@@ -476,50 +476,6 @@ static const lu_byte kFreezePendingFix = 0x10u;
 static const lu_byte kFreezeVisited    = 0x20u;
 static const lu_byte kFreezePinned     = 0x40u;  /* resides on g->fixedgc; preserves isgray() */
 
-static int zlua_freeze_check_val (const TValue *v, int recursive, int *gcClosed,
-                                  Table ***queue, size_t *qlen, size_t *qcap,
-                                  global_State *g, int *oom) {
-  if (!iscollectable(v))
-    return 1;
-  GCObject *co = gcvalue(v);
-  if (ttisstring(v))
-    return 1;
-#if ZLUA_VM_INLINE_VEC
-  if (ttis_zvec3key(v))
-    return 1;
-#endif
-  if (ttistable(v)) {
-    Table *child = hvalue(v);
-    if (isgray(child) || (child->marked & kFreezePendingFix))
-      return 1;
-    if (!recursive) {
-      *gcClosed = 0;
-      return 1;
-    }
-    if (!(child->marked & kFreezeVisited)) {
-      if (*qlen >= *qcap) {
-        size_t newCap = (*qcap == 0) ? 32u : (*qcap * 2u);
-        Table **nq = (Table **)(*g->frealloc)(g->ud, *queue,
-                                              (*qcap) * sizeof(Table *),
-                                              newCap * sizeof(Table *));
-        if (nq == NULL) {
-          *oom = 1;
-          *gcClosed = 0;
-          return 0;
-        }
-        *queue = nq;
-        *qcap = newCap;
-      }
-      child->marked |= kFreezeVisited;
-      (*queue)[(*qlen)++] = child;
-    }
-    return 1;
-  }
-  if (!isgray(co) && !(co->marked & kFreezePendingFix))
-    *gcClosed = 0;
-  return 1;
-}
-
 static void zlua_tag_fixed_val (const TValue *v, int *hasPending) {
   if (!iscollectable(v))
     return;
@@ -527,96 +483,6 @@ static void zlua_tag_fixed_val (const TValue *v, int *hasPending) {
   if (iswhite(co)) {
     co->marked |= kFreezePendingFix;
     *hasPending = 1;
-  }
-}
-
-static void zlua_freeze_collect_root (lua_State *L, Table *root, int recursive,
-                                      Table ***queue, size_t *qcap,
-                                      int *hasPending, lua_Integer *frozenTables) {
-  global_State *g = G(L);
-  if ((root->zlua_ic_cached & ZLUA_WATCH_FROZEN) &&
-      ((root->marked & kFreezePinned) || (root->marked & kFreezePendingFix)))
-    return;
-  if (*queue == NULL) {
-    *queue = (Table **)(*g->frealloc)(g->ud, NULL, 0, 32u * sizeof(Table *));
-    if (*queue == NULL) {
-      if (!(root->zlua_ic_cached & ZLUA_WATCH_FROZEN)) {
-        luaH_compact_frozen(L, root);
-        root->zlua_ic_cached |= ZLUA_WATCH_FROZEN;
-        zlua_table_advance_version(L, root);
-        if (root->zlua_ic_cached & ZLUA_WATCH_ADDRESS)
-          zlua_ic_bump_epoch(L);
-        if (frozenTables != NULL)
-          (*frozenTables)++;
-      }
-      return;
-    }
-    *qcap = 32u;
-  }
-  size_t qlen = 0;
-  int gcClosed = 1;
-  int oom = 0;
-  root->marked |= kFreezeVisited;
-  (*queue)[qlen++] = root;
-
-  for (size_t qi = 0; qi < qlen; ++qi) {
-    Table *h = (*queue)[qi];
-    if (!(h->zlua_ic_cached & ZLUA_WATCH_FROZEN)) {
-      luaH_compact_frozen(L, h);
-      h->zlua_ic_cached |= ZLUA_WATCH_FROZEN;
-      zlua_table_advance_version(L, h);
-      if (h->zlua_ic_cached & ZLUA_WATCH_ADDRESS)
-        zlua_ic_bump_epoch(L);
-      if (frozenTables != NULL)
-        (*frozenTables)++;
-    }
-    if (h->metatable != NULL || h->zlua_mt_kind != 0 || h->zlua_mt_slot != 0 ||
-        tofinalize(h) || (h->zlua_ic_cached & (ZLUA_WATCH_XLUA | ZLUA_WATCH_SOURCE))) {
-      gcClosed = 0;
-    }
-    if (isgray(h) || (h->marked & kFreezePendingFix))
-      continue;
-    for (unsigned int ai = 0; ai < h->sizearray; ++ai) {
-      if (!ttisnil(&h->array[ai]))
-        zlua_freeze_check_val(&h->array[ai], recursive, &gcClosed, queue, &qlen, qcap, g, &oom);
-    }
-    Node *limit = gnode(h, cast(size_t, sizenode(h)));
-    for (Node *n = gnode(h, 0); n < limit; ++n) {
-      if (ttisnil(gval(n))) {
-        if (iscollectable(gkey(n)))
-          setdeadvalue(wgkey(n));
-      }
-      else {
-        zlua_freeze_check_val(gkey(n), recursive, &gcClosed, queue, &qlen, qcap, g, &oom);
-        zlua_freeze_check_val(gval(n), recursive, &gcClosed, queue, &qlen, qcap, g, &oom);
-      }
-    }
-  }
-
-  if (gcClosed && !oom) {
-    for (size_t qi = 0; qi < qlen; ++qi) {
-      Table *h = (*queue)[qi];
-      h->marked &= (lu_byte)~kFreezeVisited;
-      if (iswhite(h)) {
-        h->marked |= kFreezePendingFix;
-        *hasPending = 1;
-        for (unsigned int ai = 0; ai < h->sizearray; ++ai) {
-          if (!ttisnil(&h->array[ai]))
-            zlua_tag_fixed_val(&h->array[ai], hasPending);
-        }
-        Node *limit = gnode(h, cast(size_t, sizenode(h)));
-        for (Node *n = gnode(h, 0); n < limit; ++n) {
-          if (!ttisnil(gval(n))) {
-            zlua_tag_fixed_val(gkey(n), hasPending);
-            zlua_tag_fixed_val(gval(n), hasPending);
-          }
-        }
-      }
-    }
-  }
-  else {
-    for (size_t qi = 0; qi < qlen; ++qi)
-      (*queue)[qi]->marked &= (lu_byte)~kFreezeVisited;
   }
 }
 
@@ -637,6 +503,378 @@ static lua_Integer zlua_freeze_sweep_pending (global_State *g) {
     }
   }
   return fixedCount;
+}
+
+typedef struct ZLuaCandMapEntry {
+  Table *key;
+  uint32_t idx;
+} ZLuaCandMapEntry;
+
+static inline size_t zlua_cand_ptr_hash (const Table *p) {
+  uint64_t x = (uint64_t)(uintptr_t)p;
+  x ^= x >> 30;
+  x *= 0xbf58476d1ce4e5b9ULL;
+  x ^= x >> 27;
+  return (size_t)x;
+}
+
+static uint32_t zlua_cand_map_find (const ZLuaCandMapEntry *map, size_t mask, const Table *key) {
+  size_t slot = zlua_cand_ptr_hash(key) & mask;
+  for (;;) {
+    if (map[slot].key == key)
+      return map[slot].idx;
+    if (map[slot].key == NULL)
+      return UINT32_MAX;
+    slot = (slot + 1u) & mask;
+  }
+}
+
+static int zlua_freeze_append_cand (global_State *g, Table *t,
+                                    Table ***cand, size_t *cLen, size_t *cCap, int *oom) {
+  if (isgray(t) || (t->marked & kFreezeVisited))
+    return 1;
+  if (*cLen >= (size_t)UINT32_MAX) {
+    *oom = 1;
+    return 0;
+  }
+  if (*cLen >= *cCap) {
+    size_t newCap = (*cCap == 0) ? 32u : (*cCap * 2u);
+    if (newCap > SIZE_MAX / sizeof(Table *)) {
+      *oom = 1;
+      return 0;
+    }
+    Table **nc = (Table **)(*g->frealloc)(g->ud, *cand,
+                                          (*cCap) * sizeof(Table *),
+                                          newCap * sizeof(Table *));
+    if (nc == NULL) {
+      *oom = 1;
+      return 0;
+    }
+    *cand = nc;
+    *cCap = newCap;
+  }
+  t->marked |= kFreezeVisited;
+  (*cand)[(*cLen)++] = t;
+  return 1;
+}
+
+typedef struct ZLuaRevEdge {
+  uint32_t to;
+  uint32_t next;
+} ZLuaRevEdge;
+
+static int zlua_freeze_add_rev_edge (global_State *g, uint32_t fromChild, uint32_t toParent,
+                                     uint32_t *revHead, ZLuaRevEdge **revEdges,
+                                     size_t *eLen, size_t *eCap) {
+  if (*eLen >= (size_t)UINT32_MAX)
+    return 0;
+  if (*eLen >= *eCap) {
+    size_t newCap = (*eCap == 0) ? 64u : (*eCap * 2u);
+    if (newCap > SIZE_MAX / sizeof(ZLuaRevEdge))
+      return 0;
+    ZLuaRevEdge *ne = (ZLuaRevEdge *)(*g->frealloc)(g->ud, *revEdges,
+                                                    (*eCap) * sizeof(ZLuaRevEdge),
+                                                    newCap * sizeof(ZLuaRevEdge));
+    if (ne == NULL)
+      return 0;
+    *revEdges = ne;
+    *eCap = newCap;
+  }
+  uint32_t e = (uint32_t)(*eLen)++;
+  (*revEdges)[e].to = toParent;
+  (*revEdges)[e].next = revHead[fromChild];
+  revHead[fromChild] = e;
+  return 1;
+}
+
+static void zlua_freeze_mark_one (lua_State *L, Table *h, lua_Integer *frozenTables) {
+  if (!(h->zlua_ic_cached & ZLUA_WATCH_FROZEN)) {
+    luaH_compact_frozen(L, h);
+    h->zlua_ic_cached |= ZLUA_WATCH_FROZEN;
+    zlua_table_advance_version(L, h);
+    if (h->zlua_ic_cached & ZLUA_WATCH_ADDRESS)
+      zlua_ic_bump_epoch(L);
+    if (frozenTables != NULL)
+      (*frozenTables)++;
+  }
+}
+
+static int zlua_freeze_is_intrinsically_open (const Table *h) {
+  return h->metatable != NULL || h->zlua_mt_kind != 0 || h->zlua_mt_slot != 0 ||
+         tofinalize(h) || (h->zlua_ic_cached & (ZLUA_WATCH_XLUA | ZLUA_WATCH_SOURCE));
+}
+
+static void zlua_freeze_inspect_edge (global_State *g, Table *h, uint32_t u, const TValue *v,
+                                      uint8_t *openFlags, const ZLuaCandMapEntry *idxMap, size_t mapMask,
+                                      uint32_t *revHead, ZLuaRevEdge **revEdges,
+                                      size_t *eLen, size_t *eCap, int *oom) {
+  if (openFlags[u] || !iscollectable(v))
+    return;
+  if (ttisstring(v))
+    return;
+#if ZLUA_VM_INLINE_VEC
+  if (ttis_zvec3key(v))
+    return;
+#endif
+  GCObject *co = gcvalue(v);
+  if (isgray(co))
+    return;
+  if (ttistable(v)) {
+    Table *child = hvalue(v);
+    if (child == h)
+      return;
+    if (!(child->marked & kFreezeVisited)) {
+      openFlags[u] = 1;
+      return;
+    }
+    if (idxMap != NULL) {
+      uint32_t vIdx = zlua_cand_map_find(idxMap, mapMask, child);
+      if (vIdx == UINT32_MAX) {
+        openFlags[u] = 1;
+        return;
+      }
+      if (!zlua_freeze_add_rev_edge(g, vIdx, u, revHead, revEdges, eLen, eCap)) {
+        *oom = 1;
+        openFlags[u] = 1;
+      }
+    }
+    return;
+  }
+  openFlags[u] = 1;
+}
+
+/*
+** Unified O(V + E) graph closure engine for xlua.freeze and xlua.freeze_batch.
+**  Pass 1: Collect full candidate set C (all explicit roots + recursive descendants if recursive),
+**          compact and mark each table ZLUA_WATCH_FROZEN.
+**  Pass 2: Build reverse dependency edges (child -> parent) and mark intrinsically open nodes.
+**  Pass 3: Reverse-edge BFS propagates OPEN taint to every table transitively referencing an
+**          unpinnable object (order-independent greatest fixed point; visits shared subgraphs once).
+**  Pass 4: Clear kFreezeVisited, tag every remaining closed table + strings/ZVec3Key with
+**          kFreezePendingFix, and perform a single g->allgc sweep if any object is pending.
+*/
+static void zlua_freeze_graph (lua_State *L, Table *const *roots, size_t nroots, int recursive,
+                               lua_Integer *frozenTables, lua_Integer *fixedCount) {
+  global_State *g = G(L);
+  Table **cand = NULL;
+  size_t cLen = 0;
+  size_t cCap = 0;
+  int oom = 0;
+
+  /* Pass 1a: enqueue all explicit non-fixed roots first (guarantees order independence!). */
+  for (size_t ri = 0; ri < nroots; ++ri) {
+    Table *r = roots[ri];
+    if (r == NULL || isgray(r))
+      continue;
+    if (!zlua_freeze_append_cand(g, r, &cand, &cLen, &cCap, &oom)) {
+      zlua_freeze_mark_one(L, r, frozenTables);
+    }
+  }
+  if (cLen == 0) {
+    if (cand != NULL)
+      (*g->frealloc)(g->ud, cand, cCap * sizeof(Table *), 0);
+    return;
+  }
+
+  /* Pass 1b: compact & freeze every candidate; expand children if recursive. */
+  for (size_t ci = 0; ci < cLen; ++ci) {
+    Table *h = cand[ci];
+    zlua_freeze_mark_one(L, h, frozenTables);
+    if (!recursive || oom)
+      continue;
+    for (unsigned int ai = 0; ai < h->sizearray && !oom; ++ai) {
+      const TValue *v = &h->array[ai];
+      if (ttistable(v))
+        zlua_freeze_append_cand(g, hvalue(v), &cand, &cLen, &cCap, &oom);
+    }
+    if (!oom && !isdummy(h)) {
+      Node *limit = gnode(h, cast(size_t, sizenode(h)));
+      for (Node *n = gnode(h, 0); n < limit && !oom; ++n) {
+        if (!ttisnil(gval(n))) {
+          if (ttistable(gkey(n)))
+            zlua_freeze_append_cand(g, hvalue(gkey(n)), &cand, &cLen, &cCap, &oom);
+          if (!oom && ttistable(gval(n)))
+            zlua_freeze_append_cand(g, hvalue(gval(n)), &cand, &cLen, &cCap, &oom);
+        }
+      }
+    }
+  }
+
+  /* Fast single-candidate path (0 extra scratch allocations). */
+  if (!oom && cLen == 1) {
+    Table *h = cand[0];
+    uint8_t isOpen = (uint8_t)(zlua_freeze_is_intrinsically_open(h) ? 1 : 0);
+    for (unsigned int ai = 0; ai < h->sizearray && !isOpen; ++ai) {
+      if (!ttisnil(&h->array[ai]))
+        zlua_freeze_inspect_edge(g, h, 0, &h->array[ai], &isOpen, NULL, 0, NULL, NULL, NULL, NULL, &oom);
+    }
+    if (!isdummy(h)) {
+      Node *limit = gnode(h, cast(size_t, sizenode(h)));
+      for (Node *n = gnode(h, 0); n < limit; ++n) {
+        if (ttisnil(gval(n))) {
+          if (iscollectable(gkey(n)))
+            setdeadvalue(wgkey(n));
+        }
+        else if (!isOpen) {
+          zlua_freeze_inspect_edge(g, h, 0, gkey(n), &isOpen, NULL, 0, NULL, NULL, NULL, NULL, &oom);
+          if (!isOpen)
+            zlua_freeze_inspect_edge(g, h, 0, gval(n), &isOpen, NULL, 0, NULL, NULL, NULL, NULL, &oom);
+        }
+      }
+    }
+    h->marked &= (lu_byte)~kFreezeVisited;
+    if (!isOpen && !oom && iswhite(h)) {
+      int hasPending = 1;
+      h->marked |= kFreezePendingFix;
+      for (unsigned int ai = 0; ai < h->sizearray; ++ai) {
+        if (!ttisnil(&h->array[ai]))
+          zlua_tag_fixed_val(&h->array[ai], &hasPending);
+      }
+      if (!isdummy(h)) {
+        Node *limit = gnode(h, cast(size_t, sizenode(h)));
+        for (Node *n = gnode(h, 0); n < limit; ++n) {
+          if (!ttisnil(gval(n))) {
+            zlua_tag_fixed_val(gkey(n), &hasPending);
+            zlua_tag_fixed_val(gval(n), &hasPending);
+          }
+        }
+      }
+      *fixedCount += zlua_freeze_sweep_pending(g);
+    }
+    (*g->frealloc)(g->ud, cand, cCap * sizeof(Table *), 0);
+    return;
+  }
+
+  /* General multi-candidate O(V + E) reverse-edge taint propagation. */
+  ZLuaCandMapEntry *idxMap = NULL;
+  size_t mapCap = 0;
+  uint8_t *openFlags = NULL;
+  uint32_t *revHead = NULL;
+  ZLuaRevEdge *revEdges = NULL;
+  size_t eLen = 0;
+  size_t eCap = 0;
+  uint32_t *bfsQ = NULL;
+
+  if (!oom) {
+    mapCap = 16u;
+    while (mapCap < cLen * 2u) {
+      if (mapCap > (SIZE_MAX >> 1) / sizeof(ZLuaCandMapEntry)) {
+        oom = 1;
+        break;
+      }
+      mapCap <<= 1;
+    }
+    if (!oom) {
+      idxMap = (ZLuaCandMapEntry *)(*g->frealloc)(g->ud, NULL, 0, mapCap * sizeof(ZLuaCandMapEntry));
+      openFlags = (uint8_t *)(*g->frealloc)(g->ud, NULL, 0, cLen * sizeof(uint8_t));
+      revHead = (uint32_t *)(*g->frealloc)(g->ud, NULL, 0, cLen * sizeof(uint32_t));
+      bfsQ = (uint32_t *)(*g->frealloc)(g->ud, NULL, 0, cLen * sizeof(uint32_t));
+      if (idxMap == NULL || openFlags == NULL || revHead == NULL || bfsQ == NULL)
+        oom = 1;
+    }
+  }
+
+  if (!oom) {
+    size_t mapMask = mapCap - 1u;
+    memset(idxMap, 0, mapCap * sizeof(ZLuaCandMapEntry));
+    memset(openFlags, 0, cLen * sizeof(uint8_t));
+    for (size_t u = 0; u < cLen; ++u) {
+      revHead[u] = UINT32_MAX;
+      size_t slot = zlua_cand_ptr_hash(cand[u]) & mapMask;
+      while (idxMap[slot].key != NULL)
+        slot = (slot + 1u) & mapMask;
+      idxMap[slot].key = cand[u];
+      idxMap[slot].idx = (uint32_t)u;
+    }
+
+    /* Pass 2: inspect each candidate's edges once and build reverse adjacency. */
+    for (size_t u = 0; u < cLen && !oom; ++u) {
+      Table *h = cand[u];
+      if (zlua_freeze_is_intrinsically_open(h))
+        openFlags[u] = 1;
+      if (!openFlags[u]) {
+        for (unsigned int ai = 0; ai < h->sizearray && !openFlags[u] && !oom; ++ai) {
+          if (!ttisnil(&h->array[ai]))
+            zlua_freeze_inspect_edge(g, h, (uint32_t)u, &h->array[ai], openFlags, idxMap, mapMask,
+                                     revHead, &revEdges, &eLen, &eCap, &oom);
+        }
+      }
+      if (!isdummy(h)) {
+        Node *limit = gnode(h, cast(size_t, sizenode(h)));
+        for (Node *n = gnode(h, 0); n < limit && !oom; ++n) {
+          if (ttisnil(gval(n))) {
+            if (iscollectable(gkey(n)))
+              setdeadvalue(wgkey(n));
+          }
+          else if (!openFlags[u]) {
+            zlua_freeze_inspect_edge(g, h, (uint32_t)u, gkey(n), openFlags, idxMap, mapMask,
+                                     revHead, &revEdges, &eLen, &eCap, &oom);
+            if (!openFlags[u] && !oom)
+              zlua_freeze_inspect_edge(g, h, (uint32_t)u, gval(n), openFlags, idxMap, mapMask,
+                                       revHead, &revEdges, &eLen, &eCap, &oom);
+          }
+        }
+      }
+    }
+
+    /* Pass 3: BFS taint propagation along reverse edges. */
+    if (!oom) {
+      size_t qHead = 0, qTail = 0;
+      for (size_t u = 0; u < cLen; ++u) {
+        if (openFlags[u])
+          bfsQ[qTail++] = (uint32_t)u;
+      }
+      while (qHead < qTail) {
+        uint32_t x = bfsQ[qHead++];
+        for (uint32_t e = revHead[x]; e != UINT32_MAX; e = revEdges[e].next) {
+          uint32_t parent = revEdges[e].to;
+          if (!openFlags[parent]) {
+            openFlags[parent] = 1;
+            bfsQ[qTail++] = parent;
+          }
+        }
+      }
+    }
+  }
+
+  /* Pass 4: clear kFreezeVisited, tag closed candidates + strings/ZVec3Key, single allgc sweep. */
+  int hasPending = 0;
+  for (size_t u = 0; u < cLen; ++u) {
+    Table *h = cand[u];
+    h->marked &= (lu_byte)~kFreezeVisited;
+    if (!oom && !openFlags[u] && iswhite(h)) {
+      h->marked |= kFreezePendingFix;
+      hasPending = 1;
+      for (unsigned int ai = 0; ai < h->sizearray; ++ai) {
+        if (!ttisnil(&h->array[ai]))
+          zlua_tag_fixed_val(&h->array[ai], &hasPending);
+      }
+      if (!isdummy(h)) {
+        Node *limit = gnode(h, cast(size_t, sizenode(h)));
+        for (Node *n = gnode(h, 0); n < limit; ++n) {
+          if (!ttisnil(gval(n))) {
+            zlua_tag_fixed_val(gkey(n), &hasPending);
+            zlua_tag_fixed_val(gval(n), &hasPending);
+          }
+        }
+      }
+    }
+  }
+  if (hasPending)
+    *fixedCount += zlua_freeze_sweep_pending(g);
+
+  if (bfsQ != NULL)
+    (*g->frealloc)(g->ud, bfsQ, cLen * sizeof(uint32_t), 0);
+  if (revEdges != NULL)
+    (*g->frealloc)(g->ud, revEdges, eCap * sizeof(ZLuaRevEdge), 0);
+  if (revHead != NULL)
+    (*g->frealloc)(g->ud, revHead, cLen * sizeof(uint32_t), 0);
+  if (openFlags != NULL)
+    (*g->frealloc)(g->ud, openFlags, cLen * sizeof(uint8_t), 0);
+  if (idxMap != NULL)
+    (*g->frealloc)(g->ud, idxMap, mapCap * sizeof(ZLuaCandMapEntry), 0);
+  if (cand != NULL)
+    (*g->frealloc)(g->ud, cand, cCap * sizeof(Table *), 0);
 }
 
 LUA_API int xzlua_is_frozen (lua_State *L) {
@@ -678,14 +916,7 @@ LUA_API int xzlua_freeze (lua_State *L) {
     return 2;
   }
   Table *root = hvalue(o);
-  Table **queue = NULL;
-  size_t qcap = 0;
-  int hasPending = 0;
-  zlua_freeze_collect_root(L, root, recursive, &queue, &qcap, &hasPending, NULL);
-  if (hasPending)
-    fixedCount = zlua_freeze_sweep_pending(g);
-  if (queue != NULL)
-    (*g->frealloc)(g->ud, queue, qcap * sizeof(Table *), 0);
+  zlua_freeze_graph(L, &root, 1u, recursive, NULL, &fixedCount);
   lua_unlock(L);
   lua_pushvalue(L, 1);
   lua_pushinteger(L, fixedCount);
@@ -696,6 +927,8 @@ static int zlua_batch_append_root (global_State *g, Table *t,
                                    Table ***roots, size_t *rlen, size_t *rcap) {
   if (*rlen >= *rcap) {
     size_t newCap = (*rcap == 0) ? 32u : (*rcap * 2u);
+    if (newCap > SIZE_MAX / sizeof(Table *))
+      return 0;
     Table **nr = (Table **)(*g->frealloc)(g->ud, *roots,
                                           (*rcap) * sizeof(Table *),
                                           newCap * sizeof(Table *));
@@ -784,16 +1017,8 @@ LUA_API int xzlua_freeze_batch (lua_State *L) {
       }
     }
   }
-  Table **queue = NULL;
-  size_t qcap = 0;
-  int hasPending = 0;
-  for (size_t ri = 0; ri < rlen; ++ri) {
-    zlua_freeze_collect_root(L, roots[ri], recursive, &queue, &qcap, &hasPending, &frozenTables);
-  }
-  if (hasPending)
-    fixedCount = zlua_freeze_sweep_pending(g);
-  if (queue != NULL)
-    (*g->frealloc)(g->ud, queue, qcap * sizeof(Table *), 0);
+  if (rlen > 0)
+    zlua_freeze_graph(L, roots, rlen, recursive, &frozenTables, &fixedCount);
   if (roots != NULL)
     (*g->frealloc)(g->ud, roots, rcap * sizeof(Table *), 0);
   lua_unlock(L);

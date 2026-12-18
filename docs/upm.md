@@ -98,25 +98,25 @@ python -B tools/build_linux.py test/out-linux-compat51 --compat-51
 - **宽松 xLua 调用兜底（默认开启，可切换 `StrictParams = true`）**：当精确匹配失败且 `!StrictParams` 时，对单重载（含多余尾参裁剪/缺失尾参补 `nil`）以及多重载中实参个数唯一命中的签名，自动兼容 `nil -> bool/primitive/ref`、`number <-> string`、`number/string -> Enum`、`"" -> UnityEngine.Object`。
 - **一等自定义值类型覆盖 `OverridePushAndGetAndUpdate<T>`**：需要用 Lua table 覆盖 `Vector2/3/4/Quaternion` 或 `GCOptimize` 结构体编解码的宿主，可直接调用 `translator.OverridePushAndGetAndUpdate<T>(push, get, update)`，自动同步更新 `codecVersion`、`InvalidateDerivedCasters`、`userCustomPushTypes`、`OnCodecChanged` 与 IL2CPP 原生快路径排除（`ExcludeNativeType`）。
 - **Editor 动态 DLL 热重载（`XZLUA_DYNAMIC_NATIVE`）**：全部 `xlua.dll` 侧 `xzlua_*` / `zlua_fast_*` 原生导出已收口至单一文件 `Runtime/Native/XZNativeApi.cs`。启用 `XZLUA_DYNAMIC_NATIVE` 宏后，宿主只需在创建首个 `LuaEnv` 前调用一次 `XLua.XZNativeLoader.BindDynamic(name => GetProcAddress(hModule, name))` 即可自动完成全部原生符号绑定，后续小版本升级零改代码；卸载 DLL 前调用 `XZNativeLoader.UnbindDynamic()`。
-- **残余委托显式清理与不漏关 VM（`0.2.28` / `0.2.29` 修复）**：
-  - `LuaEnv.Dispose()` 用 `try / finally` 包裹预检 GC、`DetachEvents()` 与 `FullGc()` 等前置收尾步骤：仅当严格模式检测到确实存在未释放的外部 C# 委托时保留 VM 供宿主释放后重试；若无外部委托阻塞关闭，即使 `__gc` 终结器或自定义事件退订抛错，仍会完成 `Dispose(true)` 关闭底层 `lua_State`、注销 `ObjectTranslatorPool` 并清空 `_G = null`，同时**完整保留首个原始异常与调用栈**（若清理阶段出现次生异常，独立挂载在 `ex.Data["XZLua.DisposeCleanupException"]` 中，绝不覆盖原始错误）。
+- **残余委托显式清理与不漏关 VM（`0.2.28` / `0.2.29` / `0.2.30` 修复）**：
+  - `LuaEnv.Dispose()` 采用**阶段隔离式收尾（staged teardown）**：严格预检、事件退订 `DetachEvents()`、最终 GC 收敛与底层 `Dispose(true)` 关闭各自独立处理异常。仅当严格模式确证存在未释放的外部未跟踪 C# 回调时保留 VM 供宿主释放后重试；若无外部回调阻塞关闭，即使 `__gc` 终结器与自定义事件退订连续抛错，首次调用仍会完成 `lua_close`、注销 `ObjectTranslatorPool` 并清空 `_G = null`，完整保留首个原始异常与调用栈（单条次生异常挂在 `ex.Data["XZLua.DisposeCleanupException"]`，多条次生异常聚合为 `AggregateException`）。
   - 新增统一开关 `env.ThrowOnUntrackedDelegatesOnDispose`（默认 `true` 保持严格校验，以便在未释放 C# 委托时先抛 `InvalidOperationException` 并允许宿主释放或改调 `Dispose(true, true)`；设为 `false` 时 `using (var env = ...)` 与 `env.Dispose()` 自动先 `DetachEvents()` 再 `ClearDelegateBridges()`，正常场景无异常销毁 VM）。
   - 新增 `env.MaxCheckPerTick` 属性（默认 `20`，最小钳位为 `1`，在 `#if !XLUA_GENERAL` 下编译）：用于限制 `Tick()` 每帧在 `translator.objects.Check` 中巡检已销毁 `UnityEngine.Object` 的槽位上限（`refQueue` 中的待释放 Lua 引用仍会在每帧 `Tick()` 中完整排空）。
 
-### 4. 原生内存瘦身与运行时内存治理（`0.2.28` / `0.2.29`）
+### 4. 原生内存瘦身与运行时内存治理（`0.2.28` / `0.2.29` / `0.2.30`）
 
 - **单线程对齐小块 Slab 分配器（全三引擎 D+ / E1 / E2）**：`luaL_newstate()` 默认由内置零依赖单线程对齐 Slab（`native/xz_alloc.{h,cpp}`，16 KiB 对齐页、16–256 B 十档 size class、0 字节每块头开销、每档保留最多 1 张 16 KiB 热备用空页供同档复用——10 档单分配器上限 160 KiB，其余空页即时经 `free`/`_aligned_free` 释放，进程 RSS 何时回落由底层分配器与操作系统决定，`lua_close` 时全量释放，ASan/TSan 下自动旁路）接管，显著降低 Android bionic / iOS libmalloc / Windows CRT 的小块碎片与常驻 RSS。
 - **ZLuaVM 核心结构体瘦身（E1 / E2）**：
   - `Table` `96 B → 64 B`（`-33%`）：将 `zlua_index`/`zlua_newindex` 移出普通表头，复用 2 B 对齐空洞存侧表索引，仅真正密封/xLua 元表占用侧表槽并在 `luaH_free` 回收。
-  - `Node` `40 B → 32 B`（`-20%`）：`TKey` 移除 `float z_`，栈/数组/`Node.i_val` 仍保持 0-GC 内联 `zvec2/zvec3`，罕见 `t[vec3]` 键在表侧透明装箱/拆箱（删除后 GC 保留 64 位值指纹以支持 `pairs()` 遍历中删除+GC 续遍历，零堆滞留）。
-  - `ZLuaICSlot` `72 B → 64 B`（对齐 1 条 Cache Line）+ **热点阈值懒分配**：冷函数不分配 `zlua_ic`（0 B），分别独立统计真实函数调用（16 次）与循环回边（含数值 `for`、`while`、`repeat...until`、`for...in`，4 次）后自动激活 IC 与 Native JIT。
+  - `Node` `40 B → 32 B`（`-20%`）：`TKey` 移除 `float z_`，栈/数组/`Node.i_val` 仍保持 0-GC 内联 `zvec2/zvec3`，罕见 `t[vec3]` 键在表侧透明装箱/拆箱（删除后 GC 保留按 VM 随机种子加盐的 64 位值指纹，且 `findindex` 活键优先两遍扫链，支持 `pairs()` 遍历中删除+GC 续遍历且零堆滞留）。
+  - `ZLuaICSlot` `72 B → 64 B`（对齐 1 条 Cache Line）+ **热点阈值懒分配**：冷函数不分配 `zlua_ic`（0 B），分别独立统计真实函数调用（16 次）与循环回边（含数值 `for`、`while`、`repeat...until`、`for...in`，4 次）达到阈值后自动分配 IC；E2 中符合条件的整数 `for` 循环另需达到 `ZLUA_JIT_HOT_THRESHOLD`（64 次迭代）后才触发 Native JIT 编译。
   - `Proto.lineinfo` 改 Lua 5.4 风格 **1 B/指令差分压缩** + 稀疏绝对行号锚点，同时保持 `string.dump` / `load` 与标准 Lua 5.3.5 `.luac` 100% 二进制兼容。
   - **加载期长常量去重（41–256 B）**：仅在词法解析与字节码加载期对重复长字符串常量做弱缓存去重（不影响运行期 `LUAI_MAXSHORTLEN=40`，保留完整 `Proto.locvars` 调试变量名）。
 - **新增 Lua 侧内存治理 API（`xlua.*`，全三引擎可用；D+ 为安全空操作）**：
   - `local freedProtos, freedBytes = xlua.trim_ic()`：切场景/切地图时安全回收所有非活跃函数的 `zlua_ic` 与对应 JIT 循环元数据（自动跳过主线程及全部活跃/挂起协程调用栈上的活跃 `Proto`，零 UAF）。
-  - `local tbl, fixedCount = xlua.freeze(t [, recursive])`：对静态只读表执行 **Compact Freeze**（Level 1 精确裁剪数组尾部 `nil` 与空哈希表 + Level 2 0% 空槽紧缩哈希，非 2 的幂键数走 Lemire Fast-Range 定位且 `Table` 保持 64 B）并标记只读（任何写操作抛出 `attempt to modify frozen read-only table`）；若子图 GC 封闭（无元表/可变闭包/userdata），自动迁入 `g->fixedgc` 免 GC 扫描与清扫；对已冻结且已迁入 `fixedgc` 的表提供 O(1) 幂等早退。
+  - `local tbl, fixedCount = xlua.freeze(t [, recursive])`：对静态只读表执行 **Compact Freeze**（Level 1 精确裁剪数组尾部 `nil` 与空哈希表 + Level 2 0% 空槽紧缩哈希，非 2 的幂键数走 Lemire Fast-Range 定位且 `Table` 保持 64 B）并标记只读（任何写操作抛出 `attempt to modify frozen read-only table`）；基于 $O(V+E)$ 图封闭判定将所有 GC 封闭子图自动迁入 `g->fixedgc` 免扫描与清扫；对已冻结且已迁入 `fixedgc` 的表提供 O(1) 幂等早退。**注意**：Compact Freeze 会重排哈希桶以消除空槽，遵守 Lua 遍历契约——**不要在 `pairs`/`next` 遍历表 `t` 的过程中冻结（或递归触及）`t` 本身**，请在循环结束后于外部统一调用 `xlua.freeze_batch`。
   - `local frozen = xlua.is_frozen(t)`：O(1) 判定表是否已冻结（非表或 D+ 下返回 `false`，无需 `pcall` 探测）。
-  - `local frozenTables, fixedCount = xlua.freeze_batch(listOfTables [, recursive])`：批量对表列表（支持数组或键值表）执行 Compact Freeze，全程仅做 1 次 GC 周期收尾与 1 次 `g->allgc` 搬迁扫描，适合启动期批量冻结数百张配置表。
+  - `local frozenTables, fixedCount = xlua.freeze_batch(listOfTables [, recursive])`：以单次线性 $O(V+E)$ 整批图闭合算法批量执行 Compact Freeze（与批次内父子根顺序完全无关，共享子图只扫描一次，非递归模式下未列入批次的子表仍保持可写），全程仅做 1 次 GC 周期收尾与 1 次 `g->allgc` 搬迁扫描，适合启动期批量冻结数百张配置表。
   - `local fixedCount = xlua.freeze_protos()`：将当前已加载的常驻脚本 `Proto` 及常量字符串迁入 `g->fixedgc` 免重复 GC 扫描。
 
 ---

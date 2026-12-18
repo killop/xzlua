@@ -190,7 +190,7 @@ typedef struct lua_TValue {
   do { (obj)->value_.i = (lua_Integer)(sig); settt_(obj, LUA_TDEADZVEC3); } while (0)
 #define zv3kvalue(o)		check_exp(ttis_zvec3key(o), gco2zv3k(val_(o).gc))
 
-static inline uint64_t zlua_zvec3_dead_sig (int fullTt, float x, float y, float z) {
+static inline uint64_t zlua_zvec3_dead_sig (uint32_t seed, int fullTt, float x, float y, float z) {
   uint32_t bx = 0, by = 0, bz = 0;
   float fx = (x == 0.0f) ? 0.0f : x;
   float fy = (y == 0.0f) ? 0.0f : y;
@@ -198,15 +198,22 @@ static inline uint64_t zlua_zvec3_dead_sig (int fullTt, float x, float y, float 
   memcpy(&bx, &fx, sizeof(bx));
   memcpy(&by, &fy, sizeof(by));
   memcpy(&bz, &fz, sizeof(bz));
-  uint64_t h1 = ((uint64_t)bx << 32) | (uint64_t)by;
-  uint64_t h2 = ((uint64_t)bz << 32) | (uint64_t)(uint32_t)fullTt;
+  uint64_t s = ((uint64_t)seed << 32) | (uint64_t)(seed ^ 0x9e3779b9u);
+  uint64_t h1 = (((uint64_t)bx << 32) | (uint64_t)by) ^ s;
+  uint64_t h2 = (((uint64_t)bz << 32) | (uint64_t)(uint32_t)fullTt) ^ (s * 0x9e3779b97f4a7c15ULL);
   h1 ^= h1 >> 30;
   h1 *= 0xbf58476d1ce4e5b9ULL;
-  h1 ^= h2;
   h1 ^= h1 >> 27;
-  h1 *= 0x94d049bb133111ebULL;
-  h1 ^= h1 >> 31;
-  return h1;
+  h2 ^= h2 >> 30;
+  h2 *= 0x94d049bb133111ebULL;
+  h2 ^= h2 >> 27;
+  uint64_t h = (h1 + h2) ^ (h1 >> 31) ^ (h2 << 17);
+  h ^= h >> 30;
+  h *= 0xbf58476d1ce4e5b9ULL;
+  h ^= h >> 27;
+  h *= 0x94d049bb133111ebULL;
+  h ^= h >> 31;
+  return h;
 }
 #define setzvec3value(obj, fulltt, vx, vy, vz) \
   do { TValue *io_v=(obj); io_v->value_.v2.x=(vx); io_v->value_.v2.y=(vy); io_v->tt_=(fulltt); io_v->z_=(vz); } while (0)
