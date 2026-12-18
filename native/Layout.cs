@@ -13,7 +13,7 @@ namespace XLua
 {
     public static partial class XZDiagnostics
     {
-        [DllImport(XZNativeLib.Name)] public static extern ulong xzlua_layout_count(IntPtr state, int kind);
+        public static ulong xzlua_layout_count(IntPtr state, int kind) => XZNativeApi.xzlua_layout_count(state, kind);
     }
 
     internal enum NativeSignature
@@ -57,9 +57,6 @@ namespace XLua
                    t == typeof(double) ? NativeSignature.NotifyDouble : NativeSignature.None;
         }
 
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_try_action(IntPtr state, uint handle, NativeSignature kind,
-                                                              out IntPtr error);
-
         // Selection has already succeeded. First use and the learned frame
         // run the same native adapter. Build the closed CLR delegate only
         // when a receiver or argument actually needs the ordinary readers.
@@ -79,7 +76,7 @@ namespace XLua
                 {
                     if (ObjectTranslator.TryGCHandleToUInt32(handle, out uint raw))
                     {
-                        int status = xzlua_try_action(state,raw,kind,out var error);
+                        int status = XZNativeApi.xzlua_try_action(state,raw,kind,out var error);
                         if (status == 0) return 0;
                         if (status > 0) throw new InvalidOperationException(ObjectTranslator.FormatNativeError(Marshal.PtrToStringUTF8(error)));
                     }
@@ -232,7 +229,7 @@ namespace XLua
                     element = GCHandle.Alloc(typeof(int));
                     if (!ObjectTranslator.TryGCHandleToUInt32(element, out rawElem)) return;
                 }
-                xzlua_learn_route(state,slot,rawTarget,arity,
+                XZNativeApi.xzlua_learn_route(state,slot,rawTarget,arity,
                                   HasDefalutValue ? 1 : 0,value,rawElem);
             }
             finally
@@ -242,10 +239,6 @@ namespace XLua
             }
         }
 
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_learn_route(IntPtr state, int slot,
-            uint handle, int arity, int optional, int value, uint element);
-
-
         internal bool PublishCall(IntPtr state, int id)
         {
             if (Shape == NativeSignature.None) return false;
@@ -253,12 +246,10 @@ namespace XLua
             try
             {
                 return ObjectTranslator.TryGCHandleToUInt32(handle, out uint raw) &&
-                       xzlua_learn(state,id,raw,Shape,FixedTop,record) != 0;
+                       XZNativeApi.xzlua_learn(state,id,raw,Shape,FixedTop,record) != 0;
             }
             finally { handle.Free(); }
         }
-
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_learn(IntPtr state, int slot, uint handle, NativeSignature kind, int count, IntPtr record);
     }
 
     public partial class MethodWrap
@@ -376,32 +367,31 @@ namespace XLua
 #endif
         internal static string FormatNativeError(string msg) => StripNativeExceptionPrefix(msg);
 
-        // Numeric values match ZLuaElementKind. Only concrete closed layouts
-        // whose public accessors were already registered may enter a native IC.
-        enum Element { None, Int, Long, Bool, Float, Double, Vector2, Vector3, Text }
-
-        [DllImport(XZNativeLib.Name)] static extern IntPtr xzlua_layout(IntPtr state, uint typeHandle, int mt, int cls);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_field(IntPtr plan, string name, string field, Element element, int shared, int writable);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_publish_class(IntPtr state, IntPtr plan, int methods);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_index_plan(IntPtr plan, Element element, int list, int tag, IntPtr record);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_inline_vectors();
+        static int inlineVectorsState; // 0 = unprobed, 1 = yes, -1 = no
         static bool ProbeInlineVectors()
         {
 #if XZLUA_INLINE_VECTORS && !XZLUA_BOXED_VECTORS
-            try { return xzlua_inline_vectors() != 0; }
+            try { return XZNativeApi.xzlua_inline_vectors() != 0; }
             catch (EntryPointNotFoundException) { return false; }
             catch (DllNotFoundException) { return false; }
 #else
             return false;
 #endif
         }
-        internal static readonly bool InlineVectors = ProbeInlineVectors();
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_attach(IntPtr state, IntPtr plan, uint handle, int key);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_detach(IntPtr state, int index, int finalizing);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_vector_class(IntPtr state, int cls, int dimensions);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_vector_tag(IntPtr state, int reference, int dimensions);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_write_vector(IntPtr state, int index, int tag, float x, float y, float z);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_read_vector(IntPtr state, int index, int dimensions, out float x, out float y, out float z);
+        internal static bool InlineVectors
+        {
+            get
+            {
+                int s = System.Threading.Volatile.Read(ref inlineVectorsState);
+                if (s != 0) return s > 0;
+#if XZLUA_DYNAMIC_NATIVE
+                if (!XZNativeApi.IsBound) return false;
+#endif
+                bool ok = ProbeInlineVectors();
+                System.Threading.Volatile.Write(ref inlineVectorsState, ok ? 1 : -1);
+                return ok;
+            }
+        }
 
         sealed class PackedField
         {
@@ -414,21 +404,16 @@ namespace XLua
         // unrelated to the CLR layout, including padding or explicit offsets.
         readonly Dictionary<Type,Dictionary<string,PackedField>> packedFields =
             new Dictionary<Type,Dictionary<string,PackedField>>();
-        [DllImport(XZNativeLib.Name,EntryPoint="xzlua_wrap_pool_gc")]
-        internal static extern void WrapPoolFinalizer(IntPtr state);
-        [DllImport(XZNativeLib.Name)]
-        static extern IntPtr xzlua_packed_buffer(IntPtr state, int index, int reference, int size);
-        [DllImport(XZNativeLib.Name)]
-        static extern void xzlua_packed_accessor(IntPtr state, int mt, int offset, int size, Element kind, int write);
+        internal static void WrapPoolFinalizer(IntPtr state) => XZNativeApi.xzlua_wrap_pool_gc(state);
 
         public abstract partial class ValueBindings
         {
             protected IntPtr ReadPacked(IntPtr state, int index, int reference, int size) =>
-                Owner.AllowFastVm ? xzlua_packed_buffer(state,index,reference,size) : IntPtr.Zero;
+                Owner.AllowFastVm ? XZNativeApi.xzlua_packed_buffer(state,index,reference,size) : IntPtr.Zero;
             protected int ReadVector(IntPtr state, int index, int dimensions, out float x, out float y, out float z)
             {
                 if (!Owner.UseInlineVectors) { x = y = z = 0f; return 0; }
-                return xzlua_read_vector(state,index,dimensions,out x,out y,out z);
+                return XZNativeApi.xzlua_read_vector(state,index,dimensions,out x,out y,out z);
             }
             protected void RegisterPacked(Type type, string name, int offset, int size) =>
                 Owner.RegisterPacked(type,name,offset,size);
@@ -459,15 +444,11 @@ namespace XLua
             if (!AllowFastVm || field.IsStatic || !field.IsPublic || (writing && (field.IsInitOnly || HasCustomCaster(field.FieldType))) ||
                 !TryPackedField(type,field.Name,out var f) || !SignatureCalls.HasField(field))
                 return;
-            xzlua_packed_accessor(state,mt,f.Offset,f.Size,ElementOf(field.FieldType),writing ? 1 : 0);
+            XZNativeApi.xzlua_packed_accessor(state,mt,f.Offset,f.Size,ElementOf(field.FieldType),writing ? 1 : 0);
         }
 
         // A record is eligible only if both the generated serializer and
         // IL2CPP agree about every field. Never substitute a vector tag for it.
-        [DllImport(XZNativeLib.Name)] static extern IntPtr xzlua_record(IntPtr state, uint typeHandle, string a, string b, string c, int floatHfa);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_record_ready(IntPtr state, IntPtr record, int reference);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_record_field(IntPtr state, IntPtr layout, IntPtr record, string name);
-
         internal bool IsRecord(Type type) => type.IsValueType && !type.IsPrimitive && !type.IsGenericType &&
             type.IsLayoutSequential && (!UseInlineVectors || type != typeof(Vector3)) && HasCustomOp(type);
 
@@ -501,7 +482,7 @@ namespace XLua
             try
             {
                 if (!TryGCHandleToUInt32(handle, out uint raw)) return IntPtr.Zero;
-                return row.Record = xzlua_record(state,raw,names[0],names[1],names[2],allFloat ? 1 : 0);
+                return row.Record = XZNativeApi.xzlua_record(state,raw,names[0],names[1],names[2],allFloat ? 1 : 0);
             }
             finally { handle.Free(); }
 #else
@@ -514,7 +495,7 @@ namespace XLua
         {
             var record = Record(state,type);
             if (record == IntPtr.Zero) return;
-            xzlua_record_ready(state,record,reference);
+            XZNativeApi.xzlua_record_ready(state,record,reference);
             if (type == typeof(Vector3)) VectorRecord = record;
         }
 
@@ -523,23 +504,23 @@ namespace XLua
 #if XZLUA_NATIVE_SUPPORTED
             if (!Eligible(type) || field.DeclaringType != type || !SignatureCalls.HasField(field)) return;
             var record = Record(state,field.FieldType);
-            if (record != IntPtr.Zero) xzlua_record_field(state,NewLayout(state,type,mt,cls),record,field.Name);
+            if (record != IntPtr.Zero) XZNativeApi.xzlua_record_field(state,NewLayout(state,type,mt,cls),record,field.Name);
 #endif
         }
 
-        static Element ElementOf(Type type)
+        static XZElement ElementOf(Type type)
         {
-            if (type == typeof(int)) return Element.Int;
-            if (type == typeof(long)) return Element.Long;
-            if (type == typeof(bool)) return Element.Bool;
-            if (type == typeof(float)) return Element.Float;
-            if (type == typeof(double)) return Element.Double;
-            if (type == typeof(string)) return Element.Text;
+            if (type == typeof(int)) return XZElement.Int;
+            if (type == typeof(long)) return XZElement.Long;
+            if (type == typeof(bool)) return XZElement.Bool;
+            if (type == typeof(float)) return XZElement.Float;
+            if (type == typeof(double)) return XZElement.Double;
+            if (type == typeof(string)) return XZElement.Text;
 #if XZLUA_INLINE_VECTORS && !XZLUA_BOXED_VECTORS
-            if (type == typeof(Vector2)) return Element.Vector2;
-            if (type == typeof(Vector3)) return Element.Vector3;
+            if (type == typeof(Vector2)) return XZElement.Vector2;
+            if (type == typeof(Vector3)) return XZElement.Vector3;
 #endif
-            return Element.None;
+            return XZElement.None;
         }
 
         // Vector tags and metatable references are local to the owning LuaEnv.
@@ -550,7 +531,7 @@ namespace XLua
             ref bool replaced = ref (dimensions == 3 ? ref vector3Replaced : ref vector2Replaced);
             ref int tag = ref (dimensions == 3 ? ref vector3Tag : ref vector2Tag);
             if (!UseInlineVectors || replaced) return 0;
-            if (tag == 0) tag = xzlua_vector_tag(state,reference,dimensions);
+            if (tag == 0) tag = XZNativeApi.xzlua_vector_tag(state,reference,dimensions);
             return tag;
         }
 
@@ -567,30 +548,28 @@ namespace XLua
                 vector3Tag = 0;
             }
             if (typeId > 0)
-                xzlua_vector_tag(state, typeId, 0);
+                XZNativeApi.xzlua_vector_tag(state, typeId, 0);
         }
 
         bool WriteVector(IntPtr state, int index, int reference, Vector3 value, int dimensions)
         {
 #if XZLUA_INLINE_VECTORS && !XZLUA_BOXED_VECTORS
             int tag = VectorTag(state,reference,dimensions);
-            return tag != 0 && xzlua_write_vector(state,index,tag,value.x,value.y,value.z) != 0;
+            return tag != 0 && XZNativeApi.xzlua_write_vector(state,index,tag,value.x,value.y,value.z) != 0;
 #else
             return false;
 #endif
         }
 
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_invalidate_codecs(IntPtr state);
-
         partial void OnCodecChanged()
         {
             if (AllowFastVm && luaEnv != null && luaEnv.rawL != IntPtr.Zero)
-                xzlua_invalidate_codecs(luaEnv.rawL);
+                XZNativeApi.xzlua_invalidate_codecs(luaEnv.rawL);
         }
 
         internal static void RetireLayout(IntPtr state, int index, bool finalizing)
         {
-            xzlua_detach(state,index,finalizing ? 1 : 0);
+            XZNativeApi.xzlua_detach(state,index,finalizing ? 1 : 0);
         }
 
 #if XZLUA_NATIVE_SUPPORTED
@@ -598,7 +577,6 @@ namespace XLua
         // Keep the exact CLR string strongly reachable for every borrowed
         // pointer in this environment. The host owns the matching Lua strings.
         readonly string[] texts = new string[64];
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_keep_text(IntPtr state, uint handle);
         partial void ObserveField<T>(IntPtr state,T value)
         {
             if (typeof(T)!=typeof(string) || !allowNativeCalls) return;
@@ -608,7 +586,7 @@ namespace XLua
             try
             {
                 if (!TryGCHandleToUInt32(handle, out uint raw)) return;
-                int slot=xzlua_keep_text(state,raw);
+                int slot=XZNativeApi.xzlua_keep_text(state,raw);
                 if (slot>=0) texts[slot]=text;
             }
             finally { handle.Free(); }
@@ -623,7 +601,7 @@ namespace XLua
             try
             {
                 if (!TryGCHandleToUInt32(handle, out uint raw)) return IntPtr.Zero;
-                return row.Layout = xzlua_layout(state,raw,mt,cls);
+                return row.Layout = XZNativeApi.xzlua_layout(state,raw,mt,cls);
             }
             finally { handle.Free(); }
         }
@@ -634,7 +612,7 @@ namespace XLua
         void IndexLayout(IntPtr state, IntPtr plan, Type element, bool list)
         {
             if (plan == IntPtr.Zero) return;
-            Element kind = ElementOf(element);
+            XZElement kind = ElementOf(element);
             int tag = 0;
             IntPtr record = IntPtr.Zero;
             if (!UseInlineVectors && element == typeof(Vector3))
@@ -642,17 +620,17 @@ namespace XLua
                 record = Record(state,element);
                 if (record == IntPtr.Zero) return;
                 tag = GetTypeId(state,element);
-                xzlua_record_ready(state,record,tag);
-                kind = Element.Vector3;
+                XZNativeApi.xzlua_record_ready(state,record,tag);
+                kind = XZElement.Vector3;
             }
-            else if (kind == Element.None) return;
-            else if (kind == Element.Vector2 || kind == Element.Vector3)
+            else if (kind == XZElement.None) return;
+            else if (kind == XZElement.Vector2 || kind == XZElement.Vector3)
             {
                 if (!HasCustomOp(element)) return;
-                tag = VectorTag(state,GetTypeId(state,element),kind == Element.Vector3 ? 3 : 2);
+                tag = VectorTag(state,GetTypeId(state,element),kind == XZElement.Vector3 ? 3 : 2);
                 if (tag == 0) return;
             }
-            xzlua_index_plan(plan,kind,list ? 1 : 0,tag,record);
+            XZNativeApi.xzlua_index_plan(plan,kind,list ? 1 : 0,tag,record);
         }
 #endif
         internal void LayoutField(IntPtr state, Type type, int mt, int cls, string name, FieldInfo field,
@@ -663,21 +641,21 @@ namespace XLua
                 field.IsLiteral || field.IsDefined(typeof(ThreadStaticAttribute),false) ||
                 (field.IsPublic && !SignatureCalls.HasField(field))) return;
             var element = ElementOf(field.FieldType);
-            if (element == Element.None || (element == Element.Text && (!field.IsPublic || field.IsStatic) ||
-                (element == Element.Vector2 || element == Element.Vector3) && !HasCustomOp(field.FieldType))) return;
+            if (element == XZElement.None || (element == XZElement.Text && (!field.IsPublic || field.IsStatic) ||
+                (element == XZElement.Vector2 || element == XZElement.Vector3) && !HasCustomOp(field.FieldType))) return;
             if (HasCustomCaster(field.FieldType)) writable = false;
 #if XZLUA_FRESH_STRINGS
-            if (element == Element.Text) writable = false;
+            if (element == XZElement.Text) writable = false;
 #endif
             PublishField(state,type,mt,cls,name,field.Name,element,field.IsStatic,writable && !field.IsInitOnly);
 #endif
         }
 
 #if XZLUA_NATIVE_SUPPORTED
-        void PublishField(IntPtr state,Type type,int mt,int cls,string name,string member,Element element,bool shared,bool write)
+        void PublishField(IntPtr state,Type type,int mt,int cls,string name,string member,XZElement element,bool shared,bool write)
         {
             var plan = NewLayout(state,type,mt,cls);
-            if (plan != IntPtr.Zero) xzlua_field(plan,name,member,element,shared ? 1 : 0,write ? 1 : 0);
+            if (plan != IntPtr.Zero) XZNativeApi.xzlua_field(plan,name,member,element,shared ? 1 : 0,write ? 1 : 0);
         }
 #endif
 
@@ -686,7 +664,7 @@ namespace XLua
 #if XZLUA_NATIVE_SUPPORTED
             var element = ElementOf(fieldType);
 #if XZLUA_FRESH_STRINGS
-            if (element == Element.Text) write = false;
+            if (element == XZElement.Text) write = false;
 #endif
             PublishField(state,type,mt,cls,name,name,element,false,write);
 #endif
@@ -710,8 +688,8 @@ namespace XLua
         internal void FinishLayout(IntPtr state, Type type, int mt, int cls, int methods, bool indexed)
         {
             var kind = ElementOf(type);
-            if (UseInlineVectors && (kind == Element.Vector2 || kind == Element.Vector3))
-                xzlua_vector_class(state,cls,kind == Element.Vector3 ? 3 : 2);
+            if (UseInlineVectors && (kind == XZElement.Vector2 || kind == XZElement.Vector3))
+                XZNativeApi.xzlua_vector_class(state,cls,kind == XZElement.Vector3 ? 3 : 2);
 #if XZLUA_NATIVE_SUPPORTED
             if (type == typeof(UnityEngine.Transform) ||
                 (Eligible(type) && (!type.Assembly.Equals(typeof(string).Assembly) || type==typeof(Dictionary<string,int>))))
@@ -719,7 +697,7 @@ namespace XLua
             if (indexed && type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>))
                 IndexLayout(state,NewLayout(state,type,mt,cls),type.GetGenericArguments()[0],true);
             if (registrations.TryGetValue(type,out var row) && row.Layout != IntPtr.Zero)
-                xzlua_publish_class(state,row.Layout,methods);
+                XZNativeApi.xzlua_publish_class(state,row.Layout,methods);
 #endif
         }
 
@@ -739,28 +717,13 @@ namespace XLua
             try
             {
                 if (TryGCHandleToUInt32(handle, out uint raw))
-                    xzlua_attach(state,plan,raw,key);
+                    XZNativeApi.xzlua_attach(state,plan,raw,key);
             }
             finally { handle.Free(); }
 #endif
         }
 
 #if XZLUA_NATIVE_SUPPORTED
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_init(IntPtr state, uint boxHandle, int cacheRef, uint unityTypeHandle);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_pool_shutdown(IntPtr state);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_find(IntPtr state);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_try_push_cached(IntPtr state);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_remove(IntPtr state, int index, int collectReverse);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_replace(IntPtr state, int index, int clearReverse);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_pool_trim(IntPtr state);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_install_import_type(IntPtr state);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_types_init(IntPtr state, IntPtr objectTypeHandle, IntPtr runtimeTypeClassHandle, string primaryAssembly, int freshStrings);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_types_exclude(IntPtr state, IntPtr runtimeTypeHandle);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_find_native_type(IntPtr state, IntPtr runtimeTypeHandle, int allowCreate, out IntPtr layout);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_push_native_cls(IntPtr state, int typeId);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_adopt_native_type(IntPtr state, int typeId);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_type_by_id(IntPtr state, int typeId);
-
         static readonly LuaDLL.lua_CSFunction materializeCallback = MaterializeNativeType;
         object[] bridgeBox;
         GCHandle bridgeBoxHandle;
@@ -782,7 +745,7 @@ namespace XLua
                 if (TryGCHandleToUInt32(bridgeBoxHandle, out uint rawBox) &&
                     TryGCHandleToUInt32(unityHandle, out uint rawUnity))
                 {
-                    ok = xzlua_pool_init(state, rawBox, cacheRef, rawUnity) != 0;
+                    ok = XZNativeApi.xzlua_pool_init(state, rawBox, cacheRef, rawUnity) != 0;
                 }
             }
             catch (EntryPointNotFoundException) { ok = false; }
@@ -811,7 +774,7 @@ namespace XLua
         internal void InstallNativeImport(IntPtr state)
         {
             if (!NativePoolActive) return;
-            try { xzlua_install_import_type(state); }
+            try { XZNativeApi.xzlua_install_import_type(state); }
             catch (EntryPointNotFoundException) {}
         }
 
@@ -840,7 +803,7 @@ namespace XLua
 #endif
             try
             {
-                nativeTypesActive = xzlua_types_init(state, typeof(object).TypeHandle.Value,
+                nativeTypesActive = XZNativeApi.xzlua_types_init(state, typeof(object).TypeHandle.Value,
                     typeof(object).GetType().TypeHandle.Value, primaryAsm, freshStrings) != 0;
             }
             catch (EntryPointNotFoundException) { nativeTypesActive = false; }
@@ -851,7 +814,7 @@ namespace XLua
         internal void ExcludeNativeType(IntPtr state, Type type)
         {
             if (!NativePoolActive || type == null || state == IntPtr.Zero) return;
-            try { xzlua_types_exclude(state, type.TypeHandle.Value); }
+            try { XZNativeApi.xzlua_types_exclude(state, type.TypeHandle.Value); }
             catch (EntryPointNotFoundException) {}
         }
 
@@ -859,7 +822,7 @@ namespace XLua
         {
             if (!NativePoolActive) return false;
             bridgeBox[0] = obj;
-            try { return xzlua_pool_try_push_cached(state) != 0; }
+            try { return XZNativeApi.xzlua_pool_try_push_cached(state) != 0; }
             finally { bridgeBox[0] = null; }
         }
 
@@ -867,7 +830,7 @@ namespace XLua
         {
             if (!NativePoolActive) return -1;
             bridgeBox[0] = obj;
-            try { return xzlua_pool_find(state); }
+            try { return XZNativeApi.xzlua_pool_find(state); }
             finally { bridgeBox[0] = null; }
         }
 
@@ -879,7 +842,7 @@ namespace XLua
         internal bool CollectNativeObject(int index)
         {
             if (!NativePoolActive) return false;
-            int found = xzlua_pool_remove(luaEnv.rawL, index, 1);
+            int found = XZNativeApi.xzlua_pool_remove(luaEnv.rawL, index, 1);
             object o = bridgeBox[0];
             bridgeBox[0] = null;
             objects.ClearNativePublisher(index);
@@ -892,7 +855,7 @@ namespace XLua
         {
             if (!NativePoolActive) return false;
             bridgeBox[0] = null;
-            int replaced = xzlua_pool_replace(luaEnv.rawL, index, 1);
+            int replaced = XZNativeApi.xzlua_pool_replace(luaEnv.rawL, index, 1);
             object o = bridgeBox[0];
             bridgeBox[0] = null;
             objects.ClearNativePublisher(index);
@@ -909,7 +872,7 @@ namespace XLua
                 !privateAccessibleFlags.ContainsKey(type) && !HasAnyCustomCaster &&
                 !custom_push_funcs.ContainsKey(type) && !custom_get_funcs.ContainsKey(type) &&
                 (InternalGlobals.extensionMethodMap == null || !InternalGlobals.extensionMethodMap.ContainsKey(type))) ? 1 : 0;
-            typeId = xzlua_find_native_type(state, type.TypeHandle.Value, allowCreate, out var plan);
+            typeId = XZNativeApi.xzlua_find_native_type(state, type.TypeHandle.Value, allowCreate, out var plan);
             if (typeId <= 0) return false;
             var row = GetOrAddRegistration(type);
             if (row.Adopting) return true;
@@ -922,7 +885,7 @@ namespace XLua
         internal Type TryNativeTypeById(IntPtr state, int typeId)
         {
             if (!nativeTypesActive) return null;
-            if (xzlua_type_by_id(state, typeId) == 0) return null;
+            if (XZNativeApi.xzlua_type_by_id(state, typeId) == 0) return null;
             var type = bridgeBox[0] as Type;
             bridgeBox[0] = null;
             return type;
@@ -942,7 +905,7 @@ namespace XLua
                 // CS[type], cls.UnderlyingSystemType, and clsMeta.__index/__newindex.
                 // Commit row.Id / row.Loaded / typeMap ONLY after native adoption succeeds.
                 Push(state, type);
-                if (xzlua_push_native_cls(state, typeId) == 0) Utils.LoadCSTable(state, type);
+                if (XZNativeApi.xzlua_push_native_cls(state, typeId) == 0) Utils.LoadCSTable(state, type);
                 LuaDLL.Lua.lua_newtable(state); // cls_getter (upvalue 1 of cls_indexer)
                 LuaDLL.Lua.lua_pushvalue(state, -2); // cls_field (upvalue 2 of cls_indexer, never nil!)
                 Push(state, type.BaseType);
@@ -954,7 +917,7 @@ namespace XLua
                 LuaDLL.Lua.xlua_pushasciistring(state, Utils.LuaClassNewIndexsFieldName);
                 LuaDLL.Lua.lua_rawget(state, LuaIndexes.LUA_REGISTRYINDEX);
                 LuaDLL.Lua.gen_cls_newindexer(state);
-                if (xzlua_adopt_native_type(state, typeId) != 0)
+                if (XZNativeApi.xzlua_adopt_native_type(state, typeId) != 0)
                 {
                     row.Id = typeId;
                     row.Status = LoadStatus.Ready;
@@ -992,7 +955,7 @@ namespace XLua
             // finalizer triggered during callMaterialize can never clobber bridgeBox[0].
             var type = TryNativeTypeById(state, typeId);
             if (type == null) return LuaDLL.Lua.luaL_error(state, "missing native CLR type");
-            xzlua_find_native_type(state, type.TypeHandle.Value, 0, out var plan);
+            XZNativeApi.xzlua_find_native_type(state, type.TypeHandle.Value, 0, out var plan);
             AdoptNativeRegistration(state, type, typeId, plan);
             switch (op)
             {
@@ -1051,7 +1014,7 @@ namespace XLua
         partial void TrimNativeIdentities(ref bool handled)
         {
             if (!NativePoolActive) return;
-            xzlua_pool_trim(luaEnv.rawL);
+            XZNativeApi.xzlua_pool_trim(luaEnv.rawL);
             handled = true;
         }
 
@@ -1096,15 +1059,6 @@ namespace XLua
     public partial class ObjectPool
     {
 #if XZLUA_NATIVE_SUPPORTED
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_add(IntPtr state, int trackReverse, int managedCleanup);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_get(IntPtr state, int index);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_replace(IntPtr state, int index, int clearReverse);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_remove(IntPtr state, int index, int collectReverse);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_pool_mark_cleanup(IntPtr state, int index);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_pool_clear(IntPtr state);
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_retire_slot(IntPtr state, int cacheRef, int slot);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_pool_check_next(IntPtr state, int checkPos, int maxCheck, out int nextPos, out int scanned);
-
         IntPtr nativeState;
         IntPtr retireState;
         int retireCacheRef;
@@ -1115,7 +1069,7 @@ namespace XLua
         {
             try
             {
-                xzlua_retire_slot(state, cacheRef, -1);
+                XZNativeApi.xzlua_retire_slot(state, cacheRef, -1);
                 return true;
             }
             catch (EntryPointNotFoundException) { return false; }
@@ -1146,7 +1100,7 @@ namespace XLua
         partial void RetireNativeSlot(int index)
         {
             if (retireState != IntPtr.Zero && retireCacheRef > 0)
-                xzlua_retire_slot(retireState, retireCacheRef, index);
+                XZNativeApi.xzlua_retire_slot(retireState, retireCacheRef, index);
         }
 
         internal void ClearNativePublisher(int index)
@@ -1158,7 +1112,7 @@ namespace XLua
         {
             nativeBox[0] = obj;
             int idx;
-            try { idx = xzlua_pool_add(nativeState, trackReverse ? 1 : 0, managedCleanup ? 1 : 0); }
+            try { idx = XZNativeApi.xzlua_pool_add(nativeState, trackReverse ? 1 : 0, managedCleanup ? 1 : 0); }
             finally { nativeBox[0] = null; }
             if (idx < 0) throw new OutOfMemoryException("XZLua native object pool allocation failed.");
             return idx;
@@ -1172,7 +1126,7 @@ namespace XLua
             {
                 publisher = new WeakReference(Get(index));
                 nativePublishers[index] = publisher;
-                xzlua_pool_mark_cleanup(nativeState, index);
+                XZNativeApi.xzlua_pool_mark_cleanup(nativeState, index);
             }
             return true;
         }
@@ -1184,14 +1138,14 @@ namespace XLua
             int pos = checkPos;
             while (remaining > 0)
             {
-                int slot = xzlua_pool_check_next(nativeState, pos, remaining, out int next, out int scanned);
+                int slot = XZNativeApi.xzlua_pool_check_next(nativeState, pos, remaining, out int next, out int scanned);
                 if (slot < 0) { nextPos = next; return true; }
                 object current = nativeBox[0];
                 nativeBox[0] = null;
                 if (current != null && !checker(current))
                 {
                     nativeBox[0] = null;
-                    xzlua_pool_replace(nativeState, slot, 1);
+                    XZNativeApi.xzlua_pool_replace(nativeState, slot, 1);
                     nativeBox[0] = null;
                     nativePublishers?.Remove(slot);
                 }
@@ -1206,7 +1160,7 @@ namespace XLua
         {
             if (nativeState == IntPtr.Zero) return;
             handled = true;
-            xzlua_pool_clear(nativeState);
+            XZNativeApi.xzlua_pool_clear(nativeState);
             nativePublishers = null;
         }
 
@@ -1215,7 +1169,7 @@ namespace XLua
             if (nativeState == IntPtr.Zero) return;
             handled = true;
             nativeBox[0] = obj;
-            try { result = xzlua_pool_add(nativeState, 0, 0); }
+            try { result = XZNativeApi.xzlua_pool_add(nativeState, 0, 0); }
             finally { nativeBox[0] = null; }
             if (result < 0) throw new OutOfMemoryException("XZLua native object pool allocation failed.");
         }
@@ -1224,7 +1178,7 @@ namespace XLua
         {
             if (nativeState == IntPtr.Zero) return;
             handled = true;
-            if (xzlua_pool_get(nativeState, index) != 0)
+            if (XZNativeApi.xzlua_pool_get(nativeState, index) != 0)
             {
                 result = nativeBox[0];
                 nativeBox[0] = null;
@@ -1235,7 +1189,7 @@ namespace XLua
         {
             if (nativeState == IntPtr.Zero) return;
             handled = true;
-            if (xzlua_pool_get(nativeState, index) != 0)
+            if (XZNativeApi.xzlua_pool_get(nativeState, index) != 0)
             {
                 obj = nativeBox[0];
                 nativeBox[0] = null;
@@ -1250,7 +1204,7 @@ namespace XLua
             nativeBox[0] = obj;
             try
             {
-                if (xzlua_pool_replace(nativeState, index, 1) != 0)
+                if (XZNativeApi.xzlua_pool_replace(nativeState, index, 1) != 0)
                     old = nativeBox[0];
             }
             finally { nativeBox[0] = null; }
@@ -1261,7 +1215,7 @@ namespace XLua
         {
             if (nativeState == IntPtr.Zero) return;
             handled = true;
-            if (xzlua_pool_remove(nativeState, index, 0) != 0)
+            if (XZNativeApi.xzlua_pool_remove(nativeState, index, 0) != 0)
             {
                 old = nativeBox[0];
                 nativeBox[0] = null;

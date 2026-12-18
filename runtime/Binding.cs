@@ -5,6 +5,7 @@
 #error XZLua runtime (com.funplus.xzlua) targets Unity and does not support XLUA_GENERAL. Only Editor/Hotfix.cs supports standalone XLUA_GENERAL compilation for XLuaHotfixInject.exe.
 #endif
 using System;
+using System.Globalization;
 using System.Reflection;
 using Lua = XLua.LuaDLL.Lua;
 
@@ -139,6 +140,9 @@ namespace XLua
     {
         // -1 also covers optional arguments and params whose arity varies.
         internal int FixedTop { get; private set; } = -1;
+        internal int FixedParamCount => paramsType != null ? inputTypes.Length - 1 : inputTypes.Length;
+        internal bool AcceptsArity(int top) =>
+            FixedTop >= 0 ? top == FixedTop : (top >= MinTop && top <= MaxTop);
         // The matcher consumes only input slots. Counting from the last
         // required input also handles optional inputs followed by params.
         internal int MaxTop => paramsType != null ? int.MaxValue : luaStackPosStart - 1 + inputTypes.Length;
@@ -349,10 +353,12 @@ namespace XLua
         // while every double with |d| < 2^96 fits within decimal.MinValue..decimal.MaxValue.
         const double DecimalOverflowBound = 79228162514264337593543950336.0;
 
-        static int Cost(IntPtr L, int index, Type type, ObjectTranslator translator, out bool impossible, out bool lossy)
+        static int Cost(IntPtr L, int index, Type type, ObjectTranslator translator,
+            out bool impossible, out bool lossy, out bool inexactFloat)
         {
             impossible = false;
             lossy = false;
+            inexactFloat = false;
             type = Nullable.GetUnderlyingType(type) ?? type;
             if (type == typeof(object)) return 8;
             if (Lua.lua_isnil(L, index)) return 0;
@@ -372,12 +378,21 @@ namespace XLua
                             return 6;
                         }
                         if ((double)(float)d != d)
+                        {
+                            inexactFloat = true;
                             return 5;
+                        }
                     }
                     return 1;
                 }
                 long n = Lua.lua_toint64(L, index);
-                return (long)(float)n != n ? 5 : 2;
+                float fn = (float)n;
+                if (fn >= 9223372036854775808.0f || (long)fn != n)
+                {
+                    inexactFloat = true;
+                    return 5;
+                }
+                return 2;
             }
             if (type == typeof(decimal))
             {
@@ -546,6 +561,118 @@ namespace XLua
                    (tag == LuaTypes.LUA_TSTRING && ReferenceEquals(checkArray[i], ObjectCheckers.Number));
         }
 
+        static bool IsRelaxedInteger(Type core) =>
+            core == typeof(int) || core == typeof(long) || core == typeof(uint) || core == typeof(ulong) ||
+            core == typeof(short) || core == typeof(ushort) || core == typeof(byte) || core == typeof(sbyte) ||
+            core == typeof(char);
+
+        static bool IsRelaxedFloat(Type core) =>
+            core == typeof(float) || core == typeof(double);
+
+        bool CanCoerceRelaxed(IntPtr L, int pos, Type targetType, bool present)
+        {
+            if (targetType == null) return false;
+            if (!present || Lua.lua_isnil(L, pos))
+            {
+                return targetType == typeof(bool) || targetType == typeof(string) ||
+                       !targetType.IsValueType() || Nullable.GetUnderlyingType(targetType) != null ||
+                       targetType.IsPrimitive();
+            }
+            var tag = Lua.lua_type(L, pos);
+            var core = Nullable.GetUnderlyingType(targetType) ?? targetType;
+            if (core == typeof(bool)) return true;
+            if (targetType == typeof(string) && tag == LuaTypes.LUA_TNUMBER) return true;
+            if (tag == LuaTypes.LUA_TSTRING)
+            {
+                if (IsRelaxedFloat(core))
+                {
+                    string s = Lua.lua_tostring(L, pos);
+                    return s != null && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double dv) && !double.IsNaN(dv);
+                }
+                if (IsRelaxedInteger(core))
+                {
+                    string s = Lua.lua_tostring(L, pos);
+                    if (s == null) return false;
+                    return core == typeof(ulong)
+                        ? ulong.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+                        : long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
+                }
+                if (typeof(UnityEngine.Object).IsAssignableFrom(targetType))
+                {
+                    IntPtr ptr = Lua.lua_tolstring(L, pos, out IntPtr len);
+                    return ptr != IntPtr.Zero && len == IntPtr.Zero;
+                }
+            }
+            if (core.IsEnum() && !(tag == LuaTypes.LUA_TUSERDATA && translator.HasCustomOp(core)) &&
+                ObjectCasters.CanReadEnumKey(L, pos, core))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        internal bool TryMatchRelaxed(IntPtr L, int top, bool allowArityAdjust, out int adjustedTop)
+        {
+            adjustedTop = top;
+            if (targetNeeded)
+            {
+                if (top < 1) return false;
+                if (!(targetType.IsValueType() || typeof(Delegate).IsAssignableFrom(targetType)))
+                {
+                    if (!targetType.IsInstanceOfType(translator.SafeGetCSObj(L, 1))) return false;
+                }
+                else
+                {
+                    var receiverCheck = translator.objectCheckers.GetChecker(targetType);
+                    if (receiverCheck == null || !receiverCheck(L, 1)) return false;
+                }
+            }
+            if (allowArityAdjust)
+            {
+                if (FixedTop >= 0) adjustedTop = FixedTop;
+                else if (top < MinTop) adjustedTop = MinTop;
+                else if (top > MaxTop) adjustedTop = MaxTop;
+            }
+            else if (!AcceptsArity(top))
+            {
+                return false;
+            }
+
+            int pos = luaStackPosStart;
+            for (int i = 0; i < checkArray.Length; ++i)
+            {
+                bool rest = i == checkArray.Length - 1 && paramsType != null;
+                if (pos > adjustedTop)
+                {
+                    if (!rest && (!HasDefalutValue || !isOptionalArray[i])) return false;
+                    continue;
+                }
+                if (rest && pos <= top && TryGetDirectParamsArray(L, pos, adjustedTop, out _))
+                {
+                    ++pos;
+                    continue;
+                }
+                do
+                {
+                    bool present = pos <= top;
+                    if (present)
+                    {
+                        var input = inputTypes[i];
+                        if (!(packed[i] && translator.GetTypeOf(L, pos) == input) &&
+                            !checkArray[i](L, pos) &&
+                            !CanCoerceRelaxed(L, pos, input, true))
+                            return false;
+                    }
+                    else if (!CanCoerceRelaxed(L, pos, inputTypes[i], false))
+                    {
+                        return false;
+                    }
+                    ++pos;
+                } while (rest && pos <= adjustedTop);
+            }
+            return pos == adjustedTop + 1;
+        }
+
         static int ReferenceConversionCost(Type actual, Type target)
         {
             if (actual == target) return 0;
@@ -562,8 +689,10 @@ namespace XLua
 
         internal struct MatchRank
         {
+            internal int ConsumedInputs;
             internal int Impossible;
             internal int Lossy;
+            internal int InexactFloat;
             internal int Coerced;
             internal int Expanded;
             internal int Omitted;
@@ -599,13 +728,14 @@ namespace XLua
                     return ReferenceConversionCost(arr.GetType().GetElementType(), paramsType);
                 return 0;
             }
-            return Cost(L, slot, EffectiveParamType(argIndex, directParams), translator, out _, out _);
+            return Cost(L, slot, EffectiveParamType(argIndex, directParams), translator, out _, out _, out _);
         }
 
         internal static bool IsBetterMatch(IntPtr L, int top,
             OverloadMethodWrap cand, in MatchRank candRank,
             OverloadMethodWrap best, in MatchRank bestRank)
         {
+            if (candRank.ConsumedInputs != bestRank.ConsumedInputs) return candRank.ConsumedInputs > bestRank.ConsumedInputs;
             if (candRank.Impossible != bestRank.Impossible) return candRank.Impossible < bestRank.Impossible;
             if (candRank.Lossy != bestRank.Lossy) return candRank.Lossy < bestRank.Lossy;
             if (candRank.Coerced != bestRank.Coerced) return candRank.Coerced < bestRank.Coerced;
@@ -649,8 +779,11 @@ namespace XLua
                 if (candBetter != bestBetter) return candBetter;
             }
 
+            if (candRank.InexactFloat != bestRank.InexactFloat) return candRank.InexactFloat < bestRank.InexactFloat;
             if (candRank.Expanded != bestRank.Expanded) return candRank.Expanded < bestRank.Expanded;
             if (candRank.Omitted != bestRank.Omitted) return candRank.Omitted < bestRank.Omitted;
+            if (candRank.Expanded != 0 && cand.FixedParamCount != best.FixedParamCount)
+                return cand.FixedParamCount > best.FixedParamCount;
             return candRank.Score < bestRank.Score;
         }
 
@@ -662,6 +795,7 @@ namespace XLua
             matchRank = default;
             int pos = luaStackPosStart, cost = 0;
             if (top < pos - 1) return -1;
+            matchRank.ConsumedInputs = top - (pos - 1);
             // Only fold a fixed plan whose actual checkers are all the built-in
             // numeric checker. Zero is the best rank, including for tied overloads.
             if (numbersOnly && top == FixedTop)
@@ -722,9 +856,10 @@ namespace XLua
                     {
                         if (Lua.lua_isnil(L, pos) || Nullable.GetUnderlyingType(inputTypes[i]) != null)
                             matchRank.HasNilOrNullable = true;
-                        cost += Cost(L, pos, inputTypes[i], translator, out bool argImpossible, out bool argLossy);
+                        cost += Cost(L, pos, inputTypes[i], translator, out bool argImpossible, out bool argLossy, out bool argInexactFloat);
                         if (argImpossible) ++matchRank.Impossible;
                         if (argLossy) ++matchRank.Lossy;
+                        if (argInexactFloat) ++matchRank.InexactFloat;
                     }
                     ++pos;
                 } while (rest && pos <= top);
@@ -751,7 +886,7 @@ namespace XLua
                 return false;
             if (rank)
             {
-                keyScore = Cost(L, keyPos, inputTypes[0], translator, out bool kImp, out bool kLossy);
+                keyScore = Cost(L, keyPos, inputTypes[0], translator, out bool kImp, out bool kLossy, out _);
                 if (kImp) keyImpossible = 1;
                 if (kLossy) keyLossy = 1;
             }
@@ -773,7 +908,7 @@ namespace XLua
 
         internal static int KeyRankCost(IntPtr L, int keyPos, Type keyType, ObjectTranslator translator, out int keyImpossible, out int keyLossy)
         {
-            int score = Cost(L, keyPos, keyType, translator, out bool kImp, out bool kLossy);
+            int score = Cost(L, keyPos, keyType, translator, out bool kImp, out bool kLossy, out _);
             keyImpossible = kImp ? 1 : 0;
             keyLossy = kLossy ? 1 : 0;
             return score;
@@ -961,8 +1096,35 @@ namespace XLua
                 values = default;
             }
             var selected = BestMatch(L, top, CandidateCount > 1, true, ref values);
-            if (selected != null) Lua.lua_settop(L, selected.FixedTop);
-            return selected;
+            if (selected != null)
+            {
+                Lua.lua_settop(L, selected.FixedTop);
+                return selected;
+            }
+            if (IsIndexer) return null;
+            var ownerTranslator = Candidate(0).OwnerTranslator;
+            if (ownerTranslator == null || ownerTranslator.luaEnv.StrictParams) return null;
+            if (CandidateCount == 1)
+            {
+                var only = Candidate(0);
+                if (only.TryMatchRelaxed(L, top, true, out int targetTop))
+                {
+                    if (targetTop != top) Lua.lua_settop(L, targetTop);
+                    return only;
+                }
+                return null;
+            }
+            OverloadMethodWrap unique = null;
+            for (int i = 0; i < CandidateCount; ++i)
+            {
+                var cand = Candidate(i);
+                if (!cand.AcceptsArity(top)) continue;
+                if (unique != null) return null;
+                unique = cand;
+            }
+            if (unique != null && unique.TryMatchRelaxed(L, top, false, out _))
+                return unique;
+            return null;
         }
 
         OverloadMethodWrap SelectInputs(IntPtr L, int top, ref SignatureCalls.Inputs values)
@@ -1021,8 +1183,9 @@ namespace XLua
                         values = matched;
                     selected = candidate;
                     bestRank = candRank;
-                    if (!rank || (candRank.Impossible == 0 && candRank.Lossy == 0 && candRank.Coerced == 0 &&
-                        candRank.Expanded == 0 && candRank.Omitted == 0 && candRank.Score == 0 && !candRank.HasNilOrNullable))
+                    if (!trailing && (!rank || (candRank.Impossible == 0 && candRank.Lossy == 0 && candRank.InexactFloat == 0 &&
+                        candRank.Coerced == 0 && candRank.Expanded == 0 && candRank.Omitted == 0 &&
+                        candRank.Score == 0 && !candRank.HasNilOrNullable)))
                         break;
                 }
                 if (candidate.ReusesInputs) matched = default;

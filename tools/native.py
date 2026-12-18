@@ -14,6 +14,15 @@ ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT/'native'
 TARGETS = ('win64', 'macos-universal', 'android-arm64', 'android-x86_64', 'ios-arm64', 'ps5')
 RESTRICTED_LUA_FILES = {'liolib.c', 'liolib.cpp', 'loslib.c', 'loslib.cpp'}
+COMPAT51_DEFS = (
+    'XZLUA_COMPAT_5_1',
+    'LUA_COMPAT_UNPACK',
+    'LUA_COMPAT_LOADERS',
+    'LUA_COMPAT_LOG10',
+    'LUA_COMPAT_LOADSTRING',
+    'LUA_COMPAT_MAXN',
+    'LUA_COMPAT_MATHLIB',
+)
 
 HOT_NAMES = {
     'lvm.cpp', 'lvm.c', 'ldo.cpp', 'ldo.c', 'ltable.cpp', 'ltable.c',
@@ -94,7 +103,7 @@ def standard_lua():
     return source, config
 
 
-def standard_sources(out):
+def standard_sources(out, *, compat51=False):
     source, config = standard_lua()
     (out/'luaconf.h').write_text(config, encoding='utf8', newline='\n')
     # Keep the pinned source tree immutable. Share the exact xLua finalizer
@@ -121,10 +130,18 @@ def standard_sources(out):
     gc = gc.replace(hook, hook+'\n#include "finalizer.h"')
     (out/'lgc.c').write_text(gc, encoding='utf8', newline='\n')
     vm = standard_dispatch((source/'lvm.c').read_text('utf8'))
+    if compat51:
+        vm = patch_compat51_lvm(vm)
     (out/'lvm.c').write_text(vm, encoding='utf8', newline='\n')
     lobj = patch_safe_shr_object((source/'lobject.c').read_text('utf8'))
     (out/'lobject.c').write_text(lobj, encoding='utf8', newline='\n')
-    return source, [out/p.name if p.name in ('lgc.c', 'lvm.c', 'lobject.c') else p for p in sorted(source.glob('*.c'))]
+    staged_names = {'lgc.c', 'lvm.c', 'lobject.c'}
+    if compat51:
+        (out/'ltablib.c').write_text(patch_compat51_ltablib((source/'ltablib.c').read_text('utf8')), encoding='utf8', newline='\n')
+        (out/'lauxlib.c').write_text(patch_compat51_lauxlib((source/'lauxlib.c').read_text('utf8')), encoding='utf8', newline='\n')
+        (out/'linit.c').write_text(patch_compat51_linit((source/'linit.c').read_text('utf8'), is_cpp=False), encoding='utf8', newline='\n')
+        staged_names.update(('ltablib.c', 'lauxlib.c', 'linit.c'))
+    return source, [out/p.name if p.name in staged_names else p for p in sorted(source.glob('*.c'))]
 
 
 def patch_safe_shr_object(src):
@@ -683,22 +700,217 @@ def xlua_strict_uint64_parse(src):
     return src.replace(old, new)
 
 
-def _collect_sources(out, *, standard, posix, luasocket=True):
+def xlua_bom_loadbuffer(src):
+    """Skip a leading UTF-8 BOM (EF BB BF) inside native xluaL_loadbuffer (zero C# copy)."""
+    old = (
+        'LUALIB_API int xluaL_loadbuffer (lua_State *L, const char *buff, int size,\n'
+        '                                const char *name) {\n'
+        '\treturn luaL_loadbuffer(L, buff, size, name);\n'
+        '}'
+    )
+    new = (
+        'LUALIB_API int xluaL_loadbuffer (lua_State *L, const char *buff, int size,\n'
+        '                                const char *name) {\n'
+        '\tif (buff != NULL && size >= 3 &&\n'
+        '\t    (unsigned char)buff[0] == 0xEF &&\n'
+        '\t    (unsigned char)buff[1] == 0xBB &&\n'
+        '\t    (unsigned char)buff[2] == 0xBF) {\n'
+        '\t\tbuff += 3;\n'
+        '\t\tsize -= 3;\n'
+        '\t}\n'
+        '\treturn luaL_loadbuffer(L, buff, size, name);\n'
+        '}'
+    )
+    if src.count(old) != 1:
+        raise ValueError('unexpected xlua.c xluaL_loadbuffer')
+    return src.replace(old, new)
+
+
+def patch_compat51_lvm(src):
+    """Apply Lua 5.1 table __eq semantics under -DXZLUA_COMPAT_5_1 (both tables must share the same __eq)."""
+    old = (
+        '    case LUA_TTABLE: {\n'
+        '      if (hvalue(t1) == hvalue(t2)) return 1;\n'
+        '      else if (L == NULL) return 0;\n'
+        '      tm = fasttm(L, hvalue(t1)->metatable, TM_EQ);\n'
+        '      if (tm == NULL)\n'
+        '        tm = fasttm(L, hvalue(t2)->metatable, TM_EQ);\n'
+        '      break;  /* will try TM */\n'
+        '    }'
+    )
+    new = (
+        '    case LUA_TTABLE: {\n'
+        '      if (hvalue(t1) == hvalue(t2)) return 1;\n'
+        '      else if (L == NULL) return 0;\n'
+        '      tm = fasttm(L, hvalue(t1)->metatable, TM_EQ);\n'
+        '#if defined(XZLUA_COMPAT_5_1)\n'
+        '      if (tm != NULL) {\n'
+        '        const TValue *tm2 = fasttm(L, hvalue(t2)->metatable, TM_EQ);\n'
+        '        if (tm2 == NULL || !luaV_rawequalobj(tm, tm2))\n'
+        '          return 0;\n'
+        '      }\n'
+        '#else\n'
+        '      if (tm == NULL)\n'
+        '        tm = fasttm(L, hvalue(t2)->metatable, TM_EQ);\n'
+        '#endif\n'
+        '      break;  /* will try TM */\n'
+        '    }'
+    )
+    if src.count(old) != 1:
+        raise ValueError('unexpected lvm LUA_TTABLE __eq block')
+    return src.replace(old, new)
+
+
+def patch_compat51_ltablib(src):
+    """Apply Lua 5.1 permissive table.insert/table.remove bounds under -DXZLUA_COMPAT_5_1."""
+    old_ins = (
+        '      luaL_argcheck(L, 1 <= pos && pos <= e, 2, "position out of bounds");\n'
+        '      for (i = e; i > pos; i--) {  /* move up elements */\n'
+        '        lua_geti(L, 1, i - 1);\n'
+        '        lua_seti(L, 1, i);  /* t[i] = t[i - 1] */\n'
+        '      }'
+    )
+    new_ins = (
+        '#if defined(XZLUA_COMPAT_5_1)\n'
+        '      if (pos >= 1 && pos < e) {\n'
+        '        for (i = e; i > pos; i--) {  /* move up elements */\n'
+        '          lua_geti(L, 1, i - 1);\n'
+        '          lua_seti(L, 1, i);  /* t[i] = t[i - 1] */\n'
+        '        }\n'
+        '      }\n'
+        '#else\n'
+        '      luaL_argcheck(L, 1 <= pos && pos <= e, 2, "position out of bounds");\n'
+        '      for (i = e; i > pos; i--) {  /* move up elements */\n'
+        '        lua_geti(L, 1, i - 1);\n'
+        '        lua_seti(L, 1, i);  /* t[i] = t[i - 1] */\n'
+        '      }\n'
+        '#endif'
+    )
+    old_rem = (
+        '  if (pos != size)  /* validate \'pos\' if given */\n'
+        '    luaL_argcheck(L, 1 <= pos && pos <= size + 1, 1, "position out of bounds");'
+    )
+    new_rem = (
+        '#if defined(XZLUA_COMPAT_5_1)\n'
+        '  if (pos != size) {\n'
+        '    if (pos < 1 || pos > size) {\n'
+        '      lua_pushnil(L);\n'
+        '      return 1;\n'
+        '    }\n'
+        '  } else if (size == 0) {\n'
+        '    lua_pushnil(L);\n'
+        '    return 1;\n'
+        '  }\n'
+        '#else\n'
+        '  if (pos != size)  /* validate \'pos\' if given */\n'
+        '    luaL_argcheck(L, 1 <= pos && pos <= size + 1, 1, "position out of bounds");\n'
+        '#endif'
+    )
+    if src.count(old_ins) != 1:
+        raise ValueError('unexpected ltablib tinsert bounds')
+    if src.count(old_rem) != 1:
+        raise ValueError('unexpected ltablib tremove bounds')
+    return src.replace(old_ins, new_ins).replace(old_rem, new_rem)
+
+
+def patch_compat51_lauxlib(src):
+    """Allow luaL_checkinteger to truncate finite in-range floats under -DXZLUA_COMPAT_5_1."""
+    old = (
+        'LUALIB_API lua_Integer luaL_checkinteger (lua_State *L, int arg) {\n'
+        '  int isnum;\n'
+        '  lua_Integer d = lua_tointegerx(L, arg, &isnum);\n'
+        '  if (!isnum) {\n'
+        '    interror(L, arg);\n'
+        '  }\n'
+        '  return d;\n'
+        '}'
+    )
+    new = (
+        'LUALIB_API lua_Integer luaL_checkinteger (lua_State *L, int arg) {\n'
+        '  int isnum;\n'
+        '  lua_Integer d = lua_tointegerx(L, arg, &isnum);\n'
+        '  if (!isnum) {\n'
+        '#if defined(XZLUA_COMPAT_5_1)\n'
+        '    lua_Number num = lua_tonumberx(L, arg, &isnum);\n'
+        '    if (isnum && num >= -9223372036854775808.0 && num < 9223372036854775808.0) {\n'
+        '      return (lua_Integer)num;\n'
+        '    }\n'
+        '#endif\n'
+        '    interror(L, arg);\n'
+        '  }\n'
+        '  return d;\n'
+        '}'
+    )
+    if src.count(old) != 1:
+        raise ValueError('unexpected lauxlib luaL_checkinteger')
+    return src.replace(old, new)
+
+
+def patch_compat51_linit(src, *, is_cpp=False):
+    """Invoke xzlua_compat51_openlibs(L) at the end of luaL_openlibs under -DXZLUA_COMPAT_5_1."""
+    decl = (
+        'extern "C" void xzlua_compat51_openlibs(lua_State *L);'
+        if is_cpp else
+        'extern void xzlua_compat51_openlibs(lua_State *L);'
+    )
+    old = (
+        'LUALIB_API void luaL_openlibs (lua_State *L) {\n'
+        '  const luaL_Reg *lib;\n'
+        '  /* "require" functions from \'loadedlibs\' and set results to global table */\n'
+        '  for (lib = loadedlibs; lib->func; lib++) {\n'
+        '    luaL_requiref(L, lib->name, lib->func, 1);\n'
+        '    lua_pop(L, 1);  /* remove lib */\n'
+        '  }\n'
+        '}'
+    )
+    new = (
+        '#if defined(XZLUA_COMPAT_5_1)\n'
+        f'{decl}\n'
+        '#endif\n'
+        'LUALIB_API void luaL_openlibs (lua_State *L) {\n'
+        '  const luaL_Reg *lib;\n'
+        '  /* "require" functions from \'loadedlibs\' and set results to global table */\n'
+        '  for (lib = loadedlibs; lib->func; lib++) {\n'
+        '    luaL_requiref(L, lib->name, lib->func, 1);\n'
+        '    lua_pop(L, 1);  /* remove lib */\n'
+        '  }\n'
+        '#if defined(XZLUA_COMPAT_5_1)\n'
+        '  xzlua_compat51_openlibs(L);\n'
+        '#endif\n'
+        '}'
+    )
+    if src.count(old) != 1:
+        raise ValueError('unexpected linit luaL_openlibs')
+    return src.replace(old, new)
+
+
+def _collect_sources(out, *, standard, posix, luasocket=True, compat51=False):
     if standard:
-        vm, sources = standard_sources(out)
+        vm, sources = standard_sources(out, compat51=compat51)
         sources.append(NATIVE/'standard.cpp')
     else:
         vm = NATIVE/'zluavm'
+        lvm_src = zluavm_dispatch((vm/'lvm.cpp').read_text('utf8'))
+        if compat51:
+            lvm_src = patch_compat51_lvm(lvm_src)
         staged_lvm = out/'lvm.cpp'
-        staged_lvm.write_text(zluavm_dispatch((vm/'lvm.cpp').read_text('utf8')), encoding='utf8', newline='\n')
+        staged_lvm.write_text(lvm_src, encoding='utf8', newline='\n')
         staged_lgc = out/'lgc.cpp'
         staged_lgc.write_text(zluavm_gc((vm/'lgc.cpp').read_text('utf8')), encoding='utf8', newline='\n')
         staged_lobj = out/'lobject.cpp'
         staged_lobj.write_text(patch_safe_shr_object((vm/'lobject.cpp').read_text('utf8')), encoding='utf8', newline='\n')
         staged_jit = out/'zlua_jit.cpp'
         staged_jit.write_text(zluavm_jit((vm/'jit/zlua_jit.cpp').read_text('utf8')), encoding='utf8', newline='\n')
-        sources = [staged_lvm if p.name == 'lvm.cpp' else (staged_lgc if p.name == 'lgc.cpp' else (staged_lobj if p.name == 'lobject.cpp' else p))
-                   for p in sorted(vm.glob('*.cpp'))]
+        staged_map = {'lvm.cpp': staged_lvm, 'lgc.cpp': staged_lgc, 'lobject.cpp': staged_lobj}
+        if compat51:
+            staged_tab = out/'ltablib.cpp'
+            staged_tab.write_text(patch_compat51_ltablib((vm/'ltablib.cpp').read_text('utf8')), encoding='utf8', newline='\n')
+            staged_aux = out/'lauxlib.cpp'
+            staged_aux.write_text(patch_compat51_lauxlib((vm/'lauxlib.cpp').read_text('utf8')), encoding='utf8', newline='\n')
+            staged_init = out/'linit.cpp'
+            staged_init.write_text(patch_compat51_linit((vm/'linit.cpp').read_text('utf8'), is_cpp=True), encoding='utf8', newline='\n')
+            staged_map.update({'ltablib.cpp': staged_tab, 'lauxlib.cpp': staged_aux, 'linit.cpp': staged_init})
+        sources = [staged_map.get(p.name, p) for p in sorted(vm.glob('*.cpp'))]
         sources.extend(staged_jit if p.name == 'zlua_jit.cpp' else p for p in sorted((vm/'jit').glob('*.cpp')))
     xlua = NATIVE/'xlua'
     # The leak checker reads internal VM tables, whose implementation is
@@ -722,9 +934,12 @@ def _collect_sources(out, *, standard, posix, luasocket=True):
             continue
         if posix and p.name == 'wsocket.c':
             continue
-        if p.name == 'xlua.c' and not standard:
+        if p.name == 'xlua.c':
             staged_xlua = out/'xlua.c'
-            staged_xlua.write_text(xlua_inline_vec_clone(p.read_text('utf-8-sig')), encoding='utf8', newline='\n')
+            xlua_src = xlua_bom_loadbuffer(p.read_text('utf-8-sig'))
+            if not standard:
+                xlua_src = xlua_inline_vec_clone(xlua_src)
+            staged_xlua.write_text(xlua_src, encoding='utf8', newline='\n')
             xlua_c.append(staged_xlua)
             continue
         if p.name == 'i64lib.c':
@@ -735,13 +950,15 @@ def _collect_sources(out, *, standard, posix, luasocket=True):
         xlua_c.append(p)
     if posix and luasocket:
         xlua_c.append(NATIVE/'posix_usocket.c')
+    if compat51:
+        xlua_c.append(NATIVE/'compat51.c')
     src = [*sources, *xlua_c, memory, NATIVE/'host.cpp', NATIVE/'layout.cpp']
     return vm, xlua, src
 
 
-def _compile_win64(out, jit, *, standard=False, luasocket=True):
+def _compile_win64(out, jit, *, standard=False, luasocket=True, compat51=False):
     setup_compiler()
-    vm, xlua, src = _collect_sources(out, standard=standard, posix=False, luasocket=luasocket)
+    vm, xlua, src = _collect_sources(out, standard=standard, posix=False, luasocket=luasocket, compat51=compat51)
     hot = [p for p in src if p.name in HOT_NAMES]
     cold = [p for p in src if p.name not in HOT_NAMES]
     common = ['/nologo', '/utf-8', '/std:c++17', '/EHsc', '/GR-', '/Gy', '/MD', '/MP5', '/bigobj',
@@ -749,6 +966,7 @@ def _compile_win64(out, jit, *, standard=False, luasocket=True):
               '/DLUA_LIB', '/DLUA_BUILD_AS_DLL', '/DZLUA_FAST_METATABLE=1',
               '/DZLUA_VM_NATIVE_JIT='+str(int(jit)), '/DZLUA_VM_INLINE_VEC='+str(int(not standard)),
               *(['/DXLUA_NO_LUASOCKET'] if not luasocket else []),
+              *(['/D' + d for d in COMPAT51_DEFS] if compat51 else []),
               *(['/DXZ_STANDARD', '/FI'+str(NATIVE/'standard_hooks.h'), '/I'+str(out)] if standard else []),
               '/I'+str(NATIVE), '/I'+str(vm), '/I'+str(xlua)]
     objs = [out/(p.stem+'.obj') for p in src]
@@ -802,19 +1020,20 @@ def _run_clang_jobs(out, cc, cxx, src, common, *, restricted=False, manifest_nam
     return objs, logs
 
 
-def _compile_android(out, jit, *, arch='arm64', standard=False, ndk=None, luasocket=True, restricted=False):
+def _compile_android(out, jit, *, arch='arm64', standard=False, ndk=None, luasocket=True, restricted=False, compat51=False):
     _, bin_dir = find_ndk(ndk)
     exe = '.exe' if os.name == 'nt' else ''
     cc = str(bin_dir/('clang'+exe))
     cxx = str(bin_dir/('clang++'+exe))
     triple = 'aarch64-linux-android21' if arch == 'arm64' else 'x86_64-linux-android21'
     target_flag = '--target=' + triple
-    vm, xlua, src = _collect_sources(out, standard=standard, posix=True, luasocket=luasocket)
+    vm, xlua, src = _collect_sources(out, standard=standard, posix=True, luasocket=luasocket, compat51=compat51)
     common = [
         target_flag, '-fPIC', '-ffunction-sections', '-fdata-sections',
         '-DLUA_COMPAT_APIINTCASTS', '-DLUA_LIB',
         *(['-DLUA_USE_IOS'] if restricted else ['-DLUA_USE_POSIX']),
         *(['-DXLUA_NO_LUASOCKET'] if not luasocket else []),
+        *(['-D' + d for d in COMPAT51_DEFS] if compat51 else []),
         '-DZLUA_FAST_METATABLE=1',
         '-DZLUA_VM_NATIVE_JIT='+str(int(jit)),
         '-DZLUA_VM_INLINE_VEC='+str(int(not standard)),
@@ -848,7 +1067,7 @@ def _compile_android(out, jit, *, arch='arm64', standard=False, ndk=None, luasoc
     return target
 
 
-def _compile_ios_arm64(out, jit, *, standard=False, luasocket=True):
+def _compile_ios_arm64(out, jit, *, standard=False, luasocket=True, compat51=False):
     if jit:
         raise ValueError('iOS forbids runtime JIT (W^X); use standard=True or jit=False')
     if not shutil.which('xcrun'):
@@ -857,13 +1076,14 @@ def _compile_ios_arm64(out, jit, *, standard=False, luasocket=True):
     cc = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '-f', 'clang'], text=True).strip()
     cxx = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '-f', 'clang++'], text=True).strip()
     ar = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '-f', 'ar'], text=True).strip()
-    vm, xlua, src = _collect_sources(out, standard=standard, posix=True, luasocket=luasocket)
+    vm, xlua, src = _collect_sources(out, standard=standard, posix=True, luasocket=luasocket, compat51=compat51)
     # Never define LUA_USE_POSIX or LUA_USE_DLOPEN on iOS (App Store rejects popen/system/dlopen).
     common = [
         '-arch', 'arm64', '-isysroot', sdk, '-miphoneos-version-min=12.0',
         '-DXZLUA_STATIC_LIB', '-DLUA_USE_IOS',
         '-DLUA_COMPAT_APIINTCASTS', '-DLUA_LIB',
         *(['-DXLUA_NO_LUASOCKET'] if not luasocket else []),
+        *(['-D' + d for d in COMPAT51_DEFS] if compat51 else []),
         '-DZLUA_FAST_METATABLE=1', '-DZLUA_VM_NATIVE_JIT=0',
         '-DZLUA_VM_INLINE_VEC='+str(int(not standard)),
         '-I'+str(vm), '-I'+str(xlua), '-I'+str(xlua/'luasocket'), '-I'+str(NATIVE),
@@ -880,7 +1100,7 @@ def _compile_ios_arm64(out, jit, *, standard=False, luasocket=True):
     return target
 
 
-def _compile_macos_universal(out, jit, *, standard=False, luasocket=True, bundle_version=None):
+def _compile_macos_universal(out, jit, *, standard=False, luasocket=True, bundle_version=None, compat51=False):
     if not shutil.which('xcrun'):
         raise RuntimeError('macOS Universal2 bundle build requires macOS Xcode (xcrun + lipo)')
     sdk = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
@@ -896,12 +1116,13 @@ def _compile_macos_universal(out, jit, *, standard=False, luasocket=True, bundle
     for arch, min_ver in (('arm64', '11.0'), ('x86_64', '10.15')):
         sub = out/arch
         sub.mkdir(parents=True, exist_ok=True)
-        vm, xlua, src = _collect_sources(sub, standard=standard, posix=True, luasocket=luasocket)
+        vm, xlua, src = _collect_sources(sub, standard=standard, posix=True, luasocket=luasocket, compat51=compat51)
         common = [
             '-arch', arch, '-isysroot', sdk, f'-mmacosx-version-min={min_ver}',
             '-fPIC', '-fvisibility=default', '-fvisibility-inlines-hidden',
             '-DLUA_COMPAT_APIINTCASTS', '-DLUA_LIB', '-DLUA_USE_MACOSX',
             *(['-DXLUA_NO_LUASOCKET'] if not luasocket else []),
+            *(['-D' + d for d in COMPAT51_DEFS] if compat51 else []),
             '-DZLUA_FAST_METATABLE=1',
             '-DZLUA_VM_NATIVE_JIT='+str(int(jit)),
             '-DZLUA_VM_INLINE_VEC='+str(int(not standard)),
@@ -949,7 +1170,7 @@ def _compile_macos_universal(out, jit, *, standard=False, luasocket=True, bundle
     return bundle
 
 
-def _compile_ps5(out, jit, *, standard=False, sdk=None, luasocket=False, static_il2cpp=True, prx=False):
+def _compile_ps5(out, jit, *, standard=False, sdk=None, luasocket=False, static_il2cpp=True, prx=False, compat51=False):
     if jit:
         raise ValueError('PS5 forbids runtime JIT (W^X); use standard=True or jit=False')
     _, bin_dir = find_prospero_sdk(sdk)
@@ -957,13 +1178,14 @@ def _compile_ps5(out, jit, *, standard=False, sdk=None, luasocket=False, static_
     cc = str(bin_dir/('prospero-clang'+exe))
     cxx = str(bin_dir/('prospero-clang++'+exe))
     ar = str(bin_dir/('prospero-llvm-ar'+exe))
-    vm, xlua, src = _collect_sources(out, standard=standard, posix=True, luasocket=luasocket)
+    vm, xlua, src = _collect_sources(out, standard=standard, posix=True, luasocket=luasocket, compat51=compat51)
     # PS5 TRC: never define LUA_USE_POSIX or LUA_USE_DLOPEN, never enable JIT,
     # strip LuaSocket by default, and disable popen/system/tmpnam/tmpfile.
     common = [
         '-fPIC', '-ffunction-sections', '-fdata-sections',
         '-DLUA_COMPAT_APIINTCASTS', '-DLUA_LIB',
         *(['-DXLUA_NO_LUASOCKET'] if not luasocket else []),
+        *(['-D' + d for d in COMPAT51_DEFS] if compat51 else []),
         *(['-DXZLUA_PS5_USE_PRX=1'] if prx else ['-DXZLUA_STATIC_LIB']),
         *(['-DXZLUA_STATIC_IL2CPP=1'] if (static_il2cpp and not prx) else []),
         '-DZLUA_FAST_METATABLE=1', '-DZLUA_VM_NATIVE_JIT=0',
@@ -995,7 +1217,7 @@ def _compile_ps5(out, jit, *, standard=False, sdk=None, luasocket=False, static_
 
 
 def compile_vm(out, jit, *, standard=False, target='win64', ndk=None, sdk=None,
-               luasocket=None, restricted=False, prx=False, bundle_version=None):
+               luasocket=None, restricted=False, prx=False, bundle_version=None, compat51=False):
     if standard and jit:
         raise ValueError('standard Lua has no JIT')
     if target not in TARGETS:
@@ -1005,20 +1227,21 @@ def compile_vm(out, jit, *, standard=False, target='win64', ndk=None, sdk=None,
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     if target == 'win64':
-        dll = _compile_win64(out, jit, standard=standard, luasocket=luasocket)
+        dll = _compile_win64(out, jit, standard=standard, luasocket=luasocket, compat51=compat51)
         binary_gates.verify_win64_dll(dll)
         return dll
     if target == 'android-arm64':
         return _compile_android(out, jit, arch='arm64', standard=standard, ndk=ndk,
-                                luasocket=luasocket, restricted=restricted)
+                                luasocket=luasocket, restricted=restricted, compat51=compat51)
     if target == 'android-x86_64':
         return _compile_android(out, jit, arch='x86_64', standard=standard, ndk=ndk,
-                                luasocket=luasocket, restricted=restricted)
+                                luasocket=luasocket, restricted=restricted, compat51=compat51)
     if target == 'ios-arm64':
-        return _compile_ios_arm64(out, jit, standard=standard, luasocket=luasocket)
+        return _compile_ios_arm64(out, jit, standard=standard, luasocket=luasocket, compat51=compat51)
     if target == 'macos-universal':
-        return _compile_macos_universal(out, jit, standard=standard, luasocket=luasocket, bundle_version=bundle_version)
-    return _compile_ps5(out, jit, standard=standard, sdk=sdk, luasocket=luasocket, prx=prx)
+        return _compile_macos_universal(out, jit, standard=standard, luasocket=luasocket,
+                                        bundle_version=bundle_version, compat51=compat51)
+    return _compile_ps5(out, jit, standard=standard, sdk=sdk, luasocket=luasocket, prx=prx, compat51=compat51)
 
 
 if __name__ == '__main__':
@@ -1032,9 +1255,10 @@ if __name__ == '__main__':
     parser.add_argument('--no-luasocket', action='store_true', help='omit LuaSocket native sources (default on ps5)')
     parser.add_argument('--restricted', action='store_true', help='enforce iOS/PS5 forbidden-API compliance header')
     parser.add_argument('--prx', action='store_true', help='build PS5 PRX dynamic library instead of static libxlua.a')
+    parser.add_argument('--compat-51', action='store_true', help='enable optional -DXZLUA_COMPAT_5_1 Lua 5.1 / LuaJIT compat layer')
     parser.add_argument('--version', default=None, help='optional macOS Info.plist bundle version (defaults to XZLUA_VERSION)')
     args = parser.parse_args()
     ls = False if args.no_luasocket else None
     print(compile_vm(args.out, args.jit, standard=args.standard, target=args.target,
                      ndk=args.ndk, sdk=args.sdk, luasocket=ls, restricted=args.restricted,
-                     prx=args.prx, bundle_version=args.version))
+                     prx=args.prx, bundle_version=args.version, compat51=args.compat_51))

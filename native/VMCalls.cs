@@ -26,8 +26,6 @@ namespace XLua
         int Call(IntPtr state) => fallback(state);
 
 #if XZLUA_NATIVE_SUPPORTED
-        [DllImport(XZNativeLib.Name)]
-        static extern void xzlua_bind_event(IntPtr state, int slot, int offset, uint method);
         static readonly System.Reflection.MethodInfo dispatch =
             typeof(EventPlan).GetMethod(nameof(Dispatch), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
 
@@ -40,7 +38,7 @@ namespace XLua
             try
             {
                 if (ObjectTranslator.TryGCHandleToUInt32(handle, out uint raw))
-                    xzlua_bind_event(state,slot,offset,raw);
+                    XZNativeApi.xzlua_bind_event(state,slot,offset,raw);
             }
             finally { handle.Free(); }
         }
@@ -110,8 +108,6 @@ namespace XLua
         internal int InlineVector3 => vector3Tag;
 
         byte[] keyBytes;
-        [DllImport(XZNativeLib.Name)] static extern IntPtr zlua_fast_intern_shortstr(
-            IntPtr state, byte[] key, UIntPtr length, int root, int index);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal IntPtr TableKey(IntPtr state, string key) =>
@@ -123,7 +119,7 @@ namespace XLua
             // Pass a byte count, never a UTF-16 length or a NUL-terminated key.
             if (keyBytes == null) keyBytes = new byte[40];
             int bytes = System.Text.Encoding.UTF8.GetBytes(key,0,key.Length,keyBytes,0);
-            var token = zlua_fast_intern_shortstr(state,keyBytes,(UIntPtr)bytes,0,0);
+            var token = XZNativeApi.zlua_fast_intern_shortstr(state,keyBytes,(UIntPtr)bytes,0,0);
             if (token != IntPtr.Zero) { lastToken=token; lastKey=key; }
             return token;
         }
@@ -144,18 +140,18 @@ namespace XLua
             if (typeof(TKey).IsValueType) return;
             if (typeof(T)==typeof(int))
             {
-                Read=(VmRead<T>)(object)(VmRead<int>)VmCalls.zlua_fast_tbl_get_i32_ts;
-                Write=(VmWrite<T>)(object)(VmWrite<int>)VmCalls.zlua_fast_tbl_set_i32_ts;
+                Read=(VmRead<T>)(object)(VmRead<int>)XZNativeApi.zlua_fast_tbl_get_i32_ts;
+                Write=(VmWrite<T>)(object)(VmWrite<int>)XZNativeApi.zlua_fast_tbl_set_i32_ts;
             }
             else if (typeof(T)==typeof(long))
             {
-                Read=(VmRead<T>)(object)(VmRead<long>)VmCalls.zlua_fast_tbl_get_i64_ts;
-                Write=(VmWrite<T>)(object)(VmWrite<long>)VmCalls.zlua_fast_tbl_set_i64_ts;
+                Read=(VmRead<T>)(object)(VmRead<long>)XZNativeApi.zlua_fast_tbl_get_i64_ts;
+                Write=(VmWrite<T>)(object)(VmWrite<long>)XZNativeApi.zlua_fast_tbl_set_i64_ts;
             }
             else if (typeof(T)==typeof(double))
             {
-                Read=(VmRead<T>)(object)(VmRead<double>)VmCalls.zlua_fast_tbl_get_f64_ts;
-                Write=(VmWrite<T>)(object)(VmWrite<double>)VmCalls.zlua_fast_tbl_set_f64_ts;
+                Read=(VmRead<T>)(object)(VmRead<double>)XZNativeApi.zlua_fast_tbl_get_f64_ts;
+                Write=(VmWrite<T>)(object)(VmWrite<double>)XZNativeApi.zlua_fast_tbl_set_f64_ts;
             }
         }
     }
@@ -178,17 +174,6 @@ namespace XLua
     [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
     public static class VmCalls
     {
-        [DllImport(XZNativeLib.Name)] internal static extern int zlua_fast_tbl_get_i32_ts(IntPtr state, int id, IntPtr key, out int value);
-        [DllImport(XZNativeLib.Name)] internal static extern int zlua_fast_tbl_set_i32_ts(IntPtr state, int id, IntPtr key, int value);
-        [DllImport(XZNativeLib.Name)] internal static extern int zlua_fast_tbl_get_i64_ts(IntPtr state, int id, IntPtr key, out long value);
-        [DllImport(XZNativeLib.Name)] internal static extern int zlua_fast_tbl_set_i64_ts(IntPtr state, int id, IntPtr key, long value);
-        [DllImport(XZNativeLib.Name)] internal static extern int zlua_fast_tbl_get_f64_ts(IntPtr state, int id, IntPtr key, out double value);
-        [DllImport(XZNativeLib.Name)] internal static extern int zlua_fast_tbl_set_f64_ts(IntPtr state, int id, IntPtr key, double value);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_call_pair(IntPtr state, int err, int func, int a, int b, out int result);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_call_vector(IntPtr state, int err, int func, int tag, ref Vector3 input, out Vector3 result);
-
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_call_record(IntPtr state, int err, int func, IntPtr record, ref Vector3 input, out Vector3 result);
-
         // A mismatched return leaves the error handler and the result on the
         // stack. Convert that result once. Never repeat a completed Lua call.
         static T Finish<T>(LuaEnv env, int status)
@@ -200,16 +185,13 @@ namespace XLua
             finally { LuaAPI.lua_settop(state,top); }
         }
 
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_call_text(IntPtr state, int err, int fn, IntPtr key, out int result);
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_call_pair_member(IntPtr state, int err, int fn, IntPtr key, int a, int b, out int result);
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool Text(LuaEnv env, int err, int func, string text, out int result)
         {
             if (env.translator.HasCustomCaster(typeof(int))) { result=0; return false; }
             var key=env.translator.TableKey(env.L,text);
             if (key==IntPtr.Zero) { result=0; return false; }
-            int status=xzlua_call_text(env.L,err,func,key,out result);
+            int status=XZNativeApi.xzlua_call_text(env.L,err,func,key,out result);
             if (status!=0) result=Finish<int>(env,status);
             return true;
         }
@@ -220,17 +202,15 @@ namespace XLua
             if (env.translator.HasCustomCaster(typeof(int))) { result=0; return false; }
             var key=env.translator.TableKey(env.L,name);
             if (key==IntPtr.Zero) { result=0; return false; }
-            int status=xzlua_call_pair_member(env.L,env.errorFuncRef,table,key,a,b,out result);
+            int status=XZNativeApi.xzlua_call_pair_member(env.L,env.errorFuncRef,table,key,a,b,out result);
             if (status==-2) return false;
             if (status!=0) result=Finish<int>(env,status);
             return true;
         }
 
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_notify(IntPtr state, int err, int fn, int arg);
-
         public static void Notify(LuaEnv env, int err, int func, int arg)
         {
-            if (xzlua_notify(env.L,err,func,arg)!=0)
+            if (XZNativeApi.xzlua_notify(env.L,err,func,arg)!=0)
                 env.ThrowExceptionFromError(LuaAPI.lua_gettop(env.L)-2);
         }
 
@@ -245,7 +225,7 @@ namespace XLua
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int Pair(LuaEnv env, int err, int func, int a, int b)
         {
-            int status=xzlua_call_pair(env.L,err,func,a,b,out int value);
+            int status=XZNativeApi.xzlua_call_pair(env.L,err,func,a,b,out int value);
             return status==0 ? value : Finish<int>(env,status);
         }
 
@@ -263,12 +243,12 @@ namespace XLua
             if (!env.translator.AllowFastVm || env.translator.HasCustomCaster(typeof(Vector3))) { result=default; return false; }
             int tag=env.translator.InlineVector3;
             int status;
-            if (tag!=0) status=xzlua_call_vector(env.L,err,func,tag,ref input,out result);
+            if (tag!=0) status=XZNativeApi.xzlua_call_vector(env.L,err,func,tag,ref input,out result);
             else
             {
                 var record=env.translator.VectorRecord;
                 if (record==IntPtr.Zero) { result=default; return false; }
-                status=xzlua_call_record(env.L,err,func,record,ref input,out result);
+                status=XZNativeApi.xzlua_call_record(env.L,err,func,record,ref input,out result);
                 if (status==-2) { result=default; return false; }
             }
             if (status!=0) result=Finish<Vector3>(env,status);

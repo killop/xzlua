@@ -20,23 +20,15 @@ namespace XLua
 
     public static partial class XZDiagnostics
     {
-        [DllImport(XZNativeLib.Name)] public static extern ulong xzlua_jit_entries();
-        [DllImport(XZNativeLib.Name)] public static extern ulong xzlua_compiled_calls();
-        [DllImport(XZNativeLib.Name)] public static extern ulong xzlua_cached_calls();
-        [DllImport(XZNativeLib.Name)] public static extern int xzlua_jit_enabled();
+        public static ulong xzlua_jit_entries() => XZNativeApi.xzlua_jit_entries();
+        public static ulong xzlua_compiled_calls() => XZNativeApi.xzlua_compiled_calls();
+        public static ulong xzlua_cached_calls() => XZNativeApi.xzlua_cached_calls();
+        public static int xzlua_jit_enabled() => XZNativeApi.xzlua_jit_enabled();
         public static uint NativeAbiMask { get; internal set; }
     }
 
     public partial class ObjectTranslator
     {
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        delegate int ScalarCallback(IntPtr state, int slot, int left, int right, out int result);
-
-        [DllImport(XZNativeLib.Name, CallingConvention = CallingConvention.Cdecl)]
-        static extern int xzlua_bind(IntPtr state, int slot, ScalarCallback callback);
-
-        [DllImport(XZNativeLib.Name, CallingConvention = CallingConvention.Cdecl)]
-        static extern void xzlua_set_error(string message);
 
         // Convert an IL2CPP GCHandle to uint32 without silent 64-bit truncation.
         // Unity 2023+/Unity 6 switched Il2CppGCHandle to a 64-bit pointer; any
@@ -56,14 +48,6 @@ namespace XLua
 #if XZLUA_NATIVE_SUPPORTED
         [DllImport("__Internal", CallingConvention = CallingConvention.Cdecl)]
         static extern IntPtr xzlua_il2cpp_get_pcall();
-
-        [DllImport(XZNativeLib.Name, CallingConvention = CallingConvention.Cdecl)]
-        static extern void xzlua_set_il2cpp_pcall(IntPtr fn);
-
-        [DllImport(XZNativeLib.Name, CallingConvention = CallingConvention.Cdecl)]
-        static extern int xzlua_probe_abi(uint sentinelObjHandle, uint sentinelTypeHandle,
-            uint sentinelArrayHandle, uint addMethodHandle, uint vecMethodHandle,
-            uint pod12MethodHandle, uint throwMethodHandle, out uint mask);
 
         [UnityEngine.Scripting.Preserve]
         [StructLayout(LayoutKind.Sequential)]
@@ -158,12 +142,12 @@ namespace XLua
                 try
                 {
                     IntPtr pcall = xzlua_il2cpp_get_pcall();
-                    if (pcall != IntPtr.Zero) xzlua_set_il2cpp_pcall(pcall);
+                    if (pcall != IntPtr.Zero) XZNativeApi.xzlua_set_il2cpp_pcall(pcall);
                 }
                 catch (EntryPointNotFoundException) { }
                 catch (DllNotFoundException) { }
 
-                int ok = xzlua_probe_abi(rawObj, rawType, rawArr, rawAdd, rawVec, rawPod, rawThrow, out uint mask);
+                int ok = XZNativeApi.xzlua_probe_abi(rawObj, rawType, rawArr, rawAdd, rawVec, rawPod, rawThrow, out uint mask);
                 XZDiagnostics.NativeAbiMask = mask;
                 return ok != 0;
             }
@@ -208,12 +192,9 @@ namespace XLua
                 return msg.Substring(prefix.Length);
             return msg;
         }
-        static readonly ScalarCallback callback = InvokeScalar;
+        static readonly XZScalarCallback callback = InvokeScalar;
 
-        [DllImport(XZNativeLib.Name, CallingConvention = CallingConvention.Cdecl)]
-        static extern void xzlua_enable_scalar(IntPtr state, int slot, ScalarCallback callback);
-
-        internal static void EnableScalar(IntPtr state, int slot) => xzlua_enable_scalar(state,slot,callback);
+        internal static void EnableScalar(IntPtr state, int slot) => XZNativeApi.xzlua_enable_scalar(state,slot,callback);
 
         partial void QueryNativeBinding(ref bool active) => active = NativeBinding;
 
@@ -223,10 +204,7 @@ namespace XLua
 #else
             false;
 #endif
-        [DllImport(XZNativeLib.Name)] static extern void xzlua_defer_names(IntPtr state,int methods,int count);
 #if XZLUA_NATIVE_SUPPORTED && !XZLUA_REFLECTION_CATALOG && !XZLUA_LEGACY_SLOTS
-        [DllImport(XZNativeLib.Name)] static extern int xzlua_catalog_action(IntPtr state,int slot,IntPtr method,
-                                                                   NativeSignature kind,out IntPtr error);
         bool missingCatalogApi;
 
         partial void TryNamedAction(IntPtr state,int index,Type type,string name,int top,ref bool invoked)
@@ -244,7 +222,7 @@ namespace XLua
                 if (method == IntPtr.Zero || !SignatureCalls.SupportsAction(type,argument)) return;
                 var shape = OverloadMethodWrap.NumericAction(argument,argument == null ? null : objectCheckers.GetChecker(argument));
                 if (shape == NativeSignature.None) return;
-                status = xzlua_catalog_action(state,index,method,shape,out error);
+                status = XZNativeApi.xzlua_catalog_action(state,index,method,shape,out error);
             }
             catch (EntryPointNotFoundException) { missingCatalogApi = true; return; }
             catch (DllNotFoundException) { missingCatalogApi = true; return; }
@@ -261,7 +239,7 @@ namespace XLua
 #endif
         }
         partial void InstallNames(IntPtr state,int methods,int count) =>
-            xzlua_defer_names(state,methods,count);
+            XZNativeApi.xzlua_defer_names(state,methods,count);
 
         partial void AttachSlot(int slot, MethodWrap method)
         {
@@ -273,11 +251,11 @@ namespace XLua
         {
             if (!AllowFastVm) return;
             bool direct = method != null && method.RegisterSlot(L,slot,NativeBinding);
-            if (xzlua_bind(L,slot,direct ? callback : null) != 1)
+            if (XZNativeApi.xzlua_bind(L,slot,direct ? callback : null) != 1)
                 throw new InvalidOperationException("Could not register the method closure");
         }
 
-        [MonoPInvokeCallback(typeof(ScalarCallback))]
+        [MonoPInvokeCallback(typeof(XZScalarCallback))]
         static int InvokeScalar(IntPtr state, int slot, int left, int right, out int result)
         {
             try
@@ -294,7 +272,7 @@ namespace XLua
             catch (Exception error)
             {
                 result = 0;
-                xzlua_set_error("c# exception:" + error.Message + ",stack:" + error.StackTrace);
+                XZNativeApi.xzlua_set_error("c# exception:" + error.Message + ",stack:" + error.StackTrace);
                 return 1;
             }
         }

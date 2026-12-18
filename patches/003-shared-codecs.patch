@@ -1210,7 +1210,28 @@
                  }
              }
              catch(Exception e)
-@@ -600,16 +617,21 @@
+@@ -559,6 +576,20 @@
+             return true;
+         }
+ 
++        public void ClearDelegateBridges()
++        {
++            if (delegate_bridges.Count == 0) return;
++            var snapshot = new List<KeyValuePair<int, WeakReference>>(delegate_bridges);
++            foreach (var kv in snapshot)
++            {
++                var bridge = kv.Value.Target as DelegateBridgeBase;
++                if (bridge != null)
++                {
++                    bridge.Dispose();
++                }
++            }
++        }
++
+         public void ReleaseLuaBase(RealStatePtr L, int reference, bool is_delegate)
+         {
+             if(is_delegate)
+@@ -600,16 +631,21 @@
  
              if (!interfaceBridgeCreators.TryGetValue(interfaceType, out creator))
              {
@@ -1241,7 +1262,7 @@
              }
              LuaAPI.lua_pushvalue(L, idx);
              return creator(LuaAPI.luaL_ref(L), luaEnv);
-@@ -729,43 +751,163 @@
+@@ -729,43 +765,163 @@
              LuaAPI.xlua_rawseti(L, -2, 1);
              LuaAPI.lua_pop(L, 1);
  
@@ -1417,7 +1438,7 @@
  
          bool hasMethod(Type type, string methodName)
          {
-@@ -787,24 +929,7 @@
+@@ -787,24 +943,7 @@
  			{
  				objects.Remove(obj_index_to_collect);
                  
@@ -1443,7 +1464,7 @@
  			}
  		}
  		
-@@ -818,6 +943,7 @@
+@@ -818,6 +957,7 @@
              else if (!is_valuetype)
              {
                  reverseMap[obj] = index;
@@ -1451,7 +1472,7 @@
              }
  			
  			return index;
-@@ -877,6 +1003,10 @@
+@@ -877,6 +1017,10 @@
  
          public object GetObject(RealStatePtr L, int index, Type type)
          {
@@ -1462,7 +1483,7 @@
              int udata = LuaAPI.xlua_tocsobj_safe(L, index);
  
              if (udata != -1)
-@@ -909,8 +1039,13 @@
+@@ -909,8 +1053,13 @@
  
          public void Get<T>(RealStatePtr L, int index, out T v)
          {
@@ -1477,7 +1498,7 @@
              {
                  v = get_func(L, index);
              }
-@@ -923,7 +1058,7 @@
+@@ -923,7 +1072,7 @@
          public void PushByType<T>(RealStatePtr L,  T v)
          {
              Action<RealStatePtr, T> push_func;
@@ -1486,7 +1507,7 @@
              {
                  push_func(L, v);
              }
-@@ -936,8 +1071,12 @@
+@@ -936,8 +1085,12 @@
  #if GENERIC_SHARING
          public T GetByType<T>(RealStatePtr L, int index)
          {
@@ -1500,7 +1521,7 @@
              {
                  return get_func(L, index);
              }
-@@ -997,8 +1136,6 @@
+@@ -997,8 +1150,6 @@
              }
          }
  
@@ -1509,7 +1530,7 @@
          //only store the type id to type map for struct
          Dictionary<int, Type> typeMap = new Dictionary<int, Type>();
  
-@@ -1008,14 +1145,16 @@
+@@ -1008,14 +1159,16 @@
              return getTypeId(L, type, out isFirst);
          }
  
@@ -1531,7 +1552,7 @@
                  {
                      Utils.MakePrivateAccessible(L, type);
                  }
-@@ -1026,7 +1165,7 @@
+@@ -1026,7 +1179,7 @@
          {
              int type_id;
              is_first = false;
@@ -1540,7 +1561,7 @@
              {
                  if (type.IsArray)
                  {
-@@ -1043,7 +1182,7 @@
+@@ -1043,7 +1196,7 @@
                  is_first = true;
                  Type alias_type = null;
                  aliasCfg.TryGetValue(type, out alias_type);
@@ -1549,7 +1570,7 @@
  
                  if (LuaAPI.lua_isnil(L, -1)) //no meta yet, try to use reflection meta
                  {
-@@ -1051,7 +1190,7 @@
+@@ -1051,7 +1204,7 @@
  
                      if (TryDelayWrapLoader(L, alias_type == null ? type : alias_type))
                      {
@@ -1558,7 +1579,7 @@
                      }
                      else
                      {
-@@ -1060,7 +1199,7 @@
+@@ -1060,7 +1213,7 @@
                  }
  
                  //循环依赖，自身依赖自己的class，比如有个自身类型的静态readonly对象。
@@ -1567,7 +1588,7 @@
                  {
                      LuaAPI.lua_pop(L, 1);
                  }
-@@ -1092,7 +1231,7 @@
+@@ -1092,7 +1245,7 @@
                          typeMap.Add(type_id, type);
                      }
  
@@ -1576,7 +1597,7 @@
                  }
              }
              return type_id;
-@@ -1197,19 +1336,7 @@
+@@ -1197,19 +1350,7 @@
  
          public int TranslateToEnumToTop(RealStatePtr L, Type type, int idx)
          {
@@ -1597,7 +1618,7 @@
              {
                  return LuaAPI.luaL_error(L, "#1 argument must be a integer or a string");
              }
-@@ -1242,8 +1369,31 @@
+@@ -1242,8 +1383,31 @@
              }
          }
  
@@ -1629,7 +1650,18 @@
              if (o == null)
              {
                  LuaAPI.lua_pushnil(L);
-@@ -1282,12 +1432,28 @@
+@@ -1259,6 +1423,10 @@
+             bool is_enum = type.GetTypeInfo().IsEnum;
+             bool is_valuetype = type.GetTypeInfo().IsValueType;
+ #endif
++            if (is_valuetype && TryCustomPush(L, type, o))
++            {
++                return;
++            }
+             bool needcache = !is_valuetype || is_enum;
+             if (needcache && (is_enum ? enumMap.TryGetValue(o, out index) : reverseMap.TryGetValue(o, out index)))
+             {
+@@ -1282,12 +1450,28 @@
                  }
              }
  
@@ -1660,7 +1692,7 @@
              if (o == null)
              {
                  LuaAPI.lua_pushnil(L);
-@@ -1303,9 +1469,20 @@
+@@ -1303,9 +1487,20 @@
                  }
              }
  
@@ -1684,7 +1716,7 @@
          }
  
          public void Update(RealStatePtr L, int index, object obj)
-@@ -1314,14 +1491,39 @@
+@@ -1314,14 +1509,39 @@
  
              if (udata != -1)
              {
@@ -1726,7 +1758,7 @@
                  }
                  else
                  {
-@@ -1354,8 +1556,9 @@
+@@ -1354,8 +1574,9 @@
                      return null;
                  }
              }
@@ -1738,7 +1770,7 @@
  #if !UNITY_5 && !XLUA_GENERAL && !UNITY_2017 && !UNITY_2017_1_OR_NEWER && !UNITY_2018
                  if (obj != null && obj is UnityEngine.Object && ((obj as UnityEngine.Object) == null))
                  {
-@@ -1365,12 +1568,11 @@
+@@ -1365,12 +1586,11 @@
  #endif
                  return obj;
              }
@@ -1752,7 +1784,7 @@
          }
  
  		internal object FastGetCSObj(RealStatePtr L,int index)
-@@ -1378,24 +1580,34 @@
+@@ -1378,24 +1598,34 @@
              return getCsObj(L, index, LuaAPI.xlua_tocsobj_fast(L,index));
          }
  
@@ -1799,7 +1831,7 @@
          }
  
          internal void PushFixCSFunction(RealStatePtr L, LuaCSFunction func)
-@@ -1406,9 +1618,9 @@
+@@ -1406,9 +1636,9 @@
              }
              else
              {
@@ -1812,7 +1844,7 @@
              }
          }
  
-@@ -1458,45 +1670,73 @@
+@@ -1458,45 +1688,73 @@
  
          internal object[] popValues(RealStatePtr L,int oldTop)
  		{
@@ -1906,7 +1938,53 @@
  			}
  		}
  
-@@ -1520,99 +1760,230 @@
+@@ -1508,11 +1766,40 @@
+         private Dictionary<Type, GetCSObject> custom_get_funcs = new Dictionary<Type, GetCSObject>();
+         private Dictionary<Type, UpdateCSObject> custom_update_funcs = new Dictionary<Type, UpdateCSObject>();
+ 
+-        void registerCustomOp(Type type, PushCSObject push, GetCSObject get, UpdateCSObject update)
+-        {
+-            if (push != null) custom_push_funcs.Add(type, push);
+-            if (get != null) custom_get_funcs.Add(type, get);
+-            if (update != null) custom_update_funcs.Add(type, update);
++        HashSet<Type> customPushActive;
++
++        bool TryCustomPush(RealStatePtr L, Type type, object o)
++        {
++            PushCSObject customPush;
++            if (!custom_push_funcs.TryGetValue(type, out customPush)) return false;
++            if (customPushActive != null && customPushActive.Contains(type)) return false;
++            if (customPushActive == null) customPushActive = new HashSet<Type>();
++            customPushActive.Add(type);
++            try
++            {
++                customPush(L, o);
++                return true;
++            }
++            finally
++            {
++                customPushActive.Remove(type);
++            }
++        }
++
++        void registerCustomOp(Type type, PushCSObject push, GetCSObject get, UpdateCSObject update, bool allowOverride = false)
++        {
++            if (allowOverride)
++            {
++                if (push != null) custom_push_funcs[type] = push;
++                if (get != null) custom_get_funcs[type] = get;
++                if (update != null) custom_update_funcs[type] = update;
++            }
++            else
++            {
++                if (push != null) custom_push_funcs.Add(type, push);
++                if (get != null) custom_get_funcs.Add(type, get);
++                if (update != null) custom_update_funcs.Add(type, update);
++            }
+         }
+ 
+         public bool HasCustomOp(Type type)
+@@ -1520,108 +1807,255 @@
              return custom_push_funcs.ContainsKey(type);
          }
  
@@ -1936,7 +2014,7 @@
 +            return objectCasters != null && objectCasters.HasCustomCaster(type);
 +        }
 +
-+        internal bool HasAnyCustomCaster => objectCasters != null && objectCasters.HasAnyCustomCaster;
++        public bool HasAnyCustomCaster => objectCasters != null && objectCasters.HasAnyCustomCaster;
 +
 +        internal int codecVersion;
 +        internal static volatile int globalCustomCodecCount;
@@ -2196,19 +2274,51 @@
 +
          public void RegisterPushAndGetAndUpdate<T>(Action<RealStatePtr, T> push, GetFunc<T> get, Action<RealStatePtr, int, T> update)
          {
++            registerPushAndGetAndUpdate(push, get, update, false);
++        }
++
++        public void OverridePushAndGetAndUpdate<T>(Action<RealStatePtr, T> push, GetFunc<T> get, Action<RealStatePtr, int, T> update)
++        {
++            registerPushAndGetAndUpdate(push, get, update, true);
++        }
++
++        void registerPushAndGetAndUpdate<T>(Action<RealStatePtr, T> push, GetFunc<T> get, Action<RealStatePtr, int, T> update, bool allowOverride)
++        {
++            if (push == null) throw new ArgumentNullException(nameof(push));
++            if (get == null) throw new ArgumentNullException(nameof(get));
++            if (update == null) throw new ArgumentNullException(nameof(update));
              Type type = typeof(T);
 -            Action<RealStatePtr, T> org_push;
 -            Func<RealStatePtr, int, T> org_get;
 -            if (tryGetPushFuncByType(type, out org_push) || tryGetGetFuncByType(type, out org_get))
 +            ensureFuncWithType();
-+            if (Builtins.Push.ContainsKey(type) || Builtins.Read.ContainsKey(type) ||
-+                push_func_with_type.ContainsKey(type) || get_func_with_type.ContainsKey(type))
++            if (Builtins.Push.ContainsKey(type) || Builtins.Read.ContainsKey(type))
              {
                  throw new InvalidOperationException("push or get of " + type + " has register!");
              }
-@@ -1636,16 +2007,38 @@
+-            push_func_with_type.Add(type, push);
+-            get_func_with_type.Add(type, new Func<RealStatePtr, int, T>((L, idx) => {
++            if (!allowOverride && (push_func_with_type.ContainsKey(type) || get_func_with_type.ContainsKey(type)))
++            {
++                throw new InvalidOperationException("push or get of " + type + " has register!");
++            }
++            push_func_with_type[type] = push;
++            get_func_with_type[type] = new Func<RealStatePtr, int, T>((L, idx) => {
+                 T ret;
+                 get(L, idx, out ret);
+                 return ret;
+-            }));
++            });
+ 
+             registerCustomOp(type, 
+                 (RealStatePtr L, object obj) => {
+@@ -1634,18 +2068,41 @@
+                 },
+                 (RealStatePtr L, int idx, object obj) => {
                      update(L, idx, (T)obj);
-                 }
+-                }
++                },
++                allowOverride
              );
 +            ++codecVersion;
 +            objectCasters.InvalidateDerivedCasters();

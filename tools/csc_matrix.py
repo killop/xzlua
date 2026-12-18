@@ -626,6 +626,8 @@ def run_matrix(pkg_dir=None, work=None):
          ['UNITY_EDITOR', 'UNITY_EDITOR_WIN', 'UNITY_STANDALONE_WIN', 'UNITY_64', 'UNITY_2022_3_OR_NEWER', 'HOTFIX_ENABLE'], ()),
         ('editor_mono_gcm', 'netstandard21', True, True,
          ['UNITY_EDITOR', 'UNITY_EDITOR_WIN', 'UNITY_STANDALONE_WIN', 'UNITY_64', 'UNITY_2022_3_OR_NEWER', 'GEN_CODE_MINIMIZE'], ()),
+        ('editor_mono_dynamic_native', 'netstandard21', True, True,
+         ['UNITY_EDITOR', 'UNITY_EDITOR_WIN', 'UNITY_STANDALONE_WIN', 'UNITY_64', 'UNITY_2022_3_OR_NEWER', 'XZLUA_DYNAMIC_NATIVE'], ()),
         ('editor_macos_hotfix', 'netstandard21', True, False,
          ['UNITY_EDITOR', 'UNITY_EDITOR_OSX', 'UNITY_STANDALONE_OSX', 'UNITY_64', 'UNITY_2022_3_OR_NEWER', 'HOTFIX_ENABLE'], ()),
         ('editor_linux_hotfix', 'netstandard21', True, False,

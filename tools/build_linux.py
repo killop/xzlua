@@ -100,17 +100,18 @@ def _is_pic_or_missing_static_stdcxx_error(output):
     return any(tok in low for tok in ('recompile with -fpic', 'cannot find -lstdc++', 'r_x86_64_'))
 
 
-def compile_linux(out, jit, *, standard=False, luasocket=True, max_glibc=(2, 28)):
+def compile_linux(out, jit, *, standard=False, luasocket=True, max_glibc=(2, 28), compat51=False):
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     cc, cxx = _find_toolchain()
 
-    vm, xlua, src = native._collect_sources(out, standard=standard, posix=True, luasocket=luasocket)
+    vm, xlua, src = native._collect_sources(out, standard=standard, posix=True, luasocket=luasocket, compat51=compat51)
     common = [
         '-fPIC', '-ffunction-sections', '-fdata-sections',
         '-D_GNU_SOURCE', '-D_DEFAULT_SOURCE=1', '-D_LARGEFILE_SOURCE=1', '-D_FILE_OFFSET_BITS=64',
         '-DLUA_COMPAT_APIINTCASTS', '-DLUA_LIB', '-DLUA_USE_POSIX', '-DLUA_USE_DLOPEN',
         *(['-DXLUA_NO_LUASOCKET'] if not luasocket else []),
+        *(['-D' + d for d in native.COMPAT51_DEFS] if compat51 else []),
         '-DZLUA_FAST_METATABLE=1',
         '-DZLUA_VM_NATIVE_JIT=' + str(int(jit)),
         '-DZLUA_VM_INLINE_VEC=' + str(int(not standard)),
@@ -185,14 +186,14 @@ def compile_linux(out, jit, *, standard=False, luasocket=True, max_glibc=(2, 28)
     return target
 
 
-def build_all(out_root, *, stage_dir=None, max_glibc=(2, 28)):
+def build_all(out_root, *, stage_dir=None, max_glibc=(2, 28), compat51=False):
     out_root = Path(out_root).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
     stage = Path(stage_dir).resolve() if stage_dir else out_root
     stage.mkdir(parents=True, exist_ok=True)
     result = {}
     for tag, jit, std in (('bridge', False, True), ('aot', False, False), ('jit', True, False)):
-        so = compile_linux(out_root / tag, jit=jit, standard=std, max_glibc=max_glibc)
+        so = compile_linux(out_root / tag, jit=jit, standard=std, max_glibc=max_glibc, compat51=compat51)
         final_so = stage / tag / 'libxlua.so'
         if final_so != so:
             final_so.parent.mkdir(parents=True, exist_ok=True)
@@ -208,9 +209,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path)
     parser.add_argument('--stage', type=Path, default=None, help='optional clean output folder containing only .so + linux.json')
+    parser.add_argument('--compat-51', action='store_true', help='enable optional -DXZLUA_COMPAT_5_1 Lua 5.1 / LuaJIT compat layer')
     args = parser.parse_args()
     try:
-        build_all(args.out, stage_dir=args.stage)
+        build_all(args.out, stage_dir=args.stage, compat51=args.compat_51)
     except Exception as exc:
         msg = str(exc)
         print(msg, file=sys.stderr, flush=True)

@@ -62,6 +62,46 @@
 
 ---
 
+## Lua 5.1 / LuaJIT 迁移与高级宿主集成指南（`0.2.27+`）
+
+### 1. 原生可选兼容宏 `-DXZLUA_COMPAT_5_1`（默认关闭）
+
+默认构建严格遵循 Lua 5.3.5 标准语义。存量从 LuaJIT 2.1 / Lua 5.1 迁移的项目可在原生构建时传入 `--compat-51`（即 `-DXZLUA_COMPAT_5_1`）：
+
+```powershell
+python -B tools/native.py test/out-compat51 --target win64 --compat-51
+python -B tools/build_linux.py test/out-linux-compat51 --compat-51
+```
+
+开启后在 `D+`、`E1`、`E2` 全档位透明提供：
+- **Lua 5.1 表 `__eq` 规则**：仅在两侧表拥有**同一个 `__eq` 函数**时调用元方法（消除 `Quaternion == Vector3` 等异类表比较误调 `__eq` 报错）。
+- **宽松 `table.insert` / `table.remove` + 扩展函数**：容忍越界索引不报错，并补齐 `table.maxn` 与 LuaJIT `table.new(narr, nrec)` / `table.clear(t)`。
+- **`luaL_checkinteger` 有限浮点截断**：`string.format("%d", 1.5)`、`string.sub(s, 1, 2.5)`、`math.random(1, 3.5)` 等安全截断为整数（对 `NaN` / `Inf` / 非数值仍报错）。
+- **5.1 标准库与 LuaJIT `bit.*`**：提供 `bit.tobit/bnot/band/bor/bxor/lshift/rshift/arshift/rol/ror/bswap/tohex`（同步注册至 `_G.bit` 与 `package.loaded["bit"]`）、`math.mod`、`LUA_COMPAT_MATHLIB`、`unpack`、`loadstring`。
+
+### 2. 无法在 VM 层透明绕过的 5.1 → 5.3 业务侧必查 4 项
+
+以下 4 项属于 Lua 5.3 语言与调试模型差异，业务侧从 LuaJIT / 5.1 迁移时需显式排查：
+
+1. **`debug.getupvalue(fn, i)` 的 `_ENV` 槽位偏移**：
+   Lua 5.3 中引用了全局变量的函数会把 `_ENV`（通常即 `_G`）按词法首次出现位置记为真实 upvalue（常位于槽位 `1`）。所有按固定序号 `debug.getupvalue(fn, 1)` 或无过滤遍历 upvalue 并对 `table` 做字段探测的代码都会错读 `_G`（甚至触发严格 `_G.__index` 报错）。**规避方式**：遍历 upvalue 时显式跳过 `name == "_ENV"`，或按名称查找并用 `rawget` 探测。
+2. **`debug.getinfo(level)` 的尾调用栈帧折叠**：
+   Lua 5.3 与 LuaJIT 一样会折叠尾调用栈帧。老代码若写 `local delta = jit and 1 or 0`，在 Lua 5.3 下 `jit == nil` 会导致栈深多算 1 层（日志行号全偏一层，在 C# 回调顶层闭包中 `debug.getinfo(3)` 返回 `nil` 崩溃）。**规避方式**：改为 `(jit or _VERSION >= "Lua 5.2") and 1 or 0` 并对 `info` 判空。
+3. **`rawlen` 全局函数与普通表 `__len` 元方法**：
+   Lua 5.3 新增全局 `rawlen`，且 `#t` 会触发普通表的 `__len` 元方法。旧库中的 `local rawlen = function(t) return #t end` 会遮蔽内置 `rawlen` 并在自定义 `__len` 表上产生错误结果。**规避方式**：改为 `local rawlen = rawlen or function(t) return #t end`。
+4. **LuaJIT 探针 `pcall(require, "jit")` 类型校验**：
+   无 `jit` 模块或宿主自定义 loader 兜底返回非 `table` 时，不能只判断 `if ok and jitLib then jitLib.status()`，须显式校验 `type(jitLib) == "table"`。
+
+### 3. 宿主自定义 Codec、BOM 加载、动态热重载与 Dispose 选项
+
+- **零分配原生 UTF-8 BOM 跳过**：`LuaEnv.LoadBuffer` 不再在 C# 侧复制切片 `byte[]`，直接将原始字节流透传至原生 `xluaL_loadbuffer`（不破坏宿主自定义尾标或加密头协议，原生层在进入 `luaL_loadbuffer` 前零拷贝跳过 `EF BB BF`）。
+- **宽松 xLua 调用兜底（默认开启，可切换 `StrictParams = true`）**：当精确匹配失败且 `!StrictParams` 时，对单重载（含多余尾参裁剪/缺失尾参补 `nil`）以及多重载中实参个数唯一命中的签名，自动兼容 `nil -> bool/primitive/ref`、`number <-> string`、`number/string -> Enum`、`"" -> UnityEngine.Object`。
+- **一等自定义值类型覆盖 `OverridePushAndGetAndUpdate<T>`**：需要用 Lua table 覆盖 `Vector2/3/4/Quaternion` 或 `GCOptimize` 结构体编解码的宿主，可直接调用 `translator.OverridePushAndGetAndUpdate<T>(push, get, update)`，自动同步更新 `codecVersion`、`InvalidateDerivedCasters`、`userCustomPushTypes`、`OnCodecChanged` 与 IL2CPP 原生快路径排除（`ExcludeNativeType`）。
+- **Editor 动态 DLL 热重载（`XZLUA_DYNAMIC_NATIVE`）**：全部 `xlua.dll` 侧 `xzlua_*` / `zlua_fast_*` 原生导出已收口至单一文件 `Runtime/Native/XZNativeApi.cs`。启用 `XZLUA_DYNAMIC_NATIVE` 宏后，宿主只需在创建首个 `LuaEnv` 前调用一次 `XLua.XZNativeLoader.BindDynamic(name => GetProcAddress(hModule, name))` 即可自动完成全部原生符号绑定，后续小版本升级零改代码；卸载 DLL 前调用 `XZNativeLoader.UnbindDynamic()`。
+- **残余委托显式清理**：`LuaEnv.Dispose()` 默认仍严格拦截未释放的 C# 回调以帮助发现泄漏；存在历史遗留回调需要强制重建 `LuaEnv` 的宿主，可显式调用 `env.Dispose(true, clearDelegateBridges: true)` 或在 `Dispose()` 前调用 `env.translator.ClearDelegateBridges()`。
+
+---
+
 ## 历史分档组装与绑定规则（`0.2.1` – `0.2.13`）
 
 Unity 2022.3.62f2，Win64 x64。历史版本中四个目录各自包含完整的 Runtime、Editor、模板、Lua 资源和一个插件，包名相同。工程无需另装腾讯 xLua。

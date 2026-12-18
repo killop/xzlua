@@ -15,6 +15,7 @@ import unittest
 
 import clang_tidy_gate
 import clang_ub_audit
+import compat51_gate
 import concurrency_interleave_gate
 import csc_matrix
 from freeze import ROOT
@@ -35,10 +36,11 @@ class P0EliminationGatesTest(unittest.TestCase):
         report = csc_matrix.run_matrix()
         self.assertFalse(report.get('skipped'))
         self.assertEqual(report['failed'], 0)
-        self.assertGreaterEqual(report['passed'], 24)
+        self.assertGreaterEqual(report['passed'], 25)
         self.assertTrue(report['cases']['player_win64_il2cpp_boxed_vectors']['ok'])
         self.assertTrue(report['cases']['player_win64_il2cpp_inline_vectors']['ok'])
         self.assertTrue(report['cases']['editor_mono_gcm']['ok'])
+        self.assertTrue(report['cases']['editor_mono_dynamic_native']['ok'])
         self.assertTrue(report['cases']['player_win64_il2cpp_single_env_gcm']['ok'])
         self.assertTrue(report['cases']['player_win32_il2cpp']['ok'])
         self.assertTrue(report['cases']['player_android_il2cpp']['ok'])
@@ -141,6 +143,21 @@ class P0EliminationGatesTest(unittest.TestCase):
             self.skipTest('Live Win64 .NET 6 managed differential oracle skipped on this host')
         self.assertTrue(report['ok'])
         self.assertGreaterEqual(report['runs'], 9)
+
+    def test_compat51_optional_vm_build_and_runtime(self):
+        if os.name != 'nt':
+            self.skipTest('Win64 -DXZLUA_COMPAT_5_1 native build+runtime test runs on Windows hosts')
+        try:
+            native.setup_compiler()
+        except Exception as exc:
+            self.skipTest(f'MSVC compiler not available: {exc}')
+        report = compat51_gate.run_compat51_gate()
+        self.assertFalse(report.get('skipped'))
+        self.assertTrue(report['ok'])
+        self.assertTrue(report['engines']['bridge_compat51']['ok'])
+        self.assertTrue(report['engines']['aot_compat51']['ok'])
+        self.assertTrue(report['engines']['bridge_default_strict53']['ok'])
+        self.assertTrue(report['engines']['aot_default_strict53']['ok'])
 
     def test_linux_sanitizers_and_qemu_arm64_gate(self):
         wf = ROOT / '.github/workflows/tier1-sanitizers.yml'

@@ -48,12 +48,27 @@ namespace XLua
                     var getter = property.GetGetMethod(nonPublic);
                     if (getter != null && !getter.IsStatic)
                     {
+                        var inheritedSetter = FindInheritedIndexerSetter(property, getter, keys[0].ParameterType, nonPublic);
+                        if (inheritedSetter != null)
+                        {
+                            int candidateIndex = candidates.Count;
+                            candidates.Add(inheritedSetter);
+                            if (!inheritedSetter.IsPublic) hasNonPublic = true;
+                            var keyType = keys[0].ParameterType;
+                            setterSlots.Add(new IndexerSlot
+                            {
+                                KeyType = keyType,
+                                KeyPacked = keyType.IsValueType && !keyType.IsPrimitive,
+                                CandidateIndex = candidateIndex,
+                            });
+                            continue;
+                        }
                         if (!getter.IsPublic) hasNonPublic = true;
-                        var keyType = keys[0].ParameterType;
+                        var keyType2 = keys[0].ParameterType;
                         setterSlots.Add(new IndexerSlot
                         {
-                            KeyType = keyType,
-                            KeyPacked = keyType.IsValueType && !keyType.IsPrimitive,
+                            KeyType = keyType2,
+                            KeyPacked = keyType2.IsValueType && !keyType2.IsPrimitive,
                             CandidateIndex = -1,
                         });
                     }
@@ -70,6 +85,30 @@ namespace XLua
                 plan.IndexerSlots = setterSlots.ToArray();
             }
             return plan.Call;
+        }
+
+        static MethodInfo FindInheritedIndexerSetter(PropertyInfo property, MethodInfo getter, Type keyType, bool nonPublic)
+        {
+            if (property == null || getter == null || !getter.IsVirtual || (getter.Attributes & MethodAttributes.NewSlot) != 0)
+                return null;
+            var baseDef = getter.GetBaseDefinition();
+            if (baseDef == null || baseDef == getter) return null;
+            for (var cur = property.DeclaringType?.BaseType; cur != null; cur = cur.BaseType)
+            {
+                var baseProps = cur.GetProperties(
+                    BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                for (int i = 0; i < baseProps.Length; ++i)
+                {
+                    var bp = baseProps[i];
+                    var bk = bp.GetIndexParameters();
+                    if (bk.Length != 1 || bk[0].ParameterType != keyType) continue;
+                    var bg = bp.GetGetMethod(true);
+                    if (bg == null || bg.IsStatic || bg.GetBaseDefinition() != baseDef) continue;
+                    var bs = bp.GetSetMethod(nonPublic);
+                    if (bs != null && !bs.IsStatic) return bs;
+                }
+            }
+            return null;
         }
 
         internal static void UpdatePrivateIndexers(IntPtr L, Type type, LuaCSFunction itemGetter, LuaCSFunction itemSetter)

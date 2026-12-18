@@ -9,7 +9,15 @@
  using System.Collections.Generic;
  using System.Reflection.Emit;
  using System.Reflection;
-@@ -129,7 +129,6 @@
+@@ -69,6 +69,7 @@
+         private MethodInfo LuaAPI_lua_pushlightuserdata = typeof(LuaAPI).GetMethod("lua_pushlightuserdata");
+         private MethodInfo ObjectTranslator_PushDecimal = typeof(ObjectTranslator).GetMethod("PushDecimal");
+         private MethodInfo ObjectTranslator_GetDecimal = typeof(ObjectTranslator).GetMethod("GetDecimal");
++        private MethodInfo ObjectTranslator_HasAnyCustomCaster = typeof(ObjectTranslator).GetProperty("HasAnyCustomCaster").GetGetMethod();
+ 
+         private Dictionary<Type, MethodInfo> fixPush;
+ 
+@@ -129,7 +130,6 @@
                  {typeof(ushort), LuaAPI_xlua_tointeger},
              };
  
@@ -17,7 +25,7 @@
          }
  
          private void emitPush(ILGenerator il, Type type, short dataPos, bool isParam, LocalBuilder L, LocalBuilder translator, bool isArg)
-@@ -137,43 +136,54 @@
+@@ -137,43 +137,54 @@
              var paramElemType = type.IsByRef ? type.GetElementType() : type;
              var ldd = isArg ? OpCodes.Ldarg : OpCodes.Ldloc;
              MethodInfo pusher;
@@ -97,7 +105,7 @@
                      if (paramElemType.IsValueType)
                      {
                          il.Emit(OpCodes.Ldobj, paramElemType);
-@@ -207,7 +217,11 @@
+@@ -207,7 +218,11 @@
                  {
                      var assemblyName = new AssemblyName();
                      assemblyName.Name = "XLuaCodeEmit";
@@ -109,7 +117,249 @@
                          .DefineDynamicModule("XLuaCodeEmit");
                  }
                  return codeEmitModule;
-@@ -416,8 +430,12 @@
+@@ -272,12 +287,9 @@
+             return impl_type_builder.CreateType();
+         }
+ 
+-        private void EmitGetObject(ILGenerator il, int offset, Type type, LocalBuilder L, LocalBuilder translator, LocalBuilder offsetBase, bool isParam = false)
+-        {
+-            if (!fixCaster.ContainsKey(type) && !typedCaster.ContainsKey(type))
+-            {
+-                il.Emit(OpCodes.Ldloc, translator); // translator
+-            }
++        private void emitGetObjectViaTranslator(ILGenerator il, int offset, Type type, LocalBuilder L, LocalBuilder translator, LocalBuilder offsetBase, bool isParam)
++        {
++            il.Emit(OpCodes.Ldloc, translator); // translator
+             il.Emit(OpCodes.Ldloc, L); // L
+             if (offsetBase != null)
+             {
+@@ -289,85 +301,117 @@
+             {
+                 il.Emit(OpCodes.Ldc_I4, offset);
+             }
+-
++            if (isParam)
++            {
++                il.Emit(OpCodes.Callvirt, ObjectTranslator_GetParams.MakeGenericMethod(new Type[] { type.GetElementType() }));
++            }
++            else
++            {
++                il.Emit(OpCodes.Ldtoken, type);
++                il.Emit(OpCodes.Call, Type_GetTypeFromHandle); // typeof(type)
++                il.Emit(OpCodes.Callvirt, ObjectTranslator_GetObject);
++            }
++            if (type.IsValueType)
++            {
++                Label not_null = il.DefineLabel();
++                Label null_done = il.DefineLabel();
++                LocalBuilder local_new = il.DeclareLocal(type);
++
++                il.Emit(OpCodes.Dup);
++                il.Emit(OpCodes.Brtrue_S, not_null);
++
++                il.Emit(OpCodes.Pop);
++                il.Emit(OpCodes.Ldloca, local_new);
++                il.Emit(OpCodes.Initobj, type);
++                il.Emit(OpCodes.Ldloc, local_new);
++                il.Emit(OpCodes.Br_S, null_done);
++
++                il.MarkLabel(not_null);
++                il.Emit(OpCodes.Unbox_Any, type);
++                il.MarkLabel(null_done);
++            }
++            else if (type != typeof(object))
++            {
++                il.Emit(OpCodes.Castclass, type);
++            }
++        }
++
++        private void EmitGetObject(ILGenerator il, int offset, Type type, LocalBuilder L, LocalBuilder translator, LocalBuilder offsetBase, bool isParam = false)
++        {
+             MethodInfo caster;
+-            
+-            if (fixCaster.TryGetValue(type, out caster))
+-            {
+-                il.Emit(OpCodes.Call, caster);
+-            }
+-            else if (typedCaster.TryGetValue(type, out caster))
+-            {
+-                il.Emit(OpCodes.Call, caster);
+-                if (type == typeof(byte))
+-                {
+-                    il.Emit(OpCodes.Conv_U1);
+-                }
+-                else if(type == typeof(char))
+-                {
+-                    il.Emit(OpCodes.Conv_U2);
+-                }
+-                else if (type == typeof(short))
+-                {
+-                    il.Emit(OpCodes.Conv_I2);
+-                }
+-                else if (type == typeof(sbyte))
+-                {
+-                    il.Emit(OpCodes.Conv_I1);
+-                }
+-                else if (type == typeof(ushort))
+-                {
+-                    il.Emit(OpCodes.Conv_U2);
+-                }
+-                else if (type == typeof(float))
+-                {
+-                    il.Emit(OpCodes.Conv_R4);
++            bool isFix = fixCaster.TryGetValue(type, out caster);
++            bool isTyped = !isFix && typedCaster.TryGetValue(type, out caster);
++            bool isDec = !isFix && !isTyped && type == typeof(decimal);
++            if (isFix || isTyped || isDec)
++            {
++                Label use_fast = il.DefineLabel();
++                Label get_done = il.DefineLabel();
++                il.Emit(OpCodes.Ldloc, translator);
++                il.Emit(OpCodes.Callvirt, ObjectTranslator_HasAnyCustomCaster);
++                il.Emit(OpCodes.Brfalse, use_fast);
++                emitGetObjectViaTranslator(il, offset, type, L, translator, offsetBase, isParam);
++                il.Emit(OpCodes.Br, get_done);
++
++                il.MarkLabel(use_fast);
++                if (isDec)
++                {
++                    il.Emit(OpCodes.Ldloc, translator);
++                }
++                il.Emit(OpCodes.Ldloc, L); // L
++                if (offsetBase != null)
++                {
++                    il.Emit(OpCodes.Ldloc, offsetBase); // err_func
++                    il.Emit(OpCodes.Ldc_I4, offset);
++                    il.Emit(OpCodes.Add);
+                 }
+                 else
+                 {
+-                    throw new InvalidProgramException(type + " is not a type need cast");
+-                }
+-            }
+-            else if (type == typeof(decimal))
+-            {
+-                il.Emit(OpCodes.Callvirt, ObjectTranslator_GetDecimal);
+-            }
+-            else
+-            {
+-                if (isParam)
+-                {
+-                    il.Emit(OpCodes.Callvirt, ObjectTranslator_GetParams.MakeGenericMethod(new Type[] { type.GetElementType() }));
++                    il.Emit(OpCodes.Ldc_I4, offset);
++                }
++                if (isFix)
++                {
++                    il.Emit(OpCodes.Call, caster);
++                }
++                else if (isTyped)
++                {
++                    il.Emit(OpCodes.Call, caster);
++                    if (type == typeof(byte))
++                    {
++                        il.Emit(OpCodes.Conv_U1);
++                    }
++                    else if(type == typeof(char))
++                    {
++                        il.Emit(OpCodes.Conv_U2);
++                    }
++                    else if (type == typeof(short))
++                    {
++                        il.Emit(OpCodes.Conv_I2);
++                    }
++                    else if (type == typeof(sbyte))
++                    {
++                        il.Emit(OpCodes.Conv_I1);
++                    }
++                    else if (type == typeof(ushort))
++                    {
++                        il.Emit(OpCodes.Conv_U2);
++                    }
++                    else if (type == typeof(float))
++                    {
++                        il.Emit(OpCodes.Conv_R4);
++                    }
++                    else
++                    {
++                        throw new InvalidProgramException(type + " is not a type need cast");
++                    }
+                 }
+                 else
+                 {
+-                    il.Emit(OpCodes.Ldtoken, type);
+-                    il.Emit(OpCodes.Call, Type_GetTypeFromHandle); // typeof(type)
+-                    il.Emit(OpCodes.Callvirt, ObjectTranslator_GetObject);
+-                }
+-                if (type.IsValueType)
+-                {
+-                    Label not_null = il.DefineLabel();
+-                    Label null_done = il.DefineLabel();
+-                    LocalBuilder local_new = il.DeclareLocal(type);
+-
+-                    il.Emit(OpCodes.Dup);
+-                    il.Emit(OpCodes.Brtrue_S, not_null);
+-
+-                    il.Emit(OpCodes.Pop);
+-                    il.Emit(OpCodes.Ldloca, local_new);
+-                    il.Emit(OpCodes.Initobj, type);
+-                    il.Emit(OpCodes.Ldloc, local_new);
+-                    il.Emit(OpCodes.Br_S, null_done);
+-
+-                    il.MarkLabel(not_null);
+-                    il.Emit(OpCodes.Unbox_Any, type);
+-                    il.MarkLabel(null_done);
+-                }
+-                else if (type != typeof(object))
+-                {
+-                    il.Emit(OpCodes.Castclass, type);
+-                }
+-            }
++                    il.Emit(OpCodes.Callvirt, ObjectTranslator_GetDecimal);
++                }
++                il.MarkLabel(get_done);
++                return;
++            }
++            emitGetObjectViaTranslator(il, offset, type, L, translator, offsetBase, isParam);
+         }
+ 
+         HashSet<Type> gen_interfaces = new HashSet<Type>();
+@@ -397,13 +441,32 @@
+ 
+             TypeBuilder impl_type_builder = CodeEmitModule.DefineType("XLuaGenInterfaceImpl" + (genID++), TypeAttributes.Public | TypeAttributes.Class, typeof(LuaBase), new Type[] { to_be_impl});
+ 
+-            foreach(var member in (new Type[] { to_be_impl }.Concat(to_be_impl.GetInterfaces()).SelectMany(i=> i.GetMembers())))
++            var allInterfaces = new Type[] { to_be_impl }.Concat(to_be_impl.GetInterfaces()).ToArray();
++            var accessorMethods = new HashSet<MethodInfo>();
++            foreach (var iface in allInterfaces)
++            {
++                foreach (var prop in iface.GetProperties())
++                {
++                    var gm = prop.GetGetMethod();
++                    if (gm != null) accessorMethods.Add(gm);
++                    var sm = prop.GetSetMethod();
++                    if (sm != null) accessorMethods.Add(sm);
++                }
++                foreach (var ev in iface.GetEvents())
++                {
++                    var am = ev.GetAddMethod();
++                    if (am != null) accessorMethods.Add(am);
++                    var rm = ev.GetRemoveMethod();
++                    if (rm != null) accessorMethods.Add(rm);
++                }
++            }
++
++            foreach(var member in allInterfaces.SelectMany(i=> i.GetMembers()))
+             {
+                 if (member.MemberType == MemberTypes.Method)
+                 {
+                     MethodInfo method = member as MethodInfo;
+-                    if (method.Name.StartsWith("get_") || method.Name.StartsWith("set_") ||
+-                        method.Name.StartsWith("add_") || method.Name.StartsWith("remove_"))
++                    if (method.IsSpecialName && accessorMethods.Contains(method))
+                     {
+                         continue;
+                     }
+@@ -416,8 +479,12 @@
                  else if (member.MemberType == MemberTypes.Property)
                  {
                      PropertyInfo property = member as PropertyInfo;
@@ -124,7 +374,7 @@
                      {
                          if (property.CanRead)
                          {
-@@ -626,12 +644,28 @@
+@@ -626,12 +693,28 @@
              var parameters = to_be_impl.GetParameters();
  
              Type[] param_types = new Type[parameters.Length];
@@ -156,7 +406,7 @@
              for (int i = 0; i < parameters.Length; ++i)
              {
                  method_builder.DefineParameter(i + 1, parameters[i].Attributes, parameters[i].Name);
-@@ -806,7 +840,7 @@
+@@ -806,7 +889,7 @@
              for (int i = 0; i < parameters.Length; ++i)
              {
                  var pinfo = parameters[i];
@@ -165,7 +415,7 @@
                  {
                      var ptype = pinfo.ParameterType;
                      bool isParam = pinfo.IsDefined(typeof(ParamArrayAttribute), false);
-@@ -821,7 +855,7 @@
+@@ -821,7 +904,7 @@
                      }
                  }
  
@@ -174,7 +424,7 @@
                  {
                      ++out_param_count;
                  }
-@@ -866,7 +900,7 @@
+@@ -866,7 +949,7 @@
              {
                  var pinfo = parameters[i];
                  var ptype = pinfo.ParameterType;
@@ -183,7 +433,7 @@
                  {
                      il.Emit(OpCodes.Ldarg, (short)(i + 1));
                      var pelemtype = ptype.GetElementType();
-@@ -1130,9 +1164,11 @@
+@@ -1130,9 +1213,11 @@
              return methodBuilder;
          }
  
@@ -198,7 +448,7 @@
          {
              try
              {
-@@ -1161,19 +1197,20 @@
+@@ -1161,19 +1246,20 @@
                          }
                          if (paramsMatch)
                          {
@@ -223,7 +473,7 @@
              foreach (var t in Utils.GetAllTypes(true))
              {
                  if (!t.IsAbstract || !t.IsSealed) continue;
-@@ -1187,7 +1224,7 @@
+@@ -1187,7 +1273,7 @@
                      {
                          foreach (var info in (field.GetValue(null) as List<List<string>>))
                          {
@@ -232,7 +482,7 @@
                          }
                      }
                  }
-@@ -1201,11 +1238,12 @@
+@@ -1201,11 +1287,12 @@
                      {
                          foreach (var info in (prop.GetValue(null, null) as List<List<string>>))
                          {
@@ -246,7 +496,7 @@
          }
  
          static bool isMemberInBlackList(MemberInfo mb)
-@@ -1215,7 +1253,7 @@
+@@ -1215,7 +1302,7 @@
  
              if (mb.IsDefined(typeof(BlackListAttribute), false) || mb.IsDefined(typeof(ObsoleteAttribute), false)) return true;
  
@@ -255,7 +505,7 @@
          }
  
          static bool isMethodInBlackList(MethodBase mb)
-@@ -1225,7 +1263,7 @@
+@@ -1225,7 +1312,7 @@
  
              if (mb.IsDefined(typeof(BlackListAttribute), false) || mb.IsDefined(typeof(ObsoleteAttribute), false)) return true;
  
@@ -264,7 +514,7 @@
          }
  
          public Type EmitTypeWrap(Type toBeWrap)
-@@ -1651,7 +1689,7 @@
+@@ -1651,7 +1738,7 @@
  
                  for (int j = 0; j < paramInfos.Length; j++)
                  {
@@ -273,7 +523,7 @@
                      {
                          if (!paramInfos[j].IsOptional && (!hasParams || j != paramInfos.Length - 1))
                          {
-@@ -1663,7 +1701,7 @@
+@@ -1663,7 +1750,7 @@
                      {
                          hasOptional = true;
                      }
@@ -282,7 +532,7 @@
                      {
                          outParamCount++;
                      }
-@@ -1694,7 +1732,7 @@
+@@ -1694,7 +1781,7 @@
                      for (int j = 0; j < paramInfos.Length; j++)
                      {
                          var paramInfo = paramInfos[j];
@@ -291,7 +541,7 @@
                          {
                              var rawParamType = paramInfo.ParameterType;
                              if (rawParamType.IsByRef)
-@@ -1735,7 +1773,7 @@
+@@ -1735,7 +1822,7 @@
                      var paramInfo = paramInfos[j];
                      var paramRawType = paramInfo.ParameterType.IsByRef ? paramInfo.ParameterType.GetElementType() :
                          paramInfo.ParameterType;
@@ -300,7 +550,7 @@
                      {
                          Label endOfGetValue = il.DefineLabel();
                          if (paramInfo.IsOptional)
-@@ -1828,17 +1866,17 @@
+@@ -1828,17 +1915,17 @@
                  int luaIndex = isStatic ? 1 : 2;
                  for (int j = 0; j < paramInfos.Length; j++)
                  {

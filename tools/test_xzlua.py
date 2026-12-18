@@ -132,7 +132,7 @@ class CandidateChecks(unittest.TestCase):
             scripts={p.relative_to(vm/'Assets').as_posix():sha(p.read_bytes())
                      for p in (vm/'Assets/XLua/Src').rglob('*.cs')}
             for engine in ('D+','E1','E2'):
-                self.assertEqual(set(stamps[engine]),set(scripts))
+                self.assertEqual(set(stamps[engine]) | {'XLua/Src/XZLua/XZNativeApi.cs'}, set(scripts))
             pool = Path('XLua/Src/ObjectTranslatorPool.cs')
             self.assertEqual((target/'Assets'/pool).read_bytes(), (vm/'Assets'/pool).read_bytes())
             self.assertFalse((src.parent/'Gen').exists())

@@ -1,0 +1,214 @@
+/*
+ * Optional Lua 5.1 / LuaJIT compatibility layer enabled ONLY when compiled
+ * with -DXZLUA_COMPAT_5_1 (default OFF to preserve strict Lua 5.3.5 semantics).
+ * Provides:
+ *   - LuaJIT BitOp library (`bit.tobit/bnot/band/bor/bxor/lshift/rshift/arshift/rol/ror/bswap/tohex`)
+ *   - LuaJIT `table.new(narr, nrec)` and `table.clear(t)`
+ *   - Global aliases `unpack = table.unpack`, `loadstring = load`
+ *   - `math.mod = math.fmod`
+ */
+#if defined(XZLUA_COMPAT_5_1)
+
+#include <stdint.h>
+#include <math.h>
+#include "lua.h"
+#include "lauxlib.h"
+#include "lualib.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+static uint32_t bit_arg_u32(lua_State *L, int idx) {
+    int isint = 0;
+    lua_Integer iv = lua_tointegerx(L, idx, &isint);
+    if (isint) return (uint32_t)iv;
+    lua_Number d = luaL_checknumber(L, idx);
+    if (!isfinite(d)) return 0u;
+    /* Reduce finite double modulo 2^32 safely without C float->int UB */
+    double r = fmod(d, 4294967296.0);
+    if (r < 0.0) r += 4294967296.0;
+    return (uint32_t)r;
+}
+
+static int bit_push_i32(lua_State *L, uint32_t v) {
+    lua_pushinteger(L, (lua_Integer)(int32_t)v);
+    return 1;
+}
+
+static int bit_tobit(lua_State *L) {
+    return bit_push_i32(L, bit_arg_u32(L, 1));
+}
+
+static int bit_bnot(lua_State *L) {
+    return bit_push_i32(L, ~bit_arg_u32(L, 1));
+}
+
+static int bit_band(lua_State *L) {
+    uint32_t acc = bit_arg_u32(L, 1);
+    int n = lua_gettop(L);
+    for (int i = 2; i <= n; ++i) acc &= bit_arg_u32(L, i);
+    return bit_push_i32(L, acc);
+}
+
+static int bit_bor(lua_State *L) {
+    uint32_t acc = bit_arg_u32(L, 1);
+    int n = lua_gettop(L);
+    for (int i = 2; i <= n; ++i) acc |= bit_arg_u32(L, i);
+    return bit_push_i32(L, acc);
+}
+
+static int bit_bxor(lua_State *L) {
+    uint32_t acc = bit_arg_u32(L, 1);
+    int n = lua_gettop(L);
+    for (int i = 2; i <= n; ++i) acc ^= bit_arg_u32(L, i);
+    return bit_push_i32(L, acc);
+}
+
+static int bit_lshift(lua_State *L) {
+    uint32_t v = bit_arg_u32(L, 1);
+    uint32_t s = bit_arg_u32(L, 2) & 31u;
+    return bit_push_i32(L, v << s);
+}
+
+static int bit_rshift(lua_State *L) {
+    uint32_t v = bit_arg_u32(L, 1);
+    uint32_t s = bit_arg_u32(L, 2) & 31u;
+    return bit_push_i32(L, v >> s);
+}
+
+static int bit_arshift(lua_State *L) {
+    int32_t v = (int32_t)bit_arg_u32(L, 1);
+    uint32_t s = bit_arg_u32(L, 2) & 31u;
+    uint32_t res = (v < 0 && s > 0) ? (((uint32_t)v >> s) | (~0u << (32u - s))) : ((uint32_t)v >> s);
+    return bit_push_i32(L, res);
+}
+
+static int bit_rol(lua_State *L) {
+    uint32_t v = bit_arg_u32(L, 1);
+    uint32_t s = bit_arg_u32(L, 2) & 31u;
+    return bit_push_i32(L, s == 0 ? v : ((v << s) | (v >> (32u - s))));
+}
+
+static int bit_ror(lua_State *L) {
+    uint32_t v = bit_arg_u32(L, 1);
+    uint32_t s = bit_arg_u32(L, 2) & 31u;
+    return bit_push_i32(L, s == 0 ? v : ((v >> s) | (v << (32u - s))));
+}
+
+static int bit_bswap(lua_State *L) {
+    uint32_t v = bit_arg_u32(L, 1);
+    uint32_t r = ((v & 0x000000FFu) << 24) |
+                 ((v & 0x0000FF00u) << 8)  |
+                 ((v & 0x00FF0000u) >> 8)  |
+                 ((v & 0xFF000000u) >> 24);
+    return bit_push_i32(L, r);
+}
+
+static int bit_tohex(lua_State *L) {
+    uint32_t v = bit_arg_u32(L, 1);
+    int n = lua_isnoneornil(L, 2) ? 8 : (int)luaL_checkinteger(L, 2);
+    const char *digits = "0123456789abcdef";
+    if (n < 0) {
+        n = -n;
+        digits = "0123456789ABCDEF";
+    }
+    if (n > 8) n = 8;
+    if (n == 0) n = 1;
+    char buf[8];
+    for (int i = n - 1; i >= 0; --i) {
+        buf[i] = digits[v & 0xFu];
+        v >>= 4;
+    }
+    lua_pushlstring(L, buf, (size_t)n);
+    return 1;
+}
+
+static const luaL_Reg xz_bit_funcs[] = {
+    {"tobit",   bit_tobit},
+    {"bnot",    bit_bnot},
+    {"band",    bit_band},
+    {"bor",     bit_bor},
+    {"bxor",    bit_bxor},
+    {"lshift",  bit_lshift},
+    {"rshift",  bit_rshift},
+    {"arshift", bit_arshift},
+    {"rol",     bit_rol},
+    {"ror",     bit_ror},
+    {"bswap",   bit_bswap},
+    {"tohex",   bit_tohex},
+    {NULL, NULL}
+};
+
+LUALIB_API int luaopen_bit(lua_State *L) {
+    luaL_newlib(L, xz_bit_funcs);
+    return 1;
+}
+
+static int xz_table_new(lua_State *L) {
+    int narr = (int)luaL_optinteger(L, 1, 0);
+    int nrec = (int)luaL_optinteger(L, 2, 0);
+    if (narr < 0) narr = 0;
+    if (nrec < 0) nrec = 0;
+    lua_createtable(L, narr, nrec);
+    return 1;
+}
+
+static int xz_table_clear(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_pushnil(L);
+    while (lua_next(L, 1) != 0) {
+        lua_pop(L, 1);          /* pop value, keep key */
+        lua_pushvalue(L, -1);   /* duplicate key for next iteration */
+        lua_pushnil(L);
+        lua_rawset(L, 1);       /* t[key] = nil */
+    }
+    return 0;
+}
+
+void xzlua_compat51_openlibs(lua_State *L) {
+    /* 1. Register LuaJIT-compatible bit library globally and in package.loaded */
+    luaL_requiref(L, "bit", luaopen_bit, 1);
+    lua_pop(L, 1);
+
+    /* 2. Add table.new / table.clear and global unpack = table.unpack */
+    lua_getglobal(L, "table");
+    if (lua_istable(L, -1)) {
+        lua_pushcfunction(L, xz_table_new);
+        lua_setfield(L, -2, "new");
+        lua_pushcfunction(L, xz_table_clear);
+        lua_setfield(L, -2, "clear");
+        lua_getfield(L, -1, "unpack");
+        if (!lua_isnil(L, -1)) {
+            lua_setglobal(L, "unpack");
+        } else {
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+
+    /* 3. Ensure math.mod = math.fmod and global loadstring = load */
+    lua_getglobal(L, "math");
+    if (lua_istable(L, -1)) {
+        lua_getfield(L, -1, "fmod");
+        if (!lua_isnil(L, -1)) {
+            lua_setfield(L, -2, "mod");
+        } else {
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+
+    lua_getglobal(L, "load");
+    if (!lua_isnil(L, -1)) {
+        lua_setglobal(L, "loadstring");
+    } else {
+        lua_pop(L, 1);
+    }
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* XZLUA_COMPAT_5_1 */

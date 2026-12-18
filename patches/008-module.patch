@@ -1033,7 +1033,7 @@
              local in_pos = 0
              local has_return = (method.ReturnType.FullName ~= "System.Void")
              local return_type_name = has_return and CsFullTypeName(method.ReturnType) or "void"
-@@ -43,8 +43,10 @@
+@@ -43,59 +43,68 @@
  			if pi ~= 0 then 
  				%>, <% 
  			end
@@ -1045,7 +1045,8 @@
  			elseif parameter.ParameterType.IsByRef then
  				%>ref <%
  			end 
-@@ -52,50 +54,57 @@
+-			%><%=CsFullTypeName(parameter.ParameterType)%> <%=parameter.Name%><% 
++			%><%=CsFullTypeName(parameter.ParameterType)%> <%=UnK(parameter.Name)%><% 
  		end) %>)
  		{
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -1119,17 +1120,17 @@
 +
 +					ForEachCsList(parameters, function(parameter, pi) 
 +						if not IsPureOutParam(parameter) then 
-+							%><%=GetPushStatement(parameter.ParameterType, parameter.Name, has_v_params and pi == param_count - 1)%>;
++							%><%=GetPushStatement(parameter.ParameterType, UnK(parameter.Name), has_v_params and pi == param_count - 1)%>;
 +					<% 
 +						end
 +					end) %>
-+					int __gen_error = LuaAPI.lua_pcall(L, <%=has_v_params and ((in_num) .. " + (".. parameters[param_count - 1].Name .. " == null ? 0 : " .. parameters[param_count - 1].Name .. ".Length)" ) or (in_num + 1)%>, <%=out_num%>, err_func);
++					int __gen_error = LuaAPI.lua_pcall(L, <%=has_v_params and ((in_num) .. " + (".. UnK(parameters[param_count - 1].Name) .. " == null ? 0 : " .. UnK(parameters[param_count - 1].Name) .. ".Length)" ) or (in_num + 1)%>, <%=out_num%>, err_func);
 +					if (__gen_error != 0)
 +						luaEnv.ThrowExceptionFromError(err_func - 1);
 +				
 +					<%ForEachCsList(parameters, function(parameter) 
 +						if IsOutputByRefParam(parameter) then 
-+							%><%=GetCasterStatement(parameter.ParameterType, "err_func" .. (" + "..out_idx), parameter.Name)%>;
++							%><%=GetCasterStatement(parameter.ParameterType, "err_func" .. (" + "..out_idx), UnK(parameter.Name))%>;
 +					<%
 +						out_idx = out_idx + 1
 +						end
@@ -1400,9 +1401,11 @@
 +		local index_params = indexer:GetIndexParameters()
  		%>
 -        <%=CsFullTypeName(indexer.PropertyType)%> <%=CsFullTypeName(indexer.DeclaringType)%>.this[<%=CsFullTypeName(ptype)%> <%=pname%>]
-+        <%=CsFullTypeName(indexer.PropertyType)%> <%=CsFullTypeName(indexer.DeclaringType)%>.this[<%ForEachCsList(index_params, function(parameter, pi) if pi ~= 0 then %>, <% end %><%if IsReadOnlyInParam(parameter) then %>in <%end%><%=CsFullTypeName(parameter.ParameterType)%> <%=parameter.Name%><%end)%>]
- 		{<%if indexer:GetGetMethod() then
- 			local method = indexer:GetGetMethod()		
+-		{<%if indexer:GetGetMethod() then
+-			local method = indexer:GetGetMethod()		
++        <%=CsFullTypeName(indexer.PropertyType)%> <%=CsFullTypeName(indexer.DeclaringType)%>.this[<%ForEachCsList(index_params, function(parameter, pi) if pi ~= 0 then %>, <% end %><%if IsReadOnlyInParam(parameter) then %>in <%end%><%=CsFullTypeName(parameter.ParameterType)%> <%=UnK(parameter.Name)%><%end)%>]
++		{<%if indexer:GetGetMethod(false) then
++			local method = indexer:GetGetMethod(false)		
              local parameters = method:GetParameters()
 -            local in_num = CalcCsList(parameters, function(p) return not (p.IsOut and p.ParameterType.IsByRef) end)
 -            local out_num = CalcCsList(parameters, function(p) return p.IsOut or p.ParameterType.IsByRef end)
@@ -1411,7 +1414,7 @@
              local in_pos = 0
              local has_return = (method.ReturnType.FullName ~= "System.Void")
              local return_type_name = has_return and CsFullTypeName(method.ReturnType) or "void"
-@@ -267,50 +301,57 @@
+@@ -267,60 +301,67 @@
  		    get
  			{
  #if THREAD_SAFE || HOTFIX_ENABLE
@@ -1487,17 +1490,17 @@
 +
 +						ForEachCsList(parameters, function(parameter, pi) 
 +							if not IsPureOutParam(parameter) then 
-+								%><%=GetPushStatement(parameter.ParameterType, parameter.Name, has_v_params and pi == param_count - 1)%>;
++								%><%=GetPushStatement(parameter.ParameterType, UnK(parameter.Name), has_v_params and pi == param_count - 1)%>;
 +						<% 
 +							end
 +						end) %>
-+						int __gen_error = LuaAPI.lua_pcall(L, <%=has_v_params and ((in_num) .. " + " .. parameters[param_count - 1].Name .. ".Length" ) or (in_num + 1)%>, <%=out_num%>, err_func);
++						int __gen_error = LuaAPI.lua_pcall(L, <%=has_v_params and ((in_num) .. " + " .. UnK(parameters[param_count - 1].Name) .. ".Length" ) or (in_num + 1)%>, <%=out_num%>, err_func);
 +						if (__gen_error != 0)
 +							luaEnv.ThrowExceptionFromError(err_func - 1);
 +				
 +						<%ForEachCsList(parameters, function(parameter) 
 +							if IsOutputByRefParam(parameter) then 
-+								%><%=GetCasterStatement(parameter.ParameterType, "err_func" .. (" + "..out_idx), parameter.Name)%>;
++								%><%=GetCasterStatement(parameter.ParameterType, "err_func" .. (" + "..out_idx), UnK(parameter.Name))%>;
 +						<%
 +							out_idx = out_idx + 1
 +							end
@@ -1513,9 +1516,12 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
  				}
  #endif
-@@ -319,8 +360,8 @@
- 		<%if indexer:GetSetMethod() then
- 			local method = indexer:GetSetMethod()		
+ 			}
+ 		<%end%>
+-		<%if indexer:GetSetMethod() then
+-			local method = indexer:GetSetMethod()		
++		<%if indexer:GetSetMethod(false) then
++			local method = indexer:GetSetMethod(false)		
              local parameters = method:GetParameters()
 -            local in_num = CalcCsList(parameters, function(p) return not (p.IsOut and p.ParameterType.IsByRef) end)
 -            local out_num = CalcCsList(parameters, function(p) return p.IsOut or p.ParameterType.IsByRef end)
@@ -1600,17 +1606,17 @@
 +
 +						ForEachCsList(parameters, function(parameter, pi) 
 +							if not IsPureOutParam(parameter) then 
-+								%><%=GetPushStatement(parameter.ParameterType, parameter.Name, has_v_params and pi == param_count - 1)%>;
++								%><%=GetPushStatement(parameter.ParameterType, UnK(parameter.Name), has_v_params and pi == param_count - 1)%>;
 +						<% 
 +							end
 +						end) %>
-+						int __gen_error = LuaAPI.lua_pcall(L, <%=has_v_params and ((in_num) .. " + " .. parameters[param_count - 1].Name .. ".Length" ) or (in_num + 1)%>, <%=out_num%>, err_func);
++						int __gen_error = LuaAPI.lua_pcall(L, <%=has_v_params and ((in_num) .. " + " .. UnK(parameters[param_count - 1].Name) .. ".Length" ) or (in_num + 1)%>, <%=out_num%>, err_func);
 +						if (__gen_error != 0)
 +							luaEnv.ThrowExceptionFromError(err_func - 1);
 +				
 +						<%ForEachCsList(parameters, function(parameter) 
 +							if IsOutputByRefParam(parameter) then 
-+								%><%=GetCasterStatement(parameter.ParameterType, "err_func" .. (" + "..out_idx), parameter.Name)%>;
++								%><%=GetCasterStatement(parameter.ParameterType, "err_func" .. (" + "..out_idx), UnK(parameter.Name))%>;
 +						<%
 +							out_idx = out_idx + 1
 +							end

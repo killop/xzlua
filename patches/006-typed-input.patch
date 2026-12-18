@@ -259,7 +259,7 @@
              }
          }
  
-@@ -191,18 +221,64 @@
+@@ -191,18 +221,58 @@
  
          public static void AddIniter(Action<LuaEnv, ObjectTranslator> initer)
          {
@@ -278,12 +278,6 @@
 +        internal static int LoadBuffer(RealStatePtr L, byte[] chunk, string chunkName)
 +        {
 +            if (chunk == null) throw new ArgumentNullException(nameof(chunk));
-+            if (chunk.Length >= 3 && chunk[0] == 0xEF && chunk[1] == 0xBB && chunk[2] == 0xBF)
-+            {
-+                byte[] stripped = new byte[chunk.Length - 3];
-+                Buffer.BlockCopy(chunk, 3, stripped, 0, stripped.Length);
-+                chunk = stripped;
-+            }
 +            return LuaAPI.xluaL_loadbuffer(L, chunk, chunk.Length, chunkName);
          }
  
@@ -326,7 +320,7 @@
              }
          }
  
-@@ -218,65 +294,76 @@
+@@ -218,65 +288,76 @@
                  }
                  var _L = L;
                  int oldTop = LuaAPI.lua_gettop(_L);
@@ -452,7 +446,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -295,22 +382,30 @@
+@@ -295,22 +376,30 @@
              {
  #endif
                  var _L = L;
@@ -499,7 +493,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -334,7 +429,9 @@
+@@ -334,7 +423,9 @@
          Func<object, bool> object_valid_checker = new Func<object, bool>(ObjectValidCheck);
  #endif
  
@@ -510,7 +504,7 @@
          {
  #if THREAD_SAFE || HOTFIX_ENABLE
              lock (luaEnvLock)
-@@ -343,15 +440,15 @@
+@@ -343,15 +434,15 @@
                  var _L = L;
                  lock (refQueue)
                  {
@@ -529,7 +523,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -371,22 +468,49 @@
+@@ -371,22 +462,49 @@
  #endif
                  var _L = L;
                  int oldTop = LuaAPI.lua_gettop(_L);
@@ -591,12 +585,27 @@
              System.GC.Collect();
              System.GC.WaitForPendingFinalizers();
  
-@@ -403,21 +527,29 @@
+@@ -398,26 +516,44 @@
+ 
+         public virtual void Dispose(bool dispose)
+         {
++            Dispose(dispose, false);
++        }
++
++        public void Dispose(bool dispose, bool clearDelegateBridges)
++        {
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             lock (luaEnvLock)
              {
  #endif
                  if (disposed) return;
 -                Tick();
 +                TickCore(false);
++
++                if (clearDelegateBridges)
++                {
++                    translator.ClearDelegateBridges();
++                }
  
                  if (!translator.AllDelegateBridgeReleased())
                  {
@@ -623,7 +632,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -450,13 +582,61 @@
+@@ -450,13 +586,61 @@
              public bool IsDelegate;
          }
  
@@ -687,7 +696,7 @@
              }
          }
  
-@@ -469,6 +649,13 @@
+@@ -469,6 +653,13 @@
              local load_assembly = xlua.load_assembly
  
              function metatable:__index(key) 
@@ -701,7 +710,7 @@
                  local fqn = rawget(self,'.fqn')
                  fqn = ((fqn and fqn .. '.') or '') .. key
  
-@@ -597,12 +784,30 @@
+@@ -597,12 +788,30 @@
          public delegate byte[] CustomLoader(ref string filepath);
  
          internal List<CustomLoader> customLoaders = new List<CustomLoader>();
@@ -733,7 +742,7 @@
          }
  
          internal Dictionary<string, LuaCSFunction> buildin_initer = new Dictionary<string, LuaCSFunction>();
-@@ -687,7 +892,7 @@
+@@ -687,7 +896,7 @@
              lock (luaEnvLock)
              {
  #endif
@@ -742,7 +751,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -723,7 +928,7 @@
+@@ -723,7 +932,7 @@
              lock (luaEnvLock)
              {
  #endif

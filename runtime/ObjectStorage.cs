@@ -176,6 +176,7 @@ namespace XLua
         {
             internal int Id;
             internal LoadStatus Status;
+            internal int OwnerDepth;
             internal bool Adopting;
             internal IntPtr Layout;
             internal IntPtr Record;
@@ -232,11 +233,20 @@ namespace XLua
                 for (int i = pushJournal.Count - 1; i >= pushMark; --i)
                 {
                     var entry = pushJournal[i];
-                    if (registrations.TryGetValue(entry.Canonical, out var canonicalRow) &&
-                        canonicalRow.Status == LoadStatus.Ready)
+                    if (registrations.TryGetValue(entry.Canonical, out var canonicalRow))
                     {
-                        pushJournal.RemoveAt(i);
-                        continue;
+                        if (canonicalRow.Status == LoadStatus.Ready)
+                        {
+                            pushJournal.RemoveAt(i);
+                            continue;
+                        }
+                        if (canonicalRow.Status == LoadStatus.Loading &&
+                            canonicalRow.OwnerDepth > 0 && canonicalRow.OwnerDepth < registrationDepth)
+                        {
+                            // Belongs to an outer still-loading registration; retain in journal so
+                            // outer failure still rolls it back while outer success preserves it.
+                            continue;
+                        }
                     }
                     // Clear reverse mapping and weak cache slot so retrying Push re-enters
                     // getTypeId/delay loader with a complete metatable (leaving any already-held
@@ -262,17 +272,26 @@ namespace XLua
                 {
                     var entry = registrationJournal[i];
                     // Preserve independent registrations that already completed cleanly
-                    // (e.g. PushDecimal inside a failing outer delay loader).
-                    if (registrations.TryGetValue(entry.Canonical, out var canonicalRow) &&
-                        canonicalRow.Status == LoadStatus.Ready)
+                    // (e.g. PushDecimal inside a failing outer delay loader) or belong to an
+                    // outer still-loading registration.
+                    if (registrations.TryGetValue(entry.Canonical, out var canonicalRow))
                     {
-                        registrationJournal.RemoveAt(i);
-                        continue;
+                        if (canonicalRow.Status == LoadStatus.Ready)
+                        {
+                            registrationJournal.RemoveAt(i);
+                            continue;
+                        }
+                        if (canonicalRow.Status == LoadStatus.Loading &&
+                            canonicalRow.OwnerDepth > 0 && canonicalRow.OwnerDepth < registrationDepth)
+                        {
+                            continue;
+                        }
                     }
                     if (registrations.TryGetValue(entry.Type, out var r) && r.Id == entry.Id)
                     {
                         r.Id = 0;
                         r.Status = LoadStatus.Unloaded;
+                        r.OwnerDepth = 0;
                         typeMap.Remove(entry.Id);
                         if (decimal_type_id == entry.Id || entry.Type == typeof(decimal))
                             decimal_type_id = -1;
@@ -297,6 +316,7 @@ namespace XLua
             var row = GetOrAddRegistration(type);
             if (row.Status != LoadStatus.Unloaded) return false;
             row.Status = LoadStatus.Loading;
+            row.OwnerDepth = registrationDepth + 1;
             return true;
         }
 
@@ -304,6 +324,7 @@ namespace XLua
         {
             var row = GetOrAddRegistration(type);
             row.Status = LoadStatus.Ready;
+            row.OwnerDepth = 0;
         }
 
         void AbortRegistration(IntPtr L, Type type, string typeKey, bool createdMeta, int prevId)
@@ -311,6 +332,7 @@ namespace XLua
             if (registrations.TryGetValue(type, out var row))
             {
                 row.Status = LoadStatus.Unloaded;
+                row.OwnerDepth = 0;
                 if (prevId == 0 && row.Id != 0)
                 {
                     typeMap.Remove(row.Id);

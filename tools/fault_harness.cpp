@@ -89,6 +89,7 @@ struct LuaApi {
     void (*unref)(lua_State *L, int t, int ref);
     int (*gc)(lua_State *L, int what, int data);
     int (*loadstring)(lua_State *L, const char *s);
+    int (*xluaL_loadbuffer)(lua_State *L, const char *buff, int size, const char *name);
     int (*pcallk)(lua_State *L, int nargs, int nresults, int errfunc, ptrdiff_t ctx, int (*k)(lua_State *, int, ptrdiff_t));
     void (*open_xlua)(lua_State *L);
 
@@ -184,6 +185,7 @@ static void loadLuaApi(DynLibHandle mod) {
     loadSym(mod, "luaL_unref", G_API.unref);
     loadSym(mod, "lua_gc", G_API.gc);
     loadSym(mod, "luaL_loadstring", G_API.loadstring);
+    loadSym(mod, "xluaL_loadbuffer", G_API.xluaL_loadbuffer);
     loadSym(mod, "lua_pcallk", G_API.pcallk);
     loadSym(mod, "luaopen_xlua", G_API.open_xlua);
 
@@ -2723,6 +2725,48 @@ static void suite15_review_0225_regressions(int expectInline) {
         REQUIRE(G_API.pool_find(env.L) == slotC, "15b reverse[c] wrongly removed when replacing slotA!");
 
         G_MOCK.bridgeBox.items[0] = nullptr;
+        env.destroy();
+    }
+
+    // 15c (0.2.27 WorldX #4): Native xluaL_loadbuffer strips UTF-8 BOM zero-copy without mangling bytecode or short buffers
+    {
+        TestEnv env;
+        env.create();
+        const char bomScript[] = "\xEF\xBB\xBF" "return 42";
+        REQUIRE(G_API.xluaL_loadbuffer(env.L, bomScript, (int)(sizeof(bomScript) - 1), "@bom_native.lua") == 0,
+                "15c xluaL_loadbuffer failed to strip UTF-8 BOM!");
+        REQUIRE(G_API.pcallk(env.L, 0, 1, 0, 0, nullptr) == 0, "15c BOM chunk pcall failed!");
+        int isnum = 0;
+        REQUIRE(G_API.tointegerx(env.L, -1, &isnum) == 42 && isnum != 0, "15c BOM chunk result != 42!");
+        G_API.settop(env.L, 0);
+
+        // Chunk name preserved in error message
+        const char bomErr[] = "\xEF\xBB\xBF" "error('native_bom_err')";
+        REQUIRE(G_API.xluaL_loadbuffer(env.L, bomErr, (int)(sizeof(bomErr) - 1), "@keep_name.lua") == 0,
+                "15c BOM error chunk load failed!");
+        REQUIRE(G_API.pcallk(env.L, 0, 0, 0, 0, nullptr) != 0, "15c BOM error chunk did not fail!");
+        const char *errMsg = G_API.tolstring(env.L, -1, nullptr);
+        REQUIRE(errMsg != nullptr && std::strstr(errMsg, "keep_name.lua") != nullptr,
+                "15c BOM error lost chunk name!");
+        G_API.settop(env.L, 0);
+
+        // Empty and 2-byte buffers must not OOB-read under ASan
+        REQUIRE(G_API.xluaL_loadbuffer(env.L, "", 0, "@empty") == 0, "15c empty buffer load failed!");
+        G_API.settop(env.L, 0);
+        const char twoBytes[] = "\xEF\xBB";
+        REQUIRE(G_API.xluaL_loadbuffer(env.L, twoBytes, 2, "@short") != 0, "15c 2-byte invalid chunk unexpectedly succeeded!");
+        G_API.settop(env.L, 0);
+
+        // Binary bytecode chunk (\x1BLua...) must load untouched
+        REQUIRE(runLua(env.L, "__bc15c = string.dump(function() return 777 end)") == 0, "15c string.dump failed!");
+        G_API.getglobal(env.L, "__bc15c");
+        size_t bcLen = 0;
+        const char *bcPtr = G_API.tolstring(env.L, -1, &bcLen);
+        REQUIRE(bcPtr != nullptr && bcLen > 4 && bcPtr[0] == 0x1B, "15c bytecode header invalid!");
+        REQUIRE(G_API.xluaL_loadbuffer(env.L, bcPtr, (int)bcLen, "@bc15c") == 0, "15c binary bytecode load failed!");
+        REQUIRE(G_API.pcallk(env.L, 0, 1, 0, 0, nullptr) == 0, "15c binary bytecode pcall failed!");
+        REQUIRE(G_API.tointegerx(env.L, -1, &isnum) == 777 && isnum != 0, "15c binary bytecode result != 777!");
+        G_API.settop(env.L, 0);
         env.destroy();
     }
 

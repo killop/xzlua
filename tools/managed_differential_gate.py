@@ -79,6 +79,7 @@ namespace LateExtNs2
 DRIVER_CS = r'''
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -374,6 +375,134 @@ namespace DiffOracle
         int Run(in int x);
     }
 
+    // --- 0.2.27 Oracle types (X01-X10 + WorldX #1/#2/#5/#7) ---
+    public static class X01OutShortFirst
+    {
+        public static int F(int? x, out int a, out int b) { a = 1; b = 2; return 1; }
+        public static int F(int? x, string s, out int a) { a = 3; return 2; }
+    }
+
+    public static class X01OutLongFirst
+    {
+        public static int F(int? x, string s, out int a) { a = 3; return 2; }
+        public static int F(int? x, out int a, out int b) { a = 1; b = 2; return 1; }
+    }
+
+    public static class X01IntShortFirst
+    {
+        public static int F(int x, out int a, out int b) { a = 1; b = 2; return 1; }
+        public static int F(int x, string s, out int a) { a = 3; return 2; }
+    }
+
+    public static class X02MultiA
+    {
+        public static int F(float x, int y) => (int)x;
+        public static int F(int x, float y) => x;
+    }
+
+    public static class X02MultiB
+    {
+        public static int F(int x, float y) => x;
+        public static int F(float x, int y) => (int)x;
+    }
+
+    [CSharpCallLua]
+    public delegate int X03ValueFn(int x);
+
+    [CSharpCallLua]
+    public interface IX03Reader
+    {
+        int ReadStatus();
+    }
+
+    [CSharpCallLua]
+    public interface IX03ReaderPost
+    {
+        int ReadStatus();
+    }
+
+    public interface IX0409Grid
+    {
+        int this[int row, int @class] { get; set; }
+        int Run(int @class, int @params);
+    }
+
+    public static class X05ParamsA
+    {
+        public static int F(params int[] a) => a.Length;
+        public static int F(int x, params int[] a) => a.Length;
+    }
+
+    public static class X05ParamsB
+    {
+        public static int F(int x, params int[] a) => a.Length;
+        public static int F(params int[] a) => a.Length;
+    }
+
+    public class X06Base
+    {
+        protected int val = 7;
+        public virtual int this[int i] { get => val; set => val = value; }
+    }
+
+    public class X06OverrideGet : X06Base
+    {
+        public override int this[int i] { get => base[i]; }
+    }
+
+    public class X06NewHide : X06Base
+    {
+        public new int this[int i] { get => 99; }
+    }
+
+    public class X06BaseRo
+    {
+        public virtual int this[int i] { get => 7; }
+    }
+
+    public class X06OverrideRo : X06BaseRo
+    {
+        public override int this[int i] { get => base[i] + 1; }
+    }
+
+    public interface IX08Parent
+    {
+        int get_status();
+    }
+
+    [CSharpCallLua]
+    public interface IX08Child : IX08Parent
+    {
+        int Prop { get; }
+    }
+
+    public class X10Outer { public int Id = 10; }
+    public class X10Inner { public int Id = 20; }
+    public class X10OuterFail { public int Id = 30; }
+    public class X10InnerFail { public int Id = 40; }
+
+    public enum Wx1Enum { None = 0, Alpha = 1, Beta = 2 }
+    public struct Wx1RecurseStruct { public int V; }
+
+    public class Wx2Material : UnityEngine.Object { public string Name = "mat"; }
+
+    public class Wx2Host
+    {
+        public Wx1Enum Mode { get; set; }
+        public Wx2Material Target { get; set; } = new Wx2Material();
+        public int OptSeenA;
+        public int OptSeenB;
+
+        public static string SetPair(string k, string v) => k + "=" + v;
+        public int OptMethod(int a, int b = 7) { OptSeenA = a; OptSeenB = b; return a * 100 + b; }
+        public string SingleMix(bool flag, int num, double dbl, Wx1Enum mode)
+            => $"{flag}:{num}:{(int)dbl}:{mode}";
+        public string SetForceInactive(int src, bool inactive) => $"2:{src}:{inactive}";
+        public string SetForceInactive(int src, bool inactive, bool immediate) => $"3:{src}:{inactive}:{immediate}";
+        public string Ambig(int a, bool b) => "int";
+        public string Ambig(string a, bool b) => "str";
+    }
+
     // --- Oracle 2 types (V02, V13, V19) ---
     public class V02PrivateReadOnly
     {
@@ -641,7 +770,7 @@ namespace DiffOracle
             }
             else if (mode == "editor_v04")
             {
-                RunOracle3_CodeEmitV04(); passed++;
+                RunOracle3_CodeEmitV04(lateDll); passed++;
             }
             else if (mode == "inline_v07")
             {
@@ -1065,6 +1194,35 @@ namespace DiffOracle
                 Assert(Convert.ToInt32(r17[0]) == 1 && Convert.ToInt32(r17[1]) == 2,
                     $"W17 private_accessible(Derived) lost base private overload: ({r17[0]}, {r17[1]})");
 
+                // X06: Derived overriding only getter of virtual indexer must inherit base public setter,
+                // while `new`-hiding and genuinely readonly indexers stay readonly, and W03 bad value throws.
+                var x06Ov = new X06OverrideGet();
+                var x06New = new X06NewHide();
+                var x06Ro = new X06OverrideRo();
+                env.Global.Set("x06Ov", x06Ov);
+                env.Global.Set("x06New", x06New);
+                env.Global.Set("x06Ro", x06Ro);
+                var rx06 = env.DoString(@"
+                    local r0 = x06Ov[1]
+                    x06Ov[1] = 42
+                    local r1 = x06Ov[1]
+                    local okBad = pcall(function() x06Ov[1] = 'bad' end)
+                    local rAfterBad = x06Ov[1]
+                    local okNewWrite = pcall(function() x06New[1] = 12 end)
+                    local newVal = x06New[1]
+                    local okRoWrite = pcall(function() x06Ro[1] = 12 end)
+                    local roVal = x06Ro[1]
+                    return r0, r1, okBad, rAfterBad, okNewWrite, newVal, okRoWrite, roVal
+                ");
+                Assert(Convert.ToInt32(rx06[0]) == 7 && Convert.ToInt32(rx06[1]) == 42,
+                    $"X06 inherited virtual indexer setter failed: before={rx06[0]} after={rx06[1]}");
+                Assert(!(bool)rx06[2] && Convert.ToInt32(rx06[3]) == 42,
+                    $"X06 W03 bad value on inherited setter failed: okBad={rx06[2]} val={rx06[3]}");
+                Assert(!(bool)rx06[4] && Convert.ToInt32(rx06[5]) == 99,
+                    $"X06 new-hiding indexer must remain readonly: ok={rx06[4]} val={rx06[5]}");
+                Assert(!(bool)rx06[6] && Convert.ToInt32(rx06[7]) == 8,
+                    $"X06 readonly virtual indexer must remain readonly: ok={rx06[6]} val={rx06[7]}");
+
                 // W27: xlua.get_generic_method on sub-interface finds parent interface generic instance method
                 env.Global.Set("w27Impl", (IW27Derived)new W27Impl());
                 var r27 = env.DoString(@"
@@ -1100,6 +1258,140 @@ namespace DiffOracle
                 IW24Grid grid = new W24GridCompileCheck();
                 grid[1, 2] = 55;
                 Assert(grid[1, 2] == 55, "W24 grid sanity check failed");
+            }
+
+            // X07: Pre-load xlua.private_accessible('TypeName') BEFORE type is ever loaded must expose base private overloads!
+            using (var envX07 = new LuaEnv())
+            {
+                var rx07 = envX07.DoString(@"
+                    xlua.private_accessible('DiffOracle.W17Derived')
+                    local d = CS.DiffOracle.W17Derived()
+                    return d:Pick(), d:Pick(2)
+                ");
+                Assert(Convert.ToInt32(rx07[0]) == 1 && Convert.ToInt32(rx07[1]) == 2,
+                    $"X07 pre-load private_accessible by name lost base private overload: ({rx07[0]}, {rx07[1]})");
+            }
+
+            // WorldX #1: ObjectTranslator.Push(L, (object)gcOptEnum) must route through custom_push_funcs
+            // and match PushAny & CS.Enum.Member, with reentrancy protection.
+            using (var envWx1 = new LuaEnv())
+            {
+                var tr = TranslatorOf(envWx1);
+                IntPtr rawL = RawL(envWx1);
+                int enumTypeId = -1;
+                int enumRef = -1;
+                tr.RegisterPushAndGetAndUpdate<Wx1Enum>(
+                    (L, val) =>
+                    {
+                        if (enumTypeId == -1) enumTypeId = tr.GetTypeId(L, typeof(Wx1Enum));
+                        if (enumRef == -1)
+                        {
+                            Utils.LoadCSTable(L, typeof(Wx1Enum));
+                            enumRef = LuaAPI.luaL_ref(L);
+                        }
+                        if (LuaAPI.xlua_tryget_cachedud(L, (int)val, enumRef) == 1) return;
+                        IntPtr buff = LuaAPI.xlua_pushstruct(L, 4, enumTypeId);
+                        CopyByValue.Pack(buff, 0, (int)val);
+                        LuaAPI.lua_getref(L, enumRef);
+                        LuaAPI.lua_pushvalue(L, -2);
+                        LuaAPI.xlua_rawseti(L, -2, (int)val);
+                        LuaAPI.lua_pop(L, 1);
+                    },
+                    (IntPtr L, int idx, out Wx1Enum val) =>
+                    {
+                        if (LuaAPI.lua_type(L, idx) == LuaTypes.LUA_TUSERDATA)
+                        {
+                            IntPtr buff = LuaAPI.lua_touserdata(L, idx);
+                            CopyByValue.UnPack(buff, 0, out int iv);
+                            val = (Wx1Enum)iv;
+                            return;
+                        }
+                        val = (Wx1Enum)tr.GetObject(L, idx, typeof(Wx1Enum));
+                    },
+                    (L, idx, val) => { }
+                );
+                // Reentrancy guard check: custom push calling Push(L, (object)v) must NOT stack overflow
+                int reenterCalls = 0;
+                tr.RegisterPushAndGetAndUpdate<Wx1RecurseStruct>(
+                    (L, val) => { ++reenterCalls; tr.Push(L, (object)val); },
+                    (IntPtr L, int idx, out Wx1RecurseStruct val) => { val = (Wx1RecurseStruct)tr.GetObject(L, idx, typeof(Wx1RecurseStruct)); },
+                    (L, idx, val) => { }
+                );
+                tr.Push(rawL, (object)Wx1Enum.Alpha);
+                LuaAPI.xlua_setglobal(rawL, "wx1_boxed");
+                tr.PushAny(rawL, Wx1Enum.Alpha);
+                LuaAPI.xlua_setglobal(rawL, "wx1_any");
+                tr.Push(rawL, (object)new Wx1RecurseStruct { V = 77 });
+                LuaAPI.xlua_setglobal(rawL, "wx1_rec");
+                var rwx1 = envWx1.DoString(@"
+                    local c = CS.DiffOracle.Wx1Enum.Alpha
+                    return (wx1_boxed == c), rawequal(wx1_boxed, c), rawequal(wx1_boxed, wx1_any), wx1_rec.V
+                ");
+                Assert((bool)rwx1[0] && (bool)rwx1[1] && (bool)rwx1[2],
+                    $"WorldX #1 Push(L, (object)enum) mismatch: eq={rwx1[0]} rawC={rwx1[1]} rawAny={rwx1[2]}");
+                Assert(reenterCalls == 1 && Convert.ToInt32(rwx1[3]) == 77,
+                    $"WorldX #1 Push reentrancy guard failed: calls={reenterCalls} V={rwx1[3]}");
+            }
+
+            // WorldX #5: OverridePushAndGetAndUpdate<Vector3> replaces codec & bumps codecVersion/UsesDefaultCodec
+            using (var envWx5 = new LuaEnv())
+            {
+                var tr = TranslatorOf(envWx5);
+                Action<IntPtr, Vector3> pushV1 = (L, v) =>
+                {
+                    LuaAPI.lua_createtable(L, 0, 3);
+                    LuaAPI.xlua_pushasciistring(L, "x"); LuaAPI.lua_pushnumber(L, v.x); LuaAPI.lua_rawset(L, -3);
+                    LuaAPI.xlua_pushasciistring(L, "y"); LuaAPI.lua_pushnumber(L, v.y); LuaAPI.lua_rawset(L, -3);
+                    LuaAPI.xlua_pushasciistring(L, "z"); LuaAPI.lua_pushnumber(L, v.z); LuaAPI.lua_rawset(L, -3);
+                };
+                ObjectTranslator.GetFunc<Vector3> getV1 = (IntPtr L, int idx, out Vector3 v) =>
+                {
+                    int absIdx = idx > 0 ? idx : LuaAPI.lua_gettop(L) + idx + 1;
+                    LuaAPI.xlua_pushasciistring(L, "x"); LuaAPI.lua_rawget(L, absIdx); float x = (float)LuaAPI.lua_tonumber(L, -1); LuaAPI.lua_pop(L, 1);
+                    LuaAPI.xlua_pushasciistring(L, "y"); LuaAPI.lua_rawget(L, absIdx); float y = (float)LuaAPI.lua_tonumber(L, -1); LuaAPI.lua_pop(L, 1);
+                    LuaAPI.xlua_pushasciistring(L, "z"); LuaAPI.lua_rawget(L, absIdx); float z = (float)LuaAPI.lua_tonumber(L, -1); LuaAPI.lua_pop(L, 1);
+                    v = new Vector3(x, y, z);
+                };
+                tr.RegisterPushAndGetAndUpdate<Vector3>(pushV1, getV1, (L, i, v) => { });
+                bool threwDup = false;
+                try { tr.RegisterPushAndGetAndUpdate<Vector3>(pushV1, getV1, (L, i, v) => { }); }
+                catch (InvalidOperationException) { threwDup = true; }
+                Assert(threwDup, "WorldX #5 duplicate RegisterPushAndGetAndUpdate must still throw");
+
+                // Warm up Vector3[] derived caster before overriding
+                var preArr = envWx5.DoString("return CS.DiffOracle.V03Host.TakeVecArray({{x=2,y=3,z=4}})")[0];
+                Assert(Convert.ToSingle(preArr) == 2f, "WorldX #5 pre-override Vector3[] failed");
+
+                // Now override with array-indexed table codec {[1]=x,[2]=y,[3]=z}
+                tr.OverridePushAndGetAndUpdate<Vector3>(
+                    (L, v) =>
+                    {
+                        LuaAPI.lua_createtable(L, 3, 0);
+                        LuaAPI.lua_pushnumber(L, v.x); LuaAPI.xlua_rawseti(L, -2, 1);
+                        LuaAPI.lua_pushnumber(L, v.y); LuaAPI.xlua_rawseti(L, -2, 2);
+                        LuaAPI.lua_pushnumber(L, v.z); LuaAPI.xlua_rawseti(L, -2, 3);
+                    },
+                    (IntPtr L, int idx, out Vector3 v) =>
+                    {
+                        LuaAPI.xlua_rawgeti(L, idx, 1); float x = (float)LuaAPI.lua_tonumber(L, -1); LuaAPI.lua_pop(L, 1);
+                        LuaAPI.xlua_rawgeti(L, idx, 2); float y = (float)LuaAPI.lua_tonumber(L, -1); LuaAPI.lua_pop(L, 1);
+                        LuaAPI.xlua_rawgeti(L, idx, 3); float z = (float)LuaAPI.lua_tonumber(L, -1); LuaAPI.lua_pop(L, 1);
+                        v = new Vector3(x, y, z);
+                    },
+                    (L, idx, v) =>
+                    {
+                        if (LuaAPI.lua_istable(L, idx))
+                        {
+                            LuaAPI.lua_pushnumber(L, v.x); LuaAPI.xlua_rawseti(L, idx, 1);
+                        }
+                    }
+                );
+                tr.Push(RawL(envWx5), (object)new Vector3(9, 8, 7));
+                LuaAPI.xlua_setglobal(RawL(envWx5), "wx5_v");
+                var rwx5 = envWx5.DoString("return type(wx5_v), wx5_v[1], wx5_v[2], wx5_v[3], CS.DiffOracle.V03Host.TakeVecArray({{11,22,33}})");
+                Assert((string)rwx5[0] == "table" && Convert.ToSingle(rwx5[1]) == 9f && Convert.ToSingle(rwx5[2]) == 8f &&
+                       Convert.ToSingle(rwx5[3]) == 7f && Convert.ToSingle(rwx5[4]) == 11f,
+                       $"WorldX #5 OverridePushAndGetAndUpdate<Vector3> failed: {string.Join(",", rwx5)}");
             }
 
             // W18: LateExtAsm was loaded AFTER SignatureCalls.ActiveId installed non-null Extensions()
@@ -1190,6 +1482,99 @@ namespace DiffOracle
                     $"W06 exact float neighbors mismatch: {r[17]} / {r[18]}");
                 Assert((string)r[19] == "float" && (string)r[20] == "object",
                     $"W06 float-vs-object regression: 0.1->{r[19]}, 1e300->{r[20]}");
+
+                // X01: Pure out-param tail placeholders across unequal input arities (both orders + int vs int? + fallback)
+                var rx01 = env.DoString(@"
+                    local a1, a2 = CS.DiffOracle.X01OutShortFirst.F(1, 'y', nil)
+                    local b1, b2 = CS.DiffOracle.X01OutLongFirst.F(1, 'y', nil)
+                    local c1, c2 = CS.DiffOracle.X01IntShortFirst.F(1, 'y', nil)
+                    local d1, d2, d3 = CS.DiffOracle.X01OutShortFirst.F(1, {}, nil)
+                    local e1, e2 = CS.DiffOracle.X01OutShortFirst.F(1, 'y')
+                    return a1, a2, b1, b2, c1, c2, d1, d2, d3, e1, e2
+                ");
+                Assert(Convert.ToInt32(rx01[0]) == 2 && Convert.ToInt32(rx01[1]) == 3, $"X01 short-first failed: ({rx01[0]},{rx01[1]})");
+                Assert(Convert.ToInt32(rx01[2]) == 2 && Convert.ToInt32(rx01[3]) == 3, $"X01 long-first failed: ({rx01[2]},{rx01[3]})");
+                Assert(Convert.ToInt32(rx01[4]) == 2 && Convert.ToInt32(rx01[5]) == 3, $"X01 non-nullable int short-first failed: ({rx01[4]},{rx01[5]})");
+                Assert(Convert.ToInt32(rx01[6]) == 1 && Convert.ToInt32(rx01[7]) == 1 && Convert.ToInt32(rx01[8]) == 2,
+                    $"X01 table fallback to short sig failed: ({rx01[6]},{rx01[7]},{rx01[8]})");
+                Assert(Convert.ToInt32(rx01[9]) == 2 && Convert.ToInt32(rx01[10]) == 3, $"X01 no-tail call failed");
+
+                // X02: Multi-param float precision loss picks lossless (int, float) over lossy (float, int) in both orders
+                var rx02 = env.DoString(@"
+                    return CS.DiffOracle.X02MultiA.F(16777217.0, 1),
+                           CS.DiffOracle.X02MultiB.F(16777217.0, 1),
+                           CS.DiffOracle.X02MultiA.F(16777217, 1),
+                           CS.DiffOracle.X02MultiB.F(16777217, 1),
+                           CS.DiffOracle.X02MultiA.F(16777217.0, 1.0)
+                ");
+                for (int k = 0; k < 5; ++k)
+                    Assert(Convert.ToInt32(rx02[k]) == 16777217, $"X02 multi-param precision loss case {k}: got {rx02[k]}");
+
+                // X05: Two expanded params overloads tie-break by larger FixedParamCount matching C# regardless of order
+                int csX05A = X05ParamsA.F(1, 2);
+                int csX05B = X05ParamsB.F(1, 2);
+                Assert(csX05A == 1 && csX05B == 1, "X05 C# ground truth sanity");
+                var rx05 = env.DoString(@"
+                    return CS.DiffOracle.X05ParamsA.F(1, 2),
+                           CS.DiffOracle.X05ParamsB.F(1, 2),
+                           CS.DiffOracle.X05ParamsA.F(1),
+                           CS.DiffOracle.X05ParamsB.F(1),
+                           CS.DiffOracle.X05ParamsA.F(),
+                           CS.DiffOracle.X05ParamsB.F()
+                ");
+                Assert(Convert.ToInt32(rx05[0]) == 1 && Convert.ToInt32(rx05[1]) == 1,
+                    $"X05 expanded params tie-break failed: A={rx05[0]} B={rx05[1]}");
+                Assert(Convert.ToInt32(rx05[2]) == 0 && Convert.ToInt32(rx05[3]) == 0 &&
+                       Convert.ToInt32(rx05[4]) == 0 && Convert.ToInt32(rx05[5]) == 0,
+                    $"X05 0/1-arg params failed: {string.Join(",", rx05)}");
+
+                // WorldX #2: Relaxed single-overload + unique-arity multi-overload fallback (StrictParams=false vs true)
+                var wx2 = new Wx2Host();
+                env.Global.Set("wx2", wx2);
+                var rwx2 = env.DoString(@"
+                    local p1 = CS.DiffOracle.Wx2Host.SetPair('lang', 2)
+                    local p2 = CS.DiffOracle.Wx2Host.SetPair('extra', 3, 'ignored_tail')
+                    local o1 = wx2:OptMethod(nil)
+                    local o2 = wx2:OptMethod()
+                    local m1 = wx2:SingleMix(nil, '42', '3.5', 1)
+                    local m2 = wx2:SingleMix(1, nil, nil, 'Beta')
+                    wx2.Mode = 2
+                    local modeInt = wx2.Mode
+                    wx2.Mode = 'Alpha'
+                    local modeStr = wx2.Mode
+                    local fi2 = wx2:SetForceInactive(5, nil)
+                    local fi3 = wx2:SetForceInactive(5, true, nil)
+                    local okAmbig = pcall(function() wx2:Ambig(nil, nil) end)
+                    local okBadNum = pcall(function() wx2:OptMethod('not_a_num') end)
+                    local okBadMat = pcall(function() wx2.Target = 'non_empty_bad' end)
+                    wx2.Target = ''
+                    local matIsNil = (wx2.Target == nil)
+                    return p1, p2, o1, o2, m1, m2, modeInt == CS.DiffOracle.Wx1Enum.Beta, modeStr == CS.DiffOracle.Wx1Enum.Alpha,
+                           fi2, fi3, okAmbig, okBadNum, okBadMat, matIsNil
+                ");
+                Assert((string)rwx2[0] == "lang=2" && (string)rwx2[1] == "extra=3", $"WorldX #2 number->string/tail trim failed: {rwx2[0]}, {rwx2[1]}");
+                Assert(Convert.ToInt32(rwx2[2]) == 7 && Convert.ToInt32(rwx2[3]) == 7, $"WorldX #2 optional default preserved failed: {rwx2[2]}, {rwx2[3]}");
+                Assert((string)rwx2[4] == "False:42:3:Alpha" && (string)rwx2[5] == "True:0:0:Beta", $"WorldX #2 SingleMix failed: {rwx2[4]}, {rwx2[5]}");
+                Assert((bool)rwx2[6] && (bool)rwx2[7], "WorldX #2 enum setter int/string failed");
+                Assert((string)rwx2[8] == "2:5:False" && (string)rwx2[9] == "3:5:True:False", $"WorldX #2 unique-arity multi-overload failed: {rwx2[8]}, {rwx2[9]}");
+                Assert(!(bool)rwx2[10], "WorldX #2 ambiguous multi-overload must NOT relax!");
+                Assert(!(bool)rwx2[11], "WorldX #2 unparseable string must NOT coerce to int!");
+                Assert(!(bool)rwx2[12], "WorldX #2 non-empty string must NOT coerce to UnityEngine.Object!");
+                Assert((bool)rwx2[13], "WorldX #2 empty string '' must clear UnityEngine.Object to null!");
+
+                // Under StrictParams = true, ALL 5 relaxed categories must reject!
+                env.StrictParams = true;
+                var rStrict = env.DoString(@"
+                    local ok1 = pcall(function() CS.DiffOracle.Wx2Host.SetPair('lang', 2) end)
+                    local ok2 = pcall(function() wx2:OptMethod(nil) end)
+                    local ok3 = pcall(function() wx2.Mode = 1 end)
+                    local ok4 = pcall(function() wx2:SetForceInactive(5, nil) end)
+                    local ok5 = pcall(function() wx2.Target = '' end)
+                    return ok1, ok2, ok3, ok4, ok5
+                ");
+                for (int k = 0; k < 5; ++k)
+                    Assert(!(bool)rStrict[k], $"WorldX #2 StrictParams=true did not reject category {k + 1}!");
+                env.StrictParams = false;
             }
         }
 
@@ -1221,16 +1606,91 @@ namespace DiffOracle
             int r10 = box10.Run(in iv);
             Assert(r10 == 17 && iv == 7, "W10 CodeEmit interface `in` param failed: r10=" + r10 + " iv=" + iv);
             ((IDisposable)box10).Dispose();
-            Assert(LuaAPI.lua_gettop(RawL(env)) == top0, "V04/W10 CodeEmit leaked Lua stack");
+
+            // X08: Plain method named get_status() on inherited interface must NOT be skipped by CodeEmit
+            var t08 = env.DoString("return { get_status = function(self) return 42 end, Prop = 7 }")[0] as LuaTable;
+            var child08 = t08.Cast<IX08Child>();
+            t08.Dispose();
+            Assert(child08.get_status() == 42 && child08.Prop == 7,
+                $"X08 CodeEmit plain get_status() failed: status={child08.get_status()} prop={child08.Prop}");
+            ((IDisposable)child08).Dispose();
+
+            // X03: Dynamic delegate and interface bridge MUST respect RegisterCaster<int> BOTH post-emit and pre-emit!
+            var fn03 = env.DoString("return function(x) return 42 end")[0] as LuaFunction;
+            var del03 = fn03.Cast<X03ValueFn>();
+            var t03 = env.DoString("return { ReadStatus = function(self) return 42 end }")[0] as LuaTable;
+            var ifacePre = t03.Cast<IX03Reader>();
+            Assert(del03(1) == 42 && ifacePre.ReadStatus() == 42, "X03 baseline before RegisterCaster<int> failed");
+            TranslatorOf(env).RegisterCaster<int>((IntPtr L, int idx, out int v) => { v = 99; });
+            // Post-emit check (types already emitted BEFORE RegisterCaster<int>)
+            Assert(fn03.Func<int, int>(1) == 99, "X03 LuaFunction.Func baseline failed");
+            Assert(del03(1) == 99, "X03 post-emit dynamic delegate bypassed RegisterCaster<int>: got " + del03(1));
+            Assert(ifacePre.ReadStatus() == 99, "X03 post-emit dynamic interface bypassed RegisterCaster<int>: got " + ifacePre.ReadStatus());
+            // Pre-emit check (new interface type emitted AFTER RegisterCaster<int>)
+            var ifacePost = t03.Cast<IX03ReaderPost>();
+            Assert(ifacePost.ReadStatus() == 99, "X03 pre-emit dynamic interface bypassed RegisterCaster<int>: got " + ifacePost.ReadStatus());
+            ((IDisposable)ifacePre).Dispose();
+            ((IDisposable)ifacePost).Dispose();
+            t03.Dispose();
+            fn03.Dispose();
+
+            Assert(LuaAPI.lua_gettop(RawL(env)) == top0, "V04/W10/X03/X08 CodeEmit leaked Lua stack");
         }
 
-        static void RunOracle3_CodeEmitV04()
+        static void RunOracle3_CodeEmitV04(string tplDir)
         {
             var env = new LuaEnv();
             ExecCodeEmitV04(env);
             GC.Collect();
             GC.WaitForPendingFinalizers();
             env.Dispose();
+
+            // X04 + X09: Live execution of TemplateEngine on ACTUAL LuaInterfaceBridge.tpl.txt on .NET 6 RuntimePropertyInfo
+            if (!string.IsNullOrEmpty(tplDir))
+            {
+                using (var tplEnv = new LuaEnv())
+                {
+                    string commonLua = File.ReadAllText(Path.Combine(tplDir, "TemplateCommon.lua.txt"), Encoding.UTF8);
+                    string bridgeTpl = File.ReadAllText(Path.Combine(tplDir, "LuaInterfaceBridge.tpl.txt"), Encoding.UTF8);
+                    tplEnv.AddLoader((ref string fp) => fp == "TemplateCommon" ? Encoding.UTF8.GetBytes(commonLua) : null);
+                    tplEnv.Global.Set("_emptyTypes", new List<Type>());
+                    tplEnv.DoString("require('TemplateCommon'); SetXLuaClasses(_emptyTypes); SetGenPushAndUpdateTypes(_emptyTypes)");
+                    var fn = XLua.TemplateEngine.LuaTemplate.Compile(tplEnv, bridgeTpl);
+                    var data = tplEnv.NewTable();
+                    var meta = tplEnv.NewTable();
+                    meta.Set("__index", tplEnv.Global);
+                    data.SetMetaTable(meta);
+                    meta.Dispose();
+                    var ifaceType = typeof(IX0409Grid);
+                    var props = ifaceType.GetProperties();
+                    var indexers = new List<PropertyInfo>();
+                    var regularProps = new List<PropertyInfo>();
+                    foreach (var p in props)
+                    {
+                        if (p.GetIndexParameters().Length > 0) indexers.Add(p);
+                        else regularProps.Add(p);
+                    }
+                    var methods = new List<MethodInfo>();
+                    foreach (var m in ifaceType.GetMethods())
+                        if (!m.IsSpecialName) methods.Add(m);
+                    data.Set("type", ifaceType);
+                    data.Set("methods", methods);
+                    data.Set("propertys", regularProps);
+                    data.Set("events", new List<EventInfo>());
+                    data.Set("indexers", indexers);
+                    string rendered = XLua.TemplateEngine.LuaTemplate.Execute(fn, data);
+                    data.Dispose();
+                    fn.Dispose();
+                    Assert(rendered.Contains("int DiffOracle.IX0409Grid.this[int row, int @class]"),
+                        "X04/X09 rendered indexer decl missing @class:\n" + rendered);
+                    Assert(rendered.Contains("LuaAPI.xlua_pushinteger(L, @class);"),
+                        "X04/X09 rendered indexer body missing @class push:\n" + rendered);
+                    Assert(rendered.Contains("int DiffOracle.IX0409Grid.Run(int @class, int @params)"),
+                        "X09 rendered method decl missing @class/@params:\n" + rendered);
+                    Assert(!rendered.Contains("int class") && !rendered.Contains("(L, class)"),
+                        "X09 rendered template leaked unescaped keyword `class`:\n" + rendered);
+                }
+            }
         }
 
         static void RunOracle4_LifecycleEventsAndHandles()
@@ -1428,6 +1888,83 @@ namespace DiffOracle
                 Assert(Convert.ToInt32(r11[1]) == 42, "V11 retry:Ping() failed");
             }
 
+            // X10: Inner failed delay loader must NOT roll back objects belonging to outer still-loading registration,
+            // while outer failure MUST still roll them back cleanly!
+            using (var env = new LuaEnv())
+            {
+                var tr = TranslatorOf(env);
+                var outerInst = new X10Outer();
+                tr.DelayWrapLoader(typeof(X10Inner), L =>
+                {
+                    env.Global.Set("x10a", outerInst);
+                    throw new InvalidOperationException("intentional inner X10 failure");
+                });
+                tr.DelayWrapLoader(typeof(X10Outer), L =>
+                {
+                    Utils.ReflectionWrap(L, typeof(X10Outer), false);
+                    try { tr.GetTypeId(L, typeof(X10Inner)); }
+                    catch (InvalidOperationException) { }
+                });
+                tr.GetTypeId(RawL(env), typeof(X10Outer));
+                env.Global.Set("x10b", outerInst);
+                var rx10 = env.DoString("local d = { [x10a] = 42 }; return rawequal(x10a, x10b), d[x10b]");
+                Assert((bool)rx10[0] && Convert.ToInt32(rx10[1]) == 42,
+                    $"X10 inner failure rolled back outer still-loading instance: eq={rx10[0]} val={rx10[1]}");
+
+                // Contrast: when outer ALSO fails, outer's rollback MUST still clean up outerInst!
+                var outerFailInst = new X10OuterFail();
+                int failLoads = 0;
+                tr.DelayWrapLoader(typeof(X10InnerFail), L =>
+                {
+                    env.Global.Set("x10fa", outerFailInst);
+                    throw new InvalidOperationException("inner boom");
+                });
+                tr.DelayWrapLoader(typeof(X10OuterFail), L =>
+                {
+                    ++failLoads;
+                    if (failLoads == 1)
+                    {
+                        tr.GetTypeId(L, typeof(X10InnerFail)); // uncaught -> propagates out of outer!
+                    }
+                    Utils.ReflectionWrap(L, typeof(X10OuterFail), false);
+                });
+                bool threwOuter = false;
+                try { tr.GetTypeId(RawL(env), typeof(X10OuterFail)); }
+                catch (InvalidOperationException) { threwOuter = true; }
+                Assert(threwOuter && failLoads == 1, "X10 outer failure did not propagate");
+                env.Global.Set("x10fb", outerFailInst);
+                Assert(failLoads == 2, "X10 outer retry did not re-enter loader");
+                var rx10f = env.DoString("return rawequal(x10fa, x10fb), x10fb.Id");
+                Assert(!(bool)rx10f[0] && Convert.ToInt32(rx10f[1]) == 30, "X10 outer failure did not roll back stale userdata!");
+            }
+
+            // WorldX #7: Opt-in Dispose(true, true) and translator.ClearDelegateBridges() clean up residual callbacks
+            // while default Dispose() stays strict!
+            {
+                var env7a = new LuaEnv();
+                var fn7a = env7a.DoString("return function() end")[0] as LuaFunction;
+                Action held7a = fn7a.Cast<Action>();
+                fn7a.Dispose();
+                bool strictThrew = false;
+                try { env7a.Dispose(); }
+                catch (InvalidOperationException) { strictThrew = true; }
+                Assert(strictThrew, "WorldX #7 default Dispose() must stay strict!");
+                env7a.Dispose(true, true);
+                bool disposedCallThrew = false;
+                try { held7a(); }
+                catch (ObjectDisposedException) { disposedCallThrew = true; }
+                Assert(disposedCallThrew, "WorldX #7 calling cleared delegate after Dispose(true, true) must throw ObjectDisposedException!");
+                GC.KeepAlive(held7a);
+
+                var env7b = new LuaEnv();
+                var fn7b = env7b.DoString("return function() end")[0] as LuaFunction;
+                Action held7b = fn7b.Cast<Action>();
+                fn7b.Dispose();
+                TranslatorOf(env7b).ClearDelegateBridges();
+                env7b.Dispose();
+                GC.KeepAlive(held7b);
+            }
+
             // V12: Deep alternating C#<->Lua GC ring (33 and 40 layers) converges on FIRST Dispose()
             foreach (int depth in new[] { 33, 40 })
             {
@@ -1593,6 +2130,26 @@ def lint_architecture():
         assert 'indexer:GetIndexParameters()' in ib_tpl, 'W24 LuaInterfaceBridge.tpl.txt missing GetIndexParameters()!'
         assert ':GetParameters()[0]' not in ib_tpl, 'W24 LuaInterfaceBridge.tpl.txt still hardcodes first indexer param!'
 
+        # 9. 0.2.27 Single-Source-of-Truth architectural invariants (WorldX #1-#7, X03/X04/X08/X09)
+        assert 'if (is_valuetype && TryCustomPush(L, type, o))' in ot, 'WorldX #1 ObjectTranslator.Push(L, object) missing TryCustomPush!'
+        assert 'Buffer.BlockCopy' not in le, 'WorldX #4 LuaEnv.LoadBuffer still copies byte[] in C#!'
+        assert 'public void OverridePushAndGetAndUpdate<T>(' in ot, 'WorldX #5 ObjectTranslator missing OverridePushAndGetAndUpdate<T>!'
+        assert 'public void ClearDelegateBridges()' in ot, 'WorldX #7 ObjectTranslator missing ClearDelegateBridges()!'
+        assert 'public void Dispose(bool dispose, bool clearDelegateBridges)' in le, 'WorldX #7 LuaEnv missing opt-in Dispose(bool, bool)!'
+        assert 'ObjectTranslator_HasAnyCustomCaster' in ce, 'X03 CodeEmit missing HasAnyCustomCaster check!'
+        assert 'method.IsSpecialName && accessorMethods.Contains(method)' in ce, 'X08 CodeEmit.EmitInterfaceImpl still uses prefix-only skip!'
+        assert 'indexer:GetGetMethod(false)' in ib_tpl and 'indexer:GetSetMethod(false)' in ib_tpl, 'X04 LuaInterfaceBridge.tpl.txt missing explicit GetGetMethod(false)/GetSetMethod(false)!'
+        assert 'UnK(parameter.Name)' in ib_tpl, 'X09 LuaInterfaceBridge.tpl.txt missing UnK(parameter.Name)!'
+
+        # WorldX #6: All XZNativeLib.Name P/Imports centralized in native/XZNativeApi.cs
+        api_cs = (ROOT / 'native/XZNativeApi.cs').read_text('utf8')
+        assert 'XZLUA_DYNAMIC_NATIVE' in api_cs and 'BindDynamic(' in api_cs and 'UnbindDynamic(' in api_cs, \
+            'WorldX #6 XZNativeApi.cs missing XZLUA_DYNAMIC_NATIVE loader API!'
+        for cs_name in ('ScalarHost.cs', 'VMCalls.cs', 'Layout.cs'):
+            body = (ROOT / 'native' / cs_name).read_text('utf8')
+            assert '[DllImport(XZNativeLib.Name' not in body, \
+                f'WorldX #6 native/{cs_name} still declares raw [DllImport(XZNativeLib.Name)] outside XZNativeApi.cs!'
+
     return True
 
 
@@ -1616,7 +2173,7 @@ def _setup_env(work: Path):
     rc, out, shim_dll = csc_matrix._run_csc(ed, work, 'UnityEngineShim', [shim_cs], net6_refs, [])
     if rc != 0:
         raise AssertionError(f'UnityEngineShim compile failed:\n{out}')
-    return ed, dotnet, rt_files, [*net6_refs, shim_dll], shim_dll
+    return ed, dotnet, rt_files, [*net6_refs, shim_dll], shim_dll, live_pkg / 'Editor/Template'
 
 
 def _build_variant(ed: Path, work: Path, tag: str, rt_files, base_refs, shim_dll: Path, defines: list[str]):
@@ -1692,7 +2249,7 @@ def run_managed_differential_gate():
         env_info = _setup_env(work)
         if env_info is None:
             return {'skipped': True, 'lintOk': True, 'ok': True}
-        ed, dotnet, rt_files, base_refs, shim_dll = env_info
+        ed, dotnet, rt_files, base_refs, shim_dll, tpl_dir = env_info
         dlls = funplus_upm.resolve_win64_dlls()
         base_defs = [
             'UNITY_2022_3_OR_NEWER', 'UNITY_STANDALONE_WIN', 'UNITY_64',
@@ -1708,9 +2265,9 @@ def run_managed_differential_gate():
                 assert 'ORACLE_PASS=4' in out, out
                 results[f'{tag}_fast{int(fast)}'] = out
 
-        # 2. UNITY_EDITOR non-Gen CodeEmit (Oracle 3 V04 + W10)
+        # 2. UNITY_EDITOR non-Gen CodeEmit (Oracle 3 V04 + W10 + X03 + X08 + live X04/X09 TemplateEngine)
         ed_dir, ed_drv, _, _ = _build_variant(ed, work, 'editor', rt_files, base_refs, shim_dll, [*base_defs, 'UNITY_EDITOR'])
-        out_ed = _run_variant(dotnet, ed_dir, ed_drv, dlls['aot'], 'editor_v04', fast=True)
+        out_ed = _run_variant(dotnet, ed_dir, ed_drv, dlls['aot'], 'editor_v04', fast=True, late_dll=tpl_dir)
         assert 'ORACLE_PASS=1' in out_ed, out_ed
         results['editor_v04'] = out_ed
 

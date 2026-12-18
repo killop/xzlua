@@ -72,7 +72,7 @@ def assemble(folder, vm=None, *, vendor=None, patches=patchset.DIR):
     shutil.copyfile(vendor/'LICENSE.TXT',assets/'XLua/LICENSE.txt')
     if vm:
         shutil.copyfile(vm,assets/'Plugins/x86_64/xlua.dll')
-        for name in ('ScalarHost.cs','Layout.cs','VMCalls.cs'):
+        for name in ('ScalarHost.cs','Layout.cs','VMCalls.cs','XZNativeApi.cs'):
             shutil.copyfile(ROOT/'native'/name,code/name)
         guard_dir = code/'Native'
         guard_dir.mkdir(exist_ok=True)
