@@ -7,7 +7,7 @@ namespace XLua
     public partial class ObjectTranslator
     {
         internal bool UsesDefaultCodec(Type type) =>
-            type == null || type == typeof(void) || (!HasCustomCaster(type) && !HasCustomPush(type));
+            type == null || type == typeof(void) || (!HasCustomCaster(type) && !HasUserCustomPush(type));
 
         // Reference receivers can use the translator directly. Respect every
         // built-in and environment-registered reader before taking that route.

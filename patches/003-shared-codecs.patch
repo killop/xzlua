@@ -1675,7 +1675,7 @@
  			}
  		}
  
-@@ -1520,99 +1682,178 @@
+@@ -1520,99 +1682,188 @@
              return custom_push_funcs.ContainsKey(type);
          }
  
@@ -1683,11 +1683,21 @@
 -        
 -        bool tryGetPushFuncByType<T>(Type type, out T func) where T : class
 -        {
++        internal bool installingBuiltins;
++        HashSet<Type> userCustomPushTypes;
++
 +        internal bool HasCustomPush(Type type)
 +        {
 +            if (push_func_with_type == null || type == null) return false;
 +            type = Nullable.GetUnderlyingType(type) ?? type;
 +            return push_func_with_type.ContainsKey(type);
++        }
++
++        internal bool HasUserCustomPush(Type type)
++        {
++            if (userCustomPushTypes == null || type == null) return false;
++            type = Nullable.GetUnderlyingType(type) ?? type;
++            return userCustomPushTypes.Contains(type);
 +        }
 +
 +        internal bool HasCustomCaster(Type type)
@@ -1923,18 +1933,23 @@
              {
                  throw new InvalidOperationException("push or get of " + type + " has register!");
              }
-@@ -1636,6 +1877,10 @@
+@@ -1636,6 +1887,15 @@
                      update(L, idx, (T)obj);
                  }
              );
 +            ++codecVersion;
-+            System.Threading.Interlocked.Increment(ref globalCustomCodecCount);
 +            objectCasters.InvalidateDerivedCasters();
-+            OnCodecChanged();
++            if (!installingBuiltins)
++            {
++                if (userCustomPushTypes == null) userCustomPushTypes = new HashSet<Type>();
++                userCustomPushTypes.Add(Nullable.GetUnderlyingType(type) ?? type);
++                System.Threading.Interlocked.Increment(ref globalCustomCodecCount);
++                OnCodecChanged();
++            }
          }
  
          public void RegisterCaster<T>(GetFunc<T> get)
-@@ -1646,6 +1891,9 @@
+@@ -1646,6 +1906,9 @@
                  get(L, idx, out obj);
                  return obj;
              });

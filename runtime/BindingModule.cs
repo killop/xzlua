@@ -52,8 +52,13 @@ namespace XLua
         }
 
         public static string ActiveId => module?.ContentId;
-        internal static void InitializeEnvironment(LuaEnv env, ObjectTranslator translator) =>
-            module?.Initialize(env, translator);
+        internal static void InitializeEnvironment(LuaEnv env, ObjectTranslator translator)
+        {
+            if (module == null) return;
+            translator.installingBuiltins = true;
+            try { module.Initialize(env, translator); }
+            finally { translator.installingBuiltins = false; }
+        }
         internal static DelegateBridge CreateBridge(int reference, LuaEnv env) =>
             module == null ? new DelegateBridge(reference, env) : module.NewBridge(reference, env);
     }

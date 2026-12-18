@@ -53,7 +53,15 @@ namespace XLua
         protected override bool ArrayGet(Type type, IntPtr L, ObjectTranslator translator, object obj, int index) => false;
         protected override bool ArraySet(Type type, IntPtr L, ObjectTranslator translator, object obj, int arrayIdx, int objIdx) => false;
         protected override Dictionary<Type, IEnumerable<MethodInfo>> Extensions() => new Dictionary<Type, IEnumerable<MethodInfo>>();
-        protected override void Initialize(LuaEnv env, ObjectTranslator translator) { }
+        protected override void Initialize(LuaEnv env, ObjectTranslator translator)
+        {
+            // Simulate generated XZLuaValues.Install registering a built-in struct codec during LuaEnv startup.
+            translator.RegisterPushAndGetAndUpdate<Rev23.BuiltinInitVec>(
+                (IntPtr L, Rev23.BuiltinInitVec v) => LuaAPI.lua_pushnumber(L, v.X),
+                (IntPtr L, int idx, out Rev23.BuiltinInitVec v) => { v = new Rev23.BuiltinInitVec { X = (float)LuaAPI.lua_tonumber(L, idx) }; },
+                (IntPtr L, int idx, Rev23.BuiltinInitVec v) => { }
+            );
+        }
         protected override DelegateBridge NewBridge(int reference, LuaEnv env) => new DelegateBridge(reference, env);
         protected override void Find(ref Lookup q)
         {
@@ -130,6 +138,8 @@ namespace Rev23
     {
         public static decimal[] Arr;
     }
+
+    public struct BuiltinInitVec { public float X; }
 
     // U09
     public class U09Foo { public int Id = 9; }
@@ -538,14 +548,23 @@ namespace Rev23
         {
             using (var env = new LuaEnv())
             {
+                var tr = GetTr(env);
+                var usesDefault = typeof(ObjectTranslator).GetMethod("UsesDefaultCodec", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert((bool)usesDefault.Invoke(tr, new object[] { typeof(BuiltinInitVec) }),
+                    "BuiltinInitVec registered during Initialize must NOT poison UsesDefaultCodec!");
+                Assert((bool)usesDefault.Invoke(tr, new object[] { typeof(int) }),
+                    "int UsesDefaultCodec must remain true after built-in Initialize codecs!");
+
                 var before = env.DoString("return type(CS.Rev23.U09Factories.A())");
                 Assert((string)before[0] == "userdata", "U09 warmup expected userdata");
 
-                GetTr(env).RegisterPushAndGetAndUpdate<U09Foo>(
+                tr.RegisterPushAndGetAndUpdate<U09Foo>(
                     (IntPtr L, U09Foo v) => LuaAPI.lua_pushstring(L, "custom_foo"),
                     (IntPtr L, int idx, out U09Foo v) => { v = new U09Foo(); },
                     (IntPtr L, int idx, U09Foo v) => { }
                 );
+                Assert(!(bool)usesDefault.Invoke(tr, new object[] { typeof(U09Foo) }),
+                    "User-registered U09Foo must mark UsesDefaultCodec false!");
 
                 var after = env.DoString("return type(CS.Rev23.U09Factories.A()), CS.Rev23.U09Factories.A(), type(CS.Rev23.U09Factories.B()), CS.Rev23.U09Factories.B()");
                 Assert((string)after[0] == "string" && (string)after[1] == "custom_foo", "U09 pre-bound A() returned " + after[0]);

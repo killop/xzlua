@@ -633,7 +633,7 @@ def _wait_github_ci(
     head_sha: str,
     *,
     branch: str = 'main',
-    timeout_sec: int = 480,
+    timeout_sec: int = 900,
     dispatch_missing_after_sec: int = 45,
     required_workflows: tuple[str, ...] = REQUIRED_CI_WORKFLOWS,
 ):

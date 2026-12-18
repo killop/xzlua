@@ -1710,11 +1710,21 @@ using System.Linq;
             return custom_push_funcs.ContainsKey(type);
         }
 
+        internal bool installingBuiltins;
+        HashSet<Type> userCustomPushTypes;
+
         internal bool HasCustomPush(Type type)
         {
             if (push_func_with_type == null || type == null) return false;
             type = Nullable.GetUnderlyingType(type) ?? type;
             return push_func_with_type.ContainsKey(type);
+        }
+
+        internal bool HasUserCustomPush(Type type)
+        {
+            if (userCustomPushTypes == null || type == null) return false;
+            type = Nullable.GetUnderlyingType(type) ?? type;
+            return userCustomPushTypes.Contains(type);
         }
 
         internal bool HasCustomCaster(Type type)
@@ -1906,9 +1916,14 @@ using System.Linq;
                 }
             );
             ++codecVersion;
-            System.Threading.Interlocked.Increment(ref globalCustomCodecCount);
             objectCasters.InvalidateDerivedCasters();
-            OnCodecChanged();
+            if (!installingBuiltins)
+            {
+                if (userCustomPushTypes == null) userCustomPushTypes = new HashSet<Type>();
+                userCustomPushTypes.Add(Nullable.GetUnderlyingType(type) ?? type);
+                System.Threading.Interlocked.Increment(ref globalCustomCodecCount);
+                OnCodecChanged();
+            }
         }
 
         public void RegisterCaster<T>(GetFunc<T> get)
