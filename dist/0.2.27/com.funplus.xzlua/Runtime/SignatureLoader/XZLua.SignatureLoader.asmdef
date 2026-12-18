@@ -1,0 +1,7 @@
+{
+  "name": "XZLua.SignatureLoader",
+  "references": [
+    "XZLua.Runtime"
+  ],
+  "autoReferenced": true
+}
