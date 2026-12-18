@@ -29,6 +29,19 @@ LUA_API int xzlua_freeze(lua_State *L) {
     return 2;
 }
 
+LUA_API int xzlua_is_frozen(lua_State *L) {
+    (void)L;
+    lua_pushboolean(L, 0);
+    return 1;
+}
+
+LUA_API int xzlua_freeze_batch(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_pushinteger(L, 0);
+    lua_pushinteger(L, 0);
+    return 2;
+}
+
 LUA_API int xzlua_freeze_protos(lua_State *L) {
     lua_pushinteger(L, 0);
     return 1;

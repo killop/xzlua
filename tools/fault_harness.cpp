@@ -2871,6 +2871,63 @@ static void suite16_memory_and_vm_0228(int expectInline) {
         G_API.settop(env.L, 0);
         if (expectInline) {
             REQUIRE(isnum && freed >= 2, "16b expected xlua.trim_ic() to reclaim >= 2 hot protos on E1/E2!");
+            // Z04: separate genuine call entries vs loop back-edges; OP_RETURN must NOT count;
+            // repeat...until donextjump back-edges MUST count.
+            REQUIRE(runLua(env.L,
+                "xlua.trim_ic()\n"
+                "-- 1) Leaf function 15 vs 16 calls\n"
+                "local leaf = assert(load('local a = ...; return a.x'))\n"
+                "local box = { x = 7 }\n"
+                "for i = 1, 15 do assert(leaf(box) == 7) end\n"
+                "local p15, b15 = xlua.trim_ic()\n"
+                "assert(p15 == 0 and b15 == 0, 'Z04 leaf 15 calls warmed early: ' .. p15)\n"
+                "assert(leaf(box) == 7)\n"
+                "local p16, b16 = xlua.trim_ic()\n"
+                "assert(p16 == 1 and b16 > 0, 'Z04 leaf 16th call did not warm IC: ' .. p16)\n"
+                "-- 2) 1-shot parent calling g(n+1) sequentially 15 and 16 times\n"
+                "local g15 = assert(load('local x = ...; return x'))\n"
+                "local lines15 = { 'local g = ...; local n = 0' }\n"
+                "for i = 1, 15 do lines15[#lines15 + 1] = 'n = g(n + 1)' end\n"
+                "lines15[#lines15 + 1] = 'return n'\n"
+                "local parent15 = assert(load(table.concat(lines15, '\\n')))\n"
+                "assert(parent15(g15) == 15)\n"
+                "local pp15, pb15 = xlua.trim_ic()\n"
+                "assert(pp15 == 0 and pb15 == 0, 'Z04 parent/15xOP_RETURN warmed early: ' .. pp15)\n"
+                "local g16 = assert(load('local x = ...; return x'))\n"
+                "local lines16 = { 'local g = ...; local n = 0' }\n"
+                "for i = 1, 16 do lines16[#lines16 + 1] = 'n = g(n + 1)' end\n"
+                "lines16[#lines16 + 1] = 'return n'\n"
+                "local parent16 = assert(load(table.concat(lines16, '\\n')))\n"
+                "assert(parent16(g16) == 16)\n"
+                "local pp16, pb16 = xlua.trim_ic()\n"
+                "assert(pp16 == 1 and pb16 > 0, 'Z04 expected only g16 (1 proto) warmed, got: ' .. pp16)\n"
+                "-- 3) Numeric for loop: 3 back-edges -> cold; 4 back-edges -> warm\n"
+                "local for3 = assert(load('local s = 0; for i = 1, 3 do s = s + i end; return s'))\n"
+                "assert(for3() == 6)\n"
+                "local pf3, bf3 = xlua.trim_ic()\n"
+                "assert(pf3 == 0 and bf3 == 0, 'Z04 numeric for(1..3) warmed early: ' .. pf3)\n"
+                "local for4 = assert(load('local s = 0; for i = 1, 4 do s = s + i end; return s'))\n"
+                "assert(for4() == 10)\n"
+                "local pf4, bf4 = xlua.trim_ic()\n"
+                "assert(pf4 == 1 and bf4 > 0, 'Z04 numeric for(1..4) did not warm: ' .. pf4)\n"
+                "-- 4) repeat...until & while: 3 back-edges -> cold; 4 / 100 back-edges -> warm\n"
+                "local rep3 = assert(load('local i = 0; repeat i = i + 1 until i >= 4; return i'))\n"
+                "assert(rep3() == 4)\n"
+                "local pr3, br3 = xlua.trim_ic()\n"
+                "assert(pr3 == 0 and br3 == 0, 'Z04 repeat(3 back-edges) warmed early: ' .. pr3)\n"
+                "local rep4 = assert(load('local i = 0; repeat i = i + 1 until i >= 5; return i'))\n"
+                "assert(rep4() == 5)\n"
+                "local pr4, br4 = xlua.trim_ic()\n"
+                "assert(pr4 == 1 and br4 > 0, 'Z04 repeat(4 back-edges) did not warm: ' .. pr4)\n"
+                "local rep100 = assert(load('local i = 0; repeat i = i + 1 until i >= 100; return i'))\n"
+                "assert(rep100() == 100)\n"
+                "local pr100, br100 = xlua.trim_ic()\n"
+                "assert(pr100 == 1 and br100 > 0, 'Z04 repeat(100) did not warm: ' .. pr100)\n"
+                "local wh100 = assert(load('local i = 0; while i < 100 do i = i + 1 end; return i'))\n"
+                "assert(wh100() == 100)\n"
+                "local pw100, bw100 = xlua.trim_ic()\n"
+                "assert(pw100 == 1 and bw100 > 0, 'Z04 while(100) did not warm: ' .. pw100)\n") == 0,
+                "16b Z04 lazy IC call/back-edge boundary suite failed!");
         } else {
             REQUIRE(isnum && freed == 0, "16b expected xlua.trim_ic() to return 0 on D+!");
         }
@@ -2942,7 +2999,31 @@ static void suite16_memory_and_vm_0228(int expectInline) {
             "assert(wk[vecs3[1]] == 'keep_me', '16c weak-key table wrongly collected vec3 key!')\n"
             "-- Value slots keep vec3 inline\n"
             "local holder = { pos = vecs3[5] }\n"
-            "assert(holder.pos.x == 5 and holder.pos.y == 10 and holder.pos.z == 15)\n") == 0,
+            "assert(holder.pos.x == 5 and holder.pos.y == 10 and holder.pos.z == 15)\n"
+            "-- Z03: deleting current inline Vector3 key + GC mid-pairs() must continue cleanly!\n"
+            "local z03 = {}\n"
+            "for i = 1, 4 do z03[vecs3[i]] = i end\n"
+            "local visited, seen = 0, {}\n"
+            "for k, v in pairs(z03) do\n"
+            "  assert(not seen[v], 'Z03 visited key twice: ' .. tostring(v))\n"
+            "  seen[v] = true\n"
+            "  z03[k] = nil\n"
+            "  collectgarbage('collect')\n"
+            "  visited = visited + 1\n"
+            "end\n"
+            "assert(visited == 4 and next(z03) == nil, 'Z03 expected 4 visited and empty table, got ' .. visited)\n"
+            "-- Z03 weak-value table cleared by GC mid-pairs() must also continue cleanly\n"
+            "local wv = setmetatable({}, { __mode = 'v' })\n"
+            "local pinned = {}\n"
+            "for i = 1, 4 do pinned[i] = { id = i }; wv[vecs3[i]] = pinned[i] end\n"
+            "local wvCount = 0\n"
+            "for k, v in pairs(wv) do\n"
+            "  pinned[v.id] = nil\n"
+            "  collectgarbage('collect')\n"
+            "  wvCount = wvCount + 1\n"
+            "end\n"
+            "collectgarbage('collect')\n"
+            "assert(wvCount >= 1 and next(wv) == nil, 'Z03 weak-value traversal failed')\n") == 0,
             "16c Node 32B vec3 key suite failed!");
         env.destroy();
     }
@@ -3080,6 +3161,160 @@ static void suite16_memory_and_vm_0228(int expectInline) {
                 "collectgarbage('collect'); collectgarbage('collect')\n") == 0,
                 "16f frozen write protection / frozen proto closure test failed!");
         }
+        env.destroy();
+    }
+
+    // 16g (#17 Compact Freeze Level 1+2 & #18 is_frozen / early exit / freeze_batch)
+    {
+        TestEnv env;
+        env.create();
+        int vtag3 = 0;
+        if (expectInline) {
+            G_API.createtable(env.L, 0, 2);
+            G_API.createtable(env.L, 0, 2);
+            G_API.pushnil(env.L);
+            G_API.pushcclosure(env.L, dummyCtor, 1);
+            G_API.setfield(env.L, -2, "__call");
+            G_API.setmetatable(env.L, -2);
+            G_API.vector_class(env.L, -1, 3);
+            G_API.setglobal(env.L, "Vec3Cls16g");
+            G_API.createtable(env.L, 0, 4);
+            G_API.pushnil(env.L);
+            G_API.pushcclosure(env.L, mockVec3Index, 1);
+            G_API.setfield(env.L, -2, "__index");
+            int mtRef = G_API.ref(env.L, LUA_REGISTRYINDEX);
+            vtag3 = G_API.vector_tag(env.L, mtRef, 3);
+            REQUIRE(vtag3 > 0, "16g vector_tag(3) failed");
+            REQUIRE(G_API.write_vector(env.L, 0, vtag3, 3.0f, 4.0f, 5.0f) != 0, "16g write v3a");
+            G_API.setglobal(env.L, "v3_16g_a");
+            REQUIRE(G_API.write_vector(env.L, 0, vtag3, 3.0f, 4.0f, 5.0f) != 0, "16g write v3b");
+            G_API.setglobal(env.L, "v3_16g_b");
+        }
+        G_API.pushboolean(env.L, expectInline ? 1 : 0);
+        G_API.setglobal(env.L, "EXPECT_COMPACT");
+        REQUIRE(runLua(env.L,
+            "assert(xlua.is_frozen(nil) == false and xlua.is_frozen(42) == false and xlua.is_frozen('abc') == false)\n"
+            "-- Sweep exact hash counts 1..65 (primes, non-pow2, pow2) + array tail trim + dead keys\n"
+            "local allFrozen = {}\n"
+            "for n = 1, 65 do\n"
+            "  local t = {}\n"
+            "  -- Populate array up to 16 then trim tail down to (n % 5)\n"
+            "  for a = 1, 16 do t[a] = a * 100 end\n"
+            "  local arrKeep = n % 5\n"
+            "  for a = arrKeep + 1, 16 do t[a] = nil end\n"
+            "  -- Populate extra hash keys then delete half so liveHash == n < oldhsize\n"
+            "  local expected = {}\n"
+            "  for a = 1, arrKeep do expected[a] = a * 100 end\n"
+            "  for k = 1, n do\n"
+            "    local key\n"
+            "    local m = k % 6\n"
+            "    if m == 0 then key = 'short_' .. k\n"
+            "    elseif m == 1 then key = 'very_long_string_key_over_forty_bytes_0123456789_' .. k\n"
+            "    elseif m == 2 then key = 100000 + k\n"
+            "    elseif m == 3 then key = k + 0.5\n"
+            "    elseif m == 4 then key = (k == 4) and true or ('k4_' .. k)\n"
+            "    else key = 'mixed_' .. k end\n"
+            "    t[key] = k * 7 + n\n"
+            "    expected[key] = k * 7 + n\n"
+            "  end\n"
+            "  for d = 1, n + 7 do local dk = 'dead_' .. d; t[dk] = d; t[dk] = nil end\n"
+            "  if EXPECT_COMPACT and n == 17 then\n"
+            "    t[v3_16g_a] = 9876\n"
+            "  end\n"
+            "  assert(xlua.is_frozen(t) == false)\n"
+            "  local ret, nfix = xlua.freeze(t, true)\n"
+            "  assert(ret == t)\n"
+            "  if EXPECT_COMPACT then\n"
+            "    assert(xlua.is_frozen(t) == true and nfix >= 1, '16g expected frozen & fixed for n=' .. n)\n"
+            "    -- Idempotent O(1) early exit on second freeze (even during incremental GC)\n"
+            "    collectgarbage('step', 1)\n"
+            "    local ret2, nfix2 = xlua.freeze(t, true)\n"
+            "    assert(ret2 == t and nfix2 == 0, '16g idempotent freeze returned ' .. tostring(nfix2))\n"
+            "  else\n"
+            "    assert(xlua.is_frozen(t) == false and nfix == 0)\n"
+            "  end\n"
+            "  -- Verify #t, direct lookups, missing lookups, and full pairs() traversal\n"
+            "  assert(#t == arrKeep, '16g #t mismatch for n=' .. n .. ': got ' .. tostring(#t))\n"
+            "  for ek, ev in pairs(expected) do\n"
+            "    assert(t[ek] == ev, '16g lookup mismatch for n=' .. n .. ' key=' .. tostring(ek))\n"
+            "  end\n"
+            "  assert(t['nonexistent_key_xyz'] == nil and t[999999] == nil and t[arrKeep + 1] == nil)\n"
+            "  if EXPECT_COMPACT and n == 17 then\n"
+            "    assert(t[v3_16g_b] == 9876, '16g compact frozen vec3 lookup failed!')\n"
+            "  end\n"
+            "  local seen = 0\n"
+            "  for k, v in pairs(t) do\n"
+            "    seen = seen + 1\n"
+            "    if EXPECT_COMPACT and n == 17 and v == 9876 then\n"
+            "      assert(k.x == 3 and k.y == 4 and k.z == 5)\n"
+            "    else\n"
+            "      assert(expected[k] == v, '16g pairs value mismatch for n=' .. n)\n"
+            "    end\n"
+            "  end\n"
+            "  local wantCount = arrKeep + n + ((EXPECT_COMPACT and n == 17) and 1 or 0)\n"
+            "  assert(seen == wantCount, '16g pairs count mismatch for n=' .. n .. ': ' .. seen .. ' vs ' .. wantCount)\n"
+            "  allFrozen[n] = t\n"
+            "end\n"
+            "-- All-empty-hash + all-empty-array table shrinks to dummynode + NULL array\n"
+            "local emptied = { 1, 2, 3, a = 10, b = 20, c = 30 }\n"
+            "emptied[1], emptied[2], emptied[3], emptied.a, emptied.b, emptied.c = nil, nil, nil, nil, nil, nil\n"
+            "xlua.freeze(emptied, true)\n"
+            "assert(#emptied == 0 and next(emptied) == nil and emptied.a == nil and emptied[1] == nil)\n"
+            "-- Hot loop reading compacted frozen tables (exercises IC + E2 Native JIT)\n"
+            "local t17 = allFrozen[17]\n"
+            "local t29 = allFrozen[29]\n"
+            "local function hotCompactRead(a, b)\n"
+            "  local s = 0\n"
+            "  for i = 1, 200 do\n"
+            "    s = s + a.short_6 + a[100002] + a[1] + b.short_12 + b[100008]\n"
+            "  end\n"
+            "  return s\n"
+            "end\n"
+            "local expectHot = 200 * ((6*7+17) + (2*7+17) + 100 + (12*7+29) + (8*7+29))\n"
+            "for r = 1, 4 do assert(hotCompactRead(t17, t29) == expectHot) end\n"
+            "-- Verify Compact Freeze actually reduces Lua memory footprint on sparse tables\n"
+            "collectgarbage('collect'); collectgarbage('collect')\n"
+            "local bigSparse = {}\n"
+            "for i = 1, 400 do\n"
+            "  local row = {}\n"
+            "  for k = 1, 9 do row['f' .. k] = k end\n"
+            "  for k = 10, 32 do row['tmp' .. k] = k end\n"
+            "  for k = 10, 32 do row['tmp' .. k] = nil end\n"
+            "  bigSparse[i] = row\n"
+            "end\n"
+            "collectgarbage('collect'); collectgarbage('collect')\n"
+            "local kbBefore = collectgarbage('count')\n"
+            "-- #18 xlua.freeze_batch: mix of pure data, shared child, self-ref list, and non-closed table\n"
+            "local shared = { tag = 'shared', v = 77 }\n"
+            "local nonClosed = { fn = function() return 55 end, child = shared }\n"
+            "bigSparse[#bigSparse + 1] = nonClosed\n"
+            "bigSparse[#bigSparse + 1] = shared\n"
+            "bigSparse[#bigSparse + 1] = bigSparse\n"
+            "local nFrozen, nBatchFixed = xlua.freeze_batch(bigSparse, true)\n"
+            "collectgarbage('collect'); collectgarbage('collect')\n"
+            "local kbAfter = collectgarbage('count')\n"
+            "if EXPECT_COMPACT then\n"
+            "  assert(nFrozen >= 402 and nBatchFixed >= 401,\n"
+            "         '16g freeze_batch counts too low: ' .. nFrozen .. '/' .. nBatchFixed)\n"
+            "  assert(kbAfter < kbBefore - 200,\n"
+            "         '16g compact freeze did not shrink sparse hash memory: ' .. kbBefore .. ' -> ' .. kbAfter)\n"
+            "  assert(xlua.is_frozen(bigSparse[1]) and xlua.is_frozen(shared) and xlua.is_frozen(nonClosed))\n"
+            "  local okW = pcall(function() bigSparse[1].f1 = 999 end)\n"
+            "  assert(not okW, '16g batch-frozen table allowed mutation!')\n"
+            "  local nFrozen2, nBatchFixed2 = xlua.freeze_batch(bigSparse, true)\n"
+            "  assert(nFrozen2 == 0 and nBatchFixed2 == 0,\n"
+            "         '16g 2nd freeze_batch must be idempotent: ' .. nFrozen2 .. '/' .. nBatchFixed2)\n"
+            "else\n"
+            "  assert(nFrozen == 0 and nBatchFixed == 0)\n"
+            "end\n"
+            "assert(bigSparse[1].f9 == 9 and bigSparse[400].f1 == 1 and nonClosed.fn() == 55 and shared.v == 77)\n"
+            "-- Survive GC cycles with non-fixed frozen tables (metatable) + fixed compact tables\n"
+            "local mtFrozen = setmetatable({ a = 1, b = 2, c = 3, d = 4, e = 5 }, { __index = { z = 99 } })\n"
+            "xlua.freeze(mtFrozen, false)\n"
+            "assert(mtFrozen.e == 5 and mtFrozen.z == 99)\n"
+            "mtFrozen = nil\n"
+            "for i = 1, 4 do collectgarbage('collect') end\n") == 0,
+            "16g Compact Freeze & freeze_batch suite failed!");
         env.destroy();
     }
 

@@ -320,7 +320,7 @@
              }
          }
  
-@@ -218,65 +288,76 @@
+@@ -218,20 +288,23 @@
                  }
                  var _L = L;
                  int oldTop = LuaAPI.lua_gettop(_L);
@@ -338,82 +338,48 @@
 -                LuaAPI.lua_settop(_L, oldTop);
 -
 -                return result;
--#if THREAD_SAFE || HOTFIX_ENABLE
--            }
--#endif
--        }
--
--        public T LoadString<T>(string chunk, string chunkName = "chunk", LuaTable env = null)
--        {
--            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(chunk);
--            return LoadString<T>(bytes, chunkName, env);
--        }
--
--        public LuaFunction LoadString(string chunk, string chunkName = "chunk", LuaTable env = null)
--        {
--            return LoadString<LuaFunction>(chunk, chunkName, env);
--        }
--
--        public object[] DoString(byte[] chunk, string chunkName = "chunk", LuaTable env = null)
--        {
--#if THREAD_SAFE || HOTFIX_ENABLE
--            lock (luaEnvLock)
--            {
--#endif
--                var _L = L;
--                int oldTop = LuaAPI.lua_gettop(_L);
--                int errFunc = LuaAPI.load_error_func(_L, errorFuncRef);
--                if (LuaAPI.xluaL_loadbuffer(_L, chunk, chunk.Length, chunkName) == 0)
--                {
 +                try
 +                {
 +                    if (LoadBuffer(_L, chunk, chunkName) != 0)
 +                        ThrowExceptionFromError(oldTop);
 +
-                     if (env != null)
-                     {
-                         env.push(_L);
-                         LuaAPI.lua_setfenv(_L, -2);
-                     }
- 
--                    if (LuaAPI.lua_pcall(_L, 0, -1, errFunc) == 0)
++                    if (env != null)
++                    {
++                        env.push(_L);
++                        LuaAPI.lua_setfenv(_L, -2);
++                    }
++
 +                    return (T)translator.GetObject(_L, -1, typeof(T));
 +                }
 +                finally
 +                {
 +                    LuaAPI.lua_settop(_L, oldTop);
 +                }
-+#if THREAD_SAFE || HOTFIX_ENABLE
-+            }
-+#endif
-+        }
-+
-+        public T LoadString<T>(string chunk, string chunkName = "chunk", LuaTable env = null)
-+        {
-+            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(chunk);
-+            return LoadString<T>(bytes, chunkName, env);
-+        }
-+
-+        public LuaFunction LoadString(string chunk, string chunkName = "chunk", LuaTable env = null)
-+        {
-+            return LoadString<LuaFunction>(chunk, chunkName, env);
-+        }
-+
-+        public object[] DoString(byte[] chunk, string chunkName = "chunk", LuaTable env = null)
-+        {
-+#if THREAD_SAFE || HOTFIX_ENABLE
-+            lock (luaEnvLock)
-+            {
-+#endif
-+                var _L = L;
-+                int oldTop = LuaAPI.lua_gettop(_L);
+ #if THREAD_SAFE || HOTFIX_ENABLE
+             }
+ #endif
+@@ -256,27 +329,35 @@
+ #endif
+                 var _L = L;
+                 int oldTop = LuaAPI.lua_gettop(_L);
+-                int errFunc = LuaAPI.load_error_func(_L, errorFuncRef);
+-                if (LuaAPI.xluaL_loadbuffer(_L, chunk, chunk.Length, chunkName) == 0)
+-                {
+-                    if (env != null)
+-                    {
+-                        env.push(_L);
+-                        LuaAPI.lua_setfenv(_L, -2);
+-                    }
+-
+-                    if (LuaAPI.lua_pcall(_L, 0, -1, errFunc) == 0)
+-                    {
+-                        LuaAPI.lua_remove(_L, errFunc);
+-                        return translator.popValues(_L, oldTop);
 +                try
 +                {
 +                    int errFunc = LuaAPI.load_error_func(_L, errorFuncRef);
 +                    if (LoadBuffer(_L, chunk, chunkName) == 0)
-                     {
--                        LuaAPI.lua_remove(_L, errFunc);
--                        return translator.popValues(_L, oldTop);
++                    {
 +                        if (env != null)
 +                        {
 +                            env.push(_L);
@@ -522,10 +488,11 @@
                  lock (refQueue)
                  {
 -                    while (refQueue.Count > 0)
-+                    while (refQueue.Dequeue(out int reference, out bool isDelegate))
-                     {
+-                    {
 -                        GCAction gca = refQueue.Dequeue();
 -                        translator.ReleaseLuaBase(_L, gca.Reference, gca.IsDelegate);
++                    while (refQueue.Dequeue(out int reference, out bool isDelegate))
++                    {
 +                        translator.ReleaseLuaBase(_L, reference, isDelegate);
                      }
                  }
@@ -536,7 +503,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -371,53 +468,112 @@
+@@ -371,53 +468,156 @@
  #endif
                  var _L = L;
                  int oldTop = LuaAPI.lua_gettop(_L);
@@ -587,12 +554,20 @@
          {
 -            FullGc();
 +            if (disposed) return;
-+            if (ThrowOnUntrackedDelegatesOnDispose)
-+            {
-+                ThrowIfUntrackedDelegatesAlive();
-+            }
++            Exception primaryError = null;
++            bool keepOpenForRetry = false;
++            bool eventsDetached = false;
 +            try
 +            {
++                if (ThrowOnUntrackedDelegatesOnDispose)
++                {
++                    if (HasLiveUntrackedDelegatesAfterGc(out string leakMessage))
++                    {
++                        keepOpenForRetry = true;
++                        throw new InvalidOperationException(leakMessage);
++                    }
++                }
++                eventsDetached = true;
 +                DetachEvents();
 +#if THREAD_SAFE || HOTFIX_ENABLE
 +                lock (luaEnvLock)
@@ -600,16 +575,52 @@
 +                    if (!disposed) RunFullGcProtected();
 +                }
 +#else
-+                if (!disposed) FullGc();
++                if (!disposed) RunFullGcProtected();
 +#endif
 +                System.GC.Collect();
 +                System.GC.WaitForPendingFinalizers();
 +            }
++            catch (Exception ex)
++            {
++                primaryError = ex;
++                throw;
++            }
 +            finally
 +            {
-+                if (!disposed)
++                if (!disposed && !keepOpenForRetry)
 +                {
-+                    Dispose(true);
++                    if (primaryError == null)
++                    {
++                        Dispose(true);
++                    }
++                    else
++                    {
++                        try
++                        {
++                            if (!ThrowOnUntrackedDelegatesOnDispose)
++                            {
++                                Dispose(true);
++                            }
++                            else
++                            {
++                                if (!eventsDetached && !HasUntrackedLiveDelegateBridgeLocked())
++                                {
++                                    eventsDetached = true;
++                                    DetachEvents();
++                                }
++                                System.GC.Collect();
++                                System.GC.WaitForPendingFinalizers();
++                                Dispose(true);
++                            }
++                        }
++                        catch (Exception cleanupError)
++                        {
++                            if (primaryError.Data != null && !primaryError.Data.IsReadOnly)
++                            {
++                                primaryError.Data["XZLua.DisposeCleanupException"] = cleanupError;
++                            }
++                        }
++                    }
 +                }
 +            }
 +
@@ -669,7 +680,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -450,13 +606,61 @@
+@@ -450,13 +650,61 @@
              public bool IsDelegate;
          }
  
@@ -733,7 +744,7 @@
              }
          }
  
-@@ -469,6 +673,13 @@
+@@ -469,6 +717,13 @@
              local load_assembly = xlua.load_assembly
  
              function metatable:__index(key) 
@@ -747,7 +758,7 @@
                  local fqn = rawget(self,'.fqn')
                  fqn = ((fqn and fqn .. '.') or '') .. key
  
-@@ -597,12 +808,30 @@
+@@ -597,12 +852,30 @@
          public delegate byte[] CustomLoader(ref string filepath);
  
          internal List<CustomLoader> customLoaders = new List<CustomLoader>();
@@ -779,7 +790,7 @@
          }
  
          internal Dictionary<string, LuaCSFunction> buildin_initer = new Dictionary<string, LuaCSFunction>();
-@@ -687,7 +916,7 @@
+@@ -687,7 +960,7 @@
              lock (luaEnvLock)
              {
  #endif
@@ -788,7 +799,7 @@
  #if THREAD_SAFE || HOTFIX_ENABLE
              }
  #endif
-@@ -723,7 +952,7 @@
+@@ -723,7 +996,7 @@
              lock (luaEnvLock)
              {
  #endif

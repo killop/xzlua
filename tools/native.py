@@ -786,7 +786,7 @@ def xlua_bom_loadbuffer(src):
 
 
 def xlua_memory_api(src):
-    """Expose xlua.trim_ic, xlua.freeze, and xlua.freeze_protos in xlualib without editing frozen native/xlua/."""
+    """Expose xlua.trim_ic, xlua.freeze, xlua.is_frozen, xlua.freeze_batch, and xlua.freeze_protos in xlualib without editing frozen native/xlua/."""
     old = (
         'static const luaL_Reg xlualib[] = {\n'
         '\t{"sethook", profiler_set_hook},\n'
@@ -798,6 +798,8 @@ def xlua_memory_api(src):
     new = (
         'extern int xzlua_trim_ic(lua_State *L);\n'
         'extern int xzlua_freeze(lua_State *L);\n'
+        'extern int xzlua_is_frozen(lua_State *L);\n'
+        'extern int xzlua_freeze_batch(lua_State *L);\n'
         'extern int xzlua_freeze_protos(lua_State *L);\n'
         'static const luaL_Reg xlualib[] = {\n'
         '\t{"sethook", profiler_set_hook},\n'
@@ -805,6 +807,8 @@ def xlua_memory_api(src):
         '\t{"structclone", css_clone},\n'
         '\t{"trim_ic", xzlua_trim_ic},\n'
         '\t{"freeze", xzlua_freeze},\n'
+        '\t{"is_frozen", xzlua_is_frozen},\n'
+        '\t{"freeze_batch", xzlua_freeze_batch},\n'
         '\t{"freeze_protos", xzlua_freeze_protos},\n'
         '\t{NULL, NULL}\n'
         '};'

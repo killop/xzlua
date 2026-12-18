@@ -841,8 +841,21 @@ namespace XLua
             return drained;
         }
 
-        private void ThrowIfUntrackedDelegatesAlive()
+        private bool HasUntrackedLiveDelegateBridgeLocked()
         {
+#if THREAD_SAFE || HOTFIX_ENABLE
+            lock (luaEnvLock)
+            {
+                return !disposed && translator != null && translator.HasUntrackedLiveDelegateBridge();
+            }
+#else
+            return !disposed && translator != null && translator.HasUntrackedLiveDelegateBridge();
+#endif
+        }
+
+        private bool HasLiveUntrackedDelegatesAfterGc(out string leakMessage)
+        {
+            leakMessage = null;
             // A finalized LuaTable/LuaFunction waiting in refQueue can keep a C# delegate alive
             // in Lua, and collecting that Lua object can in turn make DelegateBridge instances
             // eligible for CLR finalization (including arbitrarily deep alternating C#<->Lua chains).
@@ -859,18 +872,18 @@ namespace XLua
 #if THREAD_SAFE || HOTFIX_ENABLE
                 lock (luaEnvLock)
                 {
-                    if (disposed || translator == null) return;
+                    if (disposed || translator == null) return false;
                     drained = DrainRefQueueLocked();
                     RunFullGcProtected();
                     untracked = translator.CountUntrackedLiveDelegateBridges();
                 }
 #else
-                if (disposed || translator == null) return;
+                if (disposed || translator == null) return false;
                 drained = DrainRefQueueLocked();
                 RunFullGcProtected();
                 untracked = translator.CountUntrackedLiveDelegateBridges();
 #endif
-                if (untracked == 0 && !drained) return;
+                if (untracked == 0 && !drained) return false;
                 if (!drained && untracked >= prevUntracked)
                 {
                     if (++stagnantRounds >= 2) break;
@@ -887,24 +900,32 @@ namespace XLua
 #if THREAD_SAFE || HOTFIX_ENABLE
             lock (luaEnvLock)
             {
-                if (disposed || translator == null) return;
+                if (disposed || translator == null) return false;
                 DrainRefQueueLocked();
                 RunFullGcProtected();
                 TickCore(false);
                 if (translator.HasUntrackedLiveDelegateBridge())
-                    throw new InvalidOperationException(budgetExhausted
+                {
+                    leakMessage = budgetExhausted
                         ? "try to dispose a LuaEnv with C# callback! (GC did not converge within " + MaxDisposeGcRounds + " rounds)"
-                        : "try to dispose a LuaEnv with C# callback!");
+                        : "try to dispose a LuaEnv with C# callback!";
+                    return true;
+                }
+                return false;
             }
 #else
-            if (disposed || translator == null) return;
+            if (disposed || translator == null) return false;
             DrainRefQueueLocked();
             RunFullGcProtected();
             TickCore(false);
             if (translator.HasUntrackedLiveDelegateBridge())
-                throw new InvalidOperationException(budgetExhausted
+            {
+                leakMessage = budgetExhausted
                     ? "try to dispose a LuaEnv with C# callback! (GC did not converge within " + MaxDisposeGcRounds + " rounds)"
-                    : "try to dispose a LuaEnv with C# callback!");
+                    : "try to dispose a LuaEnv with C# callback!";
+                return true;
+            }
+            return false;
 #endif
         }
     }

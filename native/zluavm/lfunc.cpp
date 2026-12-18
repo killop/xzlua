@@ -135,7 +135,8 @@ Proto *luaF_newproto (lua_State *L) {
   f->zlua_jit_loop_pc = -1;
   f->zlua_jit_state = 0;
   f->zlua_jit_c_sig = 0;
-  f->zlua_ic_hot = 0;
+  f->zlua_ic_calls = 0;
+  f->zlua_ic_loops = 0;
   f->zlua_jit_code = NULL;
   f->zlua_jit_native_c = NULL;
 #endif

@@ -65,11 +65,20 @@ namespace UnityEngine
     public class Object
     {
         public string name { get; set; }
-        public static bool operator ==(Object a, Object b) => ReferenceEquals(a, b);
-        public static bool operator !=(Object a, Object b) => !ReferenceEquals(a, b);
+        internal bool _destroyed;
+        public static void Destroy(Object obj) { if (!ReferenceEquals(obj, null)) obj._destroyed = true; }
+        public static bool operator ==(Object a, Object b)
+        {
+            bool an = ReferenceEquals(a, null) || a._destroyed;
+            bool bn = ReferenceEquals(b, null) || b._destroyed;
+            if (an && bn) return true;
+            if (an || bn) return false;
+            return ReferenceEquals(a, b);
+        }
+        public static bool operator !=(Object a, Object b) => !(a == b);
         public override bool Equals(object o) => ReferenceEquals(this, o);
         public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
-        public static implicit operator bool(Object exists) => !ReferenceEquals(exists, null);
+        public static implicit operator bool(Object exists) => !ReferenceEquals(exists, null) && !exists._destroyed;
     }
 
     public class ScriptableObject : Object {}

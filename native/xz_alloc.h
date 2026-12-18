@@ -15,8 +15,10 @@ extern "C" {
 #endif
 
 /* Create a lua_State backed by XZLua's single-threaded aligned small-block Slab
- * allocator (zero per-block header, 16 KiB aligned slabs, empty pages returned
- * to OS, full teardown on lua_close). Automatically bypasses under ASan/TSan. */
+ * allocator (zero per-block header, 16 KiB aligned slabs, retains up to 1 hot
+ * spare slab per size class [max 160 KiB across 10 classes], frees surplus empty
+ * slabs via free/_aligned_free, full teardown on lua_close). Automatically
+ * bypasses under ASan/TSan. */
 LUA_API lua_State *xzlua_newstate(void);
 
 /* Query live slab statistics for a lua_State created via xzlua_newstate().

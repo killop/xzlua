@@ -50,8 +50,22 @@ static inline const TValue *luaH_getint (Table *t, lua_Integer key) {
 }
 LUAI_FUNC void luaH_setint (lua_State *L, Table *t, lua_Integer key,
                                                     TValue *value);
-#define hashpow2(t,n)		(gnode(t, lmod((n), sizenode(t))))
+#define hashpow2(t,n)		(gnode(t, lmod((n), sizenode_pow2(t))))
 #define hashstr(t,str)		hashpow2(t, (str)->hash)
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+#if defined(__GNUC__) || defined(__clang__)
+#define zlua_tbl_unlikely(x)	__builtin_expect(!!(x), 0)
+#else
+#define zlua_tbl_unlikely(x)	(x)
+#endif
+static inline Node *zlua_compact_slot (const Table *t, uint32_t h) {
+  size_t nsize = (size_t)(t->lastfree - t->node);
+  return gnode(t, (size_t)(((uint64_t)h * (uint64_t)nsize) >> 32));
+}
+static inline uint32_t zlua_compact_str_hash (unsigned int h) {
+  return (uint32_t)h * 2654435761u;
+}
+#endif
 /*
 ** search function for short strings
 */
@@ -61,7 +75,13 @@ static __forceinline
 static inline
 #endif
 const TValue *luaH_getshortstr (Table *t, TString *key) {
-  Node *n = hashstr(t, key);
+  Node *n;
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+  if (zlua_tbl_unlikely(zlua_table_is_compact(t)))
+    n = zlua_compact_slot(t, zlua_compact_str_hash(key->hash));
+  else
+#endif
+    n = hashstr(t, key);
   lua_assert(key->tt == LUA_TSHRSTR);
   for (;;) {  /* check whether 'key' is somewhere in the chain */
     const TValue *k = gkey(n);
@@ -86,6 +106,9 @@ LUAI_FUNC void luaH_resizearray (lua_State *L, Table *t, unsigned int nasize);
 LUAI_FUNC void luaH_free (lua_State *L, Table *t);
 LUAI_FUNC int luaH_next (lua_State *L, Table *t, StkId key);
 LUAI_FUNC lua_Unsigned luaH_getn (Table *t);
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+LUAI_FUNC void luaH_compact_frozen (lua_State *L, Table *t);
+#endif
 
 
 #if defined(LUA_DEBUG)

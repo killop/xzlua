@@ -66,7 +66,7 @@
 ** for some types, it is better to avoid modulus by power of 2, as
 ** they tend to have many 2 factors.
 */
-#define hashmod(t,n)	(gnode(t, ((n) % ((sizenode(t)-1)|1))))
+#define hashmod(t,n)	(gnode(t, ((n) % ((sizenode_pow2(t)-1)|1))))
 
 
 #define hashpointer(t,p)	hashmod(t, point2uint(p))
@@ -111,7 +111,7 @@ static int l_hashfloat (lua_Number n) {
 
 
 #if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
-static Node *hashzvec (const Table *t, int fullTt, float x, float y, float z) {
+static inline uint32_t zlua_zvec_hash32 (int fullTt, float x, float y, float z) {
   uint32_t hx = 0, hy = 0, hz = 0;
   float fx = (x == 0.0f) ? 0.0f : x;
   float fy = (y == 0.0f) ? 0.0f : y;
@@ -120,7 +120,73 @@ static Node *hashzvec (const Table *t, int fullTt, float x, float y, float z) {
   memcpy(&hy, &fy, sizeof(hy));
   memcpy(&hz, &fz, sizeof(hz));
   uint32_t h = hx ^ (hy * 2654435761u) ^ (hz * 2246822519u) ^ ((uint32_t)fullTt * 3266489917u);
+  h ^= h >> 16;
+  h *= 0x85ebca6bu;
+  h ^= h >> 13;
+  return h;
+}
+
+static Node *hashzvec (const Table *t, int fullTt, float x, float y, float z) {
+  uint32_t h = zlua_zvec_hash32(fullTt, x, y, z);
   return hashmod(t, (int)(h & 0x7FFFFFFFu));
+}
+#endif
+
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+static inline uint32_t zlua_compact_hash_int (lua_Integer k) {
+  uint64_t u = (uint64_t)k;
+  u ^= u >> 33;
+  u *= 0xff51afd7ed558ccdULL;
+  u ^= u >> 33;
+  return (uint32_t)u;
+}
+
+static Node *compact_mainposition (const Table *t, const TValue *key) {
+  uint32_t h;
+  switch (ttype(key)) {
+    case LUA_TNUMINT:
+      h = zlua_compact_hash_int(ivalue(key));
+      break;
+    case LUA_TNUMFLT:
+      h = (uint32_t)l_hashfloat(fltvalue(key)) * 2654435761u;
+      break;
+    case LUA_TSHRSTR:
+      h = zlua_compact_str_hash(tsvalue(key)->hash);
+      break;
+    case LUA_TLNGSTR:
+      h = zlua_compact_str_hash(luaS_hashlongstr(tsvalue(key)));
+      break;
+    case LUA_TBOOLEAN:
+      h = (uint32_t)bvalue(key) * 2654435761u;
+      break;
+    case LUA_TLIGHTUSERDATA:
+      h = (uint32_t)point2uint(pvalue(key)) * 2654435761u;
+      break;
+    case LUA_TLCF:
+      h = (uint32_t)point2uint(fvalue(key)) * 2654435761u;
+      break;
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+    case LUA_TZVEC3_TAG:
+      h = zlua_zvec_hash32(rttype(key), key->value_.v2.x, key->value_.v2.y, key->z_);
+      break;
+    case LUA_TZVEC2_TAG:
+      h = zlua_zvec_hash32(rttype(key), key->value_.v2.x, key->value_.v2.y, 0.0f);
+      break;
+    case LUA_TZVEC3KEY: {
+      const ZVec3Key *vk = zv3kvalue(key);
+      h = zlua_zvec_hash32(vk->fullTt, vk->x, vk->y, vk->z);
+      break;
+    }
+#endif
+    default:
+      lua_assert(!ttisdeadkey(key));
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+      lua_assert(!ttisdeadzvec3(key));
+#endif
+      h = (uint32_t)point2uint(gcvalue(key)) * 2654435761u;
+      break;
+  }
+  return zlua_compact_slot(t, h);
 }
 #endif
 
@@ -129,6 +195,10 @@ static Node *hashzvec (const Table *t, int fullTt, float x, float y, float z) {
 ** of its hash value)
 */
 static Node *mainposition (const Table *t, const TValue *key) {
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+  if (zlua_tbl_unlikely(zlua_table_is_compact(t)))
+    return compact_mainposition(t, key);
+#endif
   switch (ttype(key)) {
     case LUA_TNUMINT:
       return hashint(t, ivalue(key));
@@ -156,6 +226,9 @@ static Node *mainposition (const Table *t, const TValue *key) {
 #endif
     default:
       lua_assert(!ttisdeadkey(key));
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+      lua_assert(!ttisdeadzvec3(key));
+#endif
       return hashpointer(t, gcvalue(key));
   }
 }
@@ -193,7 +266,16 @@ static unsigned int findindex (lua_State *L, Table *t, StkId key) {
       /* key may be dead already, but it is ok to use it in 'next' */
       if (luaV_rawequalobj(gkey(n), key) ||
             (ttisdeadkey(gkey(n)) && iscollectable(key) &&
-             deadvalue(gkey(n)) == gcvalue(key))) {
+             deadvalue(gkey(n)) == gcvalue(key))
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+            || (ttisdeadzvec3(gkey(n)) && ttis_zvec3(key) &&
+                key->value_.v2.x == key->value_.v2.x &&
+                key->value_.v2.y == key->value_.v2.y &&
+                key->z_ == key->z_ &&
+                deadzvec3sig(gkey(n)) ==
+                  zlua_zvec3_dead_sig(rttype(key), key->value_.v2.x, key->value_.v2.y, key->z_))
+#endif
+          ) {
         i = cast_int(n - gnode(t, 0));  /* key index in hash table */
         /* hash elements are numbered after array ones */
         return (i + 1) + t->sizearray;
@@ -609,7 +691,13 @@ TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
 ** search function for integers
 */
 const TValue *luaH_getinthash (Table *t, lua_Integer key) {
-  Node *n = hashint(t, key);
+  Node *n;
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+  if (zlua_tbl_unlikely(zlua_table_is_compact(t)))
+    n = zlua_compact_slot(t, zlua_compact_hash_int(key));
+  else
+#endif
+    n = hashint(t, key);
   for (;;) {  /* check whether 'key' is somewhere in the chain */
     if (ttisinteger(gkey(n)) && ivalue(gkey(n)) == key)
       return gval(n);  /* that's it */
@@ -750,6 +838,146 @@ lua_Unsigned luaH_getn (Table *t) {
     return j;  /* that is easy... */
   else return unbound_search(t, j);
 }
+
+
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+/*
+** Compact Freeze (Level 1 + Level 2):
+**  - Level 1: exact trim of trailing nil array slots + discard dead hash keys
+**             (shrinking empty hash parts to dummynode).
+**  - Level 2: shrink non-empty hash part to exact Node[liveHash] (0% empty slots).
+**             Powers of 2 keep pow2 bitmask hashing; non-powers-of-2 set
+**             ZLUA_WATCH_COMPACT_HASH with Lemire Fast-Range and store
+**             lastfree = node + liveHash (keeping sizeof(Table) == 64 B).
+** Uses g->frealloc directly with exact GCdebt accounting so OOM never longjmps.
+*/
+void luaH_compact_frozen (lua_State *L, Table *t) {
+  global_State *g = G(L);
+  int changed = 0;
+
+  if (t->sizearray > 0) {
+    unsigned int oldasize = t->sizearray;
+    unsigned int exactArr = oldasize;
+    while (exactArr > 0 && ttisnil(&t->array[exactArr - 1]))
+      exactArr--;
+    if (exactArr < oldasize) {
+      size_t oldBytes = (size_t)oldasize * sizeof(TValue);
+      size_t newBytes = (size_t)exactArr * sizeof(TValue);
+      void *nb = (*g->frealloc)(g->ud, t->array, oldBytes, newBytes);
+      if (newBytes == 0 || nb != NULL) {
+        t->array = (TValue *)nb;
+        t->sizearray = exactArr;
+        g->GCdebt = (g->GCdebt + (l_mem)newBytes) - (l_mem)oldBytes;
+        changed = 1;
+      }
+    }
+  }
+
+  if (!isdummy(t)) {
+    size_t oldhsize = (size_t)sizenode(t);
+    Node *nold = t->node;
+    size_t liveHash = 0;
+    for (size_t j = 0; j < oldhsize; ++j) {
+      Node *n = &nold[j];
+      if (!ttisnil(gval(n))) {
+        liveHash++;
+      }
+      else if (iscollectable(gkey(n))) {
+        setdeadvalue(wgkey(n));
+      }
+    }
+
+    if (liveHash == 0) {
+      size_t oldBytes = oldhsize * sizeof(Node);
+      (*g->frealloc)(g->ud, nold, oldBytes, 0);
+      g->GCdebt -= (l_mem)oldBytes;
+      t->node = cast(Node *, dummynode);
+      t->lsizenode = 0;
+      t->lastfree = NULL;
+      t->zlua_ic_cached &= (lu_byte)~ZLUA_WATCH_COMPACT_HASH;
+      changed = 1;
+    }
+    else if (liveHash < oldhsize) {
+      int isPow2 = ((liveHash & (liveHash - 1)) == 0);
+      if (liveHash <= (size_t)INT_MAX && (!isPow2 || liveHash <= (size_t)twoto(MAXHBITS))) {
+        size_t newBytes = liveHash * sizeof(Node);
+        Node *nnew = (Node *)(*g->frealloc)(g->ud, NULL, 0, newBytes);
+        if (nnew != NULL) {
+          g->GCdebt += (l_mem)newBytes;
+          for (size_t j = 0; j < liveHash; ++j) {
+            Node *n = &nnew[j];
+            gnext(n) = 0;
+            setnilvalue(wgkey(n));
+            setnilvalue(gval(n));
+          }
+          t->node = nnew;
+          if (isPow2) {
+            t->lsizenode = cast_byte(luaO_ceillog2((unsigned int)liveHash));
+            t->zlua_ic_cached &= (lu_byte)~ZLUA_WATCH_COMPACT_HASH;
+          }
+          else {
+            t->lsizenode = 0;
+            t->zlua_ic_cached |= ZLUA_WATCH_COMPACT_HASH;
+          }
+          t->lastfree = nnew + liveHash;
+          Node *freeCursor = nnew + liveHash;
+          for (size_t j = 0; j < oldhsize; ++j) {
+            Node *old = &nold[j];
+            if (ttisnil(gval(old)))
+              continue;
+            const TValue *okey = gkey(old);
+            Node *mp = mainposition(t, okey);
+            if (!ttisnil(gval(mp))) {
+              Node *f = NULL;
+              while (freeCursor > nnew) {
+                freeCursor--;
+                if (ttisnil(gkey(freeCursor))) {
+                  f = freeCursor;
+                  break;
+                }
+              }
+              lua_assert(f != NULL);
+              Node *othern = mainposition(t, gkey(mp));
+              if (othern != mp) {
+                while (othern + gnext(othern) != mp)
+                  othern += gnext(othern);
+                gnext(othern) = cast_int(f - othern);
+                *f = *mp;
+                if (gnext(mp) != 0) {
+                  gnext(f) += cast_int(mp - f);
+                  gnext(mp) = 0;
+                }
+                setnilvalue(gval(mp));
+              }
+              else {
+                if (gnext(mp) != 0)
+                  gnext(f) = cast_int((mp + gnext(mp)) - f);
+                else
+                  lua_assert(gnext(f) == 0);
+                gnext(mp) = cast_int(f - mp);
+                mp = f;
+              }
+            }
+            mp->i_key.nk.value_ = old->i_key.nk.value_;
+            mp->i_key.nk.tt_ = old->i_key.nk.tt_;
+            mp->i_val = old->i_val;
+          }
+          size_t oldBytes = oldhsize * sizeof(Node);
+          (*g->frealloc)(g->ud, nold, oldBytes, 0);
+          g->GCdebt -= (l_mem)oldBytes;
+          changed = 1;
+        }
+      }
+    }
+  }
+
+  if (changed) {
+    zlua_table_advance_version(L, t);
+    if (t->zlua_ic_cached & ZLUA_WATCH_ADDRESS)
+      zlua_ic_bump_epoch(L);
+  }
+}
+#endif
 
 
 

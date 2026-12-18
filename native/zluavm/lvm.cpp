@@ -1501,7 +1501,26 @@ void luaV_finishOp (lua_State *L) {
     ci->u.l.savedpc += GETARG_sBx(i) + e; }
 
 /* for test instructions, execute the jump instruction that follows it */
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+#define zlua_check_loop_ic(L, ci, cl, icTable, base) \
+  do { \
+    if (ZLUA_VM_UNLIKELY((icTable) == NULL && (cl)->p->sizecode > 0)) { \
+      if ((cl)->p->zlua_ic_loops < ZLUA_IC_LOOP_THRESHOLD) \
+        (cl)->p->zlua_ic_loops++; \
+      if ((cl)->p->zlua_ic_loops >= ZLUA_IC_LOOP_THRESHOLD) { \
+        (icTable) = zlua_alloc_proto_ic((L), (cl)->p); \
+        (base) = (ci)->u.l.base; \
+      } \
+    } \
+  } while (0)
+#define donextjump(ci) \
+  do { i = *(ci)->u.l.savedpc; dojump(ci, i, 1); \
+       if (ZLUA_VM_UNLIKELY(GETARG_sBx(i) < 0)) \
+         zlua_check_loop_ic(L, ci, cl, icTable, base); \
+  } while (0)
+#else
 #define donextjump(ci)	{ i = *ci->u.l.savedpc; dojump(ci, i, 1); }
+#endif
 
 
 #define Protect(x)	{ {x;}; base = ci->u.l.base; }
@@ -1588,7 +1607,19 @@ void luaV_execute (lua_State *L) {
   };
 #endif
   ci->callstatus |= CIST_FRESH;  /* fresh invocation of 'luaV_execute" */
- newframe:  /* reentry point when frame changes (call/return) */
+ newframe:  /* genuine entry point for a Lua function call (fresh/OP_CALL/OP_TAILCALL) */
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+  {
+    Proto *ep = clLvalue(ci->func)->p;
+    if (ZLUA_VM_UNLIKELY(ep->zlua_ic == NULL && ep->sizecode > 0 && ci->u.l.savedpc == ep->code)) {
+      if (ep->zlua_ic_calls < ZLUA_IC_HOT_THRESHOLD)
+        ep->zlua_ic_calls++;
+      if (ep->zlua_ic_calls >= ZLUA_IC_HOT_THRESHOLD)
+        zlua_alloc_proto_ic(L, ep);
+    }
+  }
+ returnframe:  /* reentry point when caller frame resumes from OP_RETURN */
+#endif
   lua_assert(ci == L->ci);
   cl = clLvalue(ci->func);  /* local reference to function's closure */
   k = cl->p->k;  /* local reference to function's constant table */
@@ -1596,14 +1627,6 @@ void luaV_execute (lua_State *L) {
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
   codeStart = cl->p->code;
   icTable = cl->p->zlua_ic;
-  if (ZLUA_VM_UNLIKELY(icTable == NULL && cl->p->sizecode > 0)) {
-    if (cl->p->zlua_ic_hot < ZLUA_IC_HOT_THRESHOLD)
-      cl->p->zlua_ic_hot++;
-    if (cl->p->zlua_ic_hot >= ZLUA_IC_HOT_THRESHOLD) {
-      icTable = zlua_alloc_proto_ic(L, cl->p);
-      base = ci->u.l.base;
-    }
-  }
 #endif
   /* main loop of interpreter */
   for (;;) {
@@ -2172,12 +2195,8 @@ void luaV_execute (lua_State *L) {
       vmcase(OP_JMP) {
         dojump(ci, i, 0);
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
-        if (ZLUA_VM_UNLIKELY(GETARG_sBx(i) < 0 && icTable == NULL && cl->p->sizecode > 0)) {
-          if (++cl->p->zlua_ic_hot >= ZLUA_IC_LOOP_THRESHOLD) {
-            icTable = zlua_alloc_proto_ic(L, cl->p);
-            base = ci->u.l.base;
-          }
-        }
+        if (ZLUA_VM_UNLIKELY(GETARG_sBx(i) < 0))
+          zlua_check_loop_ic(L, ci, cl, icTable, base);
 #endif
         vmbreak;
       }
@@ -2361,7 +2380,11 @@ void luaV_execute (lua_State *L) {
           if (b) L->top = ci->top;
           lua_assert(isLua(ci));
           lua_assert(GET_OPCODE(*((ci)->u.l.savedpc - 1)) == OP_CALL);
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+          goto returnframe;  /* resume caller frame without counting a new call */
+#else
           goto newframe;  /* restart luaV_execute over new Lua function */
+#endif
         }
       }
       vmcase(OP_FORLOOP)
@@ -2375,12 +2398,7 @@ void luaV_execute (lua_State *L) {
             chgivalue(ra, idx);  /* update internal index... */
             setivalue(ra + 3, idx);  /* ...and external index */
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
-            if (ZLUA_VM_UNLIKELY(icTable == NULL && cl->p->sizecode > 0)) {
-              if (++cl->p->zlua_ic_hot >= ZLUA_IC_LOOP_THRESHOLD) {
-                icTable = zlua_alloc_proto_ic(L, cl->p);
-                base = ci->u.l.base;
-              }
-            }
+            zlua_check_loop_ic(L, ci, cl, icTable, base);
 #endif
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE && ZLUA_VM_NATIVE_JIT
             if (ZLUA_VM_LIKELY(icTable != NULL) && L->hookmask == 0) {
@@ -2410,12 +2428,7 @@ void luaV_execute (lua_State *L) {
             chgfltvalue(ra, idx);  /* update internal index... */
             setfltvalue(ra + 3, idx);  /* ...and external index */
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
-            if (ZLUA_VM_UNLIKELY(icTable == NULL && cl->p->sizecode > 0)) {
-              if (++cl->p->zlua_ic_hot >= ZLUA_IC_LOOP_THRESHOLD) {
-                icTable = zlua_alloc_proto_ic(L, cl->p);
-                base = ci->u.l.base;
-              }
-            }
+            zlua_check_loop_ic(L, ci, cl, icTable, base);
 #endif
           }
         }
@@ -2471,12 +2484,7 @@ void luaV_execute (lua_State *L) {
           setobjs2s(L, ra, ra + 1);  /* save control variable */
            ci->u.l.savedpc += GETARG_sBx(i);  /* jump back */
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
-          if (ZLUA_VM_UNLIKELY(icTable == NULL && cl->p->sizecode > 0)) {
-            if (++cl->p->zlua_ic_hot >= ZLUA_IC_LOOP_THRESHOLD) {
-              icTable = zlua_alloc_proto_ic(L, cl->p);
-              base = ci->u.l.base;
-            }
-          }
+          zlua_check_loop_ic(L, ci, cl, icTable, base);
 #endif
         }
         vmbreak;

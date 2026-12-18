@@ -689,6 +689,25 @@ namespace DiffOracle
         }
     }
 
+    public class Z02ListEventPub
+    {
+        private readonly List<Action<int>> listeners = new List<Action<int>>();
+        public bool ThrowAfter;
+        public int RemoveCalls;
+        public int ListenerCount => listeners.Count;
+        public void ClearAll() => listeners.Clear();
+        public event Action<int> Changed
+        {
+            add { listeners.Add(value); }
+            remove
+            {
+                RemoveCalls++;
+                if (ThrowAfter) listeners.Remove(value);
+                throw new Exception("ev failed");
+            }
+        }
+    }
+
     public class V11A
     {
         public int Ping() => 42;
@@ -710,8 +729,21 @@ namespace DiffOracle
         static IntPtr RawL(LuaEnv env) =>
             (IntPtr)typeof(LuaEnv).GetProperty("L", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(env);
 
+        static IntPtr RawLField(LuaEnv env) =>
+            (IntPtr)typeof(LuaEnv).GetField("rawL", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(env);
+
         static ObjectTranslator TranslatorOf(LuaEnv env) =>
             (ObjectTranslator)typeof(LuaEnv).GetField("translator", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(env);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void EnqueueFinalizableLuaTables(LuaEnv env, int count)
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                var t = env.NewTable();
+                t.Set("k", i);
+            }
+        }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         static void RunV12LiveCallbackReject(LuaEnv env)
@@ -1979,16 +2011,20 @@ namespace DiffOracle
                     var fnP0 = envP0.DoString("return function() end")[0] as LuaFunction;
                     heldP0 = fnP0.Cast<Action>();
                     fnP0.Dispose();
-                    // Also exercise xlua.trim_ic / xlua.freeze / xlua.freeze_protos across all 3 engines
+                    // Also exercise xlua.trim_ic / xlua.freeze / xlua.is_frozen / xlua.freeze_batch / xlua.freeze_protos across all 3 engines
                     var memRes = envP0.DoString(@"
                         local t = { k = 42, s = '0123456789012345678901234567890123456789_long_const_value' }
+                        assert(xlua.is_frozen(t) == false)
                         local ret, nf = xlua.freeze(t, true)
                         assert(ret == t and t.k == 42)
+                        local b1, b2 = { a = 1, b = 2, c = 3 }, { x = 10, y = 20, z = 30 }
+                        local bf, bfix = xlua.freeze_batch({ b1, b2 }, true)
+                        assert(b1.c == 3 and b2.z == 30)
                         local fp, fb = xlua.trim_ic()
                         local pf = xlua.freeze_protos()
-                        return fp >= 0 and fb >= 0 and pf >= 0 and nf >= 0
+                        return fp >= 0 and fb >= 0 and pf >= 0 and nf >= 0 and bf >= 0 and bfix >= 0
                     ");
-                    Assert((bool)memRes[0], "0.2.28 xlua memory APIs failed!");
+                    Assert((bool)memRes[0], "0.2.29 xlua memory APIs failed!");
                 }
                 Assert(envP0.Global == null, "0.2.28 P0 #4 Dispose must clear _G to null!");
                 Assert(evPub.RemoveCalls >= 1, "0.2.28 P0 #4 Dispose must DetachEvents() before ClearDelegateBridges()!");
@@ -1997,6 +2033,139 @@ namespace DiffOracle
                 catch (ObjectDisposedException) { p0DisposedThrew = true; }
                 Assert(p0DisposedThrew, "0.2.28 P0 #4 calling cleared delegate after ThrowOnUntrackedDelegatesOnDispose=false must throw ObjectDisposedException!");
                 GC.KeepAlive(heldP0);
+
+                // Z01: Default strict Dispose() with 0 external C# delegates + throwing __gc finalizer
+                // MUST still close rawL, clear _G, unregister ObjectTranslatorPool, preserve LuaException,
+                // and make 2nd Dispose() idempotent!
+                foreach (bool strictMode in new[] { true, false })
+                {
+                    var envZ01 = new LuaEnv { ThrowOnUntrackedDelegatesOnDispose = strictMode };
+                    IntPtr savedL = RawLField(envZ01);
+                    Assert(savedL != IntPtr.Zero && ObjectTranslatorPool.Instance.Find(savedL) != null, "Z01 setup failed");
+                    envZ01.DoString(@"
+                        collectgarbage('stop')
+                        local mt = { __gc = function() error('cleanup failed') end }
+                        local tmp = setmetatable({}, mt)
+                    ");
+                    LuaException caught = null;
+                    try { envZ01.Dispose(); }
+                    catch (LuaException ex) { caught = ex; }
+                    Assert(caught != null && caught.Message.Contains("cleanup failed"),
+                        $"Z01(strict={strictMode}) expected LuaException('cleanup failed'), got {caught}");
+                    Assert(RawLField(envZ01) == IntPtr.Zero, $"Z01(strict={strictMode}) leaked rawL!");
+                    Assert(envZ01.Global == null, $"Z01(strict={strictMode}) did not clear Global!");
+                    Assert(ObjectTranslatorPool.Instance.Find(savedL) == null, $"Z01(strict={strictMode}) leaked ObjectTranslatorPool entry!");
+                    envZ01.Dispose(); // Idempotent 2nd Dispose must not throw!
+
+                    // Normal non-throwing __gc closes cleanly in both modes
+                    var envNorm = new LuaEnv { ThrowOnUntrackedDelegatesOnDispose = strictMode };
+                    IntPtr normL = RawLField(envNorm);
+                    envNorm.DoString("collectgarbage('stop'); local tmp = setmetatable({}, { __gc = function() end })");
+                    envNorm.Dispose();
+                    Assert(RawLField(envNorm) == IntPtr.Zero && envNorm.Global == null && ObjectTranslatorPool.Instance.Find(normL) == null,
+                        $"Z01 normal __gc(strict={strictMode}) did not close cleanly!");
+                }
+
+                // Z02: Custom List<Action<int>> event throwing in remove (before OR after removal)
+                // must preserve original 'ev failed' exception (never masked by generic callback error!).
+                {
+                    // Case 2a: ThrowAfter = false, default strict mode -> preserves 'ev failed', listener stays (1),
+                    // remove called once, VM stays open for retry until listener cleared.
+                    var pub2a = new Z02ListEventPub { ThrowAfter = false };
+                    var env2a = new LuaEnv();
+                    env2a.Global.Set("p", pub2a);
+                    env2a.DoString("p:Changed('+', function(x) end)");
+                    Exception caught2a = null;
+                    try { env2a.Dispose(); }
+                    catch (Exception ex) { caught2a = ex; }
+                    Assert(caught2a is InvalidOperationException && caught2a.InnerException != null &&
+                           caught2a.InnerException.Message == "ev failed",
+                        $"Z02a expected original 'ev failed' InnerException, got: {caught2a}");
+                    Assert(pub2a.RemoveCalls == 1 && pub2a.ListenerCount == 1,
+                        $"Z02a expected RemoveCalls=1 ListenerCount=1, got {pub2a.RemoveCalls}/{pub2a.ListenerCount}");
+                    Assert(caught2a.Data["XZLua.DisposeCleanupException"] is InvalidOperationException,
+                        "Z02a expected secondary cleanup exception attached in Data!");
+                    Assert(RawLField(env2a) != IntPtr.Zero, "Z02a strict mode should stay open while publisher holds callback!");
+                    pub2a.ClearAll();
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    env2a.Dispose(); // Retry closes cleanly!
+                    Assert(RawLField(env2a) == IntPtr.Zero && env2a.Global == null, "Z02a retry Dispose failed to close VM!");
+
+                    // Case 2b: ThrowAfter = true, default strict mode -> preserves 'ev failed', listener removed (0),
+                    // remove called once, AND closes VM cleanly!
+                    var pub2b = new Z02ListEventPub { ThrowAfter = true };
+                    var env2b = new LuaEnv();
+                    env2b.Global.Set("p", pub2b);
+                    env2b.DoString("p:Changed('+', function(x) end)");
+                    Exception caught2b = null;
+                    try { env2b.Dispose(); }
+                    catch (Exception ex) { caught2b = ex; }
+                    Assert(caught2b is InvalidOperationException && caught2b.InnerException != null &&
+                           caught2b.InnerException.Message == "ev failed",
+                        $"Z02b expected original 'ev failed' InnerException, got: {caught2b}");
+                    Assert(pub2b.RemoveCalls == 1 && pub2b.ListenerCount == 0,
+                        $"Z02b expected RemoveCalls=1 ListenerCount=0, got {pub2b.RemoveCalls}/{pub2b.ListenerCount}");
+                    Assert(RawLField(env2b) == IntPtr.Zero && env2b.Global == null, "Z02b should close VM when no callback remains!");
+
+                    // Case 2c: ThrowAfter = false, relaxed mode -> preserves 'ev failed', remove called once, AND closes VM!
+                    var pub2c = new Z02ListEventPub { ThrowAfter = false };
+                    var env2c = new LuaEnv { ThrowOnUntrackedDelegatesOnDispose = false };
+                    env2c.Global.Set("p", pub2c);
+                    env2c.DoString("p:Changed('+', function(x) end)");
+                    Exception caught2c = null;
+                    try { env2c.Dispose(); }
+                    catch (Exception ex) { caught2c = ex; }
+                    Assert(caught2c is InvalidOperationException && caught2c.InnerException != null &&
+                           caught2c.InnerException.Message == "ev failed",
+                        $"Z02c expected original 'ev failed' InnerException, got: {caught2c}");
+                    Assert(pub2c.RemoveCalls == 1, $"Z02c expected RemoveCalls=1, got {pub2c.RemoveCalls}");
+                    Assert(RawLField(env2c) == IntPtr.Zero && env2c.Global == null, "Z02c relaxed mode must close VM!");
+                }
+
+                // Z05: MaxCheckPerTick bounds destroyed UnityEngine.Object checks in objects.Check,
+                // while refQueue is ALWAYS drained completely on every Tick().
+                using (var envZ05 = new LuaEnv { MaxCheckPerTick = 1 })
+                {
+                    var tr = TranslatorOf(envZ05);
+                    var revField = typeof(ObjectTranslator).GetField("reverseMap", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                    var refQueueField = typeof(LuaEnv).GetField("refQueue", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Assert(revField != null && refQueueField != null, "Z05 reflection setup failed");
+                    var revMap = (System.Collections.IDictionary)revField.GetValue(tr);
+                    var refQueueObj = refQueueField.GetValue(envZ05);
+                    var countProp = refQueueObj.GetType().GetProperty("Count", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+                    var uos = new UnityEngine.Object[6];
+                    for (int i = 0; i < uos.Length; ++i)
+                    {
+                        uos[i] = new UnityEngine.Object { name = "z05_" + i };
+                        envZ05.Global.Set("z05_u" + i, uos[i]);
+                    }
+                    foreach (var u in uos) Assert(revMap.Contains(u), "Z05 UnityEngine.Object missing from reverseMap");
+                    foreach (var u in uos) UnityEngine.Object.Destroy(u);
+
+                    EnqueueFinalizableLuaTables(envZ05, 4);
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    if (countProp != null)
+                        Assert((int)countProp.GetValue(refQueueObj) >= 4, "Z05 expected >= 4 queued refs before Tick()");
+
+                    envZ05.Tick(); // MaxCheckPerTick = 1
+                    if (countProp != null)
+                        Assert((int)countProp.GetValue(refQueueObj) == 0, "Z05 Tick() did NOT drain refQueue completely!");
+                    int stillPresent = 0;
+                    foreach (var u in uos) if (revMap.Contains(u)) stillPresent++;
+                    Assert(stillPresent >= uos.Length - 1,
+                        $"Z05 MaxCheckPerTick=1 evicted too many UnityEngine.Objects in 1 tick: {uos.Length - stillPresent}");
+
+                    for (int t = 0; t < 128 && stillPresent > 0; ++t)
+                    {
+                        envZ05.Tick();
+                        stillPresent = 0;
+                        foreach (var u in uos) if (revMap.Contains(u)) stillPresent++;
+                    }
+                    Assert(stillPresent == 0, $"Z05 destroyed UnityEngine.Objects never evicted (remaining={stillPresent})!");
+                }
             }
 
             // V12: Deep alternating C#<->Lua GC ring (33 and 40 layers) converges on FIRST Dispose()
@@ -2322,9 +2491,52 @@ def _verify_production_slab(dll_path: Path):
         slabs2, bytes2, used2 = ctypes.c_size_t(), ctypes.c_size_t(), ctypes.c_size_t()
         assert lib.xzlua_alloc_stats(L, ctypes.byref(slabs2), ctypes.byref(bytes2), ctypes.byref(used2)) == 1
         assert slabs2.value < slabs1.value // 2, (
-            f'{dll_path}: Slab did not return empty slabs to OS ({slabs1.value} -> {slabs2.value})'
+            f'{dll_path}: Slab did not free surplus empty slabs ({slabs1.value} -> {slabs2.value})'
         )
-        return {'slabsInit': slabs0.value, 'slabsPeak': slabs1.value, 'slabsAfterGc': slabs2.value}
+        # Z06: Verify usedBlocks returns to baseline and retaining up to 1 hot spare slab
+        # per size class allows same-class reallocation without growing slab count!
+        script_z06_alloc = (
+            b"local z = {}\n"
+            b"for i = 1, 120 do z[i] = { a = i, b = i + 1, c = i + 2, d = i + 3 } end\n"
+            b"_G.__z06_tmp = z\n"
+        )
+        script_z06_free = b"_G.__z06_tmp = nil; collectgarbage('collect'); collectgarbage('collect')\n"
+        # Prime baseline after big burst so spare pages are settled
+        assert lib.luaL_loadstring(L, script_z06_free) == 0 and lib.lua_pcallk(L, 0, 0, 0, 0, None) == 0
+        s_base, _, u_base = ctypes.c_size_t(), ctypes.c_size_t(), ctypes.c_size_t()
+        assert lib.xzlua_alloc_stats(L, ctypes.byref(s_base), ctypes.byref(bytes2), ctypes.byref(u_base)) == 1
+        assert lib.luaL_loadstring(L, script_z06_alloc) == 0 and lib.lua_pcallk(L, 0, 0, 0, 0, None) == 0
+        s_mid, _, u_mid = ctypes.c_size_t(), ctypes.c_size_t(), ctypes.c_size_t()
+        assert lib.xzlua_alloc_stats(L, ctypes.byref(s_mid), ctypes.byref(bytes2), ctypes.byref(u_mid)) == 1
+        assert u_mid.value > u_base.value + 100, f'{dll_path}: Z06 usedBlocks did not grow ({u_base.value} -> {u_mid.value})'
+        assert lib.luaL_loadstring(L, script_z06_free) == 0 and lib.lua_pcallk(L, 0, 0, 0, 0, None) == 0
+        s_after, _, u_after = ctypes.c_size_t(), ctypes.c_size_t(), ctypes.c_size_t()
+        assert lib.xzlua_alloc_stats(L, ctypes.byref(s_after), ctypes.byref(bytes2), ctypes.byref(u_after)) == 1
+        assert u_after.value <= u_base.value + 4, (
+            f'{dll_path}: Z06 usedBlocks did not return to baseline ({u_base.value} -> {u_after.value})'
+        )
+        # Re-allocating a small batch (fits inside retained spare pages) must NOT grow slab count!
+        script_z06_reuse = (
+            b"local r = {}\n"
+            b"for i = 1, 16 do r[i] = { a = i, b = i + 1, c = i + 2, d = i + 3 } end\n"
+            b"_G.__z06_tmp = r\n"
+        )
+        assert lib.luaL_loadstring(L, script_z06_reuse) == 0 and lib.lua_pcallk(L, 0, 0, 0, 0, None) == 0
+        s_reuse, _, u_reuse = ctypes.c_size_t(), ctypes.c_size_t(), ctypes.c_size_t()
+        assert lib.xzlua_alloc_stats(L, ctypes.byref(s_reuse), ctypes.byref(bytes2), ctypes.byref(u_reuse)) == 1
+        assert s_reuse.value <= s_after.value, (
+            f'{dll_path}: Z06 spare slab was not reused ({s_after.value} -> {s_reuse.value})'
+        )
+        assert u_reuse.value > u_after.value
+        assert lib.luaL_loadstring(L, script_z06_free) == 0 and lib.lua_pcallk(L, 0, 0, 0, 0, None) == 0
+        return {
+            'slabsInit': slabs0.value,
+            'slabsPeak': slabs1.value,
+            'slabsAfterGc': slabs2.value,
+            'z06BaseUsed': u_base.value,
+            'z06AfterUsed': u_after.value,
+            'z06ReuseSlabs': s_reuse.value,
+        }
     finally:
         lib.lua_close(L)
 

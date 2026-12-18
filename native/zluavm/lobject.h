@@ -11,6 +11,7 @@
 
 #include <stdarg.h>
 #include <stdint.h>
+#include <string.h>
 
 
 #include "llimits.h"
@@ -22,6 +23,7 @@
 */
 #define LUA_TPROTO	LUA_NUMTAGS		/* function prototypes */
 #define LUA_TDEADKEY	(LUA_NUMTAGS+1)		/* removed keys in tables */
+#define LUA_TDEADZVEC3	(LUA_NUMTAGS+2)		/* removed boxed zvec3 keys (stores 64-bit value sig) */
 
 /*
 ** number of all possible tags (including LUA_TNONE but excluding DEADKEY)
@@ -182,7 +184,30 @@ typedef struct lua_TValue {
 #define ttis_zvec2(o)		((rttype(o) & 0xFF) == LUA_TZVEC2_TAG)
 #define ttis_zvec(o)		(ttis_zvec3(o) || ttis_zvec2(o))
 #define ttis_zvec3key(o)	checktag((o), ctb(LUA_TZVEC3KEY))
+#define ttisdeadzvec3(o)	checktag((o), LUA_TDEADZVEC3)
+#define deadzvec3sig(o)		check_exp(ttisdeadzvec3(o), (uint64_t)val_(o).i)
+#define setdeadzvec3value(obj, sig) \
+  do { (obj)->value_.i = (lua_Integer)(sig); settt_(obj, LUA_TDEADZVEC3); } while (0)
 #define zv3kvalue(o)		check_exp(ttis_zvec3key(o), gco2zv3k(val_(o).gc))
+
+static inline uint64_t zlua_zvec3_dead_sig (int fullTt, float x, float y, float z) {
+  uint32_t bx = 0, by = 0, bz = 0;
+  float fx = (x == 0.0f) ? 0.0f : x;
+  float fy = (y == 0.0f) ? 0.0f : y;
+  float fz = (z == 0.0f) ? 0.0f : z;
+  memcpy(&bx, &fx, sizeof(bx));
+  memcpy(&by, &fy, sizeof(by));
+  memcpy(&bz, &fz, sizeof(bz));
+  uint64_t h1 = ((uint64_t)bx << 32) | (uint64_t)by;
+  uint64_t h2 = ((uint64_t)bz << 32) | (uint64_t)(uint32_t)fullTt;
+  h1 ^= h1 >> 30;
+  h1 *= 0xbf58476d1ce4e5b9ULL;
+  h1 ^= h2;
+  h1 ^= h1 >> 27;
+  h1 *= 0x94d049bb133111ebULL;
+  h1 ^= h1 >> 31;
+  return h1;
+}
 #define setzvec3value(obj, fulltt, vx, vy, vz) \
   do { TValue *io_v=(obj); io_v->value_.v2.x=(vx); io_v->value_.v2.y=(vy); io_v->tt_=(fulltt); io_v->z_=(vz); } while (0)
 #define setzvec2value(obj, fulltt, vx, vy) \
@@ -528,7 +553,8 @@ typedef struct Proto {
   int32_t  zlua_jit_loop_pc;   /* compiled loop OP_FORLOOP pc (-1 if none) */
   lu_byte  zlua_jit_state;     /* 0=cold, 1=compiled, 2=blacklisted */
   lu_byte  zlua_jit_c_sig;     /* direct C ABI entrypoint signature tag */
-  uint16_t zlua_ic_hot;        /* lazy IC warm-up counter (reuses 2B padding) */
+  lu_byte  zlua_ic_calls;      /* genuine Lua call entries for lazy IC (reuses 2B padding) */
+  lu_byte  zlua_ic_loops;      /* loop back-edge count for lazy IC */
   void    *zlua_jit_code;      /* head of the published loop metadata list */
   void    *zlua_jit_native_c;  /* direct C ABI delegate entrypoint */
 #endif
@@ -559,6 +585,7 @@ enum {
   ZLUA_WATCH_REVOKED = 16,
   ZLUA_WATCH_SOURCE = 32,  /* private xLua method/getter/setter table */
   ZLUA_WATCH_FROZEN = 64,  /* immutable read-only table (may reside on g->fixedgc) */
+  ZLUA_WATCH_COMPACT_HASH = 128, /* frozen exact-size hash array (count = lastfree - node) */
   ZLUA_WATCH_MUTATION = ZLUA_WATCH_VERSION | ZLUA_WATCH_BINDING
 };
 #endif
@@ -672,6 +699,9 @@ static_assert(sizeof(void *) != 8 || sizeof(Table) == 64, "Table must stay 64 by
 static inline int zlua_ic_dispatchable (const Table *mt) {
   return mt->zlua_mt_kind != 0 || (mt->zlua_ic_cached & ZLUA_WATCH_XLUA);
 }
+static inline int zlua_table_is_compact (const Table *t) {
+  return (t->zlua_ic_cached & ZLUA_WATCH_COMPACT_HASH) != 0;
+}
 #endif
 
 
@@ -684,7 +714,13 @@ static inline int zlua_ic_dispatchable (const Table *mt) {
 
 
 #define twoto(x)	(1<<(x))
+#define sizenode_pow2(t)	(twoto((t)->lsizenode))
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+#define sizenode(t) \
+	(zlua_table_is_compact(t) ? cast(int, (t)->lastfree - (t)->node) : sizenode_pow2(t))
+#else
 #define sizenode(t)	(twoto((t)->lsizenode))
+#endif
 
 
 /*

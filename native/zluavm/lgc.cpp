@@ -74,7 +74,11 @@
 
 #define valiswhite(x)   (iscollectable(x) && iswhite(gcvalue(x)))
 
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+#define checkdeadkey(n)	lua_assert((!ttisdeadkey(gkey(n)) && !ttisdeadzvec3(gkey(n))) || ttisnil(gval(n)))
+#else
 #define checkdeadkey(n)	lua_assert(!ttisdeadkey(gkey(n)) || ttisnil(gval(n)))
+#endif
 
 
 #define checkconsistency(obj)  \
@@ -125,8 +129,18 @@ static void reallymarkobject (global_State *g, GCObject *o);
 */
 static void removeentry (Node *n) {
   lua_assert(ttisnil(gval(n)));
-  if (valiswhite(gkey(n)))
+  if (valiswhite(gkey(n))) {
+#if defined(ZLUA_VM) && ZLUA_VM_INLINE_VEC
+    if (ttis_zvec3key(gkey(n))) {
+      const ZVec3Key *vk = zv3kvalue(gkey(n));
+      if (vk->x == vk->x && vk->y == vk->y && vk->z == vk->z) {
+        setdeadzvec3value(wgkey(n), zlua_zvec3_dead_sig(vk->fullTt, vk->x, vk->y, vk->z));
+        return;
+      }
+    }
+#endif
     setdeadvalue(wgkey(n));  /* unused and unmarked key; remove it */
+  }
 }
 
 

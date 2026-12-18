@@ -433,7 +433,8 @@ static void zlua_trim_protos_in_list (lua_State *L, GCObject *o,
         size_t bytes = sizeof(ZLuaICSlot) * (size_t)p->sizecode;
         luaM_freearray(L, p->zlua_ic, p->sizecode);
         p->zlua_ic = NULL;
-        p->zlua_ic_hot = 0;
+        p->zlua_ic_calls = 0;
+        p->zlua_ic_loops = 0;
         (*freedProtos)++;
         (*freedBytes) += (lua_Integer)bytes;
       }
@@ -471,10 +472,13 @@ l_noret zlua_frozen_table_error (lua_State *L) {
   luaG_runerror(L, "attempt to modify frozen read-only table");
 }
 
+static const lu_byte kFreezePendingFix = 0x10u;
+static const lu_byte kFreezeVisited    = 0x20u;
+static const lu_byte kFreezePinned     = 0x40u;  /* resides on g->fixedgc; preserves isgray() */
+
 static int zlua_freeze_check_val (const TValue *v, int recursive, int *gcClosed,
                                   Table ***queue, size_t *qlen, size_t *qcap,
                                   global_State *g, int *oom) {
-  const lu_byte kVisited = 0x20u;
   if (!iscollectable(v))
     return 1;
   GCObject *co = gcvalue(v);
@@ -486,13 +490,13 @@ static int zlua_freeze_check_val (const TValue *v, int recursive, int *gcClosed,
 #endif
   if (ttistable(v)) {
     Table *child = hvalue(v);
-    if (isgray(child))
+    if (isgray(child) || (child->marked & kFreezePendingFix))
       return 1;
     if (!recursive) {
       *gcClosed = 0;
       return 1;
     }
-    if (!(child->marked & kVisited)) {
+    if (!(child->marked & kFreezeVisited)) {
       if (*qlen >= *qcap) {
         size_t newCap = (*qcap == 0) ? 32u : (*qcap * 2u);
         Table **nq = (Table **)(*g->frealloc)(g->ud, *queue,
@@ -506,33 +510,164 @@ static int zlua_freeze_check_val (const TValue *v, int recursive, int *gcClosed,
         *queue = nq;
         *qcap = newCap;
       }
-      child->marked |= kVisited;
+      child->marked |= kFreezeVisited;
       (*queue)[(*qlen)++] = child;
     }
     return 1;
   }
-  if (!isgray(co))
+  if (!isgray(co) && !(co->marked & kFreezePendingFix))
     *gcClosed = 0;
   return 1;
 }
 
-static void zlua_tag_fixed_val (const TValue *v) {
-  const lu_byte kPendingFix = 0x10u;
+static void zlua_tag_fixed_val (const TValue *v, int *hasPending) {
   if (!iscollectable(v))
     return;
   GCObject *co = gcvalue(v);
-  if (iswhite(co))
-    co->marked |= kPendingFix;
+  if (iswhite(co)) {
+    co->marked |= kFreezePendingFix;
+    *hasPending = 1;
+  }
+}
+
+static void zlua_freeze_collect_root (lua_State *L, Table *root, int recursive,
+                                      Table ***queue, size_t *qcap,
+                                      int *hasPending, lua_Integer *frozenTables) {
+  global_State *g = G(L);
+  if ((root->zlua_ic_cached & ZLUA_WATCH_FROZEN) &&
+      ((root->marked & kFreezePinned) || (root->marked & kFreezePendingFix)))
+    return;
+  if (*queue == NULL) {
+    *queue = (Table **)(*g->frealloc)(g->ud, NULL, 0, 32u * sizeof(Table *));
+    if (*queue == NULL) {
+      if (!(root->zlua_ic_cached & ZLUA_WATCH_FROZEN)) {
+        luaH_compact_frozen(L, root);
+        root->zlua_ic_cached |= ZLUA_WATCH_FROZEN;
+        zlua_table_advance_version(L, root);
+        if (root->zlua_ic_cached & ZLUA_WATCH_ADDRESS)
+          zlua_ic_bump_epoch(L);
+        if (frozenTables != NULL)
+          (*frozenTables)++;
+      }
+      return;
+    }
+    *qcap = 32u;
+  }
+  size_t qlen = 0;
+  int gcClosed = 1;
+  int oom = 0;
+  root->marked |= kFreezeVisited;
+  (*queue)[qlen++] = root;
+
+  for (size_t qi = 0; qi < qlen; ++qi) {
+    Table *h = (*queue)[qi];
+    if (!(h->zlua_ic_cached & ZLUA_WATCH_FROZEN)) {
+      luaH_compact_frozen(L, h);
+      h->zlua_ic_cached |= ZLUA_WATCH_FROZEN;
+      zlua_table_advance_version(L, h);
+      if (h->zlua_ic_cached & ZLUA_WATCH_ADDRESS)
+        zlua_ic_bump_epoch(L);
+      if (frozenTables != NULL)
+        (*frozenTables)++;
+    }
+    if (h->metatable != NULL || h->zlua_mt_kind != 0 || h->zlua_mt_slot != 0 ||
+        tofinalize(h) || (h->zlua_ic_cached & (ZLUA_WATCH_XLUA | ZLUA_WATCH_SOURCE))) {
+      gcClosed = 0;
+    }
+    if (isgray(h) || (h->marked & kFreezePendingFix))
+      continue;
+    for (unsigned int ai = 0; ai < h->sizearray; ++ai) {
+      if (!ttisnil(&h->array[ai]))
+        zlua_freeze_check_val(&h->array[ai], recursive, &gcClosed, queue, &qlen, qcap, g, &oom);
+    }
+    Node *limit = gnode(h, cast(size_t, sizenode(h)));
+    for (Node *n = gnode(h, 0); n < limit; ++n) {
+      if (ttisnil(gval(n))) {
+        if (iscollectable(gkey(n)))
+          setdeadvalue(wgkey(n));
+      }
+      else {
+        zlua_freeze_check_val(gkey(n), recursive, &gcClosed, queue, &qlen, qcap, g, &oom);
+        zlua_freeze_check_val(gval(n), recursive, &gcClosed, queue, &qlen, qcap, g, &oom);
+      }
+    }
+  }
+
+  if (gcClosed && !oom) {
+    for (size_t qi = 0; qi < qlen; ++qi) {
+      Table *h = (*queue)[qi];
+      h->marked &= (lu_byte)~kFreezeVisited;
+      if (iswhite(h)) {
+        h->marked |= kFreezePendingFix;
+        *hasPending = 1;
+        for (unsigned int ai = 0; ai < h->sizearray; ++ai) {
+          if (!ttisnil(&h->array[ai]))
+            zlua_tag_fixed_val(&h->array[ai], hasPending);
+        }
+        Node *limit = gnode(h, cast(size_t, sizenode(h)));
+        for (Node *n = gnode(h, 0); n < limit; ++n) {
+          if (!ttisnil(gval(n))) {
+            zlua_tag_fixed_val(gkey(n), hasPending);
+            zlua_tag_fixed_val(gval(n), hasPending);
+          }
+        }
+      }
+    }
+  }
+  else {
+    for (size_t qi = 0; qi < qlen; ++qi)
+      (*queue)[qi]->marked &= (lu_byte)~kFreezeVisited;
+  }
+}
+
+static lua_Integer zlua_freeze_sweep_pending (global_State *g) {
+  lua_Integer fixedCount = 0;
+  GCObject **pp = &g->allgc;
+  while (*pp != NULL) {
+    GCObject *co = *pp;
+    if (co->marked & kFreezePendingFix) {
+      *pp = co->next;
+      co->marked = kFreezePinned;  /* gray forever on fixedgc; pinned bit enables O(1) early exit */
+      co->next = g->fixedgc;
+      g->fixedgc = co;
+      fixedCount++;
+    }
+    else {
+      pp = &co->next;
+    }
+  }
+  return fixedCount;
+}
+
+LUA_API int xzlua_is_frozen (lua_State *L) {
+  lua_lock(L);
+  const TValue *o = zlua_index2value(L, 1);
+  int frozen = (ttistable(o) && ((hvalue(o)->zlua_ic_cached & ZLUA_WATCH_FROZEN) != 0));
+  lua_unlock(L);
+  lua_pushboolean(L, frozen);
+  return 1;
 }
 
 LUA_API int xzlua_freeze (lua_State *L) {
-  const lu_byte kPendingFix = 0x10u;
-  const lu_byte kVisited = 0x20u;
   luaL_checktype(L, 1, LUA_TTABLE);
   int recursive = lua_toboolean(L, 2);
   global_State *g = G(L);
   lua_Integer fixedCount = 0;
   lua_lock(L);
+  TValue *o0 = zlua_index2value(L, 1);
+  if (!ttistable(o0)) {
+    lua_unlock(L);
+    lua_pushvalue(L, 1);
+    lua_pushinteger(L, 0);
+    return 2;
+  }
+  Table *root0 = hvalue(o0);
+  if ((root0->zlua_ic_cached & ZLUA_WATCH_FROZEN) && (root0->marked & kFreezePinned)) {
+    lua_unlock(L);
+    lua_pushvalue(L, 1);
+    lua_pushinteger(L, 0);
+    return 2;
+  }
   if (g->gcstate != GCSpause)
     luaC_runtilstate(L, bitmask(GCSpause));
   TValue *o = zlua_index2value(L, 1);
@@ -544,108 +679,133 @@ LUA_API int xzlua_freeze (lua_State *L) {
   }
   Table *root = hvalue(o);
   Table **queue = NULL;
-  size_t qlen = 0;
   size_t qcap = 0;
-  int gcClosed = 1;
-  int oom = 0;
-  queue = (Table **)(*g->frealloc)(g->ud, NULL, 0, 32u * sizeof(Table *));
-  if (queue == NULL) {
-    if (!(root->zlua_ic_cached & ZLUA_WATCH_FROZEN)) {
-      root->zlua_ic_cached |= ZLUA_WATCH_FROZEN;
-      zlua_table_advance_version(L, root);
-      if (root->zlua_ic_cached & ZLUA_WATCH_ADDRESS)
-        zlua_ic_bump_epoch(L);
-    }
-    lua_unlock(L);
-    lua_pushvalue(L, 1);
-    lua_pushinteger(L, 0);
-    return 2;
-  }
-  qcap = 32u;
-  root->marked |= kVisited;
-  queue[qlen++] = root;
-
-  for (size_t qi = 0; qi < qlen; ++qi) {
-    Table *h = queue[qi];
-    if (!(h->zlua_ic_cached & ZLUA_WATCH_FROZEN)) {
-      h->zlua_ic_cached |= ZLUA_WATCH_FROZEN;
-      zlua_table_advance_version(L, h);
-      if (h->zlua_ic_cached & ZLUA_WATCH_ADDRESS)
-        zlua_ic_bump_epoch(L);
-    }
-    if (h->metatable != NULL || h->zlua_mt_kind != 0 || h->zlua_mt_slot != 0 ||
-        tofinalize(h) || (h->zlua_ic_cached & (ZLUA_WATCH_XLUA | ZLUA_WATCH_SOURCE))) {
-      gcClosed = 0;
-    }
-    if (isgray(h))
-      continue;
-    for (unsigned int ai = 0; ai < h->sizearray; ++ai) {
-      if (!ttisnil(&h->array[ai]))
-        zlua_freeze_check_val(&h->array[ai], recursive, &gcClosed, &queue, &qlen, &qcap, g, &oom);
-    }
-    Node *limit = gnode(h, cast(size_t, sizenode(h)));
-    for (Node *n = gnode(h, 0); n < limit; ++n) {
-      if (ttisnil(gval(n))) {
-        if (iscollectable(gkey(n)))
-          setdeadvalue(wgkey(n));
-      }
-      else {
-        zlua_freeze_check_val(gkey(n), recursive, &gcClosed, &queue, &qlen, &qcap, g, &oom);
-        zlua_freeze_check_val(gval(n), recursive, &gcClosed, &queue, &qlen, &qcap, g, &oom);
-      }
-    }
-  }
-
-  if (gcClosed && !oom) {
-    for (size_t qi = 0; qi < qlen; ++qi) {
-      Table *h = queue[qi];
-      h->marked &= (lu_byte)~kVisited;
-      if (iswhite(h)) {
-        h->marked |= kPendingFix;
-        for (unsigned int ai = 0; ai < h->sizearray; ++ai) {
-          if (!ttisnil(&h->array[ai]))
-            zlua_tag_fixed_val(&h->array[ai]);
-        }
-        Node *limit = gnode(h, cast(size_t, sizenode(h)));
-        for (Node *n = gnode(h, 0); n < limit; ++n) {
-          if (!ttisnil(gval(n))) {
-            zlua_tag_fixed_val(gkey(n));
-            zlua_tag_fixed_val(gval(n));
-          }
-        }
-      }
-    }
-    GCObject **pp = &g->allgc;
-    while (*pp != NULL) {
-      GCObject *co = *pp;
-      if (co->marked & kPendingFix) {
-        *pp = co->next;
-        co->marked = 0;  /* gray forever on fixedgc */
-        co->next = g->fixedgc;
-        g->fixedgc = co;
-        fixedCount++;
-      }
-      else {
-        pp = &co->next;
-      }
-    }
-  }
-  else {
-    for (size_t qi = 0; qi < qlen; ++qi)
-      queue[qi]->marked &= (lu_byte)~kVisited;
-  }
-
-  (*g->frealloc)(g->ud, queue, qcap * sizeof(Table *), 0);
+  int hasPending = 0;
+  zlua_freeze_collect_root(L, root, recursive, &queue, &qcap, &hasPending, NULL);
+  if (hasPending)
+    fixedCount = zlua_freeze_sweep_pending(g);
+  if (queue != NULL)
+    (*g->frealloc)(g->ud, queue, qcap * sizeof(Table *), 0);
   lua_unlock(L);
   lua_pushvalue(L, 1);
   lua_pushinteger(L, fixedCount);
   return 2;
 }
 
+static int zlua_batch_append_root (global_State *g, Table *t,
+                                   Table ***roots, size_t *rlen, size_t *rcap) {
+  if (*rlen >= *rcap) {
+    size_t newCap = (*rcap == 0) ? 32u : (*rcap * 2u);
+    Table **nr = (Table **)(*g->frealloc)(g->ud, *roots,
+                                          (*rcap) * sizeof(Table *),
+                                          newCap * sizeof(Table *));
+    if (nr == NULL)
+      return 0;
+    *roots = nr;
+    *rcap = newCap;
+  }
+  (*roots)[(*rlen)++] = t;
+  return 1;
+}
+
+LUA_API int xzlua_freeze_batch (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  int recursive = lua_toboolean(L, 2);
+  global_State *g = G(L);
+  lua_Integer frozenTables = 0;
+  lua_Integer fixedCount = 0;
+  lua_lock(L);
+  TValue *o0 = zlua_index2value(L, 1);
+  if (!ttistable(o0)) {
+    lua_unlock(L);
+    lua_pushinteger(L, 0);
+    lua_pushinteger(L, 0);
+    return 2;
+  }
+  Table *list0 = hvalue(o0);
+  int needsWork = 0;
+  for (unsigned int ai = 0; ai < list0->sizearray && !needsWork; ++ai) {
+    const TValue *v = &list0->array[ai];
+    if (ttistable(v)) {
+      Table *t = hvalue(v);
+      if (!((t->zlua_ic_cached & ZLUA_WATCH_FROZEN) && (t->marked & kFreezePinned)))
+        needsWork = 1;
+    }
+  }
+  if (!needsWork && !isdummy(list0)) {
+    Node *limit = gnode(list0, cast(size_t, sizenode(list0)));
+    for (Node *n = gnode(list0, 0); n < limit; ++n) {
+      if (!ttisnil(gval(n)) && ttistable(gval(n))) {
+        Table *t = hvalue(gval(n));
+        if (!((t->zlua_ic_cached & ZLUA_WATCH_FROZEN) && (t->marked & kFreezePinned))) {
+          needsWork = 1;
+          break;
+        }
+      }
+    }
+  }
+  if (!needsWork) {
+    lua_unlock(L);
+    lua_pushinteger(L, 0);
+    lua_pushinteger(L, 0);
+    return 2;
+  }
+  if (g->gcstate != GCSpause)
+    luaC_runtilstate(L, bitmask(GCSpause));
+  TValue *o = zlua_index2value(L, 1);
+  if (!ttistable(o)) {
+    lua_unlock(L);
+    lua_pushinteger(L, 0);
+    lua_pushinteger(L, 0);
+    return 2;
+  }
+  Table *list = hvalue(o);
+  Table **roots = NULL;
+  size_t rlen = 0;
+  size_t rcap = 0;
+  int snapOk = 1;
+  for (unsigned int ai = 0; ai < list->sizearray; ++ai) {
+    const TValue *v = &list->array[ai];
+    if (ttistable(v)) {
+      if (!zlua_batch_append_root(g, hvalue(v), &roots, &rlen, &rcap)) {
+        snapOk = 0;
+        break;
+      }
+    }
+  }
+  if (snapOk && !isdummy(list)) {
+    Node *limit = gnode(list, cast(size_t, sizenode(list)));
+    for (Node *n = gnode(list, 0); n < limit; ++n) {
+      if (!ttisnil(gval(n)) && ttistable(gval(n))) {
+        if (!zlua_batch_append_root(g, hvalue(gval(n)), &roots, &rlen, &rcap)) {
+          snapOk = 0;
+          break;
+        }
+      }
+    }
+  }
+  Table **queue = NULL;
+  size_t qcap = 0;
+  int hasPending = 0;
+  for (size_t ri = 0; ri < rlen; ++ri) {
+    zlua_freeze_collect_root(L, roots[ri], recursive, &queue, &qcap, &hasPending, &frozenTables);
+  }
+  if (hasPending)
+    fixedCount = zlua_freeze_sweep_pending(g);
+  if (queue != NULL)
+    (*g->frealloc)(g->ud, queue, qcap * sizeof(Table *), 0);
+  if (roots != NULL)
+    (*g->frealloc)(g->ud, roots, rcap * sizeof(Table *), 0);
+  lua_unlock(L);
+  lua_pushinteger(L, frozenTables);
+  lua_pushinteger(L, fixedCount);
+  return 2;
+}
+
 LUA_API int xzlua_freeze_protos (lua_State *L) {
-  const lu_byte kPendingFix = 0x10u;
   global_State *g = G(L);
   lua_Integer fixedCount = 0;
+  int hasPending = 0;
   lua_lock(L);
   if (g->gcstate != GCSpause)
     luaC_runtilstate(L, bitmask(GCSpause));
@@ -664,36 +824,25 @@ LUA_API int xzlua_freeze_protos (lua_State *L) {
       continue;
     p->cache = NULL;
     p->zlua_jit_state |= 0x40u;  /* frozen proto: pushclosure will never repopulate p->cache */
-    co->marked |= kPendingFix;
+    co->marked |= kFreezePendingFix;
+    hasPending = 1;
     if (p->source != NULL && iswhite(p->source))
-      p->source->marked |= kPendingFix;
+      p->source->marked |= kFreezePendingFix;
     for (int i = 0; i < p->sizek; ++i) {
       if (ttisstring(&p->k[i]) && iswhite(tsvalue(&p->k[i])))
-        tsvalue(&p->k[i])->marked |= kPendingFix;
+        tsvalue(&p->k[i])->marked |= kFreezePendingFix;
     }
     for (int i = 0; i < p->sizelocvars; ++i) {
       if (p->locvars[i].varname != NULL && iswhite(p->locvars[i].varname))
-        p->locvars[i].varname->marked |= kPendingFix;
+        p->locvars[i].varname->marked |= kFreezePendingFix;
     }
     for (int i = 0; i < p->sizeupvalues; ++i) {
       if (p->upvalues[i].name != NULL && iswhite(p->upvalues[i].name))
-        p->upvalues[i].name->marked |= kPendingFix;
+        p->upvalues[i].name->marked |= kFreezePendingFix;
     }
   }
-  GCObject **pp = &g->allgc;
-  while (*pp != NULL) {
-    GCObject *co = *pp;
-    if (co->marked & kPendingFix) {
-      *pp = co->next;
-      co->marked = 0;  /* gray forever on fixedgc */
-      co->next = g->fixedgc;
-      g->fixedgc = co;
-      fixedCount++;
-    }
-    else {
-      pp = &co->next;
-    }
-  }
+  if (hasPending)
+    fixedCount = zlua_freeze_sweep_pending(g);
   lua_unlock(L);
   lua_pushinteger(L, fixedCount);
   return 1;

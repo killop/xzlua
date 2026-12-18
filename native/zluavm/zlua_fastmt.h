@@ -127,6 +127,8 @@ LUA_API int zlua_fast_try_push_cs_str (lua_State *L, const void *csStr);
 LUA_API void zlua_fast_store_cs_str_top (lua_State *L, const void *csStr);
 LUA_API int xzlua_trim_ic (lua_State *L);
 LUA_API int xzlua_freeze (lua_State *L);
+LUA_API int xzlua_is_frozen (lua_State *L);
+LUA_API int xzlua_freeze_batch (lua_State *L);
 LUA_API int xzlua_freeze_protos (lua_State *L);
 #endif
 
