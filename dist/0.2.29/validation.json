@@ -1,0 +1,102 @@
+{
+  "format": "upm-unified",
+  "name": "com.funplus.xzlua",
+  "version": "0.2.29",
+  "protocol": 2,
+  "defaultEngine": "E1",
+  "folder": "com.funplus.xzlua",
+  "archive": "com.funplus.xzlua-0.2.29.tgz",
+  "sha256": "45f83b19de310caec2c47b68c83850b27f6f253ca9d95af3915c4983d62049ad",
+  "content": "feeea0d9b8d9b9edde095b14edbe2dc6670f3812fa6f9a3c5649290c68cfdf1d",
+  "native": {
+    "inputs": "5a084c33997866f6ffd2d007d4c88019a4f25825a9608ff9895d6ef14258aaa1",
+    "dlls": {
+      "bridge": "bdf68bb9a027fa39318d69078dd9426e051a0b0262a3deec2a554cf3f1a18675",
+      "aot": "cf7ba562728dde83a2965fb03d88991e73bcdb272791fe1a685890e73a070556",
+      "jit": "efc808046c798e2b456a67d9b1750677b92549df5288fc7d50a5df3bcbe482f0"
+    }
+  },
+  "upstream": {
+    "xlua": {
+      "repo": "https://github.com/Tencent/xLua.git",
+      "version": "v2.1.16",
+      "commit": "e961a93675468fb402acbe34e42d4f559c89fc46"
+    },
+    "zlua": {
+      "repo": "https://github.com/focus-creative-games/zlua.git",
+      "version": "1.2.0",
+      "commit": "53c47d025ab8005140623c429771083234f6bfbb"
+    },
+    "zluavm": {
+      "repo": "https://github.com/killop/zxlua.git",
+      "commit": "36385f975020b0196109441da81f17b7ab2ac6e4"
+    },
+    "lua": {
+      "version": "5.3.5",
+      "archiveSha256": "4a2e743c9a80d4b0224170e0cc111b2dddb4d2256c49424772727d0f326a5753"
+    }
+  },
+  "engines": {
+    "D+": {
+      "tag": "bridge",
+      "compatibleXLua": {
+        "version": "v2.1.16",
+        "commit": "e961a93675468fb402acbe34e42d4f559c89fc46",
+        "repo": "https://github.com/Tencent/xLua.git"
+      },
+      "referenceZLua": {
+        "version": "1.2.0",
+        "commit": "53c47d025ab8005140623c429771083234f6bfbb",
+        "repo": "https://github.com/focus-creative-games/zlua.git",
+        "usage": "ObjectRegistry slot storage, CodeWriter, ExtensionMethodUtil, ParamsArrayUtil, demand-binding design"
+      },
+      "plugins": {
+        "x86_64/xlua.dll": "bdf68bb9a027fa39318d69078dd9426e051a0b0262a3deec2a554cf3f1a18675",
+        "Android/libs/arm64-v8a/libxlua.so": "5722c86494514bef5110308e4791734724775f5ad45f1e7e943b673d6a0b8a39",
+        "Android/libs/x86_64/libxlua.so": "52ec5bc4d061f80874b5c2651f494cd3056fbc201a4aff2de43acbc5e514af9a"
+      }
+    },
+    "E1": {
+      "tag": "aot",
+      "compatibleXLua": {
+        "version": "v2.1.16",
+        "commit": "e961a93675468fb402acbe34e42d4f559c89fc46",
+        "repo": "https://github.com/Tencent/xLua.git"
+      },
+      "referenceZLua": {
+        "version": "1.2.0",
+        "commit": "53c47d025ab8005140623c429771083234f6bfbb",
+        "repo": "https://github.com/focus-creative-games/zlua.git",
+        "usage": "ZLuaVM interpreter & inline caches, ObjectRegistry, CodeWriter, ExtensionMethodUtil, ParamsArrayUtil",
+        "zluavmCommit": "36385f975020b0196109441da81f17b7ab2ac6e4",
+        "zluavmRepo": "https://github.com/killop/zxlua.git"
+      },
+      "plugins": {
+        "x86_64/xlua.dll": "cf7ba562728dde83a2965fb03d88991e73bcdb272791fe1a685890e73a070556",
+        "Android/libs/arm64-v8a/libxlua.so": "e160b6c14e26f2506a67d8f7d7f09ca6435318858980bbad3effc84347601d44",
+        "Android/libs/x86_64/libxlua.so": "5eac1c84b32998caa67cceca4a15de8a24334886b8b900e6ed7935015377bedf"
+      }
+    },
+    "E2": {
+      "tag": "jit",
+      "compatibleXLua": {
+        "version": "v2.1.16",
+        "commit": "e961a93675468fb402acbe34e42d4f559c89fc46",
+        "repo": "https://github.com/Tencent/xLua.git"
+      },
+      "referenceZLua": {
+        "version": "1.2.0",
+        "commit": "53c47d025ab8005140623c429771083234f6bfbb",
+        "repo": "https://github.com/focus-creative-games/zlua.git",
+        "usage": "ZLuaVM interpreter, inline caches & native x64/ARM64 JIT, ObjectRegistry, CodeWriter, ExtensionMethodUtil, ParamsArrayUtil",
+        "zluavmCommit": "36385f975020b0196109441da81f17b7ab2ac6e4",
+        "zluavmRepo": "https://github.com/killop/zxlua.git"
+      },
+      "plugins": {
+        "x86_64/xlua.dll": "efc808046c798e2b456a67d9b1750677b92549df5288fc7d50a5df3bcbe482f0",
+        "Android/libs/arm64-v8a/libxlua.so": "8d111fb6c8c3e07442fedf9b30980229863aa657af3f2c4ccc16c3ea34e5c523",
+        "Android/libs/x86_64/libxlua.so": "f3b5344e65cec3ad023b4fb721e7b39153ca70ccf07fb2f52693d00ac83e75f8"
+      }
+    }
+  }
+}
