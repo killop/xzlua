@@ -1,4 +1,4 @@
-"""Verify the unified single-package FunPlus UPM release (dist/0.2.23/com.funplus.xzlua)
+"""Verify the unified single-package FunPlus UPM release (dist/0.2.24/com.funplus.xzlua)
 and all 0.2.16-0.2.20 architectural hardening gates (16 KB Android + congruence, GLIBC <= 2.28 /
 CXXABI <= 1.3.11 / no GLIBC_PRIVATE, +x, LF-only, deterministic POSIX tarball, transactional
 engine switcher + SessionState + allow-list W^X guard + SetIncludeInBuildDelegate IL2CPP filter,
