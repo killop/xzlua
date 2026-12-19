@@ -192,7 +192,7 @@ jobs:
               dll = pathlib.Path(f'build/win64/{tag}/xlua.dll')
               binary_gates.verify_win64_dll(dll)
               print(f'Win64 {tag} PE32+ OK: {dll.stat().st_size:,} bytes')
-          w = pathlib.Path('build/win64/verify')
+          w = pathlib.Path('build/win64/verify').resolve()
           harness = native_fault_test._compile_harness(w / 'harness', asan=False)
           guard = native_fault_test._compile_mock_gameassembly(w / 'guard', asan=False)
           for tag, exp_inl in (('bridge', '0'), ('aot', '1'), ('jit', '1')):
