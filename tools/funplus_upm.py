@@ -41,6 +41,7 @@ PLATFORM_FILES = (
 )
 
 EXTRA_TARGET_REL = {
+    'win64': ('Win64', 'x86_64/xlua.dll'),
     'ios-arm64': ('iOS ARM64', 'iOS/libxlua.a'),
     'macos-universal': ('macOS Universal2', 'macOS/xlua.bundle'),
     'linux-x86_64': ('Linux x86_64', 'Linux/x86_64/libxlua.so'),
