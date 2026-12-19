@@ -1,0 +1,285 @@
+#if USE_UNI_LUA
+using LuaAPI = UniLua.Lua;
+using RealStatePtr = UniLua.ILuaState;
+using LuaCSFunction = UniLua.CSharpFunctionDelegate;
+#else
+using LuaAPI = XLua.LuaDLL.Lua;
+using RealStatePtr = System.IntPtr;
+using LuaCSFunction = XLua.LuaDLL.lua_CSFunction;
+#endif
+
+using System;
+<%
+require "TemplateCommon"
+%>
+
+namespace XLua
+{
+    internal sealed class XZLuaValues : ObjectTranslator.ValueBindings
+    {
+        internal static XZLuaValues For(ObjectTranslator translator) =>
+            (XZLuaValues)Installed(translator);
+
+        internal static void Install(ObjectTranslator translator)
+        {
+            <%if purevaluetypes.Count + tableoptimzetypes.Count > 0 then%>
+            new XZLuaValues(translator).Publish();
+            <%end%>
+        }
+
+        XZLuaValues(ObjectTranslator translator) : base(translator)
+        {
+            <%ForEachCsList(purevaluetypes, function(type_info)
+            if not type_info.Type.IsValueType then return end
+            local full_type_name = CsFullTypeName(type_info.Type)%>
+				translator.RegisterPushAndGetAndUpdate<<%=full_type_name%>>(Push<%=CSVariableName(type_info.Type)%>, Get, Update<%=CSVariableName(type_info.Type)%>);<%
+                if not type_info.Type.IsEnum and type_info.Flag ~= CS.XLua.OptimizeFlag.PackAsTable then
+                    local offset = 0
+                    ForEachCsList(type_info.FieldInfos, function(member)
+                        local scalar = member.Type.FullName
+                        if member.IsField and (scalar == "System.Int32" or scalar == "System.Single" or scalar == "System.Double") then
+                %>
+                RegisterPacked(typeof(<%=full_type_name%>),"<%=member.Name%>",<%=offset%>,<%=type_info.Size%>);<%
+                        end
+                        offset = offset + member.Size
+                    end)
+                end
+			end)%>
+			<%ForEachCsList(tableoptimzetypes, function(type_info)
+            local full_type_name = CsFullTypeName(type_info.Type)%>
+				translator.RegisterCaster<<%=full_type_name%>>(Get);<%
+			end)%>
+        }
+
+        <%ForEachCsList(purevaluetypes, function(type_info)
+        local type_id_var_name = CSVariableName(type_info.Type) .. '_TypeID'
+		local enum_ref_var_name = CSVariableName(type_info.Type)..'_EnumRef'
+        local full_type_name = CsFullTypeName(type_info.Type)
+		local is_enum = type_info.Type.IsEnum
+        local dims = full_type_name == "UnityEngine.Vector3" and 3 or (full_type_name == "UnityEngine.Vector2" and 2 or nil)
+        if type_info.Flag == CS.XLua.OptimizeFlag.PackAsTable then dims = nil end
+        %>int <%=type_id_var_name%> = -1;<%if is_enum then%>
+		int <%=enum_ref_var_name%> = -1;
+        <%end%>
+        public void Push<%=CSVariableName(type_info.Type)%>(RealStatePtr L, <%=full_type_name%> val)
+        {
+            if (<%=type_id_var_name%> == -1)
+            {
+			    
+                <%=type_id_var_name%> = Owner.GetTypeId(L, typeof(<%=full_type_name%>));
+                <%if not is_enum and type_info.Size == 12 then%>BindRecord(L,typeof(<%=full_type_name%>),<%=type_id_var_name%>);<%end%>
+            }
+				<%if is_enum then%>
+				if (<%=enum_ref_var_name%> == -1)
+				{
+				    Utils.LoadCSTable(L, typeof(<%=full_type_name%>));
+				    <%=enum_ref_var_name%> = LuaAPI.luaL_ref(L, RegistryIndex);
+				}
+				<%end%>
+			<%if is_enum then%>
+			if (LuaAPI.xlua_tryget_cachedud(L, (int)val, <%=enum_ref_var_name%>) == 1)
+            {
+			    return;
+			}
+			<%
+			end
+			if type_info.Flag == CS.XLua.OptimizeFlag.PackAsTable then
+			%>
+			<%if PushObjectNeedTranslator(type_info) then %>    ObjectTranslator translator = ObjectTranslatorPool.Instance.Find(L);<%end%>
+			LuaAPI.xlua_pushcstable(L, <%=type_info.FieldInfos.Count%>, <%=type_id_var_name%>);
+			<%ForEachCsList(type_info.FieldInfos, function(fieldInfo)%>
+			LuaAPI.xlua_pushasciistring(L, "<%=fieldInfo.Name%>");
+			<%=GetPushStatement(fieldInfo.Type, "val."..fieldInfo.Name)%>;
+			LuaAPI.lua_rawset(L, -3);
+			<%end)%>
+			<%else%>
+            <%if dims then%>if (WriteVector(L, 0, <%=type_id_var_name%>, val, <%=dims%>)) return;
+            <%end%>IntPtr buff = LuaAPI.xlua_pushstruct(L, <%=is_enum and 4 or type_info.Size%>, <%=type_id_var_name%>);
+            if (!<%=is_enum and "CopyByValue" or "XZLuaPacked"%>.Pack(buff, 0, <%=is_enum and "(int)" or ""%>val))
+            {
+                throw new Exception("pack fail fail for <%=full_type_name%> ,value="+val);
+            }
+			<%
+			end
+			if is_enum then
+			%>
+			LuaAPI.lua_getref(L, <%=enum_ref_var_name%>);
+			LuaAPI.lua_pushvalue(L, -2);
+			LuaAPI.xlua_rawseti(L, -2, (int)val);
+			LuaAPI.lua_pop(L, 1);
+			<%end%>
+        }
+		
+        public void Get(RealStatePtr L, int index, out <%=full_type_name%> val)
+        {<%if not is_enum and type_info.Flag ~= CS.XLua.OptimizeFlag.PackAsTable then%>
+            IntPtr packed = ReadPacked(L,index,<%=type_id_var_name%>,<%=type_info.Size%>);
+            if (packed != IntPtr.Zero)
+            {
+                if (!XZLuaPacked.UnPack(packed,0,out val)) throw new Exception("unpack fail for <%=full_type_name%>");
+                return;
+            }<%end%>
+            LuaTypes type = LuaAPI.lua_type(L, index);
+            if (type == LuaTypes.LUA_TUSERDATA )
+            {
+                if (<%=type_id_var_name%> == -1)
+                {
+                    <%=type_id_var_name%> = Owner.GetTypeId(L, typeof(<%=full_type_name%>));
+                    <%if not is_enum and type_info.Size == 12 then%>BindRecord(L,typeof(<%=full_type_name%>),<%=type_id_var_name%>);<%end%>
+                }
+			    if (LuaAPI.xlua_gettypeid(L, index) != <%=type_id_var_name%>)
+				{
+				    <%if not is_enum then%>if (IsTableLikeUserdata(L, index, typeof(<%=full_type_name%>)))
+				    {
+				        val = (<%=full_type_name%>)Cast(L, index, typeof(<%=full_type_name%>));
+				        return;
+				    }
+				    <%end%>throw new Exception("invalid userdata for <%=full_type_name%>");
+				}
+				
+                <%if dims then%>if (ReadVector(L,index,<%=dims%>,out float vx,out float vy,out float vz) != 0)
+                {
+                    val = new <%=full_type_name%>(vx,vy<%if dims == 3 then%>,vz<%end%>);
+                    return;
+                }
+                <%end%>IntPtr buff = LuaAPI.lua_touserdata(L, index);<%if is_enum then%>
+				int e;
+                <%end%>if (!<%=is_enum and "CopyByValue" or "XZLuaPacked"%>.UnPack(buff, 0, out <%=is_enum and "e" or "val"%>))
+                {
+                    throw new Exception("unpack fail for <%=full_type_name%>");
+                }<%if is_enum then%>
+				val = (<%=full_type_name%>)e;
+                <%end%>
+            }<%if not is_enum then%>
+			else if (type ==LuaTypes.LUA_TTABLE)
+			{
+			    XZLuaPacked.UnPack(Owner, L, index, out val);
+			}<%end%>
+            else
+            {
+                val = (<%=full_type_name%>)Cast(L, index, typeof(<%=full_type_name%>));
+            }
+        }
+		
+        public void Update<%=CSVariableName(type_info.Type)%>(RealStatePtr L, int index, <%=full_type_name%> val)
+        {
+		    <%if type_info.Flag == CS.XLua.OptimizeFlag.PackAsTable then%>
+			if (LuaAPI.lua_type(L, index) == LuaTypes.LUA_TTABLE)
+            {
+			    return;
+			}
+			<%else%>
+            if (LuaAPI.lua_type(L, index) == LuaTypes.LUA_TUSERDATA)
+            {
+                if (<%=type_id_var_name%> == -1)
+                {
+                    <%=type_id_var_name%> = Owner.GetTypeId(L, typeof(<%=full_type_name%>));
+                    <%if not is_enum and type_info.Size == 12 then%>BindRecord(L,typeof(<%=full_type_name%>),<%=type_id_var_name%>);<%end%>
+                }
+			    if (LuaAPI.xlua_gettypeid(L, index) != <%=type_id_var_name%>)
+				{
+				    <%if not is_enum then%>if (IsTableLikeUserdata(L, index, typeof(<%=full_type_name%>))) return;
+				    <%end%>throw new Exception("invalid userdata for <%=full_type_name%>");
+				}
+				
+                <%if dims then%>if (WriteVector(L,index,<%=type_id_var_name%>,val,<%=dims%>)) return;
+                <%end%>IntPtr buff = LuaAPI.lua_touserdata(L, index);
+                if (!<%=is_enum and "CopyByValue" or "XZLuaPacked"%>.Pack(buff, 0,  <%=is_enum and "(int)" or ""%>val))
+                {
+                    throw new Exception("pack fail for <%=full_type_name%> ,value="+val);
+                }
+            }
+			<%end%>
+            else if (LuaAPI.lua_type(L, index) == LuaTypes.LUA_TTABLE)
+            {
+                return;
+            }
+            else
+            {
+                throw new Exception("try to update a data with lua type:" + LuaAPI.lua_type(L, index));
+            }
+        }
+        
+        <%end)%>
+		// table cast optimze
+		<%ForEachCsList(tableoptimzetypes, function(type_info)
+		local full_type_name = CsFullTypeName(type_info.Type)
+		%>
+		public void Get(RealStatePtr L, int index, out <%=full_type_name%> val)
+        {
+		    LuaTypes type = LuaAPI.lua_type(L, index);
+            if (type == LuaTypes.LUA_TUSERDATA )
+            {
+			    if (IsTableLikeUserdata(L, index, typeof(<%=full_type_name%>)))
+			    {
+			        val = (<%=full_type_name%>)Cast(L, index, typeof(<%=full_type_name%>));
+			    }
+			    else
+			    {
+			        val = (<%=full_type_name%>)FastGetCSObj(L, index);
+			    }
+            }
+			else if (type == LuaTypes.LUA_TTABLE)
+			{
+			    val = new <%=full_type_name%>();
+				int top = LuaAPI.lua_gettop(L);
+				<%ForEachCsList(type_info.Fields, function(fieldInfo)%>
+				if (Utils.LoadField(L, index, "<%=fieldInfo.Name%>"))
+				{
+					Owner.Get(L, top + 1, out val.<%=fieldInfo.Name%>);
+				}
+				LuaAPI.lua_pop(L, 1);
+				<%end)%>
+			}<%if not type_info.Type.IsValueType then%>
+            else if (type == LuaTypes.LUA_TNIL || type == LuaTypes.LUA_TNONE)
+            {
+                val = null;
+            }<%end%>
+            else
+            {
+                throw new Exception("can not cast " + LuaAPI.lua_type(L, index) + " to " + typeof(<%=full_type_name%>));
+            }
+        }
+		<%end)%>
+        
+    }
+	
+	internal sealed partial class XZLuaModule
+    {
+	    protected override bool ArrayGet(Type type, RealStatePtr L, ObjectTranslator translator, object obj, int index)
+		{
+		<%
+		local is_first_get = true
+		ForEachCsList(purevaluetypes, function(type_info)
+		if not type_info.Type.IsValueType then return end
+		local full_type_name = CsFullTypeName(type_info.Type)
+		%>
+			<%=(is_first_get and '' or 'else ')%>if (type == typeof(<%=full_type_name%>[]))
+			{
+			    <%=full_type_name%>[] array = obj as <%=full_type_name%>[];
+				XZLuaValues.For(translator).Push<%=CSVariableName(type_info.Type)%>(L, array[index]);
+				return true;
+			}<%
+		is_first_get = false
+		end)%>
+            return false;
+		}
+		
+		protected override bool ArraySet(Type type, RealStatePtr L, ObjectTranslator translator, object obj, int array_idx, int obj_idx)
+		{
+		<%
+		local is_first = true
+		ForEachCsList(purevaluetypes, tableoptimzetypes, function(type_info)
+		local full_type_name = CsFullTypeName(type_info.Type)
+		%>
+			<%=(is_first and '' or 'else ')%>if (type == typeof(<%=full_type_name%>[]))
+			{
+			    <%=full_type_name%>[] array = obj as <%=full_type_name%>[];
+				XZLuaValues.For(translator).Get(L, obj_idx, out array[array_idx]);
+				return true;
+			}<%
+		    is_first = false
+		end)%>
+            return false;
+		}
+	}
+}
