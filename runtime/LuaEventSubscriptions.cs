@@ -547,7 +547,7 @@ namespace XLua
                     {
                         error = ex;
                         bool hasAfter = TryProbeCount(owner, _remove, handler, out int afterCount, out bool afterExact, out int afterMaxField);
-                        UnityEngine.Debug.LogException(ex.InnerException ?? ex);
+                        UnityEngine.Debug.LogException(ex);
                         if (hasAfter)
                         {
                             if (afterCount == 0 && (afterExact || (hadBefore && beforeCount > 0)))
@@ -799,9 +799,7 @@ namespace XLua
 
             if (indeterminate != null)
             {
-                var unwrapped = new Exception[indeterminate.Count];
-                for (int i = 0; i < indeterminate.Count; ++i)
-                    unwrapped[i] = indeterminate[i].InnerException ?? indeterminate[i];
+                var unwrapped = indeterminate.ToArray();
                 var first = unwrapped[0];
                 var ex = new InvalidOperationException(
                     "Event detachment failed in an indeterminate state (" + indeterminate.Count + " error(s)): " + first.Message,
@@ -917,15 +915,17 @@ namespace XLua
                 }
             }
 
-            void RunFullGcCatching()
+            bool RunFullGcCatching()
             {
                 try
                 {
                     RunFullGcProtected();
+                    return false;
                 }
                 catch (Exception ex)
                 {
                     CaptureGcError(ex);
+                    return true;
                 }
             }
 
@@ -934,23 +934,26 @@ namespace XLua
                 for (; round < MaxDisposeGcRounds; ++round)
                 {
                     bool drained = false;
+                    bool gcThrew = false;
                     int untracked = 0;
 #if THREAD_SAFE || HOTFIX_ENABLE
                     lock (luaEnvLock)
                     {
                         if (disposed || translator == null) return false;
                         drained = DrainRefQueueLocked();
-                        RunFullGcCatching();
+                        gcThrew = RunFullGcCatching();
                         untracked = translator.CountUntrackedLiveDelegateBridges();
                     }
 #else
                     if (disposed || translator == null) return false;
                     drained = DrainRefQueueLocked();
-                    RunFullGcCatching();
+                    gcThrew = RunFullGcCatching();
                     untracked = translator.CountUntrackedLiveDelegateBridges();
 #endif
-                    if (untracked == 0 && !drained) return false;
-                    if (!drained && untracked >= prevUntracked)
+                    if (untracked == 0 && !drained && !gcThrew) return false;
+                    // When Lua GC was aborted mid-cycle by a throwing __gc finalizer (AC01),
+                    // remaining Lua finalizers have not run yet — never count that as stagnation.
+                    if (!drained && !gcThrew && untracked >= prevUntracked)
                     {
                         if (++stagnantRounds >= 2) break;
                     }
@@ -963,36 +966,40 @@ namespace XLua
                     System.GC.WaitForPendingFinalizers();
                 }
                 if (round == MaxDisposeGcRounds) budgetExhausted = true;
+                for (int verifyPass = 0; verifyPass < 2; ++verifyPass)
+                {
+                    bool postDrained = false;
+                    bool postThrew = false;
+                    bool hasLive = false;
 #if THREAD_SAFE || HOTFIX_ENABLE
-                lock (luaEnvLock)
-                {
-                    if (disposed || translator == null) return false;
-                    DrainRefQueueLocked();
-                    RunFullGcCatching();
-                    TickCore(false);
-                    if (translator.HasUntrackedLiveDelegateBridge())
+                    lock (luaEnvLock)
                     {
-                        leakMessage = budgetExhausted
-                            ? "try to dispose a LuaEnv with C# callback! (GC did not converge within " + MaxDisposeGcRounds + " rounds)"
-                            : "try to dispose a LuaEnv with C# callback!";
-                        return true;
+                        if (disposed || translator == null) return false;
+                        postDrained = DrainRefQueueLocked();
+                        postThrew = RunFullGcCatching();
+                        TickCore(false);
+                        hasLive = translator.HasUntrackedLiveDelegateBridge();
                     }
-                    return false;
-                }
 #else
-                if (disposed || translator == null) return false;
-                DrainRefQueueLocked();
-                RunFullGcCatching();
-                TickCore(false);
-                if (translator.HasUntrackedLiveDelegateBridge())
-                {
+                    if (disposed || translator == null) return false;
+                    postDrained = DrainRefQueueLocked();
+                    postThrew = RunFullGcCatching();
+                    TickCore(false);
+                    hasLive = translator.HasUntrackedLiveDelegateBridge();
+#endif
+                    if (!hasLive) return false;
+                    if (verifyPass == 0 && !budgetExhausted && (postDrained || postThrew))
+                    {
+                        System.GC.Collect();
+                        System.GC.WaitForPendingFinalizers();
+                        continue;
+                    }
                     leakMessage = budgetExhausted
                         ? "try to dispose a LuaEnv with C# callback! (GC did not converge within " + MaxDisposeGcRounds + " rounds)"
                         : "try to dispose a LuaEnv with C# callback!";
                     return true;
                 }
                 return false;
-#endif
             }
             finally
             {

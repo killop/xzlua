@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import os
 import platform
+import re
 import struct
 import sys
 from pathlib import Path
@@ -46,25 +48,46 @@ _LUA_WRITER_CB = ctypes.CFUNCTYPE(
 )
 
 
+def _dist_ver_key(path: Path) -> tuple:
+    """Sort dist/<ver>/... by numeric semver tuple descending (e.g. 0.2.30 > 0.2.9)."""
+    try:
+        rel = path.relative_to(ROOT / "dist")
+        ver = rel.parts[0] if rel.parts else ""
+    except ValueError:
+        ver = ""
+    return tuple(int(tok) if tok.isdigit() else -1 for tok in re.split(r"[^0-9]+", ver) if tok), path.as_posix()
+
+
+def _sorted_dist_glob(pattern: str) -> list[Path]:
+    dist_dir = ROOT / "dist"
+    if not dist_dir.is_dir():
+        return []
+    return sorted(dist_dir.glob(pattern), key=_dist_ver_key, reverse=True)
+
+
 def find_default_plugin() -> Path:
     """Locate a compatible host-architecture native xlua plugin in the workspace."""
     sysname = platform.system().lower()
     if sysname == "windows":
         candidates = [
-            *sorted((ROOT / "dist").glob("*/com.funplus.xzlua/Plugins~/aot/x86_64/xlua.dll"), reverse=True),
-            *sorted((ROOT / "dist").glob("*/com.funplus.xzlua/Runtime/Plugins/x86_64/xlua.dll"), reverse=True),
+            *_sorted_dist_glob("*/com.funplus.xzlua/Plugins~/aot/x86_64/xlua.dll"),
+            *_sorted_dist_glob("*/com.funplus.xzlua/Runtime/Plugins/x86_64/xlua.dll"),
             ROOT / "test/win64/aot/xlua.dll",
             ROOT / "test/win64/bridge/xlua.dll",
         ]
     elif sysname == "darwin":
         candidates = [
-            *sorted((ROOT / "dist").glob("*/com.funplus.xzlua/Plugins~/aot/xlua.bundle/Contents/MacOS/xlua"), reverse=True),
-            *sorted((ROOT / "dist").glob("*/com.funplus.xzlua/Runtime/Plugins/xlua.bundle/Contents/MacOS/xlua"), reverse=True),
+            *_sorted_dist_glob("*/com.funplus.xzlua/Plugins~/aot/macOS/xlua.bundle/Contents/MacOS/xlua"),
+            *_sorted_dist_glob("*/com.funplus.xzlua/Runtime/Plugins/macOS/xlua.bundle/Contents/MacOS/xlua"),
+            *_sorted_dist_glob("*/com.funplus.xzlua/Plugins~/aot/xlua.bundle/Contents/MacOS/xlua"),
+            *_sorted_dist_glob("*/com.funplus.xzlua/Runtime/Plugins/xlua.bundle/Contents/MacOS/xlua"),
         ]
     else:
         candidates = [
-            *sorted((ROOT / "dist").glob("*/com.funplus.xzlua/Plugins~/aot/x86_64/libxlua.so"), reverse=True),
-            *sorted((ROOT / "dist").glob("*/com.funplus.xzlua/Runtime/Plugins/x86_64/libxlua.so"), reverse=True),
+            *_sorted_dist_glob("*/com.funplus.xzlua/Plugins~/aot/Linux/x86_64/libxlua.so"),
+            *_sorted_dist_glob("*/com.funplus.xzlua/Runtime/Plugins/Linux/x86_64/libxlua.so"),
+            *_sorted_dist_glob("*/com.funplus.xzlua/Plugins~/aot/x86_64/libxlua.so"),
+            *_sorted_dist_glob("*/com.funplus.xzlua/Runtime/Plugins/x86_64/libxlua.so"),
         ]
     for p in candidates:
         if p.is_file():
@@ -72,6 +95,24 @@ def find_default_plugin() -> Path:
     raise FileNotFoundError(
         "No host xlua native plugin found. Pass --plugin <path> or build one with tools/native.py."
     )
+
+
+def _strip_bom_and_shebang(source: bytes) -> bytes:
+    """Match luaL_loadfilex skipBOM + skipcomment: strip optional UTF-8 BOM and
+    leading '#...' first line while preserving a placeholder '\\n' so line 2+
+    line numbers stay identical to luaL_loadfilex."""
+    if source.startswith(b"\xef\xbb\xbf"):
+        source = source[3:]
+    if source.startswith(b"#"):
+        nl = source.find(b"\n")
+        if nl < 0:
+            return b"\n"
+        return b"\n" + source[nl + 1 :]
+    return source
+
+
+def _norm_path_key(path: Path) -> str:
+    return os.path.normcase(os.path.abspath(str(path.resolve())))
 
 
 def strip_bytecode_debug(
@@ -277,8 +318,7 @@ class XZLuacCompiler:
     ) -> bytes:
         if not self._L:
             raise RuntimeError("compiler is closed")
-        if source.startswith(b"\xef\xbb\xbf"):
-            source = source[3:]
+        source = _strip_bom_and_shebang(source)
         cname = chunk_name.encode("utf-8")
         self._dll.lua_settop(self._L, 0)
         rc = self._dll.luaL_loadbufferx(self._L, source, len(source), cname, b"t")
@@ -366,14 +406,51 @@ def main(argv: list[str] | None = None) -> int:
             ap.error("--dst-dir is required with --src-dir")
         src_root = Path(args.src_dir)
         dst_root = Path(args.dst_dir)
+        if not src_root.exists():
+            print(f"xzluac: error: source directory does not exist: {src_root}", file=sys.stderr)
+            return 2
+        if not src_root.is_dir():
+            print(f"xzluac: error: source path is not a directory: {src_root}", file=sys.stderr)
+            return 2
         files = sorted(p for p in src_root.rglob(f"*{args.ext}") if p.is_file())
+        if not files:
+            has_any = any(src_root.iterdir())
+            if not has_any:
+                print(f"xzluac: warning: source directory is empty ({src_root}); compiled 0 files")
+            else:
+                print(f"xzluac: warning: no files matched *{args.ext} under {src_root}; compiled 0 files")
+            return 0
+
+        # Pre-flight collision check: refuse if ANY output overwrites ANY input source or collides with another output.
+        plan: list[tuple[Path, str, Path]] = []
+        src_keys: dict[str, Path] = {}
+        for src in files:
+            rel = src.relative_to(src_root)
+            out_path = dst_root / rel.with_suffix(args.out_ext)
+            plan.append((src, rel.as_posix(), out_path))
+            src_keys[_norm_path_key(src)] = src
+        seen_out: dict[str, Path] = {}
+        for src, _rel_posix, out_path in plan:
+            out_key = _norm_path_key(out_path)
+            if out_key in src_keys:
+                conflict = src_keys[out_key]
+                print(
+                    f"xzluac: error: output path would overwrite input source file: {out_path} (conflicts with {conflict})",
+                    file=sys.stderr,
+                )
+                return 2
+            if out_key in seen_out:
+                print(
+                    f"xzluac: error: duplicate output path {out_path} from {seen_out[out_key]} and {src}",
+                    file=sys.stderr,
+                )
+                return 2
+            seen_out[out_key] = src
+
         total_in = 0
         total_out = 0
         with XZLuacCompiler(plugin=plugin) as compiler:
-            for src in files:
-                rel = src.relative_to(src_root)
-                rel_posix = rel.as_posix()
-                out_path = dst_root / rel.with_suffix(args.out_ext)
+            for src, rel_posix, out_path in plan:
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 raw = src.read_bytes()
                 compiled = compiler.compile_bytes(
@@ -396,7 +473,16 @@ def main(argv: list[str] | None = None) -> int:
     if not args.input:
         ap.error("Provide an input .lua file or --src-dir/--dst-dir")
     src = Path(args.input)
+    if not src.is_file():
+        print(f"xzluac: error: input file does not exist: {src}", file=sys.stderr)
+        return 2
     out_path = Path(args.output) if args.output else src.with_suffix(".luac")
+    if _norm_path_key(src) == _norm_path_key(out_path):
+        print(
+            f"xzluac: error: output path would overwrite input source file: {out_path}",
+            file=sys.stderr,
+        )
+        return 2
     chunk_name = args.chunk_name or f"@{src.as_posix()}"
     raw = src.read_bytes()
     compiled = compile_source(

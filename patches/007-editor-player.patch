@@ -9,15 +9,44 @@
  using System.Collections.Generic;
  using System.Reflection.Emit;
  using System.Reflection;
-@@ -69,6 +69,7 @@
-         private MethodInfo LuaAPI_lua_pushlightuserdata = typeof(LuaAPI).GetMethod("lua_pushlightuserdata");
+@@ -66,9 +66,9 @@
+         private MethodInfo LuaAPI_lua_pushuint64 = typeof(LuaAPI).GetMethod("lua_pushuint64");
+         private MethodInfo LuaAPI_lua_pushboolean = typeof(LuaAPI).GetMethod("lua_pushboolean");
+         private MethodInfo LuaAPI_lua_pushbytes = typeof(LuaAPI).GetMethod("lua_pushstring", new Type[] { typeof(RealStatePtr), typeof(byte[]) });
+-        private MethodInfo LuaAPI_lua_pushlightuserdata = typeof(LuaAPI).GetMethod("lua_pushlightuserdata");
          private MethodInfo ObjectTranslator_PushDecimal = typeof(ObjectTranslator).GetMethod("PushDecimal");
          private MethodInfo ObjectTranslator_GetDecimal = typeof(ObjectTranslator).GetMethod("GetDecimal");
 +        private MethodInfo ObjectTranslator_HasAnyCustomCaster = typeof(ObjectTranslator).GetProperty("HasAnyCustomCaster").GetGetMethod();
  
          private Dictionary<Type, MethodInfo> fixPush;
  
-@@ -129,7 +130,6 @@
+@@ -76,8 +76,6 @@
+         private MethodInfo LuaAPI_lua_tonumber = typeof(LuaAPI).GetMethod("lua_tonumber");
+         private MethodInfo LuaAPI_lua_tostring = typeof(LuaAPI).GetMethod("lua_tostring");
+         private MethodInfo LuaAPI_lua_toboolean = typeof(LuaAPI).GetMethod("lua_toboolean");
+-        private MethodInfo LuaAPI_lua_tobytes = typeof(LuaAPI).GetMethod("lua_tobytes");
+-        private MethodInfo LuaAPI_lua_touserdata = typeof(LuaAPI).GetMethod("lua_touserdata");
+         private MethodInfo LuaAPI_xlua_touint = typeof(LuaAPI).GetMethod("xlua_touint");
+         private MethodInfo LuaAPI_lua_touint64 = typeof(LuaAPI).GetMethod("lua_touint64");
+         private MethodInfo LuaAPI_lua_toint64 = typeof(LuaAPI).GetMethod("lua_toint64");
+@@ -103,7 +101,6 @@
+                 {typeof(string), LuaAPI_lua_pushstring},
+                 {typeof(byte[]), LuaAPI_lua_pushbytes},
+                 {typeof(bool), LuaAPI_lua_pushboolean},
+-                {typeof(IntPtr), LuaAPI_lua_pushlightuserdata},
+             };
+ 
+             fixCaster = new Dictionary<Type, MethodInfo>()
+@@ -111,8 +108,6 @@
+                 {typeof(double), LuaAPI_lua_tonumber},
+                 {typeof(string), LuaAPI_lua_tostring},
+                 {typeof(bool), LuaAPI_lua_toboolean},
+-                {typeof(byte[]), LuaAPI_lua_tobytes},
+-                {typeof(IntPtr), LuaAPI_lua_touserdata},
+                 {typeof(uint), LuaAPI_xlua_touint},
+                 {typeof(ulong), LuaAPI_lua_touint64},
+                 {typeof(int), LuaAPI_xlua_tointeger},
+@@ -129,7 +124,6 @@
                  {typeof(ushort), LuaAPI_xlua_tointeger},
              };
  
@@ -25,7 +54,7 @@
          }
  
          private void emitPush(ILGenerator il, Type type, short dataPos, bool isParam, LocalBuilder L, LocalBuilder translator, bool isArg)
-@@ -137,43 +137,54 @@
+@@ -137,43 +131,54 @@
              var paramElemType = type.IsByRef ? type.GetElementType() : type;
              var ldd = isArg ? OpCodes.Ldarg : OpCodes.Ldloc;
              MethodInfo pusher;
@@ -105,7 +134,7 @@
                      if (paramElemType.IsValueType)
                      {
                          il.Emit(OpCodes.Ldobj, paramElemType);
-@@ -207,7 +218,11 @@
+@@ -207,7 +212,11 @@
                  {
                      var assemblyName = new AssemblyName();
                      assemblyName.Name = "XLuaCodeEmit";
@@ -117,7 +146,7 @@
                          .DefineDynamicModule("XLuaCodeEmit");
                  }
                  return codeEmitModule;
-@@ -272,12 +287,9 @@
+@@ -272,12 +281,9 @@
              return impl_type_builder.CreateType();
          }
  
@@ -133,7 +162,7 @@
              il.Emit(OpCodes.Ldloc, L); // L
              if (offsetBase != null)
              {
-@@ -289,85 +301,117 @@
+@@ -289,85 +295,117 @@
              {
                  il.Emit(OpCodes.Ldc_I4, offset);
              }
@@ -323,7 +352,7 @@
          }
  
          HashSet<Type> gen_interfaces = new HashSet<Type>();
-@@ -397,13 +441,32 @@
+@@ -397,13 +435,32 @@
  
              TypeBuilder impl_type_builder = CodeEmitModule.DefineType("XLuaGenInterfaceImpl" + (genID++), TypeAttributes.Public | TypeAttributes.Class, typeof(LuaBase), new Type[] { to_be_impl});
  
@@ -359,7 +388,7 @@
                      {
                          continue;
                      }
-@@ -416,8 +479,12 @@
+@@ -416,8 +473,12 @@
                  else if (member.MemberType == MemberTypes.Property)
                  {
                      PropertyInfo property = member as PropertyInfo;
@@ -374,7 +403,7 @@
                      {
                          if (property.CanRead)
                          {
-@@ -626,12 +693,28 @@
+@@ -626,12 +687,28 @@
              var parameters = to_be_impl.GetParameters();
  
              Type[] param_types = new Type[parameters.Length];
@@ -406,7 +435,7 @@
              for (int i = 0; i < parameters.Length; ++i)
              {
                  method_builder.DefineParameter(i + 1, parameters[i].Attributes, parameters[i].Name);
-@@ -806,7 +889,7 @@
+@@ -806,7 +883,7 @@
              for (int i = 0; i < parameters.Length; ++i)
              {
                  var pinfo = parameters[i];
@@ -415,7 +444,7 @@
                  {
                      var ptype = pinfo.ParameterType;
                      bool isParam = pinfo.IsDefined(typeof(ParamArrayAttribute), false);
-@@ -821,7 +904,7 @@
+@@ -821,7 +898,7 @@
                      }
                  }
  
@@ -424,7 +453,7 @@
                  {
                      ++out_param_count;
                  }
-@@ -866,7 +949,7 @@
+@@ -866,7 +943,7 @@
              {
                  var pinfo = parameters[i];
                  var ptype = pinfo.ParameterType;
@@ -433,7 +462,7 @@
                  {
                      il.Emit(OpCodes.Ldarg, (short)(i + 1));
                      var pelemtype = ptype.GetElementType();
-@@ -1130,9 +1213,11 @@
+@@ -1130,9 +1207,11 @@
              return methodBuilder;
          }
  
@@ -448,7 +477,7 @@
          {
              try
              {
-@@ -1161,19 +1246,20 @@
+@@ -1161,19 +1240,20 @@
                          }
                          if (paramsMatch)
                          {
@@ -473,7 +502,7 @@
              foreach (var t in Utils.GetAllTypes(true))
              {
                  if (!t.IsAbstract || !t.IsSealed) continue;
-@@ -1187,7 +1273,7 @@
+@@ -1187,7 +1267,7 @@
                      {
                          foreach (var info in (field.GetValue(null) as List<List<string>>))
                          {
@@ -482,7 +511,7 @@
                          }
                      }
                  }
-@@ -1201,11 +1287,12 @@
+@@ -1201,11 +1281,12 @@
                      {
                          foreach (var info in (prop.GetValue(null, null) as List<List<string>>))
                          {
@@ -496,7 +525,7 @@
          }
  
          static bool isMemberInBlackList(MemberInfo mb)
-@@ -1215,7 +1302,7 @@
+@@ -1215,7 +1296,7 @@
  
              if (mb.IsDefined(typeof(BlackListAttribute), false) || mb.IsDefined(typeof(ObsoleteAttribute), false)) return true;
  
@@ -505,7 +534,7 @@
          }
  
          static bool isMethodInBlackList(MethodBase mb)
-@@ -1225,7 +1312,7 @@
+@@ -1225,7 +1306,7 @@
  
              if (mb.IsDefined(typeof(BlackListAttribute), false) || mb.IsDefined(typeof(ObsoleteAttribute), false)) return true;
  
@@ -514,7 +543,7 @@
          }
  
          public Type EmitTypeWrap(Type toBeWrap)
-@@ -1651,7 +1738,7 @@
+@@ -1651,7 +1732,7 @@
  
                  for (int j = 0; j < paramInfos.Length; j++)
                  {
@@ -523,7 +552,7 @@
                      {
                          if (!paramInfos[j].IsOptional && (!hasParams || j != paramInfos.Length - 1))
                          {
-@@ -1663,7 +1750,7 @@
+@@ -1663,7 +1744,7 @@
                      {
                          hasOptional = true;
                      }
@@ -532,7 +561,7 @@
                      {
                          outParamCount++;
                      }
-@@ -1694,7 +1781,7 @@
+@@ -1694,7 +1775,7 @@
                      for (int j = 0; j < paramInfos.Length; j++)
                      {
                          var paramInfo = paramInfos[j];
@@ -541,7 +570,7 @@
                          {
                              var rawParamType = paramInfo.ParameterType;
                              if (rawParamType.IsByRef)
-@@ -1735,7 +1822,7 @@
+@@ -1735,7 +1816,7 @@
                      var paramInfo = paramInfos[j];
                      var paramRawType = paramInfo.ParameterType.IsByRef ? paramInfo.ParameterType.GetElementType() :
                          paramInfo.ParameterType;
@@ -550,7 +579,7 @@
                      {
                          Label endOfGetValue = il.DefineLabel();
                          if (paramInfo.IsOptional)
-@@ -1828,17 +1915,17 @@
+@@ -1828,17 +1909,17 @@
                  int luaIndex = isStatic ? 1 : 2;
                  for (int j = 0; j < paramInfos.Length; j++)
                  {

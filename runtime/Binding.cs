@@ -365,11 +365,13 @@ namespace XLua
             impossible = false;
             lossy = false;
             inexactFloat = false;
+            bool isNullable = Nullable.GetUnderlyingType(type) != null;
             type = Nullable.GetUnderlyingType(type) ?? type;
             if (type == typeof(object)) return 8;
+            if (type == typeof(IntPtr) && !isNullable && Lua.lua_isnil(L, index)) return 7;
+            if (Lua.lua_isnil(L, index)) return 0;
             if (type == typeof(IntPtr))
                 return Lua.lua_type(L, index) == LuaTypes.LUA_TLIGHTUSERDATA ? 0 : 7;
-            if (Lua.lua_isnil(L, index)) return 0;
             bool isInt = Lua.lua_isinteger(L, index);
             if (type == typeof(double))
                 return isInt ? 1 : 0;

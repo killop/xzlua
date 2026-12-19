@@ -41,6 +41,10 @@ namespace XLua
             {
                 var args = new object[] { callback };
                 try { accessor.Invoke(owner,args); }
+                catch (TargetInvocationException ex) when (ex.InnerException != null)
+                {
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                }
                 finally { args[0] = null; }
             };
         }

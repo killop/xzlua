@@ -75,6 +75,7 @@ LUA_API int xzlua_memory_stats(lua_State *L) {
     lua_Integer protoBytes = 0;
     lua_Integer fixedCount = 0;
     xz_std_accum_gc_list(g->allgc, 0, &protoCount, &protoBytes, &fixedCount);
+    xz_std_accum_gc_list(g->finobj, 0, &protoCount, &protoBytes, &fixedCount);
     xz_std_accum_gc_list(g->fixedgc, 1, &protoCount, &protoBytes, &fixedCount);
 
     size_t slabs = 0, slabBytes = 0, usedBlocks = 0;

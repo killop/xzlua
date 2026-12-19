@@ -75,8 +75,10 @@ namespace CSObjectWrapEditor
         public static void Write(IEnumerable<Type> types, IEnumerable<Type> structs, string folder,
                                  Func<MethodBase, bool> excluded, Func<MemberInfo, bool> excludedField)
         {
-            var editorScanner = EditorOnlySourceScanner.Create(folder, AdditionalSourceRoots);
-            var values = new HashSet<Type>(structs) {
+            var exportedTypeList = types.Distinct().ToList();
+            var exportedStructList = structs.Distinct().ToList();
+            var editorScanner = EditorOnlySourceScanner.Create(folder, AdditionalSourceRoots, exportedTypeList, exportedStructList);
+            var values = new HashSet<Type>(exportedStructList) {
                 typeof(int), typeof(uint), typeof(long), typeof(ulong),
                 typeof(short), typeof(ushort), typeof(byte), typeof(sbyte),
                 typeof(char), typeof(decimal), typeof(double), typeof(float),
@@ -114,7 +116,7 @@ namespace CSObjectWrapEditor
                 catch { }
             }
             var flags = BindingFlags.Public | BindingFlags.DeclaredOnly | BindingFlags.Static | BindingFlags.Instance;
-            foreach (var type in types.Distinct().Where(t => Name(t) != null).OrderBy(Name, StringComparer.Ordinal))
+            foreach (var type in exportedTypeList.Where(t => Name(t) != null).OrderBy(Name, StringComparer.Ordinal))
             {
                 string owner = Name(type);
                 string ownerGuard = editorScanner.GetTypeGuard(type);
@@ -536,6 +538,23 @@ namespace CSObjectWrapEditor
                 "async", "partial", "ref", "required", "fixed", "event", "file", "scoped"
             };
 
+            static readonly HashSet<string> ParamModifiers = new HashSet<string>(StringComparer.Ordinal) {
+                "this", "params", "ref", "out", "in", "scoped", "readonly"
+            };
+            static readonly Dictionary<string, string> BuiltinTypeMap = new Dictionary<string, string>(StringComparer.Ordinal) {
+                ["bool"] = "Boolean", ["byte"] = "Byte", ["sbyte"] = "SByte",
+                ["short"] = "Int16", ["ushort"] = "UInt16", ["int"] = "Int32", ["uint"] = "UInt32",
+                ["long"] = "Int64", ["ulong"] = "UInt64", ["float"] = "Single", ["double"] = "Double",
+                ["decimal"] = "Decimal", ["char"] = "Char", ["string"] = "String", ["object"] = "Object",
+                ["nint"] = "IntPtr", ["nuint"] = "UIntPtr", ["dynamic"] = "Object",
+            };
+
+            static bool IsEditorOnlySymbol(string sym)
+            {
+                return string.Equals(sym, "UNITY_EDITOR", StringComparison.Ordinal) ||
+                       (sym != null && sym.StartsWith("UNITY_EDITOR_", StringComparison.Ordinal));
+            }
+
             static void RecordGuard(Dictionary<string, string> map, string key, string guard)
             {
                 if (map.TryGetValue(key, out string existing))
@@ -544,11 +563,147 @@ namespace CSObjectWrapEditor
                     map[key] = guard;
             }
 
-            public static EditorOnlySourceScanner Create(string outputFolder, string[] extraRoots)
+            static bool IsSystemAssemblyName(string name)
+            {
+                if (string.IsNullOrEmpty(name)) return true;
+                return string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(name, "System", StringComparison.OrdinalIgnoreCase) ||
+                       name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+                       name.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) ||
+                       name.StartsWith("Mono.", StringComparison.OrdinalIgnoreCase) ||
+                       name.StartsWith("UnityEngine", StringComparison.OrdinalIgnoreCase);
+            }
+
+            static void CollectExportedAssemblies(IEnumerable<Type> exportedTypes, IEnumerable<Type> exportedStructs,
+                HashSet<Assembly> assemblies, HashSet<string> asmNames)
+            {
+                var visited = new HashSet<Type>();
+                void VisitType(Type t)
+                {
+                    if (t == null || t.IsGenericParameter || !visited.Add(t)) return;
+                    if (t.IsArray || t.IsByRef || t.IsPointer) { VisitType(t.GetElementType()); return; }
+                    if (t.IsGenericType && !t.IsGenericTypeDefinition)
+                    {
+                        VisitType(t.GetGenericTypeDefinition());
+                        foreach (var ga in t.GetGenericArguments()) VisitType(ga);
+                    }
+                    if (t.DeclaringType != null) VisitType(t.DeclaringType);
+                    var asm = t.Assembly;
+                    if (asm == null) return;
+                    string an = asm.GetName().Name;
+                    if (IsSystemAssemblyName(an)) return;
+                    if (assemblies.Add(asm)) asmNames.Add(an);
+                }
+
+                const BindingFlags bf = BindingFlags.Public | BindingFlags.DeclaredOnly | BindingFlags.Static | BindingFlags.Instance;
+                if (exportedStructs != null)
+                    foreach (var s in exportedStructs) VisitType(s);
+                if (exportedTypes != null)
+                {
+                    foreach (var t in exportedTypes)
+                    {
+                        VisitType(t);
+                        if (t == null) continue;
+                        try
+                        {
+                            foreach (var f in t.GetFields(bf)) VisitType(f.FieldType);
+                            foreach (var e in t.GetEvents(bf)) VisitType(e.EventHandlerType);
+                            foreach (var c in t.GetConstructors(BindingFlags.Public | BindingFlags.DeclaredOnly | BindingFlags.Instance))
+                                foreach (var p in c.GetParameters()) VisitType(p.ParameterType);
+                            foreach (var m in t.GetMethods(bf))
+                            {
+                                VisitType(m.ReturnType);
+                                foreach (var p in m.GetParameters()) VisitType(p.ParameterType);
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+
+            static bool TryDiscoverUnityEditorSources(HashSet<Assembly> exportedAssemblies, HashSet<string> exportedAsmNames,
+                List<string> extraRoots, List<string> extraFiles)
+            {
+                bool foundPipeline = false;
+                if (exportedAsmNames == null || exportedAsmNames.Count == 0) return false;
+                try
+                {
+                    var cpType = Type.GetType("UnityEditor.Compilation.CompilationPipeline, UnityEditor");
+                    var getAsms = cpType?.GetMethod("GetAssemblies", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
+                    if (getAsms != null)
+                    {
+                        var compiled = getAsms.Invoke(null, null) as Array;
+                        if (compiled != null)
+                        {
+                            foundPipeline = true;
+                            for (int i = 0; i < compiled.Length; ++i)
+                            {
+                                var item = compiled.GetValue(i);
+                                if (item == null) continue;
+                                var it = item.GetType();
+                                string asmName = it.GetProperty("name")?.GetValue(item, null) as string;
+                                if (string.IsNullOrEmpty(asmName) || !exportedAsmNames.Contains(asmName)) continue;
+                                if (it.GetProperty("sourceFiles")?.GetValue(item, null) is string[] files)
+                                {
+                                    for (int j = 0; j < files.Length; ++j)
+                                    {
+                                        string sf = files[j];
+                                        if (!string.IsNullOrEmpty(sf) && sf.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                                            extraFiles.Add(sf);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    var pkgInfoType = Type.GetType("UnityEditor.PackageManager.PackageInfo, UnityEditor");
+                    var findForAsm = pkgInfoType?.GetMethod("FindForAssembly", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(Assembly) }, null);
+                    if (findForAsm != null && exportedAssemblies != null)
+                    {
+                        foreach (var asm in exportedAssemblies)
+                        {
+                            object info = findForAsm.Invoke(null, new object[] { asm });
+                            if (info == null) continue;
+                            string resolved = info.GetType().GetProperty("resolvedPath")?.GetValue(info, null) as string;
+                            if (!string.IsNullOrEmpty(resolved) && Directory.Exists(resolved))
+                                extraRoots.Add(resolved);
+                        }
+                    }
+                }
+                catch { }
+
+                return foundPipeline;
+            }
+
+            public static EditorOnlySourceScanner Create(string outputFolder, string[] extraRoots,
+                IEnumerable<Type> exportedTypes = null, IEnumerable<Type> exportedStructs = null)
             {
                 var scanner = new EditorOnlySourceScanner();
-                var roots = DiscoverSourceRoots(outputFolder, extraRoots);
-                if (roots.Count == 0) return scanner;
+                var exportedAssemblies = new HashSet<Assembly>();
+                var exportedAsmNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                CollectExportedAssemblies(exportedTypes, exportedStructs, exportedAssemblies, exportedAsmNames);
+
+                var unityRoots = new List<string>();
+                var unityFiles = new List<string>();
+                bool hasUnityPipeline = TryDiscoverUnityEditorSources(exportedAssemblies, exportedAsmNames, unityRoots, unityFiles);
+
+                var roots = DiscoverSourceRoots(outputFolder, extraRoots, includePackageCacheFallback: !hasUnityPipeline);
+                foreach (var ur in unityRoots)
+                {
+                    try
+                    {
+                        string full = Path.GetFullPath(ur).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        if (Directory.Exists(full) && !roots.Contains(full, StringComparer.OrdinalIgnoreCase))
+                            roots.Add(full);
+                    }
+                    catch { }
+                }
+                if (roots.Count == 0 && unityFiles.Count == 0) return scanner;
 
                 string excludeDir = null;
                 if (!string.IsNullOrEmpty(outputFolder))
@@ -559,39 +714,63 @@ namespace CSObjectWrapEditor
 
                 var rawTypes = new Dictionary<string, string>(StringComparer.Ordinal);
                 var guardedPartialTypes = new Dictionary<string, string>(StringComparer.Ordinal);
+                var partialTypes = new Dictionary<string, string>(StringComparer.Ordinal);
                 var rawMembers = new Dictionary<string, string>(StringComparer.Ordinal);
                 var otherFiles = new List<string>();
+                var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                void ProcessCandidateFile(string file)
+                {
+                    if (string.IsNullOrEmpty(file)) return;
+                    string full;
+                    try { full = Path.GetFullPath(file); }
+                    catch { return; }
+                    if (excludeDir != null && full.StartsWith(excludeDir, StringComparison.OrdinalIgnoreCase)) return;
+                    if (!seenFiles.Add(full) || !File.Exists(full)) return;
+                    string text;
+                    try { text = File.ReadAllText(full); }
+                    catch { return; }
+                    if (text.IndexOf("UNITY_EDITOR", StringComparison.Ordinal) < 0)
+                    {
+                        otherFiles.Add(full);
+                        return;
+                    }
+                    ScanFile(text, rawTypes, guardedPartialTypes, partialTypes, rawMembers);
+                }
+
+                for (int i = 0; i < unityFiles.Count; ++i)
+                    ProcessCandidateFile(unityFiles[i]);
 
                 foreach (var root in roots)
                 {
                     foreach (var file in EnumerateCsFiles(root, excludeDir))
-                    {
-                        string text;
-                        try { text = File.ReadAllText(file); }
-                        catch { continue; }
-                        if (text.IndexOf("UNITY_EDITOR", StringComparison.Ordinal) < 0)
-                        {
-                            otherFiles.Add(file);
-                            continue;
-                        }
-                        ScanFile(text, rawTypes, guardedPartialTypes, rawMembers);
-                    }
+                        ProcessCandidateFile(file);
                 }
 
-                // If a partial type was declared inside a guarded branch, verify no unconditional
-                // partial declaration exists in non-UNITY_EDITOR files before guarding the type.
-                if (guardedPartialTypes.Count > 0 && otherFiles.Count > 0)
+                // If a partial type was declared inside a guarded branch or has any guarded member,
+                // scan non-UNITY_EDITOR files mentioning its simple name so unconditional partial
+                // declarations and sibling overloads are recorded cleanly.
+                if ((guardedPartialTypes.Count > 0 || partialTypes.Count > 0) && otherFiles.Count > 0)
                 {
                     var pending = new Dictionary<string, string>(StringComparer.Ordinal);
                     foreach (var kv in guardedPartialTypes)
                         if (rawTypes.TryGetValue(kv.Key, out string g) && !string.IsNullOrEmpty(g))
                             pending[kv.Key] = kv.Value;
+                    foreach (var kv in rawMembers)
+                    {
+                        if (string.IsNullOrEmpty(kv.Value)) continue;
+                        int sep = kv.Key.IndexOf("::", StringComparison.Ordinal);
+                        if (sep <= 0) continue;
+                        string owner = kv.Key.Substring(0, sep);
+                        if (partialTypes.TryGetValue(owner, out string sn) && !pending.ContainsKey(owner))
+                            pending[owner] = sn;
+                    }
 
                     if (pending.Count > 0)
                     {
                         var simpleNames = new HashSet<string>(pending.Values, StringComparer.Ordinal);
                         var dummyP = new Dictionary<string, string>(StringComparer.Ordinal);
-                        var dummyM = new Dictionary<string, string>(StringComparer.Ordinal);
+                        var dummyAllP = new Dictionary<string, string>(StringComparer.Ordinal);
                         foreach (var file in otherFiles)
                         {
                             string text;
@@ -603,7 +782,7 @@ namespace CSObjectWrapEditor
                                 if (text.IndexOf(sn, StringComparison.Ordinal) >= 0) { maybeHit = true; break; }
                             }
                             if (!maybeHit) continue;
-                            ScanFile(text, rawTypes, dummyP, dummyM);
+                            ScanFile(text, rawTypes, dummyP, dummyAllP, rawMembers);
                         }
                     }
                 }
@@ -611,14 +790,15 @@ namespace CSObjectWrapEditor
                 foreach (var kv in rawTypes)
                     if (!string.IsNullOrEmpty(kv.Value))
                         scanner.typeGuards[kv.Key] = kv.Value;
+                // Retain null entries in memberGuards so exact-signature lookup distinguishes
+                // "seen as unconditional runtime overload" from "never seen in scanned files".
                 foreach (var kv in rawMembers)
-                    if (!string.IsNullOrEmpty(kv.Value))
-                        scanner.memberGuards[kv.Key] = kv.Value;
+                    scanner.memberGuards[kv.Key] = kv.Value;
 
                 return scanner;
             }
 
-            static List<string> DiscoverSourceRoots(string outputFolder, string[] extraRoots)
+            static List<string> DiscoverSourceRoots(string outputFolder, string[] extraRoots, bool includePackageCacheFallback)
             {
                 var result = new List<string>();
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -653,6 +833,11 @@ namespace CSObjectWrapEditor
                                 AddDir(cur);
                                 string pkgs = Path.Combine(parent, "Packages");
                                 if (Directory.Exists(pkgs)) AddDir(pkgs);
+                                if (includePackageCacheFallback)
+                                {
+                                    string pkgCache = Path.Combine(parent, "Library", "PackageCache");
+                                    if (Directory.Exists(pkgCache)) AddDir(pkgCache);
+                                }
                                 break;
                             }
                             if (Directory.Exists(Path.Combine(cur, "Assets")) &&
@@ -661,6 +846,11 @@ namespace CSObjectWrapEditor
                                 AddDir(Path.Combine(cur, "Assets"));
                                 string pkgs = Path.Combine(cur, "Packages");
                                 if (Directory.Exists(pkgs)) AddDir(pkgs);
+                                if (includePackageCacheFallback)
+                                {
+                                    string pkgCache = Path.Combine(cur, "Library", "PackageCache");
+                                    if (Directory.Exists(pkgCache)) AddDir(pkgCache);
+                                }
                                 break;
                             }
                             if (parent == cur) break;
@@ -708,10 +898,10 @@ namespace CSObjectWrapEditor
 
             public string GetTypeGuard(Type t)
             {
-                if (t == null) return null;
+                if (t == null || t.IsGenericParameter) return null;
                 if (t.IsArray || t.IsByRef || t.IsPointer) return GetTypeGuard(t.GetElementType());
                 string guard = null;
-                if (t.IsGenericType)
+                if (t.IsGenericType && !t.IsGenericTypeDefinition)
                 {
                     guard = AndGuard(guard, GetTypeGuard(t.GetGenericTypeDefinition()));
                     var args = t.GetGenericArguments();
@@ -737,6 +927,41 @@ namespace CSObjectWrapEditor
                 return guard;
             }
 
+            static string NormalizeClrType(Type t, bool stripNullable)
+            {
+                if (t == null) return "";
+                if (t.IsByRef) return NormalizeClrType(t.GetElementType(), stripNullable) + "&";
+                if (t.IsPointer) return NormalizeClrType(t.GetElementType(), stripNullable) + "*";
+                if (t.IsArray) return NormalizeClrType(t.GetElementType(), stripNullable) + "[" + new string(',', t.GetArrayRank() - 1) + "]";
+                if (t.IsGenericType)
+                {
+                    var def = t.GetGenericTypeDefinition();
+                    if (def == typeof(Nullable<>))
+                    {
+                        string inner = NormalizeClrType(t.GetGenericArguments()[0], stripNullable);
+                        return stripNullable ? inner : inner + "?";
+                    }
+                    string simple = def.Name;
+                    int tick = simple.IndexOf('`');
+                    if (tick >= 0) simple = simple.Substring(0, tick);
+                    var gargs = t.GetGenericArguments();
+                    var parts = new string[gargs.Length];
+                    for (int i = 0; i < gargs.Length; ++i)
+                        parts[i] = NormalizeClrType(gargs[i], stripNullable);
+                    return simple + "<" + string.Join(",", parts) + ">";
+                }
+                return t.Name;
+            }
+
+            static string FormatClrParams(ParameterInfo[] ps, bool stripNullable)
+            {
+                if (ps == null || ps.Length == 0) return "";
+                var parts = new string[ps.Length];
+                for (int i = 0; i < ps.Length; ++i)
+                    parts[i] = NormalizeClrType(ps[i].ParameterType, stripNullable);
+                return string.Join(",", parts);
+            }
+
             public string GetMemberGuard(MemberInfo member)
             {
                 if (member == null) return null;
@@ -747,8 +972,8 @@ namespace CSObjectWrapEditor
                     for (int i = 0; i < attrs.Length; ++i)
                     {
                         if (attrs[i] is System.Diagnostics.ConditionalAttribute ca &&
-                            string.Equals(ca.ConditionString, "UNITY_EDITOR", StringComparison.Ordinal))
-                            return "UNITY_EDITOR";
+                            IsEditorOnlySymbol(ca.ConditionString))
+                            return ca.ConditionString;
                     }
                 }
                 catch { }
@@ -756,7 +981,34 @@ namespace CSObjectWrapEditor
                 if (decl == null) return guard;
                 guard = AndGuard(guard, GetTypeGuard(decl));
                 string declFull = decl.IsGenericType ? decl.GetGenericTypeDefinition().FullName : decl.FullName;
-                if (declFull != null && memberGuards.TryGetValue(declFull + "::" + member.Name, out string mg))
+                if (declFull == null) return guard;
+
+                if (member is MethodBase mb)
+                {
+                    var ps = mb.GetParameters();
+                    string exactKey = declFull + "::" + mb.Name + "(" + FormatClrParams(ps, false) + ")";
+                    if (memberGuards.TryGetValue(exactKey, out string emg))
+                        return AndGuard(guard, emg);
+                    if (mb.IsSpecialName &&
+                        (mb.Name.StartsWith("get_", StringComparison.Ordinal) ||
+                         mb.Name.StartsWith("set_", StringComparison.Ordinal) ||
+                         mb.Name.StartsWith("add_", StringComparison.Ordinal) ||
+                         mb.Name.StartsWith("remove_", StringComparison.Ordinal)))
+                    {
+                        if (memberGuards.TryGetValue(declFull + "::" + mb.Name, out string smg))
+                            return AndGuard(guard, smg);
+                        return guard;
+                    }
+                    string noQKey = declFull + "::" + mb.Name + "~(" + FormatClrParams(ps, true) + ")";
+                    if (memberGuards.TryGetValue(noQKey, out string nqmg))
+                        return AndGuard(guard, nqmg);
+                    string arityKey = declFull + "::" + mb.Name + "#" + ps.Length;
+                    if (memberGuards.TryGetValue(arityKey, out string amg))
+                        return AndGuard(guard, amg);
+                    return guard;
+                }
+
+                if (memberGuards.TryGetValue(declFull + "::" + member.Name, out string mg))
                     guard = AndGuard(guard, mg);
                 return guard;
             }
@@ -916,6 +1168,14 @@ namespace CSObjectWrapEditor
                 public string BestFileNs;
             }
 
+            static string FormatConds(List<PpExpr> conds)
+            {
+                if (conds.Count == 1) return conds[0].ToCode(true);
+                var parts = new string[conds.Count];
+                for (int c = 0; c < conds.Count; ++c) parts[c] = conds[c].ToCode(false);
+                return string.Join(" && ", parts);
+            }
+
             static string ComputeStackGuard(List<PpFrame> stack)
             {
                 if (stack.Count == 0) return null;
@@ -938,11 +1198,19 @@ namespace CSObjectWrapEditor
                         conds.Add(f.Current);
                     }
                 }
-                if (!syms.Contains("UNITY_EDITOR") || conds.Count == 0) return null;
-                syms.Remove("UNITY_EDITOR");
-                if (syms.Count > 8) return null;
-                var others = syms.ToArray();
-                var env = new Dictionary<string, bool>(StringComparer.Ordinal) { ["UNITY_EDITOR"] = false };
+                if (conds.Count == 0) return null;
+                var editorSyms = new List<string>();
+                var otherList = new List<string>();
+                foreach (var s in syms)
+                {
+                    if (IsEditorOnlySymbol(s)) editorSyms.Add(s);
+                    else otherList.Add(s);
+                }
+                if (editorSyms.Count == 0) return null;
+                if (otherList.Count > 8) return null;
+                var others = otherList.ToArray();
+                var env = new Dictionary<string, bool>(StringComparer.Ordinal);
+                for (int e = 0; e < editorSyms.Count; ++e) env[editorSyms[e]] = false;
                 int combos = 1 << others.Length;
                 bool anyTrue = false;
                 bool anyFalse = false;
@@ -957,14 +1225,13 @@ namespace CSObjectWrapEditor
                     }
                     if (allTrue) anyTrue = true; else anyFalse = true;
                 }
-                if (!anyTrue) return "UNITY_EDITOR";
                 if (!anyFalse) return null;
-                // Mixed guard (e.g. UNITY_EDITOR || DEVELOPMENT_BUILD): emit exact condition so
-                // Release Player excludes it while Editor and Development Player include it!
-                if (conds.Count == 1) return conds[0].ToCode(true);
-                var parts = new string[conds.Count];
-                for (int c = 0; c < conds.Count; ++c) parts[c] = conds[c].ToCode(false);
-                return string.Join(" && ", parts);
+                if (!anyTrue && others.Length == 0 && editorSyms.Count == 1 &&
+                    string.Equals(editorSyms[0], "UNITY_EDITOR", StringComparison.Ordinal))
+                    return "UNITY_EDITOR";
+                // Preserve exact expression for editor-platform guards (UNITY_EDITOR_WIN/OSX/LINUX)
+                // and mixed guards (UNITY_EDITOR || DEVELOPMENT_BUILD).
+                return FormatConds(conds);
             }
 
             enum ScopeKind { Namespace, Type, CodeBlock }
@@ -990,19 +1257,30 @@ namespace CSObjectWrapEditor
             static void ScanFile(string text,
                 Dictionary<string, string> rawTypes,
                 Dictionary<string, string> guardedPartialTypes,
+                Dictionary<string, string> partialTypes,
                 Dictionary<string, string> rawMembers)
             {
                 var scopes = new List<Scope>();
                 var ppStack = new List<PpFrame>();
+                var typeAliases = new Dictionary<string, string>(StringComparer.Ordinal);
                 string fileNs = "";
                 bool inBlockComment = false;
                 bool inVerbatimString = false;
                 var stmt = new List<string>();
+                var parenTokens = new Dictionary<int, List<string>>();
+                List<string> activeParenTokens = null;
                 int parenDepth = 0;
                 int bracketDepth = 0;
                 bool skipUntilSemi = false;
                 int skipScopeDepth = 0;
                 string curGuard = null;
+
+                void ResetStmt()
+                {
+                    stmt.Clear();
+                    parenTokens.Clear();
+                    activeParenTokens = null;
+                }
 
                 void FlushBranchResult(PpFrame top)
                 {
@@ -1032,8 +1310,20 @@ namespace CSObjectWrapEditor
                     ScopeKind parentKind = scopes.Count == 0 ? ScopeKind.Namespace : scopes[scopes.Count - 1].Kind;
                     if (parentKind == ScopeKind.CodeBlock)
                     {
-                        stmt.Clear();
+                        ResetStmt();
                         if (terminator == '{') scopes.Add(new Scope { Kind = ScopeKind.CodeBlock });
+                        return;
+                    }
+
+                    // 0. File/namespace using alias directive: using Alias = TargetType;
+                    if (parentKind == ScopeKind.Namespace && terminator == ';' &&
+                        stmt.Count >= 4 && stmt[0] == "using" && IsIdent(stmt[1]) && stmt[2] == "=")
+                    {
+                        string alias = stmt[1];
+                        string targetNorm = NormalizeSourceTypeTokens(stmt, 3, stmt.Count, typeAliases, false);
+                        if (!string.IsNullOrEmpty(targetNorm))
+                            typeAliases[alias] = targetNorm;
+                        ResetStmt();
                         return;
                     }
 
@@ -1046,7 +1336,7 @@ namespace CSObjectWrapEditor
                             if (stmt[k] == "." || IsIdent(stmt[k])) sb.Append(stmt[k]);
                         }
                         string nsName = sb.ToString();
-                        stmt.Clear();
+                        ResetStmt();
                         if (terminator == ';')
                         {
                             fileNs = CombineNs(fileNs, nsName);
@@ -1080,9 +1370,11 @@ namespace CSObjectWrapEditor
                             for (int k = 0; k < typeKwIdx; ++k)
                                 if (stmt[k] == "partial") { isPartial = true; break; }
                             RecordGuard(rawTypes, fullName, curGuard);
+                            if (isPartial && !partialTypes.ContainsKey(fullName))
+                                partialTypes[fullName] = simple;
                             if (!string.IsNullOrEmpty(curGuard) && isPartial && !guardedPartialTypes.ContainsKey(fullName))
                                 guardedPartialTypes[fullName] = simple;
-                            stmt.Clear();
+                            ResetStmt();
                             if (terminator == '{')
                                 scopes.Add(new Scope { Kind = ScopeKind.Type, FullName = fullName, SimpleName = simple });
                             return;
@@ -1094,10 +1386,10 @@ namespace CSObjectWrapEditor
                     {
                         string ownerFull = scopes[scopes.Count - 1].FullName;
                         string ownerSimple = scopes[scopes.Count - 1].SimpleName;
-                        ExtractMembers(stmt, terminator, ownerFull, ownerSimple, rawMembers, curGuard);
+                        ExtractMembers(stmt, parenTokens, typeAliases, terminator, ownerFull, ownerSimple, rawMembers, curGuard);
                     }
 
-                    stmt.Clear();
+                    ResetStmt();
                     if (terminator == '{')
                         scopes.Add(new Scope { Kind = ScopeKind.CodeBlock });
                 }
@@ -1135,7 +1427,7 @@ namespace CSObjectWrapEditor
                                 ppStack.Add(frame);
                                 curGuard = ComputeStackGuard(ppStack);
                                 frame.CurrentEditorOnly = !string.IsNullOrEmpty(curGuard);
-                                stmt.Clear(); parenDepth = 0; bracketDepth = 0; skipUntilSemi = false;
+                                ResetStmt(); parenDepth = 0; bracketDepth = 0; skipUntilSemi = false;
                             }
                             else if (kw == "elif" && ppStack.Count > 0)
                             {
@@ -1149,7 +1441,7 @@ namespace CSObjectWrapEditor
                                 fileNs = top.SavedFileNs;
                                 curGuard = ComputeStackGuard(ppStack);
                                 top.CurrentEditorOnly = !string.IsNullOrEmpty(curGuard);
-                                stmt.Clear(); parenDepth = 0; bracketDepth = 0; skipUntilSemi = false;
+                                ResetStmt(); parenDepth = 0; bracketDepth = 0; skipUntilSemi = false;
                             }
                             else if (kw == "else" && ppStack.Count > 0)
                             {
@@ -1162,7 +1454,7 @@ namespace CSObjectWrapEditor
                                 fileNs = top.SavedFileNs;
                                 curGuard = ComputeStackGuard(ppStack);
                                 top.CurrentEditorOnly = !string.IsNullOrEmpty(curGuard);
-                                stmt.Clear(); parenDepth = 0; bracketDepth = 0; skipUntilSemi = false;
+                                ResetStmt(); parenDepth = 0; bracketDepth = 0; skipUntilSemi = false;
                             }
                             else if (kw == "endif" && ppStack.Count > 0)
                             {
@@ -1175,7 +1467,7 @@ namespace CSObjectWrapEditor
                                     fileNs = top.BestFileNs;
                                 }
                                 curGuard = ComputeStackGuard(ppStack);
-                                stmt.Clear(); parenDepth = 0; bracketDepth = 0; skipUntilSemi = false;
+                                ResetStmt(); parenDepth = 0; bracketDepth = 0; skipUntilSemi = false;
                             }
                             lineStart = lineEnd + 1;
                             continue;
@@ -1272,7 +1564,7 @@ namespace CSObjectWrapEditor
                         }
                         if (c == '}')
                         {
-                            stmt.Clear();
+                            ResetStmt();
                             if (scopes.Count > 0) scopes.RemoveAt(scopes.Count - 1);
                             ++i;
                             continue;
@@ -1295,7 +1587,7 @@ namespace CSObjectWrapEditor
                                     skipUntilSemi = true;
                                     skipScopeDepth = scopes.Count;
                                 }
-                                else stmt.Clear();
+                                else ResetStmt();
                             }
                             i += 2;
                             continue;
@@ -1304,7 +1596,8 @@ namespace CSObjectWrapEditor
                         bool collect = scopes.Count == 0 || scopes[scopes.Count - 1].Kind != ScopeKind.CodeBlock;
                         if (c == '[')
                         {
-                            if (collect && bracketDepth == 0 && parenDepth == 0 && stmt.Count > 0) stmt.Add("[");
+                            if (activeParenTokens != null) activeParenTokens.Add("[");
+                            else if (collect && bracketDepth == 0 && parenDepth == 0 && stmt.Count > 0) stmt.Add("[");
                             ++bracketDepth;
                             ++i;
                             continue;
@@ -1312,13 +1605,27 @@ namespace CSObjectWrapEditor
                         if (c == ']')
                         {
                             if (bracketDepth > 0) --bracketDepth;
-                            if (collect && bracketDepth == 0 && parenDepth == 0 && stmt.Count > 0 && stmt[stmt.Count - 1] == "[") stmt.Add("]");
+                            if (activeParenTokens != null) activeParenTokens.Add("]");
+                            else if (collect && bracketDepth == 0 && parenDepth == 0 && stmt.Count > 0 && stmt[stmt.Count - 1] == "[") stmt.Add("]");
                             ++i;
                             continue;
                         }
                         if (c == '(')
                         {
-                            if (collect && bracketDepth == 0 && parenDepth == 0) stmt.Add("(");
+                            if (collect && bracketDepth == 0 && parenDepth == 0)
+                            {
+                                int pIdx = stmt.Count;
+                                stmt.Add("(");
+                                if (scopes.Count > 0 && scopes[scopes.Count - 1].Kind == ScopeKind.Type)
+                                {
+                                    activeParenTokens = new List<string>();
+                                    parenTokens[pIdx] = activeParenTokens;
+                                }
+                            }
+                            else if (activeParenTokens != null)
+                            {
+                                activeParenTokens.Add("(");
+                            }
                             ++parenDepth;
                             ++i;
                             continue;
@@ -1326,7 +1633,15 @@ namespace CSObjectWrapEditor
                         if (c == ')')
                         {
                             if (parenDepth > 0) --parenDepth;
-                            if (collect && bracketDepth == 0 && parenDepth == 0) stmt.Add(")");
+                            if (parenDepth == 0)
+                            {
+                                activeParenTokens = null;
+                                if (collect && bracketDepth == 0) stmt.Add(")");
+                            }
+                            else if (activeParenTokens != null)
+                            {
+                                activeParenTokens.Add(")");
+                            }
                             ++i;
                             continue;
                         }
@@ -1336,20 +1651,24 @@ namespace CSObjectWrapEditor
                             ++i;
                             int s = i;
                             while (i < rawEnd && (char.IsLetterOrDigit(text[i]) || text[i] == '_')) ++i;
-                            if (collect && parenDepth == 0 && bracketDepth == 0) stmt.Add(text.Substring(s, i - s));
+                            string id = text.Substring(s, i - s);
+                            if (activeParenTokens != null) activeParenTokens.Add(id);
+                            else if (collect && parenDepth == 0 && bracketDepth == 0) stmt.Add(id);
                             continue;
                         }
                         if (char.IsLetter(c) || c == '_')
                         {
                             int s = i;
                             while (i < rawEnd && (char.IsLetterOrDigit(text[i]) || text[i] == '_')) ++i;
-                            if (collect && parenDepth == 0 && bracketDepth == 0) stmt.Add(text.Substring(s, i - s));
+                            string id = text.Substring(s, i - s);
+                            if (activeParenTokens != null) activeParenTokens.Add(id);
+                            else if (collect && parenDepth == 0 && bracketDepth == 0) stmt.Add(id);
                             continue;
                         }
-                        if (collect && parenDepth == 0 && bracketDepth == 0 &&
-                            (c == '<' || c == '>' || c == ',' || c == '=' || c == ':' || c == '.' || c == '?'))
+                        if (c == '<' || c == '>' || c == ',' || c == '=' || c == ':' || c == '.' || c == '?' || c == '*')
                         {
-                            stmt.Add(c.ToString());
+                            if (activeParenTokens != null) activeParenTokens.Add(c.ToString());
+                            else if (collect && parenDepth == 0 && bracketDepth == 0 && c != '*') stmt.Add(c.ToString());
                         }
                         ++i;
                     }
@@ -1408,7 +1727,230 @@ namespace CSObjectWrapEditor
                 }
             }
 
-            static void ExtractMembers(List<string> stmt, char terminator, string ownerFull, string ownerSimple, Dictionary<string, string> target, string guard)
+            static string NormalizeSourceTypeTokens(List<string> toks, int start, int end,
+                Dictionary<string, string> aliases, bool stripNullable)
+            {
+                if (start >= end) return "";
+                // Strip trailing array/pointer/nullable suffixes outside angle/paren depth
+                var suffixes = new List<string>();
+                while (end > start)
+                {
+                    string last = toks[end - 1];
+                    if (last == "?")
+                    {
+                        if (!stripNullable) suffixes.Add("?");
+                        --end;
+                        continue;
+                    }
+                    if (last == "*")
+                    {
+                        suffixes.Add("*");
+                        --end;
+                        continue;
+                    }
+                    if (last == "]")
+                    {
+                        int b = end - 2;
+                        int commas = 0;
+                        bool ok = true;
+                        while (b >= start && toks[b] != "[")
+                        {
+                            if (toks[b] == ",") ++commas;
+                            else { ok = false; break; }
+                            --b;
+                        }
+                        if (ok && b >= start && toks[b] == "[")
+                        {
+                            suffixes.Add("[" + new string(',', commas) + "]");
+                            end = b;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                suffixes.Reverse();
+                string suffixStr = string.Concat(suffixes);
+                if (start >= end) return suffixStr;
+
+                // Tuple type: (T1 a, T2 b) -> ValueTuple<T1,T2>
+                if (toks[start] == "(" && toks[end - 1] == ")")
+                {
+                    var items = new List<string>();
+                    int segStart = start + 1, a = 0, p = 0, br = 0;
+                    for (int i = start + 1; i <= end - 1; ++i)
+                    {
+                        bool atEnd = i == end - 1;
+                        if (!atEnd)
+                        {
+                            string tk = toks[i];
+                            if (tk == "<") { ++a; continue; }
+                            if (tk == ">") { if (a > 0) --a; continue; }
+                            if (tk == "(") { ++p; continue; }
+                            if (tk == ")") { if (p > 0) --p; continue; }
+                            if (tk == "[") { ++br; continue; }
+                            if (tk == "]") { if (br > 0) --br; continue; }
+                        }
+                        if (atEnd || (a == 0 && p == 0 && br == 0 && toks[i] == ","))
+                        {
+                            int segEnd = i;
+                            if (segEnd - segStart >= 2 && IsIdent(toks[segEnd - 1]) &&
+                                toks[segEnd - 2] != "." && toks[segEnd - 2] != ":")
+                                --segEnd;
+                            if (segEnd > segStart)
+                                items.Add(NormalizeSourceTypeTokens(toks, segStart, segEnd, aliases, stripNullable));
+                            segStart = i + 1;
+                        }
+                    }
+                    return "ValueTuple<" + string.Join(",", items) + ">" + suffixStr;
+                }
+
+                // Generic arguments at end: Foo.Bar<A, B>
+                int genOpen = -1;
+                if (toks[end - 1] == ">")
+                {
+                    int d = 0;
+                    for (int i = end - 1; i >= start; --i)
+                    {
+                        if (toks[i] == ">") ++d;
+                        else if (toks[i] == "<") { --d; if (d == 0) { genOpen = i; break; } }
+                    }
+                }
+                int nameEnd = genOpen >= 0 ? genOpen : end;
+                string simpleName = "";
+                for (int i = nameEnd - 1; i >= start; --i)
+                {
+                    if (IsIdent(toks[i])) { simpleName = toks[i]; break; }
+                }
+                if (string.IsNullOrEmpty(simpleName)) return suffixStr;
+                if (genOpen < 0)
+                {
+                    if (BuiltinTypeMap.TryGetValue(simpleName, out string mapped))
+                        simpleName = mapped;
+                    else if (aliases != null && nameEnd - start == 1 && aliases.TryGetValue(simpleName, out string aliased))
+                        simpleName = stripNullable ? aliased.Replace("?", "") : aliased;
+                    return simpleName + suffixStr;
+                }
+
+                var gArgs = new List<string>();
+                int gStart = genOpen + 1, ga = 0, gp = 0, gbr = 0;
+                for (int i = genOpen + 1; i <= end - 1; ++i)
+                {
+                    bool atEnd = i == end - 1;
+                    if (!atEnd)
+                    {
+                        string tk = toks[i];
+                        if (tk == "<") { ++ga; continue; }
+                        if (tk == ">") { if (ga > 0) --ga; continue; }
+                        if (tk == "(") { ++gp; continue; }
+                        if (tk == ")") { if (gp > 0) --gp; continue; }
+                        if (tk == "[") { ++gbr; continue; }
+                        if (tk == "]") { if (gbr > 0) --gbr; continue; }
+                    }
+                    if (atEnd || (ga == 0 && gp == 0 && gbr == 0 && toks[i] == ","))
+                    {
+                        if (i > gStart)
+                            gArgs.Add(NormalizeSourceTypeTokens(toks, gStart, i, aliases, stripNullable));
+                        gStart = i + 1;
+                    }
+                }
+                if (string.Equals(simpleName, "Nullable", StringComparison.Ordinal) && gArgs.Count == 1)
+                    return (stripNullable ? gArgs[0] : gArgs[0] + "?") + suffixStr;
+                return simpleName + "<" + string.Join(",", gArgs) + ">" + suffixStr;
+            }
+
+            static void ParseParamSignatures(List<string> ptoks, Dictionary<string, string> aliases,
+                out string exactSig, out string noQSig, out int paramCount)
+            {
+                if (ptoks == null || ptoks.Count == 0)
+                {
+                    exactSig = "";
+                    noQSig = "";
+                    paramCount = 0;
+                    return;
+                }
+                var exactParts = new List<string>();
+                var noQParts = new List<string>();
+                int segStart = 0, a = 0, p = 0, br = 0;
+                for (int i = 0; i <= ptoks.Count; ++i)
+                {
+                    bool atEnd = i == ptoks.Count;
+                    if (!atEnd)
+                    {
+                        string tk = ptoks[i];
+                        if (tk == "<") { ++a; continue; }
+                        if (tk == ">") { if (a > 0) --a; continue; }
+                        if (tk == "(") { ++p; continue; }
+                        if (tk == ")") { if (p > 0) --p; continue; }
+                        if (tk == "[") { ++br; continue; }
+                        if (tk == "]") { if (br > 0) --br; continue; }
+                    }
+                    if (atEnd || (a == 0 && p == 0 && br == 0 && ptoks[i] == ","))
+                    {
+                        int s = segStart, e = i;
+                        // Truncate default value '= ...' at top level
+                        int da = 0, dp = 0, dbr = 0;
+                        for (int k = s; k < e; ++k)
+                        {
+                            string tk = ptoks[k];
+                            if (tk == "<") ++da;
+                            else if (tk == ">") { if (da > 0) --da; }
+                            else if (tk == "(") ++dp;
+                            else if (tk == ")") { if (dp > 0) --dp; }
+                            else if (tk == "[") ++dbr;
+                            else if (tk == "]") { if (dbr > 0) --dbr; }
+                            else if (da == 0 && dp == 0 && dbr == 0 && tk == "=") { e = k; break; }
+                        }
+                        // Skip leading parameter attributes [...]
+                        while (s < e && ptoks[s] == "[")
+                        {
+                            int bd = 0, k = s;
+                            while (k < e)
+                            {
+                                if (ptoks[k] == "[") ++bd;
+                                else if (ptoks[k] == "]") { --bd; if (bd == 0) { ++k; break; } }
+                                ++k;
+                            }
+                            s = k;
+                        }
+                        // Skip leading parameter modifiers (this, params, ref, out, in, scoped, readonly)
+                        bool isByRef = false;
+                        while (s + 2 <= e && ParamModifiers.Contains(ptoks[s]))
+                        {
+                            string mod = ptoks[s];
+                            if (mod == "ref" || mod == "out" || mod == "in") isByRef = true;
+                            ++s;
+                        }
+                        if (s < e)
+                        {
+                            // Drop trailing parameter name identifier
+                            int typeEnd = (e - s >= 2 && IsIdent(ptoks[e - 1])) ? e - 1 : e;
+                            string norm = NormalizeSourceTypeTokens(ptoks, s, typeEnd, aliases, false);
+                            string normNoQ = NormalizeSourceTypeTokens(ptoks, s, typeEnd, aliases, true);
+                            if (isByRef) { norm += "&"; normNoQ += "&"; }
+                            exactParts.Add(norm);
+                            noQParts.Add(normNoQ);
+                        }
+                        segStart = i + 1;
+                    }
+                }
+                paramCount = exactParts.Count;
+                exactSig = string.Join(",", exactParts);
+                noQSig = string.Join(",", noQParts);
+            }
+
+            static void RecordCallable(Dictionary<string, string> target, string ownerFull, string name,
+                List<string> ptoks, Dictionary<string, string> aliases, string guard)
+            {
+                if (string.IsNullOrEmpty(name) || Modifiers.Contains(name)) return;
+                ParseParamSignatures(ptoks, aliases, out string exactSig, out string noQSig, out int paramCount);
+                RecordGuard(target, ownerFull + "::" + name + "(" + exactSig + ")", guard);
+                RecordGuard(target, ownerFull + "::" + name + "~(" + noQSig + ")", guard);
+                RecordGuard(target, ownerFull + "::" + name + "#" + paramCount, guard);
+            }
+
+            static void ExtractMembers(List<string> stmt, Dictionary<int, List<string>> parenTokens,
+                Dictionary<string, string> typeAliases, char terminator, string ownerFull, string ownerSimple,
+                Dictionary<string, string> target, string guard)
             {
                 if (stmt.Count == 0) return;
                 bool isEvent = false;
@@ -1421,7 +1963,7 @@ namespace CSObjectWrapEditor
                 if (start >= stmt.Count) return;
                 if (stmt[start] == "=" || stmt[start] == "using" || stmt[start] == "delegate") return;
 
-                // Scan for top-level '(' or '=' before anything else
+                // Scan for top-level '(' (preceded by identifier or '>') or '=' before anything else
                 int parenIdx = -1, eqIdx = -1, angle = 0;
                 for (int i = start; i < stmt.Count; ++i)
                 {
@@ -1430,7 +1972,8 @@ namespace CSObjectWrapEditor
                     if (t == ">") { if (angle > 0) --angle; continue; }
                     if (angle > 0) continue;
                     if (t == "=" && eqIdx < 0) eqIdx = i;
-                    if (t == "(" && parenIdx < 0) parenIdx = i;
+                    if (t == "(" && parenIdx < 0 && i > start && (IsIdent(stmt[i - 1]) || stmt[i - 1] == ">"))
+                        parenIdx = i;
                 }
 
                 // Case A: Method / Constructor (top-level '(' before any '=')
@@ -1452,8 +1995,9 @@ namespace CSObjectWrapEditor
                     {
                         string mName = stmt[nameIdx];
                         if (mName == "operator") return;
-                        if (mName == ownerSimple) RecordMember(target, ownerFull, ".ctor", false, guard);
-                        else RecordMember(target, ownerFull, mName, false, guard);
+                        parenTokens.TryGetValue(parenIdx, out var ptoks);
+                        if (mName == ownerSimple) RecordCallable(target, ownerFull, ".ctor", ptoks, typeAliases, guard);
+                        else RecordCallable(target, ownerFull, mName, ptoks, typeAliases, guard);
                     }
                     return;
                 }

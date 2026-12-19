@@ -65,13 +65,31 @@ namespace WorldXSample
     {
         public int RuntimeId;
         public static float RuntimeScale = 1.0f;
+        public event Action<int> OnRuntimeGenericInt;
 
 #if UNITY_EDITOR
         public bool PauseOnClientReady;
         public static string EditorDebugTag = "dbg";
         public event Action OnEditorDebug;
+        public event Action<PoseMatchEventFrame> OnEditorGenericFrame;
         public void EditorOnlyMethod(int v) { OnEditorDebug?.Invoke(); }
         public int EditorProp { get; set; }
+        public int OverloadPing(string s) => s.Length;
+#endif
+
+        public int OverloadPing(int x) => x;
+
+#if UNITY_EDITOR_WIN
+        public int WinEdField;
+#endif
+#if UNITY_EDITOR_OSX
+        public int OsxEdField;
+#endif
+#if UNITY_EDITOR_LINUX
+        public int LinuxEdField;
+#endif
+#if UNITY_EDITOR_WIN || UNITY_EDITOR_OSX
+        public int WinOrOsxEdField;
 #endif
 
 #if !UNITY_EDITOR
@@ -88,6 +106,24 @@ namespace WorldXSample
         public void ConditionalEditorLog(string msg) {}
 
         public int RuntimeSum(int a, int b) => a + b;
+    }
+
+    public struct Ad09CtorArity
+    {
+        public int X;
+        public Ad09CtorArity(int x) { X = x; }
+#if UNITY_EDITOR
+        public Ad09CtorArity(int x, int y, int z) { X = x + y + z; }
+#endif
+    }
+
+    public struct Ad09CtorTypes
+    {
+        public int X;
+        public Ad09CtorTypes(int x, int y, int z) { X = x + y + z; }
+#if UNITY_EDITOR
+        public Ad09CtorTypes(float x, float y, float z) { X = (int)(x + y + z); }
+#endif
     }
 
 #if UNITY_EDITOR
@@ -112,13 +148,13 @@ public static class SigGen20Driver
     public static int Main(string[] args)
     {
         string outDir = args[0];
-        string srcRoot = args[1];
-        SignatureGenerator.AdditionalSourceRoots = new[] { srcRoot };
+        string srcRoot = args.Length > 1 ? args[1] : null;
+        SignatureGenerator.AdditionalSourceRoots = string.IsNullOrEmpty(srcRoot) ? null : new[] { srcRoot };
         try
         {
             SignatureGenerator.Write(
-                new[] { typeof(ControllerData), typeof(PoseMatchEventFrame) },
-                Array.Empty<Type>(),
+                new[] { typeof(ControllerData), typeof(PoseMatchEventFrame), typeof(Ad09CtorArity), typeof(Ad09CtorTypes) },
+                new[] { typeof(Ad09CtorArity), typeof(Ad09CtorTypes) },
                 outDir,
                 _ => false,
                 _ => false
@@ -393,11 +429,17 @@ class PlanAV0230Tests(unittest.TestCase):
             shim_cs = work / "Shim.cs"
             shim_cs.write_text(SIGGEN_SHIM_CS, encoding="utf8")
 
-            # Compile sample types WITH UNITY_EDITOR (simulating Unity Editor reflection assembly)
+            # Compile sample types WITH UNITY_EDITOR + UNITY_EDITOR_WIN (AD10)
             rc, out, game_ed_dll = csc_matrix._run_csc(
-                ed, work, "GameEditorAsm", [game_cs], refs, ["UNITY_EDITOR"]
+                ed, work, "GameEditorAsm", [game_cs], refs, ["UNITY_EDITOR", "UNITY_EDITOR_WIN"]
             )
             self.assertEqual(rc, 0, f"GameEditorAsm compile failed:\n{out}")
+
+            # Also compile sample types for macOS Unity Editor (UNITY_EDITOR + UNITY_EDITOR_OSX, NO UNITY_EDITOR_WIN)
+            rc, out, game_ed_osx_dll = csc_matrix._run_csc(
+                ed, work, "GameEditorOsxAsm", [game_cs], refs, ["UNITY_EDITOR", "UNITY_EDITOR_OSX"]
+            )
+            self.assertEqual(rc, 0, f"GameEditorOsxAsm compile failed:\n{out}")
 
             # Compile sample types for Development Player (DEVELOPMENT_BUILD, no UNITY_EDITOR)
             rc, out, game_dev_dll = csc_matrix._run_csc(
@@ -451,16 +493,21 @@ class PlanAV0230Tests(unittest.TestCase):
             gen_text = sig_file.read_text("utf8")
             self.assertIn("#if UNITY_EDITOR", gen_text)
             self.assertIn("#if UNITY_EDITOR || DEVELOPMENT_BUILD", gen_text)
+            self.assertIn("#if UNITY_EDITOR_WIN", gen_text)
+            self.assertIn("#if UNITY_EDITOR_WIN || UNITY_EDITOR_OSX", gen_text)
             self.assertIn("PauseOnClientReady", gen_text)
             self.assertIn("PoseMatchEventFrame", gen_text)
             self.assertIn("DevOrEditorField", gen_text)
+            self.assertIn("WinEdField", gen_text)
+            self.assertIn("Ad09CtorArity", gen_text)
+            self.assertIn("Ad09CtorTypes", gen_text)
 
             # 1. Release Player (neither UNITY_EDITOR nor DEVELOPMENT_BUILD) -> MUST SUCCEED with 0 errors!
             (work / "player_chk").mkdir(parents=True)
             rc_p, out_p, _ = csc_matrix._run_csc(
                 ed, work / "player_chk", "GeneratedPlayer", [sig_file], [*refs, shim_dll, game_player_dll], []
             )
-            self.assertEqual(rc_p, 0, f"#20 REGRESSION: XZSignatures.g.cs failed Release Player compile:\n{out_p}\n{gen_text}")
+            self.assertEqual(rc_p, 0, f"#20/AD09/AD10 REGRESSION: XZSignatures.g.cs failed Release Player compile:\n{out_p}\n{gen_text}")
 
             # 2. Development Player (DEVELOPMENT_BUILD, no UNITY_EDITOR) -> MUST SUCCEED with 0 errors!
             (work / "dev_chk").mkdir(parents=True)
@@ -469,12 +516,45 @@ class PlanAV0230Tests(unittest.TestCase):
             )
             self.assertEqual(rc_d, 0, f"#20 REGRESSION: XZSignatures.g.cs failed Dev Player compile:\n{out_d}\n{gen_text}")
 
-            # 3. Unity Editor (UNITY_EDITOR) -> MUST SUCCEED with 0 errors!
+            # 3. Unity Editor Win (UNITY_EDITOR + UNITY_EDITOR_WIN) -> MUST SUCCEED with 0 errors!
             (work / "editor_chk").mkdir(parents=True)
             rc_e, out_e, _ = csc_matrix._run_csc(
-                ed, work / "editor_chk", "GeneratedEditor", [sig_file], [*refs, shim_dll, game_ed_dll], ["UNITY_EDITOR"]
+                ed, work / "editor_chk", "GeneratedEditor", [sig_file], [*refs, shim_dll, game_ed_dll], ["UNITY_EDITOR", "UNITY_EDITOR_WIN"]
             )
-            self.assertEqual(rc_e, 0, f"#20 REGRESSION: XZSignatures.g.cs failed Editor compile:\n{out_e}\n{gen_text}")
+            self.assertEqual(rc_e, 0, f"#20 REGRESSION: XZSignatures.g.cs failed Win Editor compile:\n{out_e}\n{gen_text}")
+
+            # 4. Unity Editor macOS (UNITY_EDITOR + UNITY_EDITOR_OSX) -> MUST SUCCEED without WinEdField error!
+            (work / "editor_osx_chk").mkdir(parents=True)
+            rc_o, out_o, _ = csc_matrix._run_csc(
+                ed, work / "editor_osx_chk", "GeneratedEditorOsx", [sig_file], [*refs, shim_dll, game_ed_osx_dll], ["UNITY_EDITOR", "UNITY_EDITOR_OSX"]
+            )
+            self.assertEqual(rc_o, 0, f"AD10 REGRESSION: XZSignatures.g.cs failed macOS Editor compile:\n{out_o}\n{gen_text}")
+
+            # 5. AD11: Default source discovery with NO AdditionalSourceRoots must discover Library/PackageCache!
+            proj = work / "UnityProjAD11"
+            (proj / "Assets").mkdir(parents=True)
+            (proj / "Packages").mkdir(parents=True)
+            (proj / "ProjectSettings").mkdir(parents=True)
+            pkg_src = proj / "Library/PackageCache/com.worldx.sample@1.0.0/Runtime"
+            pkg_src.mkdir(parents=True)
+            (pkg_src / "GameTypes.cs").write_text(GAME_TYPES_CS, encoding="utf8")
+            gen_ad11 = proj / "Assets/GenOut"
+            proc11 = subprocess.run(
+                [str(dotnet), str(drv_dll), str(gen_ad11)],
+                cwd=work,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf8",
+            )
+            self.assertEqual(proc11.returncode, 0, f"AD11 driver failed:\n{proc11.stdout}")
+            sig_ad11 = gen_ad11 / "XZSignatures.g.cs"
+            self.assertTrue(sig_ad11.is_file())
+            (work / "ad11_player_chk").mkdir(parents=True)
+            rc_11, out_11, _ = csc_matrix._run_csc(
+                ed, work / "ad11_player_chk", "GeneratedPlayerAD11", [sig_ad11], [*refs, shim_dll, game_player_dll], []
+            )
+            self.assertEqual(rc_11, 0, f"AD11 REGRESSION: PackageCache types failed Release Player compile:\n{out_11}")
 
     def test_21_build_guard_allows_non_upm_but_blocks_corrupt_settings_and_broken_upm(self):
         if os.name != "nt":
@@ -634,6 +714,57 @@ class PlanAV0230Tests(unittest.TestCase):
             self.assertTrue(out_luac.is_file())
             self.assertTrue(out_luac.read_bytes().startswith(b"\x1bLua"))
 
+            # AD03: Single-file and batch modes MUST refuse to overwrite input source files (exact bytes preserved!)
+            orig_bytes = b"return 42\n"
+            single_src = work / "keep_me.lua"
+            single_src.write_bytes(orig_bytes)
+            rc_ov1 = xzluac.main([str(single_src), "-o", str(single_src), "--plugin", str(dlls["aot"])])
+            self.assertNotEqual(rc_ov1, 0, "AD03: single-file overwrite must fail")
+            self.assertEqual(single_src.read_bytes(), orig_bytes, "AD03: single-file input was corrupted!")
+
+            bdir = work / "batch_ov"
+            bdir.mkdir(parents=True)
+            bsrc = bdir / "s.lua"
+            bsrc.write_bytes(orig_bytes)
+            rc_ov2 = xzluac.main(
+                ["--src-dir", str(bdir), "--dst-dir", str(bdir), "--out-ext", ".lua", "--plugin", str(dlls["aot"])]
+            )
+            self.assertNotEqual(rc_ov2, 0, "AD03: batch same-dir overwrite must fail")
+            self.assertEqual(bsrc.read_bytes(), orig_bytes, "AD03: batch input was corrupted!")
+
+            # AD13: Non-existent --src-dir MUST fail with non-zero exit; existing empty dir succeeds with 0
+            rc_missing = xzluac.main(
+                ["--src-dir", str(work / "does_not_exist"), "--dst-dir", str(ddir), "--plugin", str(dlls["aot"])]
+            )
+            self.assertNotEqual(rc_missing, 0, "AD13: missing --src-dir must return non-zero")
+            empty_dir = work / "empty_src"
+            empty_dir.mkdir(parents=True)
+            rc_empty = xzluac.main(
+                ["--src-dir", str(empty_dir), "--dst-dir", str(ddir), "--plugin", str(dlls["aot"])]
+            )
+            self.assertEqual(rc_empty, 0, "AD13: existing empty --src-dir should exit 0")
+
+            # AD12: find_default_plugin locates formal Linux & macOS package paths
+            import unittest.mock as mock
+            with mock.patch("platform.system", return_value="Linux"):
+                lp = xzluac.find_default_plugin()
+                self.assertTrue(lp.as_posix().endswith("Linux/x86_64/libxlua.so"), f"AD12 Linux path mismatch: {lp}")
+            with mock.patch("platform.system", return_value="Darwin"):
+                mp = xzluac.find_default_plugin()
+                self.assertTrue(mp.as_posix().endswith("macOS/xlua.bundle/Contents/MacOS/xlua"), f"AD12 macOS path mismatch: {mp}")
+
+            # AD16: Shebang first line (#!...) compiles cleanly and preserves exact line 2+ line numbers!
+            shebang_ok = b"\xef\xbb\xbf#!/usr/bin/env lua\nreturn 42, 'ok', true, ''\n"
+            shebang_err = b"#!/usr/bin/env lua\nlocal ok, e = pcall(function() error('AD16_LINE2') end); return 7, 'x', ok, e\n"
+            bc_sh_ok = xzluac.compile_source(shebang_ok, chunk_name="@sh_ok.lua", plugin=dlls["aot"])
+            bc_sh_err = xzluac.compile_source(shebang_err, chunk_name="@sh_err.lua", strip_locvars=True, plugin=dlls["aot"])
+            for tag in ("bridge", "aot", "jit"):
+                sv, _, sok, _ = run_chunk(dlls[tag], bc_sh_ok)
+                self.assertEqual((sv, sok), (42, True), f"AD16 {tag} shebang return mismatch")
+                ev, _, eok, emsg = run_chunk(dlls[tag], bc_sh_err)
+                self.assertEqual((ev, eok), (7, False), f"AD16 {tag} shebang error return mismatch")
+                self.assertIn("sh_err.lua:2:", emsg, f"AD16 {tag} shebang shifted line 2 number: {emsg!r}")
+
     def test_30b_compat51_openresty_table_extensions_and_preload(self):
         if os.name != "nt":
             self.skipTest("Win64 compat51 build test runs on Windows")
@@ -689,6 +820,21 @@ class PlanAV0230Tests(unittest.TestCase):
                 assert(getmetatable(cp) == nil and cp.extra == nil)
                 cp[1] = 999
                 assert(src[1] == 10)
+
+                -- AD14: table.clone on sparse power-of-2 table must NOT allocate a 65,536-slot array (~1 MiB)
+                local sparse = table.new(0, 32)
+                for i = 0, 16 do sparse[2 ^ i] = i + 1 end
+                collectgarbage('collect'); collectgarbage('collect')
+                collectgarbage('stop')
+                local kb0 = collectgarbage('count')
+                local spCopy = table.clone(sparse)
+                local kb1 = collectgarbage('count')
+                collectgarbage('restart')
+                assert(kb1 - kb0 < 64, 'AD14 sparse table.clone over-allocated ' .. tostring(kb1 - kb0) .. ' KiB!')
+                assert(table.nkeys(spCopy) == 17)
+                for i = 0, 16 do
+                    assert(spCopy[2 ^ i] == i + 1, 'AD14 missing sparse key 2^' .. i)
+                end
             """
             # Run in child process so DLL handle is released before scratch cleanup!
             runner = (

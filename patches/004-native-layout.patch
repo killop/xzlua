@@ -137,7 +137,7 @@
              if (!<%=is_enum and "CopyByValue" or "XZLuaPacked"%>.Pack(buff, 0, <%=is_enum and "(int)" or ""%>val))
              {
                  throw new Exception("pack fail fail for <%=full_type_name%> ,value="+val);
-@@ -96,16 +111,32 @@
+@@ -96,10 +111,21 @@
          }
  		
          public void Get(RealStatePtr L, int index, out <%=full_type_name%> val)
@@ -160,7 +160,9 @@
 +                }
  			    if (LuaAPI.xlua_gettypeid(L, index) != <%=type_id_var_name%>)
  				{
- 				    throw new Exception("invalid userdata for <%=full_type_name%>");
+ 				    <%if not is_enum then%>if (IsTableLikeUserdata(L, index, typeof(<%=full_type_name%>)))
+@@ -110,7 +136,12 @@
+ 				    <%end%>throw new Exception("invalid userdata for <%=full_type_name%>");
  				}
  				
 -                IntPtr buff = LuaAPI.lua_touserdata(L, index);<%if is_enum then%>
@@ -173,7 +175,7 @@
  				int e;
                  <%end%>if (!<%=is_enum and "CopyByValue" or "XZLuaPacked"%>.UnPack(buff, 0, out <%=is_enum and "e" or "val"%>))
                  {
-@@ -134,18 +165,28 @@
+@@ -139,19 +170,29 @@
  			<%else%>
              if (LuaAPI.lua_type(L, index) == LuaTypes.LUA_TUSERDATA)
              {
@@ -184,7 +186,8 @@
 +                }
  			    if (LuaAPI.xlua_gettypeid(L, index) != <%=type_id_var_name%>)
  				{
- 				    throw new Exception("invalid userdata for <%=full_type_name%>");
+ 				    <%if not is_enum then%>if (IsTableLikeUserdata(L, index, typeof(<%=full_type_name%>))) return;
+ 				    <%end%>throw new Exception("invalid userdata for <%=full_type_name%>");
  				}
  				
 -                IntPtr buff = LuaAPI.lua_touserdata(L, index);
@@ -502,7 +505,7 @@
              {
                  if (type.IsArray)
                  {
-@@ -1392,6 +1401,10 @@
+@@ -1395,6 +1404,10 @@
              if (isEnum)
              {
                  if (!enumMap.TryGetValue(o, out curIndex)) curIndex = -1;
@@ -513,7 +516,7 @@
              }
              else if (!reverseMap.TryGetValue(o, out curIndex))
              {
-@@ -1428,7 +1441,11 @@
+@@ -1431,7 +1444,11 @@
                  return;
              }
              bool needcache = !is_valuetype || is_enum;
@@ -526,7 +529,7 @@
              {
                  if (LuaAPI.xlua_tryget_cachedud(L, index, cacheRef) == 1)
                  {
-@@ -1442,7 +1459,11 @@
+@@ -1445,7 +1462,11 @@
              int type_id = getTypeId(L, type, out is_first);
  
              //如果一个type的定义含本身静态readonly实例时，getTypeId会push一个实例，这时候应该用这个实例
@@ -539,7 +542,7 @@
              {
                  if (LuaAPI.xlua_tryget_cachedud(L, index, cacheRef) == 1)
                  {
-@@ -1466,6 +1487,7 @@
+@@ -1469,6 +1490,7 @@
                  if (pushReentrantSerial != savedReentrant && ReconcileReentrantPush(L, o, index, is_enum))
                      return;
                  if (registrationDepth > 0) JournalCachedPush(o, index, type);
@@ -547,7 +550,7 @@
              }
          }
  
-@@ -1478,8 +1500,12 @@
+@@ -1481,8 +1503,12 @@
                  return;
              }
  
@@ -561,7 +564,7 @@
              {
                  if (LuaAPI.xlua_tryget_cachedud(L, index, cacheRef) == 1)
                  {
-@@ -1501,6 +1527,7 @@
+@@ -1504,6 +1530,7 @@
              if (pushReentrantSerial != savedReentrant && ReconcileReentrantPush(L, o, index, false))
                  return;
              if (registrationDepth > 0) JournalCachedPush(o, index, o.GetType());
@@ -569,7 +572,7 @@
          }
  
          public void Update(RealStatePtr L, int index, object obj)
-@@ -1513,6 +1540,7 @@
+@@ -1516,6 +1543,7 @@
                  {
                      return;
                  }
@@ -577,7 +580,7 @@
                  object old = objects.Replace(udata, obj);
                  if (!ReferenceEquals(old, obj))
                  {
-@@ -1524,7 +1552,7 @@
+@@ -1527,7 +1555,7 @@
                          {
                              if (!enumMap.ContainsKey(obj)) enumMap[obj] = udata;
                          }
@@ -586,7 +589,7 @@
                          {
                              reverseMap[obj] = udata;
                              if (reverseMap.Count > identityPeak) identityPeak = reverseMap.Count;
-@@ -1623,6 +1651,8 @@
+@@ -1626,6 +1654,8 @@
              int udata = LuaAPI.xlua_tocsobj_safe(L, index);
              if (udata != -1)
              {
@@ -595,7 +598,7 @@
                  object o = objects.Replace(udata, null);
                  ClearCachedObjectMapping(o, udata);
              }
-@@ -1639,6 +1669,7 @@
+@@ -1642,6 +1672,7 @@
                  int index = Reserve(L,Role.Ready,func);
                  if (func.Target is MethodWrap plan && !plan.IsIndexer)
                      RegisterScalar(L,index,plan);
@@ -603,7 +606,7 @@
              }
          }
  
-@@ -1800,6 +1831,7 @@
+@@ -1803,6 +1834,7 @@
                  if (get != null) custom_get_funcs.Add(type, get);
                  if (update != null) custom_update_funcs.Add(type, update);
              }

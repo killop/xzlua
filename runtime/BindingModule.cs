@@ -82,6 +82,8 @@ namespace XLua
             protected static int RegistryIndex => LuaIndexes.LUA_REGISTRYINDEX;
             protected object Cast(IntPtr state, int index, Type type) =>
                 Owner.objectCasters.GetCaster(type)(state, index, null);
+            protected bool IsTableLikeUserdata(IntPtr state, int index, Type type) =>
+                Owner.MatchTableLikeUserdata(state, index, type);
             protected object FastGetCSObj(IntPtr state, int index) => Owner.FastGetCSObj(state, index);
         }
     }

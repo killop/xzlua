@@ -216,8 +216,11 @@ static int xz_table_nkeys(lua_State *L) {
 static int xz_table_clone(lua_State *L) {
     luaL_checktype(L, 1, LUA_TTABLE);
     luaL_checkstack(L, 4, "table.clone");
+    /* AD14: Avoid O(rawlen) array blowup on sparse tables (e.g. keys 2^0..2^16
+     * where lua_rawlen returns 65536 for 17 entries). Cap pre-sizing to small
+     * hints (<=64); larger dense arrays grow geometrically on insert. */
     size_t rawlen = lua_rawlen(L, 1);
-    int narr = (rawlen > (size_t)INT32_MAX) ? INT32_MAX : (int)rawlen;
+    int narr = (rawlen <= 64u) ? (int)rawlen : 0;
     lua_createtable(L, narr, 0);
     int dst = lua_gettop(L);
     lua_pushnil(L);

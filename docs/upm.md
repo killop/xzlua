@@ -118,7 +118,7 @@ python -B tools/build_linux.py test/out-linux-compat51 --compat-51
   - `local frozen = xlua.is_frozen(t)`：O(1) 判定表是否已冻结（非表或 D+ 下返回 `false`，无需 `pcall` 探测）。
   - `local frozenTables, fixedCount = xlua.freeze_batch(listOfTables [, recursive])`：以单次线性 $O(V+E)$ 整批图闭合算法批量执行 Compact Freeze（与批次内父子根顺序完全无关，共享子图只扫描一次，非递归模式下未列入批次的子表仍保持可写，仅经弱边到达的子表不自动固定、显式列入批次或另有强路径时正常常驻），全程仅做 1 次 GC 周期收尾与 1 次 `g->allgc` 搬迁扫描，适合启动期批量冻结数百张配置表。
   - `local fixedCount = xlua.freeze_protos()`：将当前已加载的常驻脚本 `Proto` 及常量字符串迁入 `g->fixedgc` 免重复 GC 扫描。
-  - `local stats = xlua.memory_stats()`：返回原生层精确分项内存统计表（全三引擎可用）：`total_bytes`、`proto_bytes`、`proto_count`、`ic_bytes`、`ic_proto_count`、`frozen_table_count`、`compact_frozen_table_count`、`fixedgc_count`、`slab_active`、`slab_count`、`slab_bytes`、`slab_used_blocks`。
+  - `local stats = xlua.memory_stats()`：返回原生层精确分项内存统计表（全三引擎可用）：`total_bytes`、`proto_bytes`、`proto_count`、`ic_bytes`、`ic_proto_count`、`frozen_table_count`、`compact_frozen_table_count`、`fixedgc_count`、`slab_active`、`slab_count`、`slab_bytes`、`slab_used_blocks`（统计口径包含 `allgc`、`finobj` 存活对象与 `fixedgc` 常驻对象，不含待终结的 `tobefnz` 死亡对象；D+ 下无 IC 与表冻结功能，`ic_bytes`、`ic_proto_count`、`frozen_table_count`、`compact_frozen_table_count` 固定为 `0`）。
 - **推荐三段式内存生命周期实践**：
   1. `onSceneUnloaded` 切场离场时调用 `xlua.trim_ic()`，回收上一场景残留的冷函数 IC；
   2. 首次进入主世界 `onSceneLoaded` 后调用 `xlua.freeze_protos()`（及启动期 `xlua.freeze_batch` 冻结静态只读配置表），降低常驻 Full GC 扫描停顿；
@@ -131,8 +131,8 @@ python -B tools/build_linux.py test/out-linux-compat51 --compat-51
   - `native/xz_alloc.h` 暴露 `xzlua_set_page_allocator(xz_page_alloc_fn, xz_page_free_fn)` 与编译期宏 `XZ_PAGE_ALLOC` / `XZ_PAGE_FREE`，将全部 16 KiB Slab 页及 `>= 16 KiB` 大块分配按 16 KiB 对齐契约路由至宿主定制页分配器（如 Unity `IUnitySwapHeap` / `SwapHeapMapRaw`），每个 `lua_State` 在 `xzlua_newstate()` 时快照钩子对，互不串用。
   - 启用 `-DXZLUA_COMPAT_5_1` 时（对标 OpenResty `LuaJIT-2.1-20220411`），自动提供 `table.new`、`table.clear`、`table.isempty`、`table.isarray`、`table.nkeys`、`table.clone` 及其对应的 `require("table.*")` 预加载入口。
 - **高级宿主编解码与类表代理扩展**：
-  - `ObjectTranslator.OverridePushAndGetAndUpdate<IntPtr>(...)` 与 `ObjectTranslator.RegisterChecker(typeof(IntPtr), ...)` 支持将 Lua `string`/`table` 等自定义映射至 C# `IntPtr`（非 `lightuserdata` 在重载打分中具更高代价 `7`，不抢占 `string`/`LuaTable` 重载）。
-  - `ObjectTranslator.IsTableLikeUserdata`（默认 `null`，热路径 0 开销）支持宿主将非 C# 类表 `LUA_TUSERDATA` 代理（如二进制配置表 / FlatBuffers 代理）按 `__len` + `xlua_pgettable` / `__pairs` 直接封送至 C# `T[]`、`List<T>`、`Dictionary<K, V>` 与字段映射结构体/类。
+  - `ObjectTranslator.OverridePushAndGetAndUpdate<IntPtr>(...)` 与 `ObjectTranslator.RegisterChecker(typeof(IntPtr), ...)` 双向支持自定义 `IntPtr` 编解码（读取、直接返回、`out IntPtr`、装箱 `object` 返回、`Global.Set<object>` 及动态委托桥均统一路由至自定义推送器，未定制时保持原生 `lightuserdata`；可空 `IntPtr?` 对 `nil` 保留原始零代价，仅对非 `lightuserdata` 真实转换施加代价 `7`）。
+  - `ObjectTranslator.IsTableLikeUserdata`（默认 `null`，热路径 0 开销）支持宿主将非 C# 类表 `LUA_TUSERDATA` 代理（如二进制配置表 / FlatBuffers 代理）按 `__len` + 整数下标 `xlua_pgettable` / 可调用 `__pairs` 封送至 C# `byte[]`、`T[]`、`List<T>`、`Dictionary<K, V>` 与字段映射结构体/类（含 `GCOptimize` 结构体）。转换优先级明确为：显式 `RegisterCaster<T>` > `IsTableLikeUserdata` 代理字段/序列映射 > `RegisterPushAndGetAndUpdate<T>`（后者专司原生 C# `userdata` 与普通 Lua 表快速解包）。
 
 ---
 

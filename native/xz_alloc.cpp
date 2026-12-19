@@ -104,17 +104,26 @@ struct XZBucket {
     XZSlab *spare;
 };
 
+struct XZLargePageEntry {
+    void  *ptr;
+    size_t cap;
+};
+
 struct XZAllocState {
-    void            *mainBlock;
-    size_t           mainSize;
-    bool            *initFreedFlag;
-    xz_page_alloc_fn pageAlloc;
-    xz_page_free_fn  pageFree;
-    size_t           liveSlabs;
-    size_t           usedBlocks;
-    size_t           largePageCount;
-    size_t           largePageBytes;
-    XZBucket         buckets[XZ_NUM_BUCKETS];
+    void             *mainBlock;
+    size_t            mainSize;
+    bool             *initFreedFlag;
+    xz_page_alloc_fn  pageAlloc;
+    xz_page_free_fn   pageFree;
+    size_t            liveSlabs;
+    size_t            usedBlocks;
+    size_t            largePageCount;
+    size_t            largePageBytes;
+    XZLargePageEntry *largeTable;
+    size_t            largeTableCap;
+    size_t            largeTableCount;
+    size_t            largeTableTombstones;
+    XZBucket          buckets[XZ_NUM_BUCKETS];
 };
 
 static void *xz_default_page_alloc(size_t align, size_t size) {
@@ -173,24 +182,143 @@ static void xz_aligned_free_slab(const XZAllocState *st, void *p) {
     else XZ_PAGE_FREE(p, XZ_SLAB_SIZE);
 }
 
+static inline bool xz_is_page_aligned(const void *p) {
+    return (reinterpret_cast<uintptr_t>(p) & (XZ_SLAB_SIZE - 1u)) == 0u;
+}
+
+static inline void *xz_tombstone_ptr(void) {
+    return reinterpret_cast<void *>(static_cast<uintptr_t>(1u));
+}
+
+static inline size_t xz_ptr_hash(const void *p) {
+    uintptr_t x = reinterpret_cast<uintptr_t>(p) >> 14;
+    x ^= x >> 16;
+    x *= static_cast<uintptr_t>(0x45d9f3bu);
+    x ^= x >> 16;
+    return static_cast<size_t>(x);
+}
+
+static bool xz_large_table_rehash(XZAllocState *st, size_t newCap) {
+    XZLargePageEntry *nt = static_cast<XZLargePageEntry *>(calloc(newCap, sizeof(XZLargePageEntry)));
+    if (nt == nullptr) return false;
+    const size_t mask = newCap - 1u;
+    void *const tomb = xz_tombstone_ptr();
+    if (st->largeTable != nullptr) {
+        for (size_t i = 0; i < st->largeTableCap; ++i) {
+            void *p = st->largeTable[i].ptr;
+            if (p != nullptr && p != tomb) {
+                size_t slot = xz_ptr_hash(p) & mask;
+                while (nt[slot].ptr != nullptr) slot = (slot + 1u) & mask;
+                nt[slot] = st->largeTable[i];
+            }
+        }
+        free(st->largeTable);
+    }
+    st->largeTable = nt;
+    st->largeTableCap = newCap;
+    st->largeTableTombstones = 0;
+    return true;
+}
+
+static bool xz_large_table_reserve(XZAllocState *st) {
+    if (st->largeTableCap == 0) {
+        return xz_large_table_rehash(st, 16u);
+    }
+    if ((st->largeTableCount + st->largeTableTombstones + 1u) * 10u >= st->largeTableCap * 7u) {
+        size_t nextCap = (st->largeTableCount * 2u >= st->largeTableCap)
+            ? (st->largeTableCap * 2u)
+            : st->largeTableCap;
+        return xz_large_table_rehash(st, nextCap);
+    }
+    return true;
+}
+
+static void xz_large_table_put(XZAllocState *st, void *ptr, size_t cap) {
+    const size_t mask = st->largeTableCap - 1u;
+    void *const tomb = xz_tombstone_ptr();
+    size_t slot = xz_ptr_hash(ptr) & mask;
+    size_t firstTomb = SIZE_MAX;
+    for (;;) {
+        void *cur = st->largeTable[slot].ptr;
+        if (cur == nullptr) {
+            size_t dst = (firstTomb != SIZE_MAX) ? firstTomb : slot;
+            if (firstTomb != SIZE_MAX) --st->largeTableTombstones;
+            st->largeTable[dst].ptr = ptr;
+            st->largeTable[dst].cap = cap;
+            ++st->largeTableCount;
+            return;
+        }
+        if (cur == tomb && firstTomb == SIZE_MAX) {
+            firstTomb = slot;
+        } else if (cur == ptr) {
+            st->largeTable[slot].cap = cap;
+            return;
+        }
+        slot = (slot + 1u) & mask;
+    }
+}
+
+static bool xz_large_table_find(const XZAllocState *st, const void *ptr, size_t *outCap) {
+    if (st->largeTableCount == 0 || !xz_is_page_aligned(ptr)) return false;
+    const size_t mask = st->largeTableCap - 1u;
+    size_t slot = xz_ptr_hash(ptr) & mask;
+    for (;;) {
+        void *cur = st->largeTable[slot].ptr;
+        if (cur == nullptr) return false;
+        if (cur == ptr) {
+            if (outCap) *outCap = st->largeTable[slot].cap;
+            return true;
+        }
+        slot = (slot + 1u) & mask;
+    }
+}
+
+static bool xz_large_table_take(XZAllocState *st, const void *ptr, size_t *outCap) {
+    if (st->largeTableCount == 0 || !xz_is_page_aligned(ptr)) return false;
+    const size_t mask = st->largeTableCap - 1u;
+    size_t slot = xz_ptr_hash(ptr) & mask;
+    for (;;) {
+        void *cur = st->largeTable[slot].ptr;
+        if (cur == nullptr) return false;
+        if (cur == ptr) {
+            if (outCap) *outCap = st->largeTable[slot].cap;
+            st->largeTable[slot].ptr = xz_tombstone_ptr();
+            st->largeTable[slot].cap = 0;
+            --st->largeTableCount;
+            ++st->largeTableTombstones;
+            return true;
+        }
+        slot = (slot + 1u) & mask;
+    }
+}
+
 static void *xz_large_page_alloc(XZAllocState *st, size_t size) {
+    if (!xz_large_table_reserve(st)) {
+        return nullptr;
+    }
     void *p = (st->pageAlloc != nullptr)
         ? st->pageAlloc(XZ_SLAB_SIZE, size)
         : XZ_PAGE_ALLOC(XZ_SLAB_SIZE, size);
+    if (p != nullptr && !xz_is_page_aligned(p)) {
+        if (st->pageFree != nullptr) st->pageFree(p, size);
+        else XZ_PAGE_FREE(p, size);
+        return nullptr;
+    }
     if (p != nullptr) {
+        xz_large_table_put(st, p, size);
         ++st->largePageCount;
         st->largePageBytes += size;
     }
     return p;
 }
 
-static void xz_large_page_free(XZAllocState *st, void *p, size_t size) {
+static void xz_large_page_free_exact(XZAllocState *st, void *p, size_t cap) {
     if (!p) return;
     if (st->largePageCount > 0) --st->largePageCount;
-    if (st->largePageBytes >= size) st->largePageBytes -= size;
+    if (st->largePageBytes >= cap) st->largePageBytes -= cap;
     else st->largePageBytes = 0;
-    if (st->pageFree != nullptr) st->pageFree(p, size);
-    else XZ_PAGE_FREE(p, size);
+    if (st->pageFree != nullptr) st->pageFree(p, cap);
+    else XZ_PAGE_FREE(p, cap);
 }
 
 static inline void list_push(XZSlab **head, XZSlab *s) {
@@ -260,8 +388,9 @@ static void *xz_slab_alloc(XZAllocState *st, uint8_t cls) {
     return blk;
 }
 
-static void xz_slab_free(XZAllocState *st, void *ptr, uint8_t cls) {
+static void xz_slab_free(XZAllocState *st, void *ptr) {
     XZSlab *slab = reinterpret_cast<XZSlab *>(reinterpret_cast<uintptr_t>(ptr) & XZ_SLAB_MASK);
+    uint8_t cls = slab->bucket;
     XZBucket *b = &st->buckets[cls];
 
     memcpy(ptr, &slab->freelist, sizeof(void *));
@@ -308,6 +437,7 @@ static void xz_destroy_state(XZAllocState *st) {
             xz_aligned_free_slab(st, b->spare);
         }
     }
+    free(st->largeTable);
     free(st);
 }
 
@@ -326,10 +456,13 @@ static void *xz_alloc_tier(XZAllocState *st, size_t nsize) {
 }
 
 static void xz_free_tier(XZAllocState *st, void *ptr, size_t osize) {
+    size_t realCap = 0;
+    if (xz_large_table_take(st, ptr, &realCap)) {
+        xz_large_page_free_exact(st, ptr, realCap);
+        return;
+    }
     if (osize > 0 && osize <= XZ_MAX_SMALL_SIZE) {
-        xz_slab_free(st, ptr, size_to_bucket(osize));
-    } else if (xz_is_page_large(st, osize)) {
-        xz_large_page_free(st, ptr, osize);
+        xz_slab_free(st, ptr);
     } else if (osize > XZ_MAX_SMALL_SIZE) {
         free(ptr);
     }
@@ -353,8 +486,9 @@ static void *xzlua_slab_allocf(void *ud, void *ptr, size_t osize, size_t nsize) 
             if (st->initFreedFlag != nullptr) {
                 *st->initFreedFlag = true;
             }
-            if (xz_is_page_large(st, st->mainSize)) {
-                xz_large_page_free(st, ptr, st->mainSize);
+            size_t mainCap = 0;
+            if (xz_large_table_take(st, ptr, &mainCap)) {
+                xz_large_page_free_exact(st, ptr, mainCap);
             } else {
                 free(ptr);
             }
@@ -369,25 +503,57 @@ static void *xzlua_slab_allocf(void *ud, void *ptr, size_t osize, size_t nsize) 
         return ptr;
     }
 
+    // Tracked large page block (AD02): preserve Lua's invariant that shrinking a
+    // non-zero allocation never returns NULL even when the host page quota is full.
+    size_t oldPageCap = 0;
+    if (xz_large_table_find(st, ptr, &oldPageCap)) {
+        if (nsize <= oldPageCap) {
+            // Keep in place when staying within the same page tier or if shrinking
+            // into a smaller tier fails under quota pressure.
+            if (xz_is_page_large(st, nsize)) {
+                return ptr;
+            }
+            void *np = xz_alloc_tier(st, nsize);
+            if (np == nullptr) {
+                return ptr;
+            }
+            memcpy(np, ptr, osize < nsize ? osize : nsize);
+            if (xz_large_table_take(st, ptr, &oldPageCap)) {
+                xz_large_page_free_exact(st, ptr, oldPageCap);
+            }
+            return np;
+        }
+        void *np = xz_alloc_tier(st, nsize);
+        if (np == nullptr) return nullptr;
+        memcpy(np, ptr, osize < nsize ? osize : nsize);
+        if (xz_large_table_take(st, ptr, &oldPageCap)) {
+            xz_large_page_free_exact(st, ptr, oldPageCap);
+        }
+        return np;
+    }
+
     const bool oldSmall = (osize > 0 && osize <= XZ_MAX_SMALL_SIZE);
     const bool newSmall = (nsize <= XZ_MAX_SMALL_SIZE);
-    const bool oldPage  = !oldSmall && xz_is_page_large(st, osize);
     const bool newPage  = !newSmall && xz_is_page_large(st, nsize);
 
     if (oldSmall && newSmall) {
-        uint8_t oldCls = size_to_bucket(osize);
+        XZSlab *oldSlab = reinterpret_cast<XZSlab *>(reinterpret_cast<uintptr_t>(ptr) & XZ_SLAB_MASK);
+        uint8_t oldCls = oldSlab->bucket;
         uint8_t newCls = size_to_bucket(nsize);
         if (oldCls == newCls) {
             return ptr;
         }
         void *np = xz_slab_alloc(st, newCls);
-        if (np == nullptr) return nullptr;
+        if (np == nullptr) {
+            // Preserve Lua's non-zero shrink invariant when slab quota is full.
+            return (newCls < oldCls) ? ptr : nullptr;
+        }
         memcpy(np, ptr, osize < nsize ? osize : nsize);
-        xz_slab_free(st, ptr, oldCls);
+        xz_slab_free(st, ptr);
         return np;
     }
 
-    if (!oldSmall && !newSmall && !oldPage && !newPage) {
+    if (!oldSmall && !newSmall && !newPage) {
         return realloc(ptr, nsize);
     }
 

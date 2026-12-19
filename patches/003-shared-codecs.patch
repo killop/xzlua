@@ -1597,7 +1597,19 @@
                  }
              }
              return type_id;
-@@ -1197,19 +1350,7 @@
+@@ -1117,7 +1270,10 @@
+             }
+             else if (o is IntPtr)
+             {
+-                LuaAPI.lua_pushlightuserdata(L, (IntPtr)o);
++                if (!TryCustomPush(L, typeof(IntPtr), o))
++                {
++                    LuaAPI.lua_pushlightuserdata(L, (IntPtr)o);
++                }
+             }
+             else if (o is char)
+             {
+@@ -1197,19 +1353,7 @@
  
          public int TranslateToEnumToTop(RealStatePtr L, Type type, int idx)
          {
@@ -1618,7 +1630,7 @@
              {
                  return LuaAPI.luaL_error(L, "#1 argument must be a integer or a string");
              }
-@@ -1242,8 +1383,31 @@
+@@ -1242,8 +1386,31 @@
              }
          }
  
@@ -1650,7 +1662,7 @@
              if (o == null)
              {
                  LuaAPI.lua_pushnil(L);
-@@ -1259,6 +1423,10 @@
+@@ -1259,6 +1426,10 @@
              bool is_enum = type.GetTypeInfo().IsEnum;
              bool is_valuetype = type.GetTypeInfo().IsValueType;
  #endif
@@ -1661,7 +1673,7 @@
              bool needcache = !is_valuetype || is_enum;
              if (needcache && (is_enum ? enumMap.TryGetValue(o, out index) : reverseMap.TryGetValue(o, out index)))
              {
-@@ -1282,12 +1450,28 @@
+@@ -1282,12 +1453,28 @@
                  }
              }
  
@@ -1692,7 +1704,7 @@
              if (o == null)
              {
                  LuaAPI.lua_pushnil(L);
-@@ -1303,9 +1487,20 @@
+@@ -1303,9 +1490,20 @@
                  }
              }
  
@@ -1716,7 +1728,7 @@
          }
  
          public void Update(RealStatePtr L, int index, object obj)
-@@ -1314,14 +1509,39 @@
+@@ -1314,14 +1512,39 @@
  
              if (udata != -1)
              {
@@ -1758,7 +1770,7 @@
                  }
                  else
                  {
-@@ -1354,8 +1574,9 @@
+@@ -1354,8 +1577,9 @@
                      return null;
                  }
              }
@@ -1770,7 +1782,7 @@
  #if !UNITY_5 && !XLUA_GENERAL && !UNITY_2017 && !UNITY_2017_1_OR_NEWER && !UNITY_2018
                  if (obj != null && obj is UnityEngine.Object && ((obj as UnityEngine.Object) == null))
                  {
-@@ -1365,12 +1586,11 @@
+@@ -1365,12 +1589,11 @@
  #endif
                  return obj;
              }
@@ -1784,7 +1796,7 @@
          }
  
  		internal object FastGetCSObj(RealStatePtr L,int index)
-@@ -1378,24 +1598,34 @@
+@@ -1378,24 +1601,34 @@
              return getCsObj(L, index, LuaAPI.xlua_tocsobj_fast(L,index));
          }
  
@@ -1831,7 +1843,7 @@
          }
  
          internal void PushFixCSFunction(RealStatePtr L, LuaCSFunction func)
-@@ -1406,9 +1636,9 @@
+@@ -1406,9 +1639,9 @@
              }
              else
              {
@@ -1844,7 +1856,7 @@
              }
          }
  
-@@ -1458,45 +1688,73 @@
+@@ -1458,45 +1691,73 @@
  
          internal object[] popValues(RealStatePtr L,int oldTop)
  		{
@@ -1938,7 +1950,7 @@
  			}
  		}
  
-@@ -1508,11 +1766,40 @@
+@@ -1508,11 +1769,40 @@
          private Dictionary<Type, GetCSObject> custom_get_funcs = new Dictionary<Type, GetCSObject>();
          private Dictionary<Type, UpdateCSObject> custom_update_funcs = new Dictionary<Type, UpdateCSObject>();
  
@@ -1984,7 +1996,7 @@
          }
  
          public bool HasCustomOp(Type type)
-@@ -1520,108 +1807,260 @@
+@@ -1520,108 +1810,263 @@
              return custom_push_funcs.ContainsKey(type);
          }
  
@@ -2125,7 +2137,6 @@
 +                {typeof(int), new Func<RealStatePtr, int, int>(LuaAPI.xlua_tointeger) },
 +                {typeof(double), new Func<RealStatePtr, int, double>(LuaAPI.lua_tonumber) },
 +                {typeof(string), new Func<RealStatePtr, int, string>(LuaAPI.lua_tostring) },
-+                {typeof(byte[]), new Func<RealStatePtr, int, byte[]>(LuaAPI.lua_tobytes) },
 +                {typeof(bool), new Func<RealStatePtr, int, bool>(LuaAPI.lua_toboolean) },
 +                {typeof(long), new Func<RealStatePtr, int, long>(LuaAPI.lua_toint64) },
 +                {typeof(ulong), new Func<RealStatePtr, int, ulong>(LuaAPI.lua_touint64) },
@@ -2215,6 +2226,8 @@
 -                    {typeof(bool), new Func<RealStatePtr, int, bool>(LuaAPI.lua_toboolean) },
 -                    {typeof(long), new Func<RealStatePtr, int, long>(LuaAPI.lua_toint64) },
 -                    {typeof(ulong), new Func<RealStatePtr, int, ulong>(LuaAPI.lua_touint64) },
++                    {typeof(byte[]), new Func<RealStatePtr, int, byte[]>((L, idx) =>
++                        LuaAPI.lua_type(L, idx) == LuaTypes.LUA_TSTRING ? LuaAPI.lua_tobytes(L, idx) : (byte[])GetObject(L, idx, typeof(byte[]))) },
                      {typeof(IntPtr), new Func<RealStatePtr, int, IntPtr>(LuaAPI.lua_touserdata) },
                      {typeof(decimal), new Func<RealStatePtr, int, decimal>((L, idx) => {
                          decimal ret;
@@ -2265,6 +2278,8 @@
 +            {
 +                get_func_with_type = new Dictionary<Type, Delegate>()
 +                {
++                    {typeof(byte[]), new Func<RealStatePtr, int, byte[]>((L, idx) =>
++                        LuaAPI.lua_type(L, idx) == LuaTypes.LUA_TSTRING ? LuaAPI.lua_tobytes(L, idx) : (byte[])GetObject(L, idx, typeof(byte[]))) },
 +                    {typeof(IntPtr), new Func<RealStatePtr, int, IntPtr>(LuaAPI.lua_touserdata) },
 +                    {typeof(decimal), new Func<RealStatePtr, int, decimal>((L, idx) => {
 +                        decimal ret;
@@ -2315,7 +2330,7 @@
  
              registerCustomOp(type, 
                  (RealStatePtr L, object obj) => {
-@@ -1634,18 +2073,51 @@
+@@ -1634,18 +2079,51 @@
                  },
                  (RealStatePtr L, int idx, object obj) => {
                      update(L, idx, (T)obj);

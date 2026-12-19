@@ -181,6 +181,13 @@ namespace XLua
                 q.Found = true;
                 return;
             }
+            // AC03: Direct-bound event accessor for AC03DirectPub (distinct from Z02ListEventPub reflection fallback)
+            if (q.Kind == Operation.Event && q.Owner == typeof(DiffOracle.AC03DirectPub) &&
+                q.A == typeof(Action<int>))
+            {
+                q.Event = BindEvent<DiffOracle.AC03DirectPub, Action<int>>(q.Method);
+                return;
+            }
         }
     }
 
@@ -694,6 +701,7 @@ namespace DiffOracle
         private readonly List<Action<int>> listeners = new List<Action<int>>();
         public bool ThrowAfter;
         public string ErrorMessage = "ev failed";
+        public string InnerErrorMessage;
         public int RemoveCalls;
         public int ListenerCount => listeners.Count;
         public void ClearAll() => listeners.Clear();
@@ -704,8 +712,43 @@ namespace DiffOracle
             {
                 RemoveCalls++;
                 if (ThrowAfter) listeners.Remove(value);
+                if (InnerErrorMessage != null)
+                    throw new InvalidOperationException(ErrorMessage, new Exception(InnerErrorMessage));
                 throw new Exception(ErrorMessage);
             }
+        }
+    }
+
+    public class AC03DirectPub
+    {
+        private readonly List<Action<int>> listeners = new List<Action<int>>();
+        public string ErrorMessage = "err-direct";
+        public string InnerErrorMessage = "details-direct";
+        public int RemoveCalls;
+        public int ListenerCount => listeners.Count;
+        public event Action<int> Changed
+        {
+            add { listeners.Add(value); }
+            remove
+            {
+                RemoveCalls++;
+                listeners.Remove(value);
+                throw new InvalidOperationException(ErrorMessage, new Exception(InnerErrorMessage));
+            }
+        }
+    }
+
+    public class AC01DelegateHolder
+    {
+        public Action Current;
+        public int Called;
+        public void Release() { Current = null; Called++; }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void Hold(LuaEnv env)
+        {
+            var fn = (LuaFunction)env.DoString("return function() end")[0];
+            Current = fn.Cast<Action>();
+            fn.Dispose();
         }
     }
 
@@ -740,6 +783,22 @@ namespace DiffOracle
         public static string Pick(IntPtr p) => "intptr:" + p.ToInt64();
         public static string Pick(string s) => "string:" + s;
         public static string Pick(LuaTable t) => "table:" + (t != null ? "ok" : "null");
+        public static IntPtr DirectPtr() => new IntPtr(19);
+        public static IntPtr EchoPtr(IntPtr p) => p;
+        public static void OutPtr(out IntPtr p) { p = new IntPtr(19); }
+        public static object BoxedPtr() => (object)new IntPtr(19);
+    }
+
+    public static class Ad04OrderA
+    {
+        public static string Test(IntPtr? a, int b) => "ptr-int";
+        public static string Test(string a, long b) => "str-long";
+    }
+
+    public static class Ad04OrderB
+    {
+        public static string Test(string a, long b) => "str-long";
+        public static string Test(IntPtr? a, int b) => "ptr-int";
     }
 
     public struct PlanA24Point
@@ -747,6 +806,12 @@ namespace DiffOracle
         public float x;
         public float y;
         public float z;
+    }
+
+    public struct PlanA24GCOptStruct
+    {
+        public int x;
+        public int y;
     }
 
     public static class PlanA24Host
@@ -757,6 +822,26 @@ namespace DiffOracle
             if (pts != null) for (int i = 0; i < pts.Length; ++i) sum += pts[i];
             return sum;
         }
+        public static int SumIntArray(int[] items)
+        {
+            int s = 0;
+            if (items != null) for (int i = 0; i < items.Length; ++i) s += items[i];
+            return s;
+        }
+        public static int SumBytes(byte[] data)
+        {
+            if (data == null) return -1;
+            int s = 0;
+            for (int i = 0; i < data.Length; ++i) s = s * 100 + data[i];
+            return s;
+        }
+        public static string CheckByteMap(Dictionary<string, byte[]> map)
+        {
+            if (map == null || !map.TryGetValue("payload", out var arr) || arr == null)
+                return "count=" + (map == null ? -1 : map.Count);
+            return "count=" + map.Count + ":" + string.Join(",", arr);
+        }
+        public static int SumGCOpt(PlanA24GCOptStruct s) => s.x + s.y;
         public static int SumList(List<int> items)
         {
             int s = 0;
@@ -1731,6 +1816,19 @@ namespace DiffOracle
                 var tr23 = TranslatorOf(env23);
                 var rawL23 = RawL(env23);
 
+                // AD04: Before any custom IntPtr codec is registered, nil -> IntPtr? MUST preserve cost 0
+                // so Test(IntPtr?, int) beats Test(string, long) in BOTH declaration orders (strict & loose)!
+                foreach (bool strict in new[] { false, true })
+                {
+                    env23.StrictParams = strict;
+                    var r04 = env23.DoString(@"
+                        return CS.DiffOracle.Ad04OrderA.Test(nil, 1), CS.DiffOracle.Ad04OrderB.Test(nil, 1)
+                    ");
+                    Assert((string)r04[0] == "ptr-int" && (string)r04[1] == "ptr-int",
+                        $"AD04(strict={strict}) nil->IntPtr? overload order regressed: A={r04[0]} B={r04[1]}");
+                }
+                env23.StrictParams = false;
+
                 // Default IntPtr must STILL reject string before custom IntPtr codec is installed
                 var okDef = env23.DoString("return pcall(function() return CS.DiffOracle.PlanA23Host.LogForLua(1, 'abc', 3) end)")[0];
                 Assert(!(bool)okDef, "#23 default IntPtr should reject Lua string before override");
@@ -1774,6 +1872,35 @@ namespace DiffOracle
                 tr23.RegisterChecker(typeof(IntPtr), (L, idx) => LuaAPI.lua_type(L, idx) == LuaTypes.LUA_TLIGHTUSERDATA);
                 var okCustomChk = env23.DoString("return pcall(function() return CS.DiffOracle.PlanA23Host.PinPtr({ x = 1 }) end)")[0];
                 Assert(!(bool)okCustomChk, "#23 RegisterChecker(typeof(IntPtr)) did not rebind existing MethodWrap!");
+
+                // AD05: OverridePushAndGetAndUpdate<IntPtr> custom pusher MUST run on direct return, Echo,
+                // out IntPtr, boxed object return, Global.Set<IntPtr>, AND Global.Set<object>!
+                using (var env05 = new LuaEnv())
+                {
+                    var tr05 = TranslatorOf(env05);
+                    int pushHits = 0;
+                    int getHits = 0;
+                    tr05.OverridePushAndGetAndUpdate<IntPtr>(
+                        (L, p) => { ++pushHits; LuaAPI.lua_pushstring(L, "mapped" + p.ToInt64()); },
+                        (IntPtr L, int idx, out IntPtr p) => { ++getHits; p = new IntPtr(19); },
+                        (L, idx, p) => { }
+                    );
+                    env05.Global.Set<string, IntPtr>("gp1", new IntPtr(11));
+                    env05.Global.Set<string, object>("gp2", new IntPtr(12));
+                    var r05 = env05.DoString(@"
+                        local d = CS.DiffOracle.PlanA23Host.DirectPtr()
+                        local e = CS.DiffOracle.PlanA23Host.EchoPtr('in')
+                        local o = CS.DiffOracle.PlanA23Host.OutPtr()
+                        local b = CS.DiffOracle.PlanA23Host.BoxedPtr()
+                        return d, e, o, b, gp1, gp2
+                    ");
+                    Assert((string)r05[0] == "mapped19" && (string)r05[1] == "mapped19" &&
+                           (string)r05[2] == "mapped19" && (string)r05[3] == "mapped19" &&
+                           (string)r05[4] == "mapped11" && (string)r05[5] == "mapped12",
+                        $"AD05 custom IntPtr push bypassed! got: {string.Join(",", r05)}");
+                    Assert(pushHits == 6 && getHits == 1,
+                        $"AD05 custom IntPtr hit counts mismatch: pushHits={pushHits} getHits={getHits}");
+                }
             }
 
             // #24: IsTableLikeUserdata predicate + ObjectCasters (Array, List, Dictionary, Struct) via xlua_objlen + xlua_pgettable + __pairs
@@ -1862,6 +1989,102 @@ namespace DiffOracle
                 Assert(Convert.ToInt32(r24[2]) == 93, "#24 SumDict(BddData __pairs -> Dictionary<string,int>) failed: " + r24[2]);
                 // intDictSum = (1*100+7) + (2*100+9) = 107 + 209 = 316
                 Assert(Convert.ToInt32(r24[3]) == 316, "#24 SumIntDict(BddData __len -> Dictionary<int,int>) failed: " + r24[3]);
+
+                // AD06: table-like userdata proxy as byte[] (standalone, inside Dictionary<string, byte[]>, and Global.Get<byte[]>)
+                makeBddProxy("bddBytes", @"
+                    local backing = { 11, 22, 33 }
+                    debug.setmetatable(bddBytes, {
+                        _BddData_ = true,
+                        __len = function() return #backing end,
+                        __index = function(_, k)
+                            assert(math.type(k) == 'integer', 'AD08 integer expected on byte[]')
+                            return backing[k]
+                        end,
+                    })
+                ");
+                var r06 = env24.DoString(@"
+                    local b1 = CS.DiffOracle.PlanA24Host.SumBytes(bddBytes)
+                    local b2 = CS.DiffOracle.PlanA24Host.CheckByteMap({ payload = bddBytes })
+                    local b3 = CS.DiffOracle.PlanA24Host.CheckByteMap({ payload = 'ab' })
+                    return b1, b2, b3
+                ");
+                Assert(Convert.ToInt32(r06[0]) == 112233, "AD06 SumBytes(table-like) failed: " + r06[0]);
+                Assert((string)r06[1] == "count=1:11,22,33", "AD06 Dictionary<string,byte[]> dropped/corrupted entry: " + r06[1]);
+                Assert((string)r06[2] == "count=1:97,98", "AD06 binary string byte[] fast-path regressed: " + r06[2]);
+                byte[] gotBytes = env24.Global.Get<byte[]>("bddBytes");
+                Assert(gotBytes != null && gotBytes.Length == 3 && gotBytes[0] == 11 && gotBytes[1] == 22 && gotBytes[2] == 33,
+                    "AD06 Global.Get<byte[]>(table-like) failed!");
+
+                // AD07: Callable table __pairs factory (__call) must be honored when casting to IDictionary
+                makeBddProxy("bddCallablePairs", @"
+                    local factory = setmetatable({}, {
+                        __call = function() return next, { a = 1, b = 2 }, nil end
+                    })
+                    debug.setmetatable(bddCallablePairs, {
+                        _BddData_ = true,
+                        __pairs = factory,
+                        __len = function() return 0 end,
+                    })
+                ");
+                var r07 = env24.DoString("return CS.DiffOracle.PlanA24Host.SumDict(bddCallablePairs)")[0];
+                // (len("a")*10+1) + (len("b")*10+2) = 11 + 12 = 23
+                Assert(Convert.ToInt32(r07) == 23, "AD07 callable __pairs factory ignored! got: " + r07);
+
+                // AD08: Sequence indices for Array, List<int>, and Dictionary<int,int> fallback MUST be Lua integers!
+                makeBddProxy("bddStrictInt", @"
+                    debug.setmetatable(bddStrictInt, {
+                        _BddData_ = true,
+                        __len = function() return 2 end,
+                        __index = function(_, k)
+                            assert(math.type(k) == 'integer', 'integer expected')
+                            return k
+                        end,
+                    })
+                ");
+                var r08 = env24.DoString(@"
+                    return CS.DiffOracle.PlanA24Host.SumIntArray(bddStrictInt),
+                           CS.DiffOracle.PlanA24Host.SumList(bddStrictInt),
+                           CS.DiffOracle.PlanA24Host.SumIntDict(bddStrictInt)
+                ");
+                Assert(Convert.ToInt32(r08[0]) == 3 && Convert.ToInt32(r08[1]) == 3 && Convert.ToInt32(r08[2]) == 303,
+                    $"AD08 integer index assertion failed: {string.Join(",", r08)}");
+
+                // Supplementary note: GCOptimize-style RegisterPushAndGetAndUpdate struct reader that rejects foreign
+                // userdata must NOT block IsTableLikeUserdata field mapping (while plain Lua tables still use custom reader!)
+                int gcOptTableHits = 0;
+                tr24.RegisterPushAndGetAndUpdate<PlanA24GCOptStruct>(
+                    (L, v) => LuaAPI.lua_newtable(L),
+                    (IntPtr L, int idx, out PlanA24GCOptStruct v) =>
+                    {
+                        LuaTypes lt = LuaAPI.lua_type(L, idx);
+                        if (lt == LuaTypes.LUA_TUSERDATA)
+                            throw new Exception("invalid userdata for PlanA24GCOptStruct");
+                        ++gcOptTableHits;
+                        LuaAPI.xlua_pushasciistring(L, "x");
+                        LuaAPI.lua_rawget(L, idx > 0 ? idx : LuaAPI.lua_gettop(L) + idx);
+                        int vx = LuaAPI.xlua_tointeger(L, -1);
+                        LuaAPI.lua_pop(L, 1);
+                        LuaAPI.xlua_pushasciistring(L, "y");
+                        LuaAPI.lua_rawget(L, idx > 0 ? idx : LuaAPI.lua_gettop(L) + idx);
+                        int vy = LuaAPI.xlua_tointeger(L, -1);
+                        LuaAPI.lua_pop(L, 1);
+                        v = new PlanA24GCOptStruct { x = vx, y = vy };
+                    },
+                    (L, idx, v) => { }
+                );
+                makeBddProxy("bddStruct2", @"
+                    local backing = { x = 2, y = 3 }
+                    debug.setmetatable(bddStruct2, {
+                        _BddData_ = true,
+                        __index = function(_, k) return backing[k] end,
+                    })
+                ");
+                var rSup = env24.DoString(@"
+                    return CS.DiffOracle.PlanA24Host.SumGCOpt({ x = 2, y = 3 }),
+                           CS.DiffOracle.PlanA24Host.SumGCOpt(bddStruct2)
+                ");
+                Assert(Convert.ToInt32(rSup[0]) == 5 && Convert.ToInt32(rSup[1]) == 5 && gcOptTableHits == 1,
+                    $"Struct isTableLike vs TryCustomGet priority mismatch: r={string.Join(",", rSup)} hits={gcOptTableHits}");
             }
 
             // #25 codecVersion invalidation check on CallFast numeric static method
@@ -2485,12 +2708,20 @@ namespace DiffOracle
                            normPub2.RemoveCalls == 1 && normPub2.ListenerCount == 0,
                         "AB01b retry Dispose must detach normal event and close VM!");
 
-                    // AB03: Multiple failing custom events in a single DetachEvents() call must expose ALL causes
-                    // via Data["XZLua.EventDetachExceptions"] (both standalone and combined with precheck __gc throw).
+                    // AB03 + AC03: Multiple failing custom events in a single DetachEvents() call must expose ALL causes
+                    // with intact outer exception type, message, InnerException chain, and exact B->A order across BOTH
+                    // reflection fallback AND direct-bound SignatureCalls.BindEvent!
+                    var eventAccessorMethod = typeof(SignatureCalls).GetMethod("EventAccessor", BindingFlags.Static | BindingFlags.NonPublic);
+                    Assert(eventAccessorMethod != null, "AC03 missing SignatureCalls.EventAccessor");
+                    Assert(eventAccessorMethod.Invoke(null, new object[] { typeof(Z02ListEventPub).GetEvent("Changed").GetRemoveMethod() }) == null,
+                        "AC03 Z02ListEventPub must use reflection path");
+                    Assert(eventAccessorMethod.Invoke(null, new object[] { typeof(AC03DirectPub).GetEvent("Changed").GetRemoveMethod() }) != null,
+                        "AC03 AC03DirectPub must use direct BindEvent<O,Action<int>> path");
                     foreach (bool withGcThrow in new[] { false, true })
                     {
-                        var pubA = new Z02ListEventPub { ThrowAfter = true, ErrorMessage = "err-A" };
-                        var pubB = new Z02ListEventPub { ThrowAfter = true, ErrorMessage = "err-B" };
+                        // Path 1: Reflection fallback (Z02ListEventPub)
+                        var pubA = new Z02ListEventPub { ThrowAfter = true, ErrorMessage = "err-A", InnerErrorMessage = "details-A" };
+                        var pubB = new Z02ListEventPub { ThrowAfter = true, ErrorMessage = "err-B", InnerErrorMessage = "details-B" };
                         var envAB3 = new LuaEnv();
                         envAB3.Global.Set("pA", pubA);
                         envAB3.Global.Set("pB", pubB);
@@ -2503,9 +2734,9 @@ namespace DiffOracle
                         catch (Exception ex) { caughtAB3 = ex; }
                         Assert(pubA.RemoveCalls == 1 && pubB.RemoveCalls == 1 &&
                                pubA.ListenerCount == 0 && pubB.ListenerCount == 0,
-                            $"AB03(gc={withGcThrow}) remove/listener counts wrong!");
+                            $"AB03/AC03-refl(gc={withGcThrow}) remove/listener counts wrong!");
                         Assert(RawLField(envAB3) == IntPtr.Zero && envAB3.Global == null,
-                            $"AB03(gc={withGcThrow}) VM must close when all listeners removed!");
+                            $"AB03/AC03-refl(gc={withGcThrow}) VM must close when all listeners removed!");
                         Exception detachEx = withGcThrow
                             ? caughtAB3?.Data["XZLua.DisposeCleanupException"] as Exception
                             : caughtAB3;
@@ -2514,11 +2745,109 @@ namespace DiffOracle
                                 $"AB03(gc=true) primary error mismatch: {caughtAB3}");
                         var detachAgg = detachEx?.Data["XZLua.EventDetachExceptions"] as AggregateException;
                         Assert(detachAgg != null && detachAgg.InnerExceptions.Count == 2,
-                            $"AB03(gc={withGcThrow}) missing EventDetachExceptions AggregateException: {detachEx}");
-                        var msgs = new HashSet<string>();
-                        foreach (var ie in detachAgg.InnerExceptions) msgs.Add(ie.Message);
-                        Assert(msgs.Contains("err-A") && msgs.Contains("err-B"),
-                            $"AB03(gc={withGcThrow}) expected both err-A and err-B, got: {string.Join(",", msgs)}");
+                            $"AB03/AC03-refl(gc={withGcThrow}) missing EventDetachExceptions: {detachEx}");
+                        Assert(detachAgg.InnerExceptions[0] is InvalidOperationException &&
+                               detachAgg.InnerExceptions[0].Message == "err-B" &&
+                               detachAgg.InnerExceptions[0].InnerException?.Message == "details-B" &&
+                               detachAgg.InnerExceptions[1] is InvalidOperationException &&
+                               detachAgg.InnerExceptions[1].Message == "err-A" &&
+                               detachAgg.InnerExceptions[1].InnerException?.Message == "details-A" &&
+                               ReferenceEquals(detachEx.InnerException, detachAgg.InnerExceptions[0]),
+                            $"AC03-refl(gc={withGcThrow}) exception chain/order mismatch: {detachAgg}");
+
+                        // Path 2: Direct-bound SignatureCalls.BindEvent<AC03DirectPub, Action<int>>
+                        var dPubA = new AC03DirectPub { ErrorMessage = "err-A", InnerErrorMessage = "details-A" };
+                        var dPubB = new AC03DirectPub { ErrorMessage = "err-B", InnerErrorMessage = "details-B" };
+                        var envAC3 = new LuaEnv();
+                        envAC3.Global.Set("pA", dPubA);
+                        envAC3.Global.Set("pB", dPubB);
+                        envAC3.DoString(@"
+                            pA:Changed('+', function(x) end)
+                            pB:Changed('+', function(x) end)
+                        " + (withGcThrow ? "collectgarbage('stop'); local t = setmetatable({}, { __gc = function() error('gc failed') end })" : ""));
+                        Exception caughtAC3 = null;
+                        try { envAC3.Dispose(); }
+                        catch (Exception ex) { caughtAC3 = ex; }
+                        Assert(dPubA.RemoveCalls == 1 && dPubB.RemoveCalls == 1 &&
+                               dPubA.ListenerCount == 0 && dPubB.ListenerCount == 0,
+                            $"AC03-direct(gc={withGcThrow}) remove/listener counts wrong!");
+                        Assert(RawLField(envAC3) == IntPtr.Zero && envAC3.Global == null,
+                            $"AC03-direct(gc={withGcThrow}) VM must close!");
+                        Exception dDetachEx = withGcThrow
+                            ? caughtAC3?.Data["XZLua.DisposeCleanupException"] as Exception
+                            : caughtAC3;
+                        var dAgg = dDetachEx?.Data["XZLua.EventDetachExceptions"] as AggregateException;
+                        Assert(dAgg != null && dAgg.InnerExceptions.Count == 2 &&
+                               dAgg.InnerExceptions[0] is InvalidOperationException &&
+                               dAgg.InnerExceptions[0].Message == "err-B" &&
+                               dAgg.InnerExceptions[0].InnerException?.Message == "details-B" &&
+                               dAgg.InnerExceptions[1] is InvalidOperationException &&
+                               dAgg.InnerExceptions[1].Message == "err-A" &&
+                               dAgg.InnerExceptions[1].InnerException?.Message == "details-A" &&
+                               ReferenceEquals(dDetachEx.InnerException, dAgg.InnerExceptions[0]),
+                            $"AC03-direct(gc={withGcThrow}) lost outer business exception or order: {dAgg}");
+                    }
+
+                    // AC01: 2 consecutive throwing Lua __gc finalizers followed by 3rd finalizer releasing a C# delegate:
+                    // FIRST default Dispose() MUST run all finalizers, collect the released delegate, close rawL cleanly,
+                    // preserve primary 'fail-2' + secondary 'fail-1', and NOT falsely report an active callback!
+                    {
+                        var holder = new AC01DelegateHolder();
+                        var envAC1 = new LuaEnv();
+                        IntPtr savedAC1 = RawLField(envAC1);
+                        holder.Hold(envAC1);
+                        envAC1.Global.Set("p", holder);
+                        envAC1.DoString(@"
+                            collectgarbage('stop')
+                            local last = setmetatable({}, { __gc = function() p:Release() end })
+                            for i = 1, 2 do
+                                local id = i
+                                local item = setmetatable({}, {
+                                    __gc = function() error('fail-' .. id) end
+                                })
+                            end
+                        ");
+                        LuaException caughtAC1 = null;
+                        try { envAC1.Dispose(); }
+                        catch (LuaException ex) { caughtAC1 = ex; }
+                        Assert(holder.Called == 1 && holder.Current == null,
+                            $"AC01 expected holder.Called=1 Current=null, got {holder.Called}/{holder.Current}");
+                        Assert(caughtAC1 != null && caughtAC1.Message.Contains("fail-2"),
+                            $"AC01 expected primary 'fail-2', got: {caughtAC1}");
+                        var secAC1 = caughtAC1.Data["XZLua.DisposeCleanupException"] as Exception;
+                        Assert(secAC1 is LuaException && secAC1.Message.Contains("fail-1"),
+                            $"AC01 expected single secondary LuaException('fail-1') with NO false callback leak, got: {secAC1}");
+                        Assert(RawLField(envAC1) == IntPtr.Zero && envAC1.Global == null &&
+                               ObjectTranslatorPool.Instance.Find(savedAC1) == null,
+                            "AC01 FIRST Dispose() left VM open after 2 throwing finalizers + released delegate!");
+
+                        // AC01 reverse control: genuinely held external delegate + 2 throwing finalizers must keep
+                        // VM open & executable (preserving both fail-2/fail-1 + callback leak), then close on retry!
+                        var heldHolder = new AC01DelegateHolder();
+                        var envAC1b = new LuaEnv();
+                        heldHolder.Hold(envAC1b);
+                        envAC1b.DoString(@"
+                            collectgarbage('stop')
+                            for i = 1, 2 do
+                                local id = i
+                                local item = setmetatable({}, {
+                                    __gc = function() error('held-fail-' .. id) end
+                                })
+                            end
+                        ");
+                        LuaException caughtAC1b = null;
+                        try { envAC1b.Dispose(); }
+                        catch (LuaException ex) { caughtAC1b = ex; }
+                        Assert(caughtAC1b != null && caughtAC1b.Message.Contains("held-fail-2"),
+                            $"AC01-held expected primary 'held-fail-2', got: {caughtAC1b}");
+                        Assert(RawLField(envAC1b) != IntPtr.Zero, "AC01-held must keep VM open while external ref held!");
+                        Assert(Convert.ToInt32(envAC1b.DoString("return 6 * 7")[0]) == 42, "AC01-held VM must remain executable!");
+                        heldHolder.Release();
+                        GC.Collect();
+                        GC.WaitForPendingFinalizers();
+                        envAC1b.Dispose();
+                        Assert(RawLField(envAC1b) == IntPtr.Zero && envAC1b.Global == null,
+                            "AC01-held retry Dispose failed after releasing external ref!");
                     }
                 }
 
@@ -3018,6 +3347,80 @@ def _verify_production_slab(dll_path: Path):
     assert hook_stats['bad_align'] == 0, f'{dll_path}: page hook alignment violation: {hook_stats}'
     assert hook_stats['bad_free'] == 0, f'{dll_path}: page hook mismatched ptr/size free: {hook_stats}'
     assert len(live_pages) == 0, f'{dll_path}: page hook leaked {len(live_pages)} pages after lua_close!'
+
+    # AD02: Tight host page quota — shrinking a 32 KiB large page to 16 KiB (and across the 16 KiB
+    # threshold down to 8 KiB) MUST NOT require extra host pages, MUST return non-NULL, MUST preserve
+    # payload bytes, and MUST return the exact original 32 KiB capacity to pageFree on free!
+    lua_alloc_t = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t)
+    lib.lua_getallocf.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    lib.lua_getallocf.restype = ctypes.c_void_p
+
+    q_live: dict[int, int] = {}
+    q_state = {'used': 0, 'limit': 1 << 30, 'alloc_calls_after_cap': 0, 'bad_free': 0}
+
+    @page_alloc_t
+    def _quota_page_alloc(align: int, size: int):
+        if q_state['used'] + size > q_state['limit']:
+            q_state['alloc_calls_after_cap'] += 1
+            return None
+        ptr = ucrt._aligned_malloc(size, align)
+        if ptr:
+            q_live[ptr] = size
+            q_state['used'] += size
+        return ptr
+
+    @page_free_t
+    def _quota_page_free(ptr: int, size: int):
+        if not ptr:
+            return
+        expected = q_live.pop(ptr, None)
+        if expected != size:
+            q_state['bad_free'] += 1
+        else:
+            q_state['used'] -= size
+        ucrt._aligned_free(ptr)
+
+    assert lib.xzlua_set_page_allocator(
+        ctypes.cast(_quota_page_alloc, ctypes.c_void_p).value,
+        ctypes.cast(_quota_page_free, ctypes.c_void_p).value,
+    ) == 1
+    L3 = lib.luaL_newstate()
+    assert L3, f'{dll_path}: AD02 luaL_newstate failed'
+    assert lib.xzlua_set_page_allocator(None, None) == 1
+    try:
+        ud = ctypes.c_void_p()
+        af_addr = lib.lua_getallocf(L3, ctypes.byref(ud))
+        assert af_addr, f'{dll_path}: AD02 lua_getallocf returned NULL'
+        allocf = lua_alloc_t(af_addr)
+        # Leave EXACTLY 32 KiB remaining host page quota!
+        q_state['limit'] = q_state['used'] + 32768
+        p32 = allocf(ud, None, 0, 32768)
+        assert p32, f'{dll_path}: AD02 initial 32 KiB page alloc failed'
+        ctypes.memset(p32, 0xA5, 32768)
+        # Shrink 32 KiB -> 16 KiB with 0 spare page quota: MUST succeed in-place (non-NULL) & preserve bytes!
+        p16 = allocf(ud, p32, 32768, 16384)
+        assert p16, f'{dll_path}: AD02 32 KiB -> 16 KiB shrink returned NULL under tight quota!'
+        assert ctypes.string_at(p16, 16384) == b'\xa5' * 16384, f'{dll_path}: AD02 16 KiB shrink corrupted data!'
+        # Shrink across 16 KiB threshold (16 KiB -> 8 KiB) with 0 spare page quota: MUST succeed & preserve bytes!
+        p8 = allocf(ud, p16, 16384, 8192)
+        assert p8, f'{dll_path}: AD02 16 KiB -> 8 KiB shrink returned NULL!'
+        assert ctypes.string_at(p8, 8192) == b'\xa5' * 8192, f'{dll_path}: AD02 8 KiB shrink corrupted data!'
+        # Free the shrunk block and verify exact original 32 KiB capacity was released to host!
+        allocf(ud, p8, 8192, 0)
+        # Also test shrink -> grow back up to 32 KiB (within original tracked capacity) with 0 spare quota!
+        p32b = allocf(ud, None, 0, 32768)
+        assert p32b, f'{dll_path}: AD02 2nd 32 KiB alloc failed (first 32 KiB was not freed!)'
+        ctypes.memset(p32b, 0x5A, 16384)
+        p16b = allocf(ud, p32b, 32768, 16384)
+        assert p16b
+        p32c = allocf(ud, p16b, 16384, 32768)
+        assert p32c and ctypes.string_at(p32c, 16384) == b'\x5a' * 16384
+        allocf(ud, p32c, 32768, 0)
+    finally:
+        lib.lua_close(L3)
+    assert q_state['bad_free'] == 0, f'{dll_path}: AD02 pageFree received wrong size: {q_state}'
+    assert len(q_live) == 0 and q_state['used'] == 0, f'{dll_path}: AD02 leaked host pages: {q_live}'
+
     res['pageHook'] = hook_stats
     return res
 

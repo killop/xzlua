@@ -664,7 +664,10 @@ static int zlua_weak_key_is_strong (const TValue *k) {
   if (ttis_zvec3key(k))
     return 1;
 #endif
-  return isgray(gcvalue(k));
+  /* AC02: Collectable object keys (Table/Udata/Closure/Thread) in a weak-key table
+   * must NEVER promote the mapped value onto fixedgc even if the key itself was
+   * pinned on an earlier freeze call, because the weak table remains collectable. */
+  return 0;
 }
 
 /*
@@ -1240,6 +1243,8 @@ LUA_API int xzlua_memory_stats (lua_State *L) {
   lua_lock(L);
   totalBytes = (lua_Integer)gettotalbytes(g);
   zlua_accum_gc_list(g->allgc, 0, &protoCount, &protoBytes, &icProtoCount, &icBytes,
+                     &frozenTableCount, &compactFrozenCount, &fixedCount);
+  zlua_accum_gc_list(g->finobj, 0, &protoCount, &protoBytes, &icProtoCount, &icBytes,
                      &frozenTableCount, &compactFrozenCount, &fixedCount);
   zlua_accum_gc_list(g->fixedgc, 1, &protoCount, &protoBytes, &icProtoCount, &icBytes,
                      &frozenTableCount, &compactFrozenCount, &fixedCount);
