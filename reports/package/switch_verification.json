@@ -8,14 +8,14 @@
   "unity": "2022.3.62f2",
   "package": {
     "name": "com.funplus.xzlua",
-    "version": "0.2.30",
+    "version": "0.2.31",
     "protocol": 2,
     "defaultEngine": "E1",
-    "content": "f424c8dcffdd00ae1b5de94d5c95c9212fcf1fe69dc67c17c9a299c76bafe6b9"
+    "content": "a923a03c77485b32f203696439556c92c4388da0d185d5547a87d788ad874455"
   },
   "uiCheck": {
     "pkg": "com.funplus.xzlua",
-    "ver": "0.2.30",
+    "ver": "0.2.31",
     "detected": "E1",
     "engines": "D+,E1,E2",
     "scanUnlocked": "True"
@@ -33,8 +33,8 @@
   "engines": {
     "E1": {
       "tag": "aot",
-      "buildSeconds": 51.62,
-      "pluginSha256": "e665df998380bfef3330f27b01308b83e5a3147b4e90f46e4699a1ef0495b2a7",
+      "buildSeconds": 66.83,
+      "pluginSha256": "d6dd345fac71d32af308013286303424be034d5f3ac09a0d393fc8ae91a24544",
       "inlineVectors": true,
       "jitEnabled": 0,
       "jitEntries": 0,
@@ -61,8 +61,8 @@
     },
     "D+": {
       "tag": "bridge",
-      "buildSeconds": 10.69,
-      "pluginSha256": "ebb3d9745871acebaac3db94a44dbf1ebd565dbaf68d6b50886adcf3ac74adb8",
+      "buildSeconds": 13.75,
+      "pluginSha256": "1a7d1a07da08dbad2784c463fc6c14f26e9a16b3a35f2b305945169201d0aa29",
       "inlineVectors": false,
       "jitEnabled": 0,
       "jitEntries": 0,
@@ -89,8 +89,8 @@
     },
     "E2": {
       "tag": "jit",
-      "buildSeconds": 7.78,
-      "pluginSha256": "3abeed60cca8a8d7ac077a1b1a3363bdc37bc65dca6e8aae31fb01064ac373ed",
+      "buildSeconds": 7.77,
+      "pluginSha256": "3733d6e894260e6ba5ff2f90df278c41e45fe59ed10577ad0299396cf779168d",
       "inlineVectors": true,
       "jitEnabled": 1,
       "jitEntries": 64,
