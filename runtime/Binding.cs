@@ -173,12 +173,13 @@ namespace XLua
         internal Func<int, int, int> Scalar { get; private set; }
         internal ObjectTranslator OwnerTranslator => translator;
         internal bool NeedsCodecRebind => translator != null && boundCodecVersion != translator.codecVersion;
-        internal SignatureCalls.Invoke DirectZeroArgStatic =>
-            direct != null && FixedTop == 0 && !targetNeeded && luaStackPosStart == 1 && inputTypes.Length == 0
-                ? direct : null;
-        internal SignatureCalls.Invoke DirectStaticNumbers =>
-            direct != null && numbersOnly && FixedTop >= 1 && !targetNeeded && luaStackPosStart == 1
-                ? direct : null;
+        internal SignatureCalls.Invoke DirectInvoke => direct;
+        internal int StackPosStart => luaStackPosStart;
+        internal bool IsNumbersOnly => numbersOnly;
+        internal int ReusableCount => reusable;
+        internal ObjectCheck[] FastChecks => checkArray;
+        internal Type[] FastInputTypes => inputTypes;
+        internal bool[] FastPacked => packed;
 
         internal bool TryGetDirectParamsArray(IntPtr L, int pos, int top, out Array array)
         {
@@ -988,79 +989,213 @@ namespace XLua
             }
         }
 
+        enum FastCallKind : byte
+        {
+            None = 0,
+            ZeroArg = 1,
+            AllNumbers = 2,
+            OneBool = 3,
+            OneString = 4,
+            DirectChecked = 5,
+        }
+
         // A single declaration keeps no candidate list. Large overload
         // groups can skip impossible sizes before entering the same matcher.
         OverloadMethodWrap single;
-        SignatureCalls.Invoke fastZeroStatic;
-        SignatureCalls.Invoke fastStaticNumbers;
-        int fastStaticNumbersTop;
+        SignatureCalls.Invoke fastDirect;
+        FastCallKind fastKind;
+        int fastTop;
+        int fastStart;
+        ObjectCheck[] fastChecks;
+        Type[] fastInputTypes;
+        bool[] fastPacked;
+        bool[] fastAcceptsTable;
+        int fastReusable;
+        ObjectTranslator fastTranslator;
         static readonly SignatureCalls.Inputs EmptyInputs = default;
         int CandidateCount => single == null ? overloads.Count : 1;
         OverloadMethodWrap Candidate(int i) => single ?? overloads[i];
 
         void RefreshFastDirect()
         {
-            if (single != null && !IsIndexer)
+            fastDirect = null;
+            fastKind = FastCallKind.None;
+            fastTop = -1;
+            fastStart = 1;
+            fastChecks = null;
+            fastInputTypes = null;
+            fastPacked = null;
+            fastAcceptsTable = null;
+            fastReusable = 0;
+            fastTranslator = null;
+            if (single == null || IsIndexer || defaultConstruct != null) return;
+            var fn = single.DirectInvoke;
+            int fixedTop = single.FixedTop;
+            if (fn == null || fixedTop < 0) return;
+            var checks = single.FastChecks;
+            var types = single.FastInputTypes;
+            int start = single.StackPosStart;
+            var tr = single.OwnerTranslator;
+            if (tr == null) return;
+            fastDirect = fn;
+            fastTop = fixedTop;
+            fastStart = start;
+            fastTranslator = tr;
+            if (types.Length == 0)
             {
-                fastZeroStatic = single.DirectZeroArgStatic;
-                fastStaticNumbers = single.DirectStaticNumbers;
-                fastStaticNumbersTop = fastStaticNumbers != null ? single.FixedTop : -1;
+                fastKind = FastCallKind.ZeroArg;
+                return;
+            }
+            if (single.IsNumbersOnly)
+            {
+                fastKind = FastCallKind.AllNumbers;
+                return;
+            }
+            if (types.Length == 1 && types[0] == typeof(bool) &&
+                checks[0].Target is ObjectCheckers && tr.UsesDefaultCodec(typeof(bool)))
+            {
+                fastKind = FastCallKind.OneBool;
+                return;
+            }
+            if (types.Length == 1 && types[0] == typeof(string) &&
+                checks[0].Target is ObjectCheckers && tr.UsesDefaultCodec(typeof(string)))
+            {
+                fastKind = FastCallKind.OneString;
+                return;
+            }
+            if (types.Length <= 4)
+            {
+                fastKind = FastCallKind.DirectChecked;
+                fastChecks = checks;
+                fastInputTypes = types;
+                fastPacked = single.FastPacked;
+                fastReusable = single.ReusableCount;
+                bool[] acceptsTbl = null;
+                for (int i = 0; i < checks.Length; ++i)
+                {
+                    if (checks[i].Target is InputCheck ic && ic.AcceptsTable)
+                    {
+                        if (acceptsTbl == null) acceptsTbl = new bool[checks.Length];
+                        acceptsTbl[i] = true;
+                    }
+                }
+                fastAcceptsTable = acceptsTbl;
             }
             else
             {
-                fastZeroStatic = null;
-                fastStaticNumbers = null;
-                fastStaticNumbersTop = -1;
+                fastDirect = null;
             }
         }
 
-        // Shared Mono/IL2CPP fast entry for single-overload 0-arg static getters/methods
-        // and fixed-arity numeric static methods (zero divergence, respects codecVersion & Hotfix).
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        static int InvokeFastDirect(IntPtr L, SignatureCalls.Invoke fn, in SignatureCalls.Inputs values)
+        {
+            try
+            {
+                XZDiagnostics.Selected(true);
+                return fn(L, in values);
+            }
+            catch (TargetInvocationException e)
+            {
+                XZDiagnostics.FailedCall();
+                var inner = e.InnerException ?? e;
+                return Lua.luaL_error(L, "c# exception:" + inner.Message + ",stack:" + inner.StackTrace);
+            }
+            catch (Exception e)
+            {
+                XZDiagnostics.FailedCall();
+                return Lua.luaL_error(L, "c# exception:" + e.Message + ",stack:" + e.StackTrace);
+            }
+        }
+
+        // Shared Mono/IL2CPP fast entry for single-overload fixed-arity direct calls:
+        // 0-arg static/instance getters & methods, numeric/bool/string static & instance
+        // methods, and fixed-arity typed/value-type methods (zero divergence, respects codecVersion & Hotfix).
         internal int CallFast(IntPtr L, int top)
         {
-            var zeroFn = fastZeroStatic;
-            if (zeroFn != null && top == 0 && !single.NeedsCodecRebind)
+            var fn = fastDirect;
+            if (fn != null && top == fastTop && !single.NeedsCodecRebind)
             {
-                try
+                switch (fastKind)
                 {
-                    XZDiagnostics.Selected(true);
-                    return zeroFn(L, in EmptyInputs);
-                }
-                catch (TargetInvocationException e)
-                {
-                    XZDiagnostics.FailedCall();
-                    return Lua.luaL_error(L, "c# exception:" + e.InnerException.Message + ",stack:" + e.InnerException.StackTrace);
-                }
-                catch (Exception e)
-                {
-                    XZDiagnostics.FailedCall();
-                    return Lua.luaL_error(L, "c# exception:" + e.Message + ",stack:" + e.StackTrace);
-                }
-            }
-            var numFn = fastStaticNumbers;
-            if (numFn != null && top == fastStaticNumbersTop && !single.NeedsCodecRebind)
-            {
-                bool ok = true;
-                for (int i = 1; i <= top; ++i)
-                {
-                    if (!ObjectCheckers.IsNumber(L, i)) { ok = false; break; }
-                }
-                if (ok)
-                {
-                    try
+                    case FastCallKind.ZeroArg:
+                        return InvokeFastDirect(L, fn, in EmptyInputs);
+                    case FastCallKind.AllNumbers:
                     {
-                        XZDiagnostics.Selected(true);
-                        return numFn(L, in EmptyInputs);
+                        for (int i = fastStart; i <= top; ++i)
+                            if (!ObjectCheckers.IsNumber(L, i)) return Call(L, top);
+                        return InvokeFastDirect(L, fn, in EmptyInputs);
                     }
-                    catch (TargetInvocationException e)
+                    case FastCallKind.OneBool:
+                        if (Lua.lua_type(L, fastStart) == LuaTypes.LUA_TBOOLEAN)
+                            return InvokeFastDirect(L, fn, in EmptyInputs);
+                        return Call(L, top);
+                    case FastCallKind.OneString:
                     {
-                        XZDiagnostics.FailedCall();
-                        return Lua.luaL_error(L, "c# exception:" + e.InnerException.Message + ",stack:" + e.InnerException.StackTrace);
+                        LuaTypes lt = Lua.lua_type(L, fastStart);
+                        if (lt == LuaTypes.LUA_TSTRING || lt == LuaTypes.LUA_TNIL)
+                            return InvokeFastDirect(L, fn, in EmptyInputs);
+                        return Call(L, top);
                     }
-                    catch (Exception e)
+                    case FastCallKind.DirectChecked:
                     {
-                        XZDiagnostics.FailedCall();
-                        return Lua.luaL_error(L, "c# exception:" + e.Message + ",stack:" + e.StackTrace);
+                        var checks = fastChecks;
+                        int start = fastStart;
+                        int avail = fastReusable;
+                        if (avail == 0)
+                        {
+                            var packed = fastPacked;
+                            var types = fastInputTypes;
+                            var acceptsTbl = fastAcceptsTable;
+                            var tr = fastTranslator;
+                            for (int i = 0; i < checks.Length; ++i)
+                            {
+                                int pos = start + i;
+                                if (acceptsTbl != null && acceptsTbl[i])
+                                {
+                                    LuaTypes lt = Lua.lua_type(L, pos);
+                                    if (lt == LuaTypes.LUA_TTABLE) continue;
+                                    if (lt == LuaTypes.LUA_TUSERDATA && packed[i] && tr.GetTypeOf(L, pos) == types[i]) continue;
+                                    if (!checks[i](L, pos)) return Call(L, top);
+                                }
+                                else if (!(packed[i] && tr.GetTypeOf(L, pos) == types[i]) && !checks[i](L, pos))
+                                {
+                                    return Call(L, top);
+                                }
+                            }
+                            return InvokeFastDirect(L, fn, in EmptyInputs);
+                        }
+                        else
+                        {
+                            SignatureCalls.Inputs values = default;
+                            var packed = fastPacked;
+                            var types = fastInputTypes;
+                            var acceptsTbl = fastAcceptsTable;
+                            var tr = fastTranslator;
+                            for (int i = 0; i < checks.Length; ++i)
+                            {
+                                int pos = start + i;
+                                if (i < avail)
+                                {
+                                    if (!((InputCheck)checks[i].Target).Match(L, pos, out var value))
+                                        return Call(L, top);
+                                    if (value == null) avail = 0;
+                                    else values.Save(pos, value);
+                                }
+                                else if (acceptsTbl != null && acceptsTbl[i])
+                                {
+                                    LuaTypes lt = Lua.lua_type(L, pos);
+                                    if (lt == LuaTypes.LUA_TTABLE) continue;
+                                    if (lt == LuaTypes.LUA_TUSERDATA && packed[i] && tr.GetTypeOf(L, pos) == types[i]) continue;
+                                    if (!checks[i](L, pos)) return Call(L, top);
+                                }
+                                else if (!(packed[i] && tr.GetTypeOf(L, pos) == types[i]) && !checks[i](L, pos))
+                                {
+                                    return Call(L, top);
+                                }
+                            }
+                            return InvokeFastDirect(L, fn, in values);
+                        }
                     }
                 }
             }
@@ -1138,6 +1273,7 @@ namespace XLua
             {
                 single = null;
                 overloads = null;
+                RefreshFastDirect();
                 throw;
             }
             finally { preparing = false; }

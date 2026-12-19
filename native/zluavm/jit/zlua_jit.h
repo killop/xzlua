@@ -14,6 +14,22 @@
 #include "../lobject.h"
 #include "../lstate.h"
 
+typedef struct ZLuaJitStats {
+  uint32_t enabled;
+  uint32_t disabled;
+  uint64_t compiled_loops;
+  uint64_t failed_loops;
+  uint64_t active_loops;
+  uint64_t code_bytes;
+  uint64_t code_cap;
+  uint64_t entries;
+  uint64_t deopts;
+  uint64_t retires;
+  uint64_t direct_c_compiled;
+  uint64_t direct_c_failed;
+  uint32_t bailout_by_op[64];
+} ZLuaJitStats;
+
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE && ZLUA_VM_NATIVE_JIT
 
 #if defined(_M_X64) || defined(__x86_64__)
@@ -33,6 +49,9 @@
 #define ZLUA_JIT_STATE_NONE     0
 #define ZLUA_JIT_STATE_COMPILED 1
 #define ZLUA_JIT_STATE_FAILED   2
+#define ZLUA_JIT_PROTO_SINGLE_FAILED 0x20u
+
+extern "C" lua_CFunction zlua_ipairsaux_fn (void);
 
 /* Direct C#->Lua native entrypoint signatures stored in Proto::zlua_jit_c_sig. */
 #define ZLUA_JIT_CSIG_NONE          0
@@ -82,6 +101,8 @@ void zlua_jit_free_proto (lua_State *L, Proto *p);
 #endif
 
 int ZLUA_JIT_NOINLINE zlua_jit_exec_or_compile_loop (lua_State *L, CallInfo *ci, LClosure *cl, int forLoopPc);
+int ZLUA_JIT_NOINLINE zlua_jit_exec_or_compile_tforloop (lua_State *L, CallInfo *ci, LClosure *cl, int tforLoopPc);
+void zlua_jit_get_stats (lua_State *L, ZLuaJitStats *out);
 
 /* Called from zlua_fast_pcall_prim when a hot Lua Proto lacks a native C entrypoint. */
 void ZLUA_JIT_NOINLINE zlua_jit_try_compile_direct_c (lua_State *L, Proto *p);
@@ -111,6 +132,14 @@ static inline void zlua_jit_free_proto (lua_State *L, Proto *p) { (void)L; (void
 static inline int zlua_jit_exec_or_compile_loop (lua_State *L, CallInfo *ci, LClosure *cl, int forLoopPc) {
   (void)L; (void)ci; (void)cl; (void)forLoopPc;
   return 0;
+}
+static inline int zlua_jit_exec_or_compile_tforloop (lua_State *L, CallInfo *ci, LClosure *cl, int tforLoopPc) {
+  (void)L; (void)ci; (void)cl; (void)tforLoopPc;
+  return 0;
+}
+static inline void zlua_jit_get_stats (lua_State *L, ZLuaJitStats *out) {
+  (void)L;
+  if (out) memset(out, 0, sizeof(*out));
 }
 static inline void zlua_jit_try_compile_direct_c (lua_State *L, Proto *p) { (void)L; (void)p; }
 

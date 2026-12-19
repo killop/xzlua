@@ -707,7 +707,8 @@ LUA_API void lua_createtable (lua_State *L, int narray, int nrec) {
   sethvalue(L, L->top, t);
   api_incr_top(L);
   if (narray > 0 || nrec > 0)
-    luaH_resize(L, t, narray, nrec);
+    luaH_init_sized(L, t, narray > 0 ? cast(unsigned int, narray) : 0,
+                          nrec > 0 ? cast(unsigned int, nrec) : 0);
   luaC_checkGC(L);
   lua_unlock(L);
 }

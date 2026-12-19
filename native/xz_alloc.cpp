@@ -635,4 +635,22 @@ LUA_API int xzlua_alloc_stats(lua_State *L, size_t *outSlabs, size_t *outSlabByt
 #endif
 }
 
+LUA_API int xzlua_page_stats(lua_State *L, size_t *outLargePages, size_t *outLargePageBytes) {
+    if (outLargePages) *outLargePages = 0;
+    if (outLargePageBytes) *outLargePageBytes = 0;
+#if !XZ_ALLOC_BYPASS
+    if (L == nullptr) return 0;
+    void *ud = nullptr;
+    lua_Alloc fn = lua_getallocf(L, &ud);
+    if (fn != xzlua_slab_allocf || ud == nullptr) return 0;
+    const XZAllocState *st = static_cast<const XZAllocState *>(ud);
+    if (outLargePages) *outLargePages = st->largePageCount;
+    if (outLargePageBytes) *outLargePageBytes = st->largePageBytes;
+    return xz_uses_page_hook(st) ? 1 : 0;
+#else
+    (void)L;
+    return 0;
+#endif
+}
+
 } /* extern "C" */

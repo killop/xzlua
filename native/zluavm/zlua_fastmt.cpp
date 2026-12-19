@@ -18,6 +18,7 @@
 #include "lfunc.h"
 #include "lgc.h"
 #include "lobject.h"
+#include "lopcodes.h"
 #include "lstate.h"
 #include "lstring.h"
 #include "ltable.h"
@@ -1251,8 +1252,10 @@ LUA_API int xzlua_memory_stats (lua_State *L) {
   lua_unlock(L);
 
   int slabActive = xzlua_alloc_stats(L, &slabs, &slabBytes, &usedBlocks);
+  size_t largePages = 0, largePageBytes = 0;
+  int pageHookActive = xzlua_page_stats(L, &largePages, &largePageBytes);
 
-  lua_createtable(L, 0, 12);
+  lua_createtable(L, 0, 15);
   lua_pushinteger(L, totalBytes);                  lua_setfield(L, -2, "total_bytes");
   lua_pushinteger(L, protoBytes);                  lua_setfield(L, -2, "proto_bytes");
   lua_pushinteger(L, protoCount);                  lua_setfield(L, -2, "proto_count");
@@ -1265,6 +1268,44 @@ LUA_API int xzlua_memory_stats (lua_State *L) {
   lua_pushinteger(L, (lua_Integer)slabs);          lua_setfield(L, -2, "slab_count");
   lua_pushinteger(L, (lua_Integer)slabBytes);      lua_setfield(L, -2, "slab_bytes");
   lua_pushinteger(L, (lua_Integer)usedBlocks);     lua_setfield(L, -2, "slab_used_blocks");
+  lua_pushboolean(L, pageHookActive);              lua_setfield(L, -2, "page_hook_active");
+  lua_pushinteger(L, (lua_Integer)largePages);     lua_setfield(L, -2, "large_page_count");
+  lua_pushinteger(L, (lua_Integer)largePageBytes); lua_setfield(L, -2, "large_page_bytes");
+  return 1;
+}
+
+LUA_API int xzlua_jit_stats (lua_State *L) {
+  ZLuaJitStats st;
+  memset(&st, 0, sizeof(st));
+  zlua_jit_get_stats(L, &st);
+  lua_createtable(L, 0, 13);
+  lua_pushboolean(L, st.enabled != 0);                   lua_setfield(L, -2, "enabled");
+  lua_pushboolean(L, st.disabled != 0);                  lua_setfield(L, -2, "disabled");
+  lua_pushinteger(L, (lua_Integer)st.compiled_loops);    lua_setfield(L, -2, "compiled_loops");
+  lua_pushinteger(L, (lua_Integer)st.failed_loops);      lua_setfield(L, -2, "failed_loops");
+  lua_pushinteger(L, (lua_Integer)st.active_loops);      lua_setfield(L, -2, "active_loops");
+  lua_pushinteger(L, (lua_Integer)st.code_bytes);        lua_setfield(L, -2, "code_bytes");
+  lua_pushinteger(L, (lua_Integer)st.code_cap);          lua_setfield(L, -2, "code_cap");
+  lua_pushinteger(L, (lua_Integer)st.entries);           lua_setfield(L, -2, "entries");
+  lua_pushinteger(L, (lua_Integer)st.deopts);            lua_setfield(L, -2, "deopts");
+  lua_pushinteger(L, (lua_Integer)st.retires);           lua_setfield(L, -2, "retires");
+  lua_pushinteger(L, (lua_Integer)st.direct_c_compiled); lua_setfield(L, -2, "direct_c_compiled");
+  lua_pushinteger(L, (lua_Integer)st.direct_c_failed);   lua_setfield(L, -2, "direct_c_failed");
+  lua_createtable(L, 0, 8);
+  for (int op = 0; op < NUM_OPCODES && op < 63; ++op) {
+    if (st.bailout_by_op[op] != 0) {
+      const char *name = luaP_opnames[op];
+      if (name != NULL) {
+        lua_pushinteger(L, (lua_Integer)st.bailout_by_op[op]);
+        lua_setfield(L, -2, name);
+      }
+    }
+  }
+  if (st.bailout_by_op[63] != 0) {
+    lua_pushinteger(L, (lua_Integer)st.bailout_by_op[63]);
+    lua_setfield(L, -2, "STRUCTURAL");
+  }
+  lua_setfield(L, -2, "bailout_by_op");
   return 1;
 }
 #endif

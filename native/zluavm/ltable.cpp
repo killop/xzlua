@@ -460,18 +460,12 @@ static void setnodevector (lua_State *L, Table *t, unsigned int size) {
     t->lastfree = NULL;  /* signal that it is using dummy node */
   }
   else {
-    int i;
     int lsize = luaO_ceillog2(size);
     if (lsize > MAXHBITS)
       luaG_runerror(L, "table overflow");
     size = twoto(lsize);
     t->node = luaM_newvector(L, size, Node);
-    for (i = 0; i < (int)size; i++) {
-      Node *n = gnode(t, i);
-      gnext(n) = 0;
-      setnilvalue(wgkey(n));
-      setnilvalue(gval(n));
-    }
+    memset(t->node, 0, sizeof(Node) * (size_t)size);
     t->lsizenode = cast_byte(lsize);
     t->lastfree = gnode(t, size);  /* all positions are free */
   }
@@ -504,13 +498,22 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
   unsigned int oldasize = t->sizearray;
   int oldhsize = allocsizenode(t);
   Node *nold = t->node;  /* save old hash ... */
-  if (nasize > oldasize)  /* array part must grow? */
+  if (nasize > oldasize && nhsize > 0) {  /* array grows AND new hash allocates? */
     setarrayvector(L, t, nasize);
-  /* create new hash part with appropriate size */
-  asn.t = t; asn.nhsize = nhsize;
-  if (luaD_rawrunprotected(L, auxsetnode, &asn) != LUA_OK) {  /* mem. error? */
-    setarrayvector(L, t, oldasize);  /* array back to its original size */
-    luaD_throw(L, LUA_ERRMEM);  /* rethrow memory error */
+    /* create new hash part with rollback protection in case allocation fails */
+    asn.t = t; asn.nhsize = nhsize;
+    int status = luaD_rawrunprotected(L, auxsetnode, &asn);
+    if (status != LUA_OK) {  /* mem. or overflow error? */
+      setarrayvector(L, t, oldasize);  /* array back to its original size */
+      luaD_throw(L, status);  /* rethrow error */
+    }
+  }
+  else {
+    /* Either array is untouched (no rollback needed if hash fails) or hash is
+    ** dummy (cannot fail): skip C++ try/catch frame in luaD_rawrunprotected. */
+    if (nasize > oldasize)
+      setarrayvector(L, t, nasize);
+    setnodevector(L, t, nhsize);
   }
   if (nasize < oldasize) {  /* array part must shrink? */
     t->sizearray = nasize;
@@ -577,16 +580,47 @@ Table *luaH_new (lua_State *L) {
   t->flags = cast_byte(~0);
   t->array = NULL;
   t->sizearray = 0;
+  t->node = cast(Node *, dummynode);
+  t->lsizenode = 0;
+  t->lastfree = NULL;
 #if ZLUA_FAST_METATABLE
   t->zlua_mt_kind = 0;
 #if defined(ZLUA_VM)
   t->zlua_ic_cached = 0;
-  t->zlua_shape_ver = 0;
+  t->zlua_shape_ver = 1;
 #endif
   t->zlua_mt_slot = 0;
 #endif
-  setnodevector(L, t, 0);
   return t;
+}
+
+
+/* Fast initial sizing for a freshly created, stack-anchored empty table
+** (OP_NEWTABLE / lua_createtable): allocates hash before array so an OOM on
+** either allocation leaves t GC-valid without a C++ try/catch frame. */
+void luaH_init_sized (lua_State *L, Table *t, unsigned int nasize,
+                                              unsigned int nhsize) {
+  lua_assert(t->array == NULL && t->sizearray == 0 && isdummy(t));
+  if (nhsize > 0)
+    setnodevector(L, t, nhsize);
+  if (nasize > 0)
+    setarrayvector(L, t, nasize);
+}
+
+
+#if defined(_MSC_VER)
+__declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void luaH_new_sized (lua_State *L, TValue *slot, unsigned int nasize,
+                                                 unsigned int nhsize) {
+  Table *t = luaH_new(L);
+  sethvalue(L, slot, t);
+  if (nhsize > 0)
+    setnodevector(L, t, nhsize);
+  if (nasize > 0)
+    setarrayvector(L, t, nasize);
 }
 
 

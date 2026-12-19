@@ -126,6 +126,15 @@ struct CodePool {
 #endif
   JitVec<CodeAllocRec> allocs;
   size_t pending = 0;
+  uint64_t compiledLoops = 0;
+  uint64_t failedLoops = 0;
+  uint64_t activeLoops = 0;
+  uint64_t entries = 0;
+  uint64_t deopts = 0;
+  uint64_t retires = 0;
+  uint64_t directCCompiled = 0;
+  uint64_t directCFailed = 0;
+  uint32_t bailoutByOp[64] = {};
 #if defined(ZLUA_JIT_TEST_HOST)
   TestFailure failNext = TestNone;
 #endif
@@ -405,7 +414,35 @@ enum RegAbsKind : uint8_t {
   RS_CONST_TABLE,   /* compile-time verified Table* (for static/namespace chains) */
   RS_CONST_CCLOSURE,/* compile-time verified CClosure* (from OP_SELF / OP_GETTABUP) */
   RS_REG_FUNC_REF,  /* Lua register holding a function closure (for Event cb) */
+  RS_IMM_BOOL,      /* compile-time constant bool (immI64 = 0 or 1) */
+  RS_IMM_NIL,       /* compile-time constant nil */
 };
+
+static inline ValType ValTypeFromLuaTt (int32_t tt, bool allowNil) {
+  if (tt == LUA_TNUMINT) return JV_I64;
+  if (tt == LUA_TNUMFLT) return JV_F64;
+  if (tt == LUA_TBOOLEAN) return JV_BOOL;
+  if (tt == ctb(LUA_TTABLE)) return allowNil ? JV_OPT_TABLE : JV_TABLE;
+  return JV_NONE;
+}
+
+static inline uint32_t MinLsizenodeFor (uint32_t nodeIdx) {
+  uint32_t k = 0;
+  while ((1u << k) <= nodeIdx) ++k;
+  return k;
+}
+
+static inline bool ExactIntInDouble (int64_t v) {
+  return v >= -(INT64_C(1) << 53) && v <= (INT64_C(1) << 53);
+}
+
+static inline bool ExactDoubleInInt (double d, int64_t &out) {
+  if (!(d >= -9007199254740992.0 && d <= 9007199254740992.0)) return false;
+  int64_t iv = (int64_t)d;
+  if ((double)iv != d) return false;
+  out = iv;
+  return true;
+}
 
 struct RegAbs {
   RegAbsKind  kind;
@@ -455,21 +492,61 @@ struct LoopBuilder {
   const void *upvalObjMt[64];    /* expected metatable for hoisted upvalObjSlot */
   int      upvalVecSlot[64];     /* upval idx -> hoisted vreg, or -1 */
   const void *upvalTblPtr[64];   /* expected Table* for guarded upval table, or NULL */
+  int      upvalScalarSlot[64];  /* upval idx -> hoisted scalar/table vreg, or -1 */
   uint32_t curLiveMask;
+  uint32_t entryLoadedMask;      /* bitmask of outer/ipairs regs hoisted at loop entry */
   uint32_t writtenMask;
   uint32_t funcRefMask;          /* bitmask of Lua regs bound as RS_REG_FUNC_REF */
   int      lastSideEffectPc;     /* last pc that wrote an outer reg or executed a side effect */
   int      lastDeoptPc;          /* last pc that can deopt mid-loop */
-  static constexpr int kMaxLoopBytecodes = 256;
+  int      failOp;               /* Lua OpCode (0..NUM_OPCODES-1) or 63=structural */
+  bool     hasAnyCall;
+  bool     hasTableWrites;
   uint32_t pcMinUnmatDep[kMaxLoopBytecodes]; /* min originPc of any unmaterialized loop temp read at pc */
   uint32_t pcPreLiveMask[kMaxLoopBytecodes]; /* curLiveMask BEFORE pc executed */
   uint32_t pcWriteMask[kMaxLoopBytecodes];   /* Lua regs written into vregs at pc */
+  bool     isBranchTarget[kMaxLoopBytecodes + 2];
+  bool     isPairedJmp[kMaxLoopBytecodes];
+  bool     pcHasEdge[kMaxLoopBytecodes + 2];
+  uint32_t pcInLive[kMaxLoopBytecodes + 2];
+
+  bool Fail (int opCode = 63) {
+    if (failOp == 63 && opCode >= 0 && opCode < 64) failOp = opCode;
+    return false;
+  }
+
+  void PropagateEdge (int targetPc, uint32_t mask) {
+    int off = targetPc - ir->loopStartPc;
+    if (off < 0 || off >= kMaxLoopBytecodes + 2) return;
+    if (!pcHasEdge[off]) {
+      pcHasEdge[off] = true;
+      pcInLive[off] = mask;
+    }
+    else {
+      pcInLive[off] &= mask;
+    }
+  }
 
   bool AddGuard (const EntryGuard &g) {
     if (ir->numGuards >= kMaxGuards)
       return false;
     ir->guards[ir->numGuards++] = g;
     return true;
+  }
+
+  bool RequireTableIdentity (uint8_t tblVReg, const void *expectedTbl) {
+    if (expectedTbl == NULL) return false;
+    for (int gi = 0; gi < ir->numGuards; ++gi) {
+      EntryGuard &g = ir->guards[gi];
+      if ((g.kind == JG_REG_TABLE || g.kind == JG_UPVAL_TABLE) && g.vreg == tblVReg) {
+        if (g.ptrA == NULL) {
+          g.ptrA = expectedTbl;
+          return true;
+        }
+        return g.ptrA == expectedTbl;
+      }
+    }
+    return false;
   }
 
   bool GuardTableShape (const Table *tbl, uint32_t expectedVer) {
@@ -532,6 +609,9 @@ struct LoopBuilder {
       case JOP_MOD_I64:
         return op.PlanDivision().CanFail() ? MayDeopt : 0;
       case JOP_INDEX_GET:
+      case JOP_LUA_ARR_GET:
+      case JOP_LUA_SLOT_GET:
+      case JOP_LUA_HINT_GET:
         return MayDeopt;
       case JOP_OBJ_SET_I64:
       case JOP_OBJ_SET_F32:
@@ -539,6 +619,8 @@ struct LoopBuilder {
         return WritesExternal;
       case JOP_OBJ_SET_I32:
       case JOP_INDEX_SET:
+      case JOP_LUA_ARR_SET:
+      case JOP_LUA_HINT_SET:
         return WritesExternal | MayDeopt;
       case JOP_CALL_INST_I4_I4_R4:
       case JOP_CALL_INST_OBJ_R4:
@@ -560,7 +642,7 @@ struct LoopBuilder {
     op.liveMask = curLiveMask;
     const unsigned effects = Effects(op);
     if ((effects & (MayDeopt | CallsHost)) == MayDeopt) {
-      for (int r = ir->forBaseReg + 4; r < ir->maxLuaReg; ++r) {
+      for (int r = ir->loopTempBase; r < ir->maxLuaReg; ++r) {
         if (regs[r].literal) {
           if (ir->numLiterals == kMaxOps) return false;
           ir->literals[ir->numLiterals++] = { op.luaPc, r, regs[r].literal };
@@ -596,7 +678,7 @@ struct LoopBuilder {
   bool IsRegMaterializedForDeopt (int rk) const {
     if (ISK(rk))
       return true;
-    if (rk < ir->forBaseReg + 4)
+    if (rk < ir->loopTempBase)
       return true;
     if (rk >= ir->maxLuaReg)
       return false;
@@ -641,12 +723,18 @@ struct LoopBuilder {
     if (r == ir->forBaseReg + 3) {
       regs[r] = {};
       regs[r].kind = RS_VREG;
-      regs[r].valType = JV_I64;
+      regs[r].valType = (ir->loopKind == LOOP_FLOAT_FOR) ? JV_F64 : JV_I64;
       regs[r].vreg = kVRegLoopIdx;
       return true;
     }
+    if (ir->loopKind == LOOP_IPAIRS && ir->ipairsNvars == 2 && r == ir->forBaseReg + 4) {
+      return regs[r].kind == RS_VREG;
+    }
     if (regs[r].kind != RS_UNKNOWN)
       return CheckRegSafeAfterDeopt(r);
+    /* Loop temporaries (>= loopTempBase) must be defined inside the loop on all reaching paths. */
+    if (r >= ir->loopTempBase)
+      return false;
 
     const TValue *tv = base + r;
     if (ttisinteger(tv)) {
@@ -657,6 +745,7 @@ struct LoopBuilder {
       g.luaRegOrUv = (uint8_t)r;
       if (!AddGuard(g)) return false;
       curLiveMask |= (1u << r);
+      entryLoadedMask |= (1u << r);
       regs[r] = {};
       regs[r].kind = RS_VREG;
       regs[r].valType = JV_I64;
@@ -671,9 +760,57 @@ struct LoopBuilder {
       g.luaRegOrUv = (uint8_t)r;
       if (!AddGuard(g)) return false;
       curLiveMask |= (1u << r);
+      entryLoadedMask |= (1u << r);
       regs[r] = {};
       regs[r].kind = RS_VREG;
       regs[r].valType = JV_F64;
+      regs[r].vreg = (uint8_t)r;
+      return true;
+    }
+    if (ttisboolean(tv)) {
+      if (!CheckAndSetVRegType(r, JV_BOOL)) return false;
+      EntryGuard g{};
+      g.kind = JG_REG_BOOL;
+      g.vreg = (uint8_t)r;
+      g.luaRegOrUv = (uint8_t)r;
+      if (!AddGuard(g)) return false;
+      curLiveMask |= (1u << r);
+      entryLoadedMask |= (1u << r);
+      regs[r] = {};
+      regs[r].kind = RS_VREG;
+      regs[r].valType = JV_BOOL;
+      regs[r].vreg = (uint8_t)r;
+      return true;
+    }
+    if (ttistable(tv)) {
+      if (!CheckAndSetVRegType(r, JV_TABLE)) return false;
+      EntryGuard g{};
+      g.kind = JG_REG_TABLE;
+      g.vreg = (uint8_t)r;
+      g.luaRegOrUv = (uint8_t)r;
+      g.ptrA = NULL; /* polymorphic table by default; tightened if singleton slot needed */
+      if (!AddGuard(g)) return false;
+      curLiveMask |= (1u << r);
+      entryLoadedMask |= (1u << r);
+      regs[r] = {};
+      regs[r].kind = RS_VREG;
+      regs[r].valType = JV_TABLE;
+      regs[r].vreg = (uint8_t)r;
+      regs[r].ptr = hvalue(tv);
+      return true;
+    }
+    if (ttisnil(tv)) {
+      if (!CheckAndSetVRegType(r, JV_OPT_TABLE)) return false;
+      EntryGuard g{};
+      g.kind = JG_REG_OPT_TABLE;
+      g.vreg = (uint8_t)r;
+      g.luaRegOrUv = (uint8_t)r;
+      if (!AddGuard(g)) return false;
+      curLiveMask |= (1u << r);
+      entryLoadedMask |= (1u << r);
+      regs[r] = {};
+      regs[r].kind = RS_VREG;
+      regs[r].valType = JV_OPT_TABLE;
       regs[r].vreg = (uint8_t)r;
       return true;
     }
@@ -687,6 +824,7 @@ struct LoopBuilder {
       g.u32A = (uint32_t)rttype(tv);
       if (!AddGuard(g)) return false;
       curLiveMask |= (1u << r);
+      entryLoadedMask |= (1u << r);
       regs[r] = {};
       regs[r].kind = RS_VREG;
       regs[r].valType = JV_ZVEC3;
@@ -792,6 +930,31 @@ struct LoopBuilder {
   }
 #endif
 
+  int HoistUpvalScalarOrTable (int uvIdx) {
+    if (uvIdx < 0 || uvIdx >= 64 || uvIdx >= cl->p->sizeupvalues || hasAnyCall)
+      return -1;
+    if (upvalScalarSlot[uvIdx] >= 0)
+      return upvalScalarSlot[uvIdx];
+    const TValue *uv = cl->upvals[uvIdx]->v;
+    ValType vt = JV_NONE;
+    GuardKind gk = JG_REG_I64;
+    if (ttisinteger(uv)) { vt = JV_I64; gk = JG_UPVAL_I64; }
+    else if (ttisfloat(uv)) { vt = JV_F64; gk = JG_UPVAL_F64; }
+    else if (ttisboolean(uv)) { vt = JV_BOOL; gk = JG_UPVAL_BOOL; }
+    else if (ttistable(uv)) { vt = JV_TABLE; gk = JG_UPVAL_TABLE; }
+    else return -1;
+    int v = AllocTempVReg(vt);
+    if (v < 0) return -1;
+    EntryGuard g{};
+    g.kind = gk;
+    g.vreg = (uint8_t)v;
+    g.luaRegOrUv = (uint8_t)uvIdx;
+    g.ptrA = NULL;
+    if (!AddGuard(g)) return -1;
+    upvalScalarSlot[uvIdx] = v;
+    return v;
+  }
+
   static bool DecodeConstant (const TValue *kv, RegAbs &out) {
     out = {};
     if (ttisinteger(kv)) {
@@ -803,6 +966,15 @@ struct LoopBuilder {
       out.kind = RS_IMM_F64;
       out.valType = JV_F64;
       out.immF64 = fltvalue(kv);
+    }
+    else if (ttisboolean(kv)) {
+      out.kind = RS_IMM_BOOL;
+      out.valType = JV_BOOL;
+      out.immI64 = bvalue(kv) ? 1 : 0;
+    }
+    else if (ttisnil(kv)) {
+      out.kind = RS_IMM_NIL;
+      out.valType = JV_NONE;
     }
     else if (ttisshrstring(kv)) {
       out.kind = RS_IMM_STR;
@@ -1008,8 +1180,10 @@ struct LoopBuilder {
   bool EmitArithmetic (Instruction inst, int pc) {
     const OpCode op = GET_OPCODE(inst);
     const int dst = GETARG_A(inst), b = GETARG_B(inst), c = GETARG_C(inst);
-    const bool unary = op == OP_UNM;
-    const bool division = op == OP_IDIV || op == OP_MOD;
+    const bool unary = (op == OP_UNM || op == OP_BNOT);
+    const bool division = (op == OP_IDIV || op == OP_MOD);
+    const bool bitwise = (op == OP_BAND || op == OP_BOR || op == OP_BXOR ||
+                          op == OP_SHL || op == OP_SHR || op == OP_BNOT);
     RegAbs lhs, rhs{};
     if (!ResolveRK(b, lhs) || (!unary && !ResolveRK(c, rhs))) return false;
     NoteRegReadAtPc(pc, b);
@@ -1024,51 +1198,77 @@ struct LoopBuilder {
     if (type == JV_ZVEC3) {
       if (lhs.kind != RS_VREG || (!unary && (rhs.kind != RS_VREG ||
           rhs.valType != JV_ZVEC3 || lhs.fullTt != rhs.fullTt))) return false;
-      if (op != OP_ADD && op != OP_SUB && !unary) return false;
+      if (op != OP_ADD && op != OP_SUB && op != OP_UNM) return false;
       tag = lhs.fullTt;
-      unsigned int flag = unary ? ZLUA_VTYPE_COMP_NEG :
+      unsigned int flag = (op == OP_UNM) ? ZLUA_VTYPE_COMP_NEG :
                           (op == OP_ADD ? ZLUA_VTYPE_COMP_ADD : ZLUA_VTYPE_COMP_SUB);
       if ((zlua_vtype_get_flags(L, tag) & flag) == 0) return false;
-      out.op = unary ? JOP_NEG_ZVEC3 : (op == OP_ADD ? JOP_ADD_ZVEC3 : JOP_SUB_ZVEC3);
+      out.op = (op == OP_UNM) ? JOP_NEG_ZVEC3 : (op == OP_ADD ? JOP_ADD_ZVEC3 : JOP_SUB_ZVEC3);
       out.srcA = lhs.vreg;
       out.srcB = rhs.vreg;
     }
     else
 #endif
     {
-      if (type != JV_I64 && type != JV_F64) return false;
-      if (!unary) {
-        if (rhs.valType != JV_I64 && rhs.valType != JV_F64) return false;
-        if (rhs.valType == JV_F64) type = JV_F64;
-      }
-      if (division && type != JV_I64) return false;  /* Float // and % stay in Lua. */
-      if (type == JV_I64 && (op == OP_ADD || op == OP_MUL) &&
-          lhs.kind == RS_IMM_I64 && rhs.kind == RS_VREG) {
-        RegAbs tmp = lhs;
-        lhs = rhs;
-        rhs = tmp;
-      }
-      if (!NumberReg(lhs, type, out.luaPc, out.srcA)) return false;
-      if (!unary) {
-        if (rhs.kind == RS_IMM_I64 || rhs.kind == RS_IMM_F64) {
-          out.srcB = kVRegImm;
-          if (type == JV_I64) out.immI64 = rhs.immI64;
-          else out.immF64 = rhs.kind == RS_IMM_I64 ? (double)rhs.immI64 : rhs.immF64;
+      if (bitwise) {
+        if (lhs.valType != JV_I64 || (!unary && rhs.valType != JV_I64)) return false;
+        type = JV_I64;
+        if ((op == OP_BAND || op == OP_BOR || op == OP_BXOR) &&
+            lhs.kind == RS_IMM_I64 && rhs.kind == RS_VREG) {
+          RegAbs tmp = lhs; lhs = rhs; rhs = tmp;
         }
-        else if (!NumberReg(rhs, type, out.luaPc, out.srcB)) return false;
+        if (!NumberReg(lhs, JV_I64, out.luaPc, out.srcA)) return false;
+        if (!unary) {
+          if (rhs.kind == RS_IMM_I64) { out.srcB = kVRegImm; out.immI64 = rhs.immI64; }
+          else if (!NumberReg(rhs, JV_I64, out.luaPc, out.srcB)) return false;
+        }
+        switch (op) {
+          case OP_BAND: out.op = JOP_BAND_I64; break;
+          case OP_BOR:  out.op = JOP_BOR_I64;  break;
+          case OP_BXOR: out.op = JOP_BXOR_I64; break;
+          case OP_BNOT: out.op = JOP_BNOT_I64; break;
+          case OP_SHL:  out.op = JOP_SHL_I64;  break;
+          case OP_SHR:  out.op = JOP_SHR_I64;  break;
+          default: return false;
+        }
       }
-      switch (op) {
-        case OP_UNM: out.op = type == JV_I64 ? JOP_NEG_I64 : JOP_NEG_F64; break;
-        case OP_ADD: out.op = type == JV_I64 ? JOP_ADD_I64 : JOP_ADD_F64; break;
-        case OP_SUB: out.op = type == JV_I64 ? JOP_SUB_I64 : JOP_SUB_F64; break;
-        case OP_MUL: out.op = type == JV_I64 ? JOP_MUL_I64 : JOP_MUL_F64; break;
-        case OP_IDIV: out.op = JOP_IDIV_I64; break;
-        case OP_MOD: out.op = JOP_MOD_I64; break;
-        default: return false;
+      else {
+        if (type != JV_I64 && type != JV_F64) return false;
+        if (!unary) {
+          if (rhs.valType != JV_I64 && rhs.valType != JV_F64) return false;
+          if (rhs.valType == JV_F64) type = JV_F64;
+        }
+        if (op == OP_DIV) type = JV_F64; /* Lua 5.3 float division always yields double. */
+        if (division && type != JV_I64) return false;  /* Float // and % stay in Lua. */
+        if (type == JV_I64 && (op == OP_ADD || op == OP_MUL) &&
+            lhs.kind == RS_IMM_I64 && rhs.kind == RS_VREG) {
+          RegAbs tmp = lhs;
+          lhs = rhs;
+          rhs = tmp;
+        }
+        if (!NumberReg(lhs, type, out.luaPc, out.srcA)) return false;
+        if (!unary) {
+          if (rhs.kind == RS_IMM_I64 || rhs.kind == RS_IMM_F64) {
+            out.srcB = kVRegImm;
+            if (type == JV_I64) out.immI64 = rhs.immI64;
+            else out.immF64 = rhs.kind == RS_IMM_I64 ? (double)rhs.immI64 : rhs.immF64;
+          }
+          else if (!NumberReg(rhs, type, out.luaPc, out.srcB)) return false;
+        }
+        switch (op) {
+          case OP_UNM: out.op = type == JV_I64 ? JOP_NEG_I64 : JOP_NEG_F64; break;
+          case OP_ADD: out.op = type == JV_I64 ? JOP_ADD_I64 : JOP_ADD_F64; break;
+          case OP_SUB: out.op = type == JV_I64 ? JOP_SUB_I64 : JOP_SUB_F64; break;
+          case OP_MUL: out.op = type == JV_I64 ? JOP_MUL_I64 : JOP_MUL_F64; break;
+          case OP_DIV: out.op = JOP_DIV_F64; break;
+          case OP_IDIV: out.op = JOP_IDIV_I64; break;
+          case OP_MOD: out.op = JOP_MOD_I64; break;
+          default: return false;
+        }
+        if (division && out.PlanDivision().CanFail() &&
+            (!IsRegMaterializedForDeopt(b) || !IsRegMaterializedForDeopt(c)))
+          return false;
       }
-      if (division && out.PlanDivision().CanFail() &&
-          (!IsRegMaterializedForDeopt(b) || !IsRegMaterializedForDeopt(c)))
-        return false;
     }
 
     if (!CheckAndSetVRegType(dst, type, tag) || !AddOp(out)) return false;
@@ -1081,21 +1281,368 @@ struct LoopBuilder {
     return true;
   }
 
-  bool Build (int loopStartPc, int forLoopPc, int forBaseReg) {
+  static CmpKind InvertCmp (CmpKind c) {
+    switch (c) {
+      case JCMP_EQ: return JCMP_NE;
+      case JCMP_NE: return JCMP_EQ;
+      case JCMP_LT: return JCMP_GE;
+      case JCMP_GE: return JCMP_LT;
+      case JCMP_LE: return JCMP_GT;
+      case JCMP_GT: return JCMP_LE;
+      default: return JCMP_EQ;
+    }
+  }
+
+  static CmpKind SwapCmp (CmpKind c) {
+    switch (c) {
+      case JCMP_EQ: return JCMP_EQ;
+      case JCMP_NE: return JCMP_NE;
+      case JCMP_LT: return JCMP_GT;
+      case JCMP_GE: return JCMP_LE;
+      case JCMP_LE: return JCMP_GE;
+      case JCMP_GT: return JCMP_LT;
+      default: return JCMP_EQ;
+    }
+  }
+
+  /* Lower OP_EQ / OP_LT / OP_LE paired with OP_JMP at pc+1 jumping to targetPc.
+  ** Semantics (lvm.cpp): jump to targetPc iff (cmp(RKB, RKC) == (A != 0)). */
+  bool EmitCompareJump (Instruction inst, int pc, int targetPc) {
+    const OpCode op = GET_OPCODE(inst);
+    const bool expectTrue = (GETARG_A(inst) != 0);
+    const int b = GETARG_B(inst), c = GETARG_C(inst);
+    RegAbs lhs, rhs;
+    if (!ResolveRK(b, lhs) || !ResolveRK(c, rhs)) return false;
+    NoteRegReadAtPc(pc, b);
+    NoteRegReadAtPc(pc, c);
+
+    /* OP_EQ against nil: never invokes __eq metamethod in Lua 5.3! */
+    if (op == OP_EQ && (lhs.kind == RS_IMM_NIL || rhs.kind == RS_IMM_NIL)) {
+      const RegAbs &other = (lhs.kind == RS_IMM_NIL) ? rhs : lhs;
+      if (other.kind == RS_IMM_NIL) {
+        if (expectTrue) {
+          IROp j{}; j.op = JOP_JMP; j.dst = 0xFF; j.luaPc = j.deoptRestartPc = (uint32_t)pc; j.u32A = (uint32_t)targetPc;
+          if (!AddOp(j)) return false;
+          PropagateEdge(targetPc, curLiveMask);
+        }
+        return true;
+      }
+      if (other.kind == RS_VREG && other.valType == JV_OPT_TABLE) {
+        IROp j{};
+        j.op = JOP_TEST_NZ_JMP;
+        j.dst = 0xFF;
+        j.srcA = other.vreg;
+        j.luaPc = j.deoptRestartPc = (uint32_t)pc;
+        j.u32A = (uint32_t)targetPc;
+        /* equal to nil <=> ptr == 0; jump if (ptr==0) == expectTrue <=> (ptr!=0) == !expectTrue */
+        j.u32B = expectTrue ? 0u : 1u;
+        if (!AddOp(j)) return false;
+        PropagateEdge(targetPc, curLiveMask);
+        return true;
+      }
+      if (other.valType == JV_I64 || other.valType == JV_F64 || other.valType == JV_BOOL ||
+          other.valType == JV_TABLE || other.valType == JV_PTR || other.valType == JV_ZVEC3) {
+        /* Guaranteed non-nil! */
+        if (!expectTrue) {
+          IROp j{}; j.op = JOP_JMP; j.dst = 0xFF; j.luaPc = j.deoptRestartPc = (uint32_t)pc; j.u32A = (uint32_t)targetPc;
+          if (!AddOp(j)) return false;
+          PropagateEdge(targetPc, curLiveMask);
+        }
+        return true;
+      }
+      return false;
+    }
+
+    /* OP_EQ on booleans */
+    if (op == OP_EQ && lhs.valType == JV_BOOL && rhs.valType == JV_BOOL) {
+      if (lhs.kind == RS_IMM_BOOL && rhs.kind == RS_VREG) {
+        RegAbs tmp = lhs; lhs = rhs; rhs = tmp;
+      }
+      if (lhs.kind == RS_IMM_BOOL && rhs.kind == RS_IMM_BOOL) {
+        bool eq = ((lhs.immI64 != 0) == (rhs.immI64 != 0));
+        if (eq == expectTrue) {
+          IROp j{}; j.op = JOP_JMP; j.dst = 0xFF; j.luaPc = j.deoptRestartPc = (uint32_t)pc; j.u32A = (uint32_t)targetPc;
+          if (!AddOp(j)) return false;
+          PropagateEdge(targetPc, curLiveMask);
+        }
+        return true;
+      }
+      IROp j{};
+      j.op = JOP_CMP_I64_JMP;
+      j.dst = 0xFF;
+      j.srcA = lhs.vreg;
+      if (rhs.kind == RS_IMM_BOOL) { j.srcB = kVRegImm; j.immI64 = rhs.immI64 ? 1 : 0; }
+      else { j.srcB = rhs.vreg; }
+      j.luaPc = j.deoptRestartPc = (uint32_t)pc;
+      j.u32A = (uint32_t)targetPc;
+      j.u32B = (uint32_t)(expectTrue ? JCMP_EQ : JCMP_NE);
+      if (!AddOp(j)) return false;
+      PropagateEdge(targetPc, curLiveMask);
+      return true;
+    }
+
+    /* Numeric comparisons (I64 / F64, including exact int<->float constant cases) */
+    if ((lhs.valType != JV_I64 && lhs.valType != JV_F64) ||
+        (rhs.valType != JV_I64 && rhs.valType != JV_F64))
+      return false;
+
+    ValType cmpType = JV_I64;
+    if (lhs.valType == JV_F64 || rhs.valType == JV_F64) {
+      if (lhs.valType == JV_I64 && rhs.valType == JV_F64) {
+        int64_t exactI = 0;
+        if (rhs.kind == RS_IMM_F64 && ExactDoubleInInt(rhs.immF64, exactI)) {
+          rhs.kind = RS_IMM_I64; rhs.valType = JV_I64; rhs.immI64 = exactI;
+          cmpType = JV_I64;
+        }
+        else if (lhs.kind == RS_IMM_I64 && ExactIntInDouble(lhs.immI64)) {
+          lhs.kind = RS_IMM_F64; lhs.valType = JV_F64; lhs.immF64 = (double)lhs.immI64;
+          cmpType = JV_F64;
+        }
+        else return false; /* Preserve exact Lua 5.3 LTintfloat/LEintfloat precision! */
+      }
+      else if (lhs.valType == JV_F64 && rhs.valType == JV_I64) {
+        int64_t exactI = 0;
+        if (lhs.kind == RS_IMM_F64 && ExactDoubleInInt(lhs.immF64, exactI)) {
+          lhs.kind = RS_IMM_I64; lhs.valType = JV_I64; lhs.immI64 = exactI;
+          cmpType = JV_I64;
+        }
+        else if (rhs.kind == RS_IMM_I64 && ExactIntInDouble(rhs.immI64)) {
+          rhs.kind = RS_IMM_F64; rhs.valType = JV_F64; rhs.immF64 = (double)rhs.immI64;
+          cmpType = JV_F64;
+        }
+        else return false;
+      }
+      else {
+        cmpType = JV_F64;
+      }
+    }
+
+    if (cmpType == JV_I64) {
+      CmpKind ck = (op == OP_EQ) ? JCMP_EQ : (op == OP_LT ? JCMP_LT : JCMP_LE);
+      if (!expectTrue) ck = InvertCmp(ck);
+      if (lhs.kind == RS_IMM_I64 && rhs.kind == RS_VREG) {
+        RegAbs tmp = lhs; lhs = rhs; rhs = tmp;
+        ck = SwapCmp(ck);
+      }
+      IROp j{};
+      j.op = JOP_CMP_I64_JMP;
+      j.dst = 0xFF;
+      j.luaPc = j.deoptRestartPc = (uint32_t)pc;
+      if (!NumberReg(lhs, JV_I64, j.luaPc, j.srcA)) return false;
+      if (rhs.kind == RS_IMM_I64) { j.srcB = kVRegImm; j.immI64 = rhs.immI64; }
+      else if (!NumberReg(rhs, JV_I64, j.luaPc, j.srcB)) return false;
+      j.u32A = (uint32_t)targetPc;
+      j.u32B = (uint32_t)ck;
+      if (!AddOp(j)) return false;
+      PropagateEdge(targetPc, curLiveMask);
+      return true;
+    }
+
+    /* IEEE-754 NaN-exact F64 comparison:
+    ** Encode exact Lua op + expectTrue in u32B:
+    **   0: EQ==true, 1: EQ==false, 2: LT==true, 3: LT==false, 4: LE==true, 5: LE==false.
+    ** Do NOT swap LT/LE when !expectTrue because !(a < b) != (a >= b) on NaN! */
+    uint32_t fMode = 0;
+    if (op == OP_EQ) fMode = expectTrue ? 0u : 1u;
+    else if (op == OP_LT) fMode = expectTrue ? 2u : 3u;
+    else fMode = expectTrue ? 4u : 5u;
+
+    IROp j{};
+    j.op = JOP_CMP_F64_JMP;
+    j.dst = 0xFF;
+    j.luaPc = j.deoptRestartPc = (uint32_t)pc;
+    if (!NumberReg(lhs, JV_F64, j.luaPc, j.srcA)) return false;
+    if (rhs.kind == RS_IMM_F64) { j.srcB = kVRegImm; j.immF64 = rhs.immF64; }
+    else if (!NumberReg(rhs, JV_F64, j.luaPc, j.srcB)) return false;
+    j.u32A = (uint32_t)targetPc;
+    j.u32B = fMode;
+    if (!AddOp(j)) return false;
+    PropagateEdge(targetPc, curLiveMask);
+    return true;
+  }
+
+  bool EmitLuaArrGet (int dst, int rb, const RegAbs &tbl, int rkc, const RegAbs &key, const ZLuaICSlot *ic, int pc) {
+    if (tbl.kind != RS_VREG || (tbl.valType != JV_TABLE && tbl.valType != JV_OPT_TABLE))
+      return false;
+    if (key.valType != JV_I64) return false;
+    if (!IsRegMaterializedForDeopt(rb) || !IsRegMaterializedForDeopt(rkc))
+      return false;
+    int32_t expectedTt = LUA_TNIL;
+    bool allowNil = false;
+    const uint32_t curEpoch = ir->compiledEpoch;
+    if (ic->epoch == curEpoch && ic->kind == ZLUA_IC_LUA_ARR_FEEDBACK && (ic->flags & 2u) == 0 && ic->u32B != LUA_TNIL) {
+      expectedTt = (int32_t)ic->u32B;
+      allowNil = ((ic->flags & 1u) != 0) && (expectedTt == ctb(LUA_TTABLE));
+    }
+    else if (tbl.ptr != NULL) {
+      const Table *h = (const Table *)tbl.ptr;
+      if (h->sizearray > 0 && h->array != NULL) {
+        lua_Integer sampleIdx = 1;
+        if (key.kind == RS_IMM_I64) sampleIdx = key.immI64;
+        else if (key.kind == RS_VREG && key.vreg == kVRegLoopIdx && ir->loopKind == LOOP_INT_FOR)
+          sampleIdx = ivalue(base + ir->forBaseReg);
+        if ((lua_Unsigned)sampleIdx - 1u < (lua_Unsigned)h->sizearray && !ttisnil(&h->array[sampleIdx - 1]))
+          expectedTt = rttype(&h->array[sampleIdx - 1]);
+        else if (!ttisnil(&h->array[0]))
+          expectedTt = rttype(&h->array[0]);
+      }
+    }
+    ValType vt = ValTypeFromLuaTt(expectedTt, allowNil);
+    if (vt == JV_NONE) return false;
+    if (!CheckAndSetVRegType(dst, vt)) return false;
+    IROp iop{};
+    iop.op = JOP_LUA_ARR_GET;
+    iop.dst = (uint8_t)dst;
+    iop.srcA = tbl.vreg;
+    if (key.kind == RS_IMM_I64) { iop.srcB = kVRegImm; iop.immI64 = key.immI64; }
+    else iop.srcB = key.vreg;
+    iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+    iop.u32A = (uint32_t)expectedTt;
+    iop.u32B = (allowNil ? 1u : 0u) | (tbl.valType == JV_OPT_TABLE ? 2u : 0u);
+    if (!AddOp(iop)) return false;
+    regs[dst] = {};
+    regs[dst].kind = RS_VREG;
+    regs[dst].valType = vt;
+    regs[dst].vreg = (uint8_t)dst;
+    regs[dst].originPc = (uint32_t)pc;
+    return true;
+  }
+
+  bool EmitLuaArrSet (int ra, const RegAbs &tbl, int rkb, const RegAbs &key, int rkc, const RegAbs &val, int pc) {
+    if (tbl.kind != RS_VREG || (tbl.valType != JV_TABLE && tbl.valType != JV_OPT_TABLE))
+      return false;
+    if (key.valType != JV_I64) return false;
+    if (val.valType != JV_I64 && val.valType != JV_F64 && val.valType != JV_BOOL)
+      return false;
+    if (!IsRegMaterializedForDeopt(ra) || !IsRegMaterializedForDeopt(rkb) || !IsRegMaterializedForDeopt(rkc))
+      return false;
+    IROp iop{};
+    iop.op = JOP_LUA_ARR_SET;
+    iop.dst = 0xFF;
+    iop.srcA = tbl.vreg;
+    if (key.kind == RS_IMM_I64) { iop.srcB = kVRegImm; iop.immI64 = key.immI64; }
+    else iop.srcB = key.vreg;
+    if (val.valType == JV_I64) {
+      iop.u32A = LUA_TNUMINT;
+      if (val.kind == RS_IMM_I64) { iop.srcC = kVRegImm; iop.immI64B = val.immI64; }
+      else iop.srcC = val.vreg;
+    }
+    else if (val.valType == JV_F64) {
+      iop.u32A = LUA_TNUMFLT;
+      if (val.kind == RS_IMM_F64) { iop.srcC = kVRegImm; iop.immF64 = val.immF64; }
+      else iop.srcC = val.vreg;
+    }
+    else {
+      iop.u32A = LUA_TBOOLEAN;
+      if (val.kind == RS_IMM_BOOL) { iop.srcC = kVRegImm; iop.immI64B = val.immI64 ? 1 : 0; }
+      else iop.srcC = val.vreg;
+    }
+    iop.u32B = (tbl.valType == JV_OPT_TABLE ? 2u : 0u);
+    iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+    return AddOp(iop);
+  }
+
+  bool EmitLuaTableHintGet (int dst, int rb, const RegAbs &tbl, const RegAbs &key,
+                            uint32_t nodeIdx, int32_t expectedTt, int pc) {
+    if (nodeIdx >= (1u << 26)) return false;
+    if (tbl.kind != RS_VREG || (tbl.valType != JV_TABLE && tbl.valType != JV_OPT_TABLE))
+      return false;
+    if (key.kind != RS_IMM_STR || key.ptr == NULL) return false;
+    if (!IsRegMaterializedForDeopt(rb)) return false;
+    ValType vt = ValTypeFromLuaTt(expectedTt, false);
+    if (vt == JV_NONE) return false;
+    if (!CheckAndSetVRegType(dst, vt)) return false;
+    IROp iop{};
+    iop.op = JOP_LUA_HINT_GET;
+    iop.dst = (uint8_t)dst;
+    iop.srcA = tbl.vreg;
+    iop.ptrA = key.ptr; /* p->k rooted TString* */
+    iop.u32A = nodeIdx * (uint32_t)sizeof(Node);
+    iop.u32B = MinLsizenodeFor(nodeIdx);
+    iop.u32C = (uint32_t)expectedTt;
+    iop.indexIsList = (tbl.valType == JV_OPT_TABLE);
+    iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+    if (!AddOp(iop)) return false;
+    regs[dst] = {};
+    regs[dst].kind = RS_VREG;
+    regs[dst].valType = vt;
+    regs[dst].vreg = (uint8_t)dst;
+    regs[dst].originPc = (uint32_t)pc;
+    return true;
+  }
+
+  bool EmitLuaTableHintSet (int ra, const RegAbs &tbl, const RegAbs &key, int rkc, const RegAbs &val,
+                            uint32_t nodeIdx, int pc) {
+    if (nodeIdx >= (1u << 26)) return false;
+    if (tbl.kind != RS_VREG || (tbl.valType != JV_TABLE && tbl.valType != JV_OPT_TABLE))
+      return false;
+    if (key.kind != RS_IMM_STR || key.ptr == NULL) return false;
+    if (val.valType != JV_I64 && val.valType != JV_F64 && val.valType != JV_BOOL)
+      return false;
+    if (!IsRegMaterializedForDeopt(ra) || !IsRegMaterializedForDeopt(rkc))
+      return false;
+    IROp iop{};
+    iop.op = JOP_LUA_HINT_SET;
+    iop.dst = 0xFF;
+    iop.srcA = tbl.vreg;
+    iop.ptrA = key.ptr;
+    iop.u32A = nodeIdx * (uint32_t)sizeof(Node);
+    iop.u32B = MinLsizenodeFor(nodeIdx);
+    iop.indexIsList = (tbl.valType == JV_OPT_TABLE);
+    if (val.valType == JV_I64) {
+      iop.u32C = LUA_TNUMINT;
+      if (val.kind == RS_IMM_I64) { iop.srcB = kVRegImm; iop.immI64 = val.immI64; }
+      else iop.srcB = val.vreg;
+    }
+    else if (val.valType == JV_F64) {
+      iop.u32C = LUA_TNUMFLT;
+      if (val.kind == RS_IMM_F64) { iop.srcB = kVRegImm; iop.immF64 = val.immF64; }
+      else iop.srcB = val.vreg;
+    }
+    else {
+      iop.u32C = LUA_TBOOLEAN;
+      if (val.kind == RS_IMM_BOOL) { iop.srcB = kVRegImm; iop.immI64 = val.immI64 ? 1 : 0; }
+      else iop.srcB = val.vreg;
+    }
+    iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+    return AddOp(iop);
+  }
+
+  bool Build (int loopStartPc, int forLoopPc, int forBaseReg, LoopKind kind = LOOP_INT_FOR) {
+    failOp = 63;
+    const int loopEndPc = (kind == LOOP_IPAIRS) ? (forLoopPc - 1) : forLoopPc;
     /* Bounds-check PCs and maxstacksize BEFORE touching any fixed-size arrays! */
-    if (p == NULL || loopStartPc < 0 || loopStartPc >= forLoopPc || forLoopPc >= p->sizecode)
-      return false;
-    if (forLoopPc - loopStartPc > kMaxLoopBytecodes)
-      return false;
-    if (forBaseReg < 0 || p->maxstacksize <= forBaseReg + 3 || p->maxstacksize > kMaxVRegs - 6)
-      return false;
+    if (p == NULL || loopStartPc < 0 || loopStartPc >= loopEndPc || forLoopPc >= p->sizecode)
+      return Fail(63);
+    if (loopEndPc - loopStartPc > kMaxLoopBytecodes)
+      return Fail(63);
+    int tempBase = forBaseReg + 4;
+    uint8_t ipairsNvars = 0;
+    int32_t ipairsValTt = LUA_TNIL;
+    if (kind == LOOP_IPAIRS) {
+      if (forLoopPc <= 0) return Fail(63);
+      Instruction callInst = p->code[loopEndPc];
+      if (GET_OPCODE(callInst) != OP_TFORCALL) return Fail(63);
+      forBaseReg = GETARG_A(callInst);
+      if (GETARG_A(p->code[forLoopPc]) != forBaseReg + 2) return Fail(63);
+      int nv = GETARG_C(callInst);
+      if (nv < 1 || nv > 2) return Fail(OP_TFORLOOP);
+      ipairsNvars = (uint8_t)nv;
+      tempBase = forBaseReg + 3 + nv;
+    }
+    if (forBaseReg < 0 || p->maxstacksize < tempBase || p->maxstacksize > kMaxVRegs - 5)
+      return Fail(63);
 
     const uint32_t curEpoch = G(L)->zlua_ic_epoch;
     memset(ir, 0, sizeof(*ir));
     ir->code = p->code;
+    ir->loopKind = kind;
+    ir->ipairsNvars = ipairsNvars;
     ir->loopStartPc = loopStartPc;
+    ir->loopEndPc = loopEndPc;
     ir->forLoopPc = forLoopPc;
     ir->forBaseReg = forBaseReg;
+    ir->loopTempBase = tempBase;
     ir->maxLuaReg = p->maxstacksize;
     ir->numVRegs = ir->maxLuaReg;
     ir->compiledEpoch = curEpoch;
@@ -1108,54 +1655,160 @@ struct LoopBuilder {
       upvalObjMt[i] = NULL;
       upvalVecSlot[i] = -1;
       upvalTblPtr[i] = NULL;
+      upvalScalarSlot[i] = -1;
     }
     curLiveMask = 0;
+    entryLoadedMask = 0;
     writtenMask = 0;
     funcRefMask = 0;
     lastSideEffectPc = -1;
     lastDeoptPc = -1;
+    hasAnyCall = false;
+    hasTableWrites = false;
     for (int i = 0; i < kMaxLoopBytecodes; ++i) {
       pcMinUnmatDep[i] = 0xFFFFFFFFu;
       pcPreLiveMask[i] = 0;
       pcWriteMask[i] = 0;
+      isPairedJmp[i] = false;
+    }
+    for (int i = 0; i < kMaxLoopBytecodes + 2; ++i) {
+      isBranchTarget[i] = false;
+      pcHasEdge[i] = false;
+      pcInLive[i] = 0;
     }
 
-    if (!ttisinteger(base + forBaseReg) || !ttisinteger(base + forBaseReg + 1) || !ttisinteger(base + forBaseReg + 2))
-      return false;
-    lua_Integer step = ivalue(base + forBaseReg + 2);
-    if (step == 0)
-      return false;
-    ir->stepSign = (step > 0) ? 1 : -1;
+    if (kind == LOOP_INT_FOR) {
+      if (ttisinteger(base + forBaseReg) && ttisinteger(base + forBaseReg + 1) && ttisinteger(base + forBaseReg + 2)) {
+        lua_Integer step = ivalue(base + forBaseReg + 2);
+        if (step == 0) return Fail(OP_FORLOOP);
+        ir->stepSign = (step > 0) ? 1 : -1;
+      }
+      else if (ttisfloat(base + forBaseReg) && ttisfloat(base + forBaseReg + 1) && ttisfloat(base + forBaseReg + 2)) {
+        lua_Number step = fltvalue(base + forBaseReg + 2);
+        if (!(step > 0.0 || step < 0.0)) return Fail(OP_FORLOOP); /* rejects 0.0 and NaN */
+        ir->loopKind = LOOP_FLOAT_FOR;
+        ir->stepSign = (step > 0.0) ? 1 : -1;
+      }
+      else {
+        return Fail(OP_FORLOOP);
+      }
+    }
+    else if (kind == LOOP_IPAIRS) {
+      const TValue *fn = base + forBaseReg;
+      const TValue *st = base + forBaseReg + 1;
+      const TValue *ctrl = base + forBaseReg + 2;
+      const TValue *iv = base + forBaseReg + 3;
+      lua_CFunction aux = zlua_ipairsaux_fn();
+      if (!ttislcf(fn) || fvalue(fn) != aux) return Fail(OP_TFORLOOP);
+      if (!ttistable(st) || hvalue(st)->metatable != NULL) return Fail(OP_TFORLOOP);
+      if (!ttisinteger(ctrl) || !ttisinteger(iv) || ivalue(ctrl) < 1 || ivalue(ctrl) != ivalue(iv))
+        return Fail(OP_TFORLOOP);
+      ir->ipairsAuxPtr = (const void *)(uintptr_t)aux;
+      ir->stepSign = 1;
+      if (ipairsNvars == 2) {
+        const TValue *vv = base + forBaseReg + 4;
+        ipairsValTt = rttype(vv);
+        ValType vvt = ValTypeFromLuaTt(ipairsValTt, false);
+        if (vvt == JV_NONE) return Fail(OP_TFORLOOP);
+        ir->ipairsValTt = ipairsValTt;
+        if (!CheckAndSetVRegType(forBaseReg + 4, vvt)) return Fail(OP_TFORLOOP);
+        curLiveMask |= (1u << (forBaseReg + 4));
+        entryLoadedMask |= (1u << (forBaseReg + 4));
+        regs[forBaseReg + 4] = {};
+        regs[forBaseReg + 4].kind = RS_VREG;
+        regs[forBaseReg + 4].valType = vvt;
+        regs[forBaseReg + 4].vreg = (uint8_t)(forBaseReg + 4);
+      }
+    }
 
-    /* Pre-scan: ensure no branches, calls to arbitrary Lua functions, or inner-closure captures of modified regs. */
+    /* Pre-scan: validate supported opcodes, forward-only branches, and inner-closure upvalue safety. */
     uint32_t preWriteMask = 0;
-    bool hasAnyCall = false;
-    for (int pc = loopStartPc; pc < forLoopPc; ++pc) {
+    bool hasBranch = false;
+    for (int pc = loopStartPc; pc < loopEndPc; ++pc) {
+      if (isPairedJmp[pc - loopStartPc]) continue;
       Instruction inst = p->code[pc];
       OpCode op = GET_OPCODE(inst);
       int a = GETARG_A(inst);
       switch (op) {
         case OP_MOVE: case OP_LOADK: case OP_GETUPVAL:
         case OP_GETTABUP: case OP_GETTABLE:
-        case OP_ADD: case OP_SUB: case OP_MUL: case OP_IDIV: case OP_MOD: case OP_UNM:
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_IDIV: case OP_MOD: case OP_UNM:
+        case OP_BAND: case OP_BOR: case OP_BXOR: case OP_SHL: case OP_SHR: case OP_BNOT:
+        case OP_NOT:
           if (a < 32) preWriteMask |= (1u << a);
           break;
+        case OP_LOADBOOL:
+          if (a < 32) preWriteMask |= (1u << a);
+          if (GETARG_C(inst) != 0) {
+            int tgt = pc + 2;
+            if (tgt > loopEndPc) return Fail(OP_LOADBOOL);
+            isBranchTarget[tgt - loopStartPc] = true;
+            hasBranch = true;
+          }
+          break;
+        case OP_LOADNIL: {
+          int b = GETARG_B(inst);
+          if (a + b >= ir->maxLuaReg) return Fail(OP_LOADNIL);
+          for (int r = a; r <= a + b; ++r)
+            if (r < 32) preWriteMask |= (1u << r);
+          break;
+        }
         case OP_SELF:
           if (a < 32) preWriteMask |= (1u << a);
           if (a + 1 < 32) preWriteMask |= (1u << (a + 1));
           break;
         case OP_SETTABUP: case OP_SETTABLE:
+          hasTableWrites = true;
           break;
         case OP_CALL:
           hasAnyCall = true;
-          if (GETARG_B(inst) == 0) return false;
-          if (GETARG_C(inst) < 1 || GETARG_C(inst) > 2) return false; /* 0 or 1 result only; reject MULTRET (0) */
+          if (GETARG_B(inst) == 0) return Fail(OP_CALL);
+          if (GETARG_C(inst) < 1 || GETARG_C(inst) > 2) return Fail(OP_CALL);
           if (GETARG_C(inst) == 2 && a < 32) preWriteMask |= (1u << a);
           break;
+        case OP_JMP: {
+          if (GETARG_A(inst) != 0) return Fail(OP_JMP); /* rejects open-upval close */
+          int raw = (pc + 1) + GETARG_sBx(inst);
+          int tgt = raw;
+          if (ir->loopKind == LOOP_IPAIRS) {
+            if (raw == forLoopPc + 1) tgt = loopEndPc + 1; /* normalize ipairs break -> lblBreakExit */
+            else if (raw == loopEndPc + 1) return Fail(OP_JMP); /* cannot jump straight onto OP_TFORLOOP */
+          }
+          if (tgt <= pc || tgt > loopEndPc + 1) return Fail(OP_JMP);
+          isBranchTarget[tgt - loopStartPc] = true;
+          hasBranch = true;
+          break;
+        }
+        case OP_EQ: case OP_LT: case OP_LE: case OP_TEST: case OP_TESTSET: {
+          if (op == OP_TESTSET && a < 32) preWriteMask |= (1u << a);
+          if (pc + 1 >= loopEndPc) return Fail(op);
+          Instruction jInst = p->code[pc + 1];
+          if (GET_OPCODE(jInst) != OP_JMP || GETARG_A(jInst) != 0) return Fail(op);
+          int raw = (pc + 2) + GETARG_sBx(jInst);
+          int tgt = raw;
+          if (ir->loopKind == LOOP_IPAIRS) {
+            if (raw == forLoopPc + 1) tgt = loopEndPc + 1;
+            else if (raw == loopEndPc + 1) return Fail(op);
+          }
+          if (tgt <= pc + 1 || tgt > loopEndPc + 1) return Fail(op);
+          isPairedJmp[pc + 1 - loopStartPc] = true;
+          isBranchTarget[tgt - loopStartPc] = true;
+          if (op == OP_TESTSET) {
+            if (pc + 2 > loopEndPc) return Fail(op);
+            isBranchTarget[(pc + 2) - loopStartPc] = true;
+          }
+          hasBranch = true;
+          break;
+        }
         default:
-          return false;
+          return Fail(op);
       }
     }
+    /* Reject if any branch target lands inside a paired OP_JMP slot. */
+    for (int i = 0; i < loopEndPc - loopStartPc; ++i) {
+      if (isBranchTarget[i] && isPairedJmp[i]) return Fail(OP_JMP);
+    }
+    ir->hasBranch = hasBranch;
     /* Reject if any inner proto captures a register written inside this loop
     ** (or ANY outer local if the loop invokes C# calls that could invoke closures). */
     for (int pi = 0; pi < p->sizep; ++pi) {
@@ -1164,54 +1817,113 @@ struct LoopBuilder {
         if (sub->upvalues[ui].instack && sub->upvalues[ui].idx < 32) {
           uint32_t bit = 1u << sub->upvalues[ui].idx;
           if ((preWriteMask & bit) != 0)
-            return false;
+            return Fail(63);
           if (hasAnyCall && sub->upvalues[ui].idx < forBaseReg)
-            return false;
+            return Fail(63);
         }
       }
     }
-    /* Reject if loop overwrites its own control variables OR external loop index (forBase..forBase+3). */
-    if ((preWriteMask & (0xFu << forBaseReg)) != 0)
-      return false;
+    /* Reject if loop overwrites its own control variables OR loop index/value slots. */
+    const uint32_t ctrlMask = ((1u << (tempBase - forBaseReg)) - 1u) << forBaseReg;
+    if ((preWriteMask & ctrlMask) != 0)
+      return Fail(63);
 
     /* Pre-load any outer local (r < forBaseReg) that is written in the loop so even iteration-1 deopt is 100% sound. */
     for (int r = 0; r < forBaseReg; ++r) {
       if ((preWriteMask & (1u << r)) != 0) {
         if (!EnsureLuaRegLoaded(r))
-          return false;
+          return Fail(63);
+        if (regs[r].kind != RS_VREG || regs[r].valType == JV_PTR)
+          return Fail(63);
       }
     }
 
-    /* Main single-pass IR lowering over [loopStartPc .. forLoopPc - 1]. */
-    for (int pc = loopStartPc; pc < forLoopPc; ++pc) {
-      pcPreLiveMask[pc - loopStartPc] = curLiveMask;
+    /* Main single-pass IR lowering over [loopStartPc .. loopEndPc - 1]. */
+    bool fallthrough = true;
+    for (int pc = loopStartPc; pc < loopEndPc; ++pc) {
+      const int pcOff = pc - loopStartPc;
+      if (isPairedJmp[pcOff]) continue;
+
+      if (pc == loopStartPc) {
+        pcHasEdge[0] = true;
+        pcInLive[0] = curLiveMask;
+      }
+      else if (fallthrough) {
+        PropagateEdge(pc, curLiveMask);
+      }
+      if (!pcHasEdge[pcOff]) {
+        /* Skip dead instructions after an unconditional / constant-folded jump until the next reachable target. */
+        fallthrough = false;
+        continue;
+      }
+      fallthrough = true;
+
+      if (isBranchTarget[pcOff]) {
+        curLiveMask = pcInLive[pcOff] | entryLoadedMask;
+        /* Refresh register abstract state at join point: only registers live on ALL paths remain RS_VREG. */
+        for (int r = 0; r < ir->maxLuaReg; ++r) {
+          if (r == forBaseReg + 3) {
+            regs[r] = {};
+            regs[r].kind = RS_VREG;
+            regs[r].valType = (ir->loopKind == LOOP_FLOAT_FOR) ? JV_F64 : JV_I64;
+            regs[r].vreg = kVRegLoopIdx;
+          }
+          else if ((curLiveMask & (1u << r)) != 0) {
+            const void *savedPtr = ((preWriteMask & (1u << r)) == 0) ? regs[r].ptr : NULL;
+            const int32_t savedTt = ir->vregFullTt[r];
+            regs[r] = {};
+            regs[r].kind = RS_VREG;
+            regs[r].valType = ir->vregType[r];
+            regs[r].vreg = (uint8_t)r;
+            regs[r].fullTt = savedTt;
+            regs[r].ptr = savedPtr;
+            regs[r].originPc = (r < forBaseReg) ? 0u : (uint32_t)pc;
+          }
+          else if (r >= ir->forBaseReg || (preWriteMask & (1u << r)) != 0 || regs[r].literal != NULL) {
+            regs[r] = {};
+          }
+        }
+        IROp lblOp{};
+        lblOp.op = JOP_PC_LABEL;
+        lblOp.dst = 0xFF;
+        lblOp.u32A = (uint32_t)pc;
+        lblOp.luaPc = lblOp.deoptRestartPc = (uint32_t)pc;
+        if (!AddOp(lblOp)) return Fail(63);
+      }
+
+      pcPreLiveMask[pcOff] = curLiveMask;
       Instruction inst = p->code[pc];
       OpCode op = GET_OPCODE(inst);
       int a = GETARG_A(inst);
       const ZLuaICSlot *ic = icTab + pc;
-      if (a < 0 || a >= ir->maxLuaReg || !CheckNotFuncRef(a))
-        return false;
+      const bool hasDstReg = (op != OP_JMP && op != OP_EQ && op != OP_LT && op != OP_LE &&
+                              op != OP_SETTABUP && op != OP_SETTABLE && op != OP_TEST);
+      if (hasDstReg && (a < 0 || a >= ir->maxLuaReg || !CheckNotFuncRef(a)))
+        return Fail(op);
 
       if (op == OP_MOVE) {
         int b = GETARG_B(inst);
-        if (!EnsureLuaRegLoaded(b)) return false;
+        if (!EnsureLuaRegLoaded(b)) return Fail(op);
         NoteRegReadAtPc(pc, b);
         const RegAbs src = regs[b];
-        if (src.kind == RS_IMM_I64 || src.kind == RS_IMM_F64) {
-          if (a < forBaseReg) {
+        if (src.kind == RS_IMM_I64 || src.kind == RS_IMM_F64 || src.kind == RS_IMM_BOOL) {
+          if (a < forBaseReg || hasBranch) {
             IROp iop{};
             iop.dst = (uint8_t)a;
-            iop.luaPc = (uint32_t)pc;
-            iop.deoptRestartPc = (uint32_t)pc;
+            iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
             if (src.kind == RS_IMM_I64) {
-              if (!CheckAndSetVRegType(a, JV_I64)) return false;
+              if (!CheckAndSetVRegType(a, JV_I64)) return Fail(op);
               iop.op = JOP_LOAD_IMM_I64; iop.immI64 = src.immI64;
             }
-            else {
-              if (!CheckAndSetVRegType(a, JV_F64)) return false;
+            else if (src.kind == RS_IMM_F64) {
+              if (!CheckAndSetVRegType(a, JV_F64)) return Fail(op);
               iop.op = JOP_LOAD_IMM_F64; iop.immF64 = src.immF64;
             }
-            if (!AddOp(iop)) return false;
+            else {
+              if (!CheckAndSetVRegType(a, JV_BOOL)) return Fail(op);
+              iop.op = JOP_LOAD_IMM_BOOL; iop.immI64 = src.immI64 ? 1 : 0;
+            }
+            if (!AddOp(iop)) return Fail(op);
             regs[a] = {};
             regs[a].kind = RS_VREG;
             regs[a].valType = ir->vregType[a];
@@ -1220,30 +1932,41 @@ struct LoopBuilder {
           }
           else {
             regs[a] = src;
-            /* Preserve src.originPc if source register is an unmaterialized loop temp
-            ** so pre-call deopt replay cannot assume OP_MOVE alone reconstructs it. */
             if (IsRegMaterializedForDeopt(b))
               regs[a].originPc = (uint32_t)pc;
           }
           continue;
         }
+        if (src.kind == RS_IMM_NIL && (a < forBaseReg || hasBranch || ir->vregType[a] == JV_OPT_TABLE)) {
+          if (!CheckAndSetVRegType(a, JV_OPT_TABLE)) return Fail(op);
+          IROp iop{};
+          iop.op = JOP_LOAD_IMM_I64;
+          iop.dst = (uint8_t)a;
+          iop.immI64 = 0;
+          iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+          if (!AddOp(iop)) return Fail(op);
+          regs[a] = {};
+          regs[a].kind = RS_VREG;
+          regs[a].valType = JV_OPT_TABLE;
+          regs[a].vreg = (uint8_t)a;
+          regs[a].originPc = (uint32_t)pc;
+          continue;
+        }
         if (src.kind == RS_REG_FUNC_REF || src.kind == RS_CONST_TABLE || src.kind == RS_CONST_CCLOSURE ||
-            src.kind == RS_IMM_STR) {
+            src.kind == RS_IMM_STR || src.kind == RS_IMM_NIL) {
           if (a < forBaseReg)
-            return false; /* Cannot spill non-scalar values back to outer locals. */
+            return Fail(op);
           regs[a] = src;
           if (IsRegMaterializedForDeopt(b))
             regs[a].originPc = (uint32_t)pc;
           continue;
         }
         if (src.kind == RS_VREG) {
-          /* Always emit a true register move (never alias mutable vregs across OP_MOVE!). */
           if (src.valType == JV_PTR) {
             if (a < forBaseReg)
-              return false; /* Cannot spill raw Il2CppObject* back to Lua TValue. */
+              return Fail(op);
             if (src.vreg < ir->maxLuaReg && (preWriteMask & (1u << src.vreg)) != 0)
-              return false;
-            /* Immutable hoisted object pointer (outer local or upval): safe to alias for call/field arg setup. */
+              return Fail(op);
             regs[a] = src;
             if (IsRegMaterializedForDeopt(b))
               regs[a].originPc = (uint32_t)pc;
@@ -1252,72 +1975,277 @@ struct LoopBuilder {
           IROp iop{};
           iop.dst = (uint8_t)a;
           iop.srcA = src.vreg;
-          iop.luaPc = (uint32_t)pc;
-          iop.deoptRestartPc = (uint32_t)pc;
+          iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
           if (src.valType == JV_I64) {
-            if (!CheckAndSetVRegType(a, JV_I64)) return false;
+            if (!CheckAndSetVRegType(a, JV_I64)) return Fail(op);
             iop.op = JOP_MOVE_I64;
           }
           else if (src.valType == JV_F64) {
-            if (!CheckAndSetVRegType(a, JV_F64)) return false;
+            if (!CheckAndSetVRegType(a, JV_F64)) return Fail(op);
             iop.op = JOP_MOVE_F64;
           }
+          else if (src.valType == JV_BOOL) {
+            if (!CheckAndSetVRegType(a, JV_BOOL)) return Fail(op);
+            iop.op = JOP_MOVE_BOOL;
+          }
+          else if (src.valType == JV_TABLE || src.valType == JV_OPT_TABLE) {
+            ValType dstVt = (ir->vregType[a] == JV_OPT_TABLE) ? JV_OPT_TABLE : src.valType;
+            if (!CheckAndSetVRegType(a, dstVt)) return Fail(op);
+            iop.op = JOP_MOVE_TABLE;
+          }
           else if (src.valType == JV_ZVEC3) {
-            if (!CheckAndSetVRegType(a, JV_ZVEC3, src.fullTt)) return false;
+            if (!CheckAndSetVRegType(a, JV_ZVEC3, src.fullTt)) return Fail(op);
             iop.op = JOP_MOVE_ZVEC3;
           }
-          else return false;
-          if (!AddOp(iop)) return false;
+          else return Fail(op);
+          if (!AddOp(iop)) return Fail(op);
           regs[a] = {};
           regs[a].kind = RS_VREG;
           regs[a].valType = ir->vregType[a];
           regs[a].vreg = (uint8_t)a;
           regs[a].fullTt = ir->vregFullTt[a];
+          regs[a].ptr = src.ptr;
           regs[a].originPc = (uint32_t)pc;
           continue;
         }
-        return false;
+        return Fail(op);
       }
 
       if (op == OP_LOADK) {
         int bx = GETARG_Bx(inst);
-        if (bx < 0 || bx >= p->sizek) return false;
+        if (bx < 0 || bx >= p->sizek) return Fail(op);
         const TValue *kv = k + bx;
-        if (!DecodeConstant(kv, regs[a])) return false;
+        if (!DecodeConstant(kv, regs[a])) return Fail(op);
         regs[a].originPc = (uint32_t)pc;
-        if (a >= forBaseReg) regs[a].literal = kv;
-        /* If writing to an outer local (< forBaseReg), materialize into its vreg. */
-        if (a < forBaseReg) {
+        const bool nilAsOptTable = (regs[a].kind == RS_IMM_NIL) &&
+            (a < forBaseReg || (hasBranch && (preWriteMask & (1u << a)) != 0) || ir->vregType[a] == JV_OPT_TABLE);
+        const bool mustMaterialize = (a < forBaseReg) || nilAsOptTable ||
+            (hasBranch && (regs[a].kind == RS_IMM_I64 || regs[a].kind == RS_IMM_F64 || regs[a].kind == RS_IMM_BOOL));
+        if (!mustMaterialize && a >= forBaseReg) regs[a].literal = kv;
+        if (mustMaterialize) {
           IROp iop{};
           iop.dst = (uint8_t)a;
-          iop.luaPc = (uint32_t)pc;
-          iop.deoptRestartPc = (uint32_t)pc;
+          iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
           if (regs[a].kind == RS_IMM_I64) {
-            if (!CheckAndSetVRegType(a, JV_I64)) return false;
+            if (!CheckAndSetVRegType(a, JV_I64)) return Fail(op);
             iop.op = JOP_LOAD_IMM_I64; iop.immI64 = regs[a].immI64;
           }
           else if (regs[a].kind == RS_IMM_F64) {
-            if (!CheckAndSetVRegType(a, JV_F64)) return false;
+            if (!CheckAndSetVRegType(a, JV_F64)) return Fail(op);
             iop.op = JOP_LOAD_IMM_F64; iop.immF64 = regs[a].immF64;
           }
-          else return false;
-          if (!AddOp(iop)) return false;
+          else if (regs[a].kind == RS_IMM_BOOL) {
+            if (!CheckAndSetVRegType(a, JV_BOOL)) return Fail(op);
+            iop.op = JOP_LOAD_IMM_BOOL; iop.immI64 = regs[a].immI64 ? 1 : 0;
+          }
+          else if (nilAsOptTable) {
+            if (!CheckAndSetVRegType(a, JV_OPT_TABLE)) return Fail(op);
+            iop.op = JOP_LOAD_IMM_I64; iop.immI64 = 0;
+            regs[a].valType = JV_OPT_TABLE;
+          }
+          else return Fail(op);
+          if (!AddOp(iop)) return Fail(op);
           regs[a].kind = RS_VREG;
           regs[a].vreg = (uint8_t)a;
+          regs[a].literal = NULL;
         }
+        continue;
+      }
+
+      if (op == OP_LOADBOOL) {
+        int bVal = GETARG_B(inst) ? 1 : 0;
+        int skip = GETARG_C(inst);
+        if (!CheckAndSetVRegType(a, JV_BOOL)) return Fail(op);
+        IROp iop{};
+        iop.op = JOP_LOAD_IMM_BOOL;
+        iop.dst = (uint8_t)a;
+        iop.immI64 = bVal;
+        iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+        if (!AddOp(iop)) return Fail(op);
+        regs[a] = {};
+        regs[a].kind = RS_VREG;
+        regs[a].valType = JV_BOOL;
+        regs[a].vreg = (uint8_t)a;
+        regs[a].originPc = (uint32_t)pc;
+        if (skip != 0) {
+          IROp j{};
+          j.op = JOP_JMP;
+          j.dst = 0xFF;
+          j.u32A = (uint32_t)(pc + 2);
+          j.luaPc = j.deoptRestartPc = (uint32_t)pc;
+          if (!AddOp(j)) return Fail(op);
+          PropagateEdge(pc + 2, curLiveMask);
+          fallthrough = false;
+        }
+        continue;
+      }
+
+      if (op == OP_LOADNIL) {
+        int b = GETARG_B(inst);
+        for (int r = a; r <= a + b; ++r) {
+          if (!CheckNotFuncRef(r)) return Fail(op);
+          if (!CheckAndSetVRegType(r, JV_OPT_TABLE)) return Fail(op);
+          IROp iop{};
+          iop.op = JOP_LOAD_IMM_I64; /* 0 == NULL == nil in JV_OPT_TABLE */
+          iop.dst = (uint8_t)r;
+          iop.immI64 = 0;
+          iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+          if (!AddOp(iop)) return Fail(op);
+          regs[r] = {};
+          regs[r].kind = RS_VREG;
+          regs[r].valType = JV_OPT_TABLE;
+          regs[r].vreg = (uint8_t)r;
+          regs[r].originPc = (uint32_t)pc;
+        }
+        continue;
+      }
+
+      if (op == OP_NOT) {
+        int b = GETARG_B(inst);
+        if (!EnsureLuaRegLoaded(b)) return Fail(op);
+        NoteRegReadAtPc(pc, b);
+        const RegAbs src = regs[b];
+        if (!CheckAndSetVRegType(a, JV_BOOL)) return Fail(op);
+        IROp iop{};
+        iop.dst = (uint8_t)a;
+        iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+        if (src.kind == RS_VREG && (src.valType == JV_BOOL || src.valType == JV_OPT_TABLE)) {
+          iop.op = JOP_NOT_VAL;
+          iop.srcA = src.vreg;
+        }
+        else if (src.kind == RS_IMM_BOOL) {
+          iop.op = JOP_LOAD_IMM_BOOL;
+          iop.immI64 = src.immI64 ? 0 : 1;
+        }
+        else if (src.kind == RS_IMM_NIL) {
+          iop.op = JOP_LOAD_IMM_BOOL;
+          iop.immI64 = 1;
+        }
+        else if (src.valType == JV_I64 || src.valType == JV_F64 || src.valType == JV_TABLE ||
+                 src.valType == JV_PTR || src.valType == JV_ZVEC3) {
+          iop.op = JOP_LOAD_IMM_BOOL;
+          iop.immI64 = 0;
+        }
+        else return Fail(op);
+        if (!AddOp(iop)) return Fail(op);
+        regs[a] = {};
+        regs[a].kind = RS_VREG;
+        regs[a].valType = JV_BOOL;
+        regs[a].vreg = (uint8_t)a;
+        regs[a].originPc = (uint32_t)pc;
+        continue;
+      }
+
+      if (op == OP_JMP) {
+        int tgt = (pc + 1) + GETARG_sBx(inst);
+        if (ir->loopKind == LOOP_IPAIRS && tgt == forLoopPc + 1) tgt = loopEndPc + 1;
+        IROp j{};
+        j.op = JOP_JMP;
+        j.dst = 0xFF;
+        j.u32A = (uint32_t)tgt;
+        j.luaPc = j.deoptRestartPc = (uint32_t)pc;
+        if (!AddOp(j)) return Fail(op);
+        PropagateEdge(tgt, curLiveMask);
+        fallthrough = false;
+        continue;
+      }
+
+      if (op == OP_EQ || op == OP_LT || op == OP_LE) {
+        Instruction jInst = p->code[pc + 1];
+        int tgt = (pc + 2) + GETARG_sBx(jInst);
+        if (ir->loopKind == LOOP_IPAIRS && tgt == forLoopPc + 1) tgt = loopEndPc + 1;
+        if (!EmitCompareJump(inst, pc, tgt)) return Fail(op);
+        if (ir->numOps > 0 && ir->ops[ir->numOps - 1].op == JOP_JMP && ir->ops[ir->numOps - 1].luaPc == (uint32_t)pc)
+          fallthrough = false;
+        continue;
+      }
+
+      if (op == OP_TEST || op == OP_TESTSET) {
+        Instruction jInst = p->code[pc + 1];
+        int tgt = (pc + 2) + GETARG_sBx(jInst);
+        if (ir->loopKind == LOOP_IPAIRS && tgt == forLoopPc + 1) tgt = loopEndPc + 1;
+        const int testReg = (op == OP_TESTSET) ? GETARG_B(inst) : a;
+        const int cFlag = GETARG_C(inst); /* lvm.cpp: if (C ? isfalse : !isfalse) skip; else jump! */
+        if (!EnsureLuaRegLoaded(testReg)) return Fail(op);
+        NoteRegReadAtPc(pc, testReg);
+        const RegAbs val = regs[testReg];
+        const bool jumpIfTruthy = (cFlag != 0);
+
+        if (op == OP_TEST) {
+          if (val.kind == RS_VREG && (val.valType == JV_BOOL || val.valType == JV_OPT_TABLE)) {
+            IROp j{};
+            j.op = JOP_TEST_NZ_JMP;
+            j.dst = 0xFF;
+            j.srcA = val.vreg;
+            j.u32A = (uint32_t)tgt;
+            j.u32B = jumpIfTruthy ? 1u : 0u;
+            j.luaPc = j.deoptRestartPc = (uint32_t)pc;
+            if (!AddOp(j)) return Fail(op);
+            PropagateEdge(tgt, curLiveMask);
+          }
+          else if (val.kind == RS_IMM_BOOL || val.kind == RS_IMM_NIL ||
+                   val.valType == JV_I64 || val.valType == JV_F64 || val.valType == JV_TABLE ||
+                   val.valType == JV_PTR || val.valType == JV_ZVEC3) {
+            bool isTruthy = (val.kind == RS_IMM_NIL) ? false :
+                            (val.kind == RS_IMM_BOOL ? (val.immI64 != 0) : true);
+            if (isTruthy == jumpIfTruthy) {
+              IROp j{};
+              j.op = JOP_JMP;
+              j.dst = 0xFF;
+              j.u32A = (uint32_t)tgt;
+              j.luaPc = j.deoptRestartPc = (uint32_t)pc;
+              if (!AddOp(j)) return Fail(op);
+              PropagateEdge(tgt, curLiveMask);
+              fallthrough = false;
+            }
+          }
+          else return Fail(op);
+          continue;
+        }
+
+        /* OP_TESTSET: if (val truthiness != jumpIfTruthy) goto pc+2; else { R(a) = R(b); goto tgt; } */
+        if (val.kind != RS_VREG || (val.valType != JV_BOOL && val.valType != JV_OPT_TABLE))
+          return Fail(op);
+        IROp skipJ{};
+        skipJ.op = JOP_TEST_NZ_JMP;
+        skipJ.dst = 0xFF;
+        skipJ.srcA = val.vreg;
+        skipJ.u32A = (uint32_t)(pc + 2);
+        skipJ.u32B = jumpIfTruthy ? 0u : 1u; /* invert: jump to pc+2 when NOT taking OP_JMP */
+        skipJ.luaPc = skipJ.deoptRestartPc = (uint32_t)pc;
+        if (!AddOp(skipJ)) return Fail(op);
+        PropagateEdge(pc + 2, curLiveMask);
+
+        ValType mvType = (val.valType == JV_BOOL) ? JV_BOOL : JV_OPT_TABLE;
+        if (!CheckAndSetVRegType(a, mvType)) return Fail(op);
+        IROp mv{};
+        mv.op = (mvType == JV_BOOL) ? JOP_MOVE_BOOL : JOP_MOVE_TABLE;
+        mv.dst = (uint8_t)a;
+        mv.srcA = val.vreg;
+        mv.luaPc = mv.deoptRestartPc = (uint32_t)pc;
+        if (!AddOp(mv)) return Fail(op);
+
+        IROp takeJ{};
+        takeJ.op = JOP_JMP;
+        takeJ.dst = 0xFF;
+        takeJ.u32A = (uint32_t)tgt;
+        takeJ.luaPc = takeJ.deoptRestartPc = (uint32_t)pc;
+        if (!AddOp(takeJ)) return Fail(op);
+        PropagateEdge(tgt, curLiveMask);
+        fallthrough = false;
         continue;
       }
 
       if (op == OP_GETUPVAL) {
         int uvIdx = GETARG_B(inst);
-        if (uvIdx < 0 || uvIdx >= cl->p->sizeupvalues || uvIdx >= 64) return false;
+        if (uvIdx < 0 || uvIdx >= cl->p->sizeupvalues || uvIdx >= 64) return Fail(op);
         const TValue *uv = cl->upvals[uvIdx]->v;
         regs[a] = {};
         regs[a].originPc = (uint32_t)pc;
         if (ttisfulluserdata(uv) && uvalue(uv)->metatable != NULL) {
-          if (a < forBaseReg) return false; /* Cannot spill raw object ptr to outer local. */
+          if (a < forBaseReg) return Fail(op);
           int v = HoistUpvalObj(uvIdx, uvalue(uv)->metatable);
-          if (v < 0) return false;
+          if (v < 0) return Fail(op);
           regs[a].kind = RS_VREG;
           regs[a].valType = JV_PTR;
           regs[a].vreg = (uint8_t)v;
@@ -1327,16 +2255,15 @@ struct LoopBuilder {
 #if ZLUA_VM_INLINE_VEC
         if (ttis_zvec3(uv)) {
           int v = HoistUpvalVec3(uvIdx);
-          if (v < 0) return false;
-          if (a < forBaseReg) {
-            if (!CheckAndSetVRegType(a, JV_ZVEC3, rttype(uv))) return false;
+          if (v < 0) return Fail(op);
+          if (a < forBaseReg || hasBranch) {
+            if (!CheckAndSetVRegType(a, JV_ZVEC3, rttype(uv))) return Fail(op);
             IROp iop{};
             iop.op = JOP_MOVE_ZVEC3;
             iop.dst = (uint8_t)a;
             iop.srcA = (uint8_t)v;
-            iop.luaPc = (uint32_t)pc;
-            iop.deoptRestartPc = (uint32_t)pc;
-            if (!AddOp(iop)) return false;
+            iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+            if (!AddOp(iop)) return Fail(op);
             regs[a].kind = RS_VREG;
             regs[a].valType = JV_ZVEC3;
             regs[a].vreg = (uint8_t)a;
@@ -1352,78 +2279,159 @@ struct LoopBuilder {
         }
 #endif
         if (ttistable(uv)) {
-          if (a < forBaseReg) return false;
-          if (!GuardUpvalTable(uvIdx, hvalue(uv))) return false;
+          if (!hasAnyCall && hvalue(uv)->zlua_mt_kind == 0 &&
+              (hvalue(uv)->metatable == NULL || !zlua_ic_dispatchable(hvalue(uv)->metatable))) {
+            int v = HoistUpvalScalarOrTable(uvIdx);
+            if (v >= 0) {
+              if (!CheckAndSetVRegType(a, JV_TABLE)) return Fail(op);
+              IROp iop{};
+              iop.op = JOP_MOVE_TABLE;
+              iop.dst = (uint8_t)a;
+              iop.srcA = (uint8_t)v;
+              iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+              if (!AddOp(iop)) return Fail(op);
+              regs[a].kind = RS_VREG;
+              regs[a].valType = JV_TABLE;
+              regs[a].vreg = (uint8_t)a;
+              regs[a].ptr = hvalue(uv);
+              continue;
+            }
+          }
+          if (a < forBaseReg) return Fail(op);
+          if (!GuardUpvalTable(uvIdx, hvalue(uv))) return Fail(op);
           regs[a].kind = RS_CONST_TABLE;
           regs[a].ptr = hvalue(uv);
           continue;
         }
-        return false;
+        if (!hasAnyCall && (ttisinteger(uv) || ttisfloat(uv) || ttisboolean(uv))) {
+          int v = HoistUpvalScalarOrTable(uvIdx);
+          if (v < 0) return Fail(op);
+          ValType vt = ir->vregType[v];
+          if (!CheckAndSetVRegType(a, vt)) return Fail(op);
+          IROp iop{};
+          iop.op = (vt == JV_I64) ? JOP_MOVE_I64 : (vt == JV_F64 ? JOP_MOVE_F64 : JOP_MOVE_BOOL);
+          iop.dst = (uint8_t)a;
+          iop.srcA = (uint8_t)v;
+          iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+          if (!AddOp(iop)) return Fail(op);
+          regs[a].kind = RS_VREG;
+          regs[a].valType = vt;
+          regs[a].vreg = (uint8_t)a;
+          continue;
+        }
+        return Fail(op);
       }
 
       if (op == OP_GETTABUP) {
-        if (ic->epoch != curEpoch || ic->kind == ZLUA_IC_EMPTY)
-          return false;
         int uvIdx = GETARG_B(inst);
         if (uvIdx < 0 || uvIdx >= 64 || uvIdx >= cl->p->sizeupvalues)
-          return false;
+          return Fail(op);
         RegAbs key;
-        if (!ResolveRK(GETARG_C(inst), key)) return false;
+        if (!ResolveRK(GETARG_C(inst), key)) return Fail(op);
         NoteRegReadAtPc(pc, GETARG_C(inst));
 
+        /* Pure Lua upvalue dense array u[i] read (OP_GETTABUP leaves ic empty on integer keys). */
+        const TValue *uv0 = cl->upvals[uvIdx]->v;
+        if (ttistable(uv0) && hvalue(uv0)->zlua_mt_kind == 0 &&
+            (hvalue(uv0)->metatable == NULL || !zlua_ic_dispatchable(hvalue(uv0)->metatable)) &&
+            key.valType == JV_I64 && !hasAnyCall) {
+          int tv = HoistUpvalScalarOrTable(uvIdx);
+          if (tv >= 0) {
+            RegAbs utbl{};
+            utbl.kind = RS_VREG;
+            utbl.valType = JV_TABLE;
+            utbl.vreg = (uint8_t)tv;
+            utbl.ptr = hvalue(uv0);
+            if (!EmitLuaArrGet(a, ir->forBaseReg, utbl, GETARG_C(inst), key, ic, pc))
+              return Fail(op);
+            continue;
+          }
+        }
+
+        if (ic->epoch != curEpoch || ic->kind == ZLUA_IC_EMPTY)
+          return Fail(op);
+
         if (ic->kind == ZLUA_IC_LUA_TABLE_SLOT) {
-          if (a < forBaseReg) return false;
           /* Verify table identity AND shape_ver BEFORE dereferencing ic->ptrB (prevents UAF after rehash!). */
           const TValue *uv = cl->upvals[uvIdx]->v;
           if (!ttistable(uv) || hvalue(uv) != (const Table *)ic->ptrA)
-            return false;
+            return Fail(op);
           if (hvalue(uv)->zlua_shape_ver != ic->u32A)
-            return false;
+            return Fail(op);
           const TValue *sv = (const TValue *)ic->ptrB;
           if (ttisCclosure(sv) && (clCvalue(sv)->xzMethod || clCvalue(sv)->xzInvoke)) {
-            if (!GuardUpvalTable(uvIdx,ic->ptrA) || !GuardTableShape(hvalue(uv),ic->u32A))
-              return false;
-            hvalue(uv)->zlua_ic_cached |= ZLUA_WATCH_VERSION;
+            if (a < forBaseReg) return Fail(op);
+            if (!GuardUpvalTable(uvIdx, ic->ptrA) || !GuardTableShape(hvalue(uv), ic->u32A))
+              return Fail(op);
+            hvalue(uv)->zlua_ic_cached |= ZLUA_WATCH_ADDRESS | ZLUA_WATCH_VERSION;
             regs[a] = {};
             regs[a].kind = RS_CONST_CCLOSURE;
             regs[a].ptr = clCvalue(sv);
             regs[a].originPc = (uint32_t)pc;
             continue;
           }
-          if (!ttistable(sv)) return false;
-          EntryGuard g{};
-          g.kind = JG_UPVAL_TABLE_CHAIN;
-          g.vreg = 0xFF;
-          g.luaRegOrUv = (uint8_t)uvIdx;
-          g.u32A = ic->u32A; /* expected shape_ver */
-          g.ptrA = ic->ptrA; /* expected Table* */
-          g.ptrB = ic->ptrB; /* slot TValue* */
-          g.ptrC = hvalue(sv);
-          if (!AddGuard(g)) return false;
-          regs[a] = {};
-          regs[a].kind = RS_CONST_TABLE;
-          regs[a].ptr = hvalue(sv);
-          regs[a].originPc = (uint32_t)pc;
-          continue;
+          if (ttistable(sv)) {
+            if (a < forBaseReg) return Fail(op);
+            EntryGuard g{};
+            g.kind = JG_UPVAL_TABLE_CHAIN;
+            g.vreg = 0xFF;
+            g.luaRegOrUv = (uint8_t)uvIdx;
+            g.u32A = ic->u32A; /* expected shape_ver */
+            g.ptrA = ic->ptrA; /* expected Table* */
+            g.ptrB = ic->ptrB; /* slot TValue* */
+            g.ptrC = hvalue(sv);
+            if (!AddGuard(g)) return Fail(op);
+            hvalue(uv)->zlua_ic_cached |= ZLUA_WATCH_ADDRESS | ZLUA_WATCH_VERSION;
+            hvalue(sv)->zlua_ic_cached |= ZLUA_WATCH_ADDRESS;
+            regs[a] = {};
+            regs[a].kind = RS_CONST_TABLE;
+            regs[a].ptr = hvalue(sv);
+            regs[a].originPc = (uint32_t)pc;
+            continue;
+          }
+          ValType svt = ValTypeFromLuaTt(rttype(sv), false);
+          if (svt != JV_NONE) {
+            if (!GuardUpvalTable(uvIdx, ic->ptrA) || !GuardTableShape(hvalue(uv), ic->u32A))
+              return Fail(op);
+            hvalue(uv)->zlua_ic_cached |= ZLUA_WATCH_ADDRESS;
+            if (!CheckAndSetVRegType(a, svt)) return Fail(op);
+            IROp iop{};
+            iop.op = JOP_LUA_SLOT_GET;
+            iop.dst = (uint8_t)a;
+            iop.ptrA = sv;
+            iop.ptrB = ic->ptrA;
+            iop.u32A = (uint32_t)rttype(sv);
+            iop.u32B = (hasTableWrites || hasAnyCall) ? 1u : 0u;
+            iop.u32C = ic->u32A;
+            iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+            if (!AddOp(iop)) return Fail(op);
+            regs[a] = {};
+            regs[a].kind = RS_VREG;
+            regs[a].valType = svt;
+            regs[a].vreg = (uint8_t)a;
+            regs[a].originPc = (uint32_t)pc;
+            continue;
+          }
+          return Fail(op);
         }
         if (ic->kind >= ZLUA_IC_STATIC_FIELD_I32 && ic->kind <= ZLUA_IC_STATIC_FIELD_F64) {
           const Table *ht = (const Table *)ic->ptrA;
-          if (!GuardUpvalTable(uvIdx, ic->ptrA)) return false;
-          if (!GuardTableShape(ht, ic->u32A)) return false;
-          if (!EmitStaticFieldGet(a, ic, pc)) return false;
+          if (!GuardUpvalTable(uvIdx, ic->ptrA)) return Fail(op);
+          if (!GuardTableShape(ht, ic->u32A)) return Fail(op);
+          if (!EmitStaticFieldGet(a, ic, pc)) return Fail(op);
           continue;
         }
         if (ic->kind == ZLUA_IC_STATIC_METHOD) {
-          if (a < forBaseReg) return false;
+          if (a < forBaseReg) return Fail(op);
           const Table *ht = (const Table *)ic->ptrA;
           if (ht == NULL || ht->metatable == NULL || ht->metatable->zlua_mt_kind == 0)
-            return false;
-          if (!GuardUpvalTable(uvIdx, ic->ptrA)) return false;
-          if (!GuardTableShape(ht, ic->u32A)) return false;
+            return Fail(op);
+          if (!GuardUpvalTable(uvIdx, ic->ptrA)) return Fail(op);
+          if (!GuardTableShape(ht, ic->u32A)) return Fail(op);
           const TValue *mtIdx = zlua_mt_index(G(L), ht->metatable);
-          if (!ttistable(mtIdx) || !GuardTableShape(hvalue(mtIdx), ic->u32B)) return false;
+          if (!ttistable(mtIdx) || !GuardTableShape(hvalue(mtIdx), ic->u32B)) return Fail(op);
           const TValue *sv = (const TValue *)ic->ptrB;
-          if (!ttisCclosure(sv)) return false;
+          if (!ttisCclosure(sv)) return Fail(op);
           regs[a] = {};
           regs[a].kind = RS_CONST_CCLOSURE;
           regs[a].ptr = clCvalue(sv);
@@ -1433,73 +2441,173 @@ struct LoopBuilder {
         if ((ic->kind >= ZLUA_IC_OBJ_FIELD_I32 && ic->kind <= ZLUA_IC_OBJ_FIELD_F64) ||
             ic->kind == ZLUA_IC_OBJ_FIELD_ZVEC3) {
           int objVReg = HoistUpvalObj(uvIdx, ic->ptrA, ic->ptrF);
-          if (objVReg < 0) return false;
-          if (!EmitFieldGetFromObj(a, objVReg, ic, pc)) return false;
+          if (objVReg < 0) return Fail(op);
+          if (!EmitFieldGetFromObj(a, objVReg, ic, pc)) return Fail(op);
           continue;
         }
         ZLuaIndexLayout layout;
         if (zlua_ic_index_layout(ic, 0, &layout)) {
           if (!IsRegMaterializedForDeopt(GETARG_C(inst)))
-            return false;
+            return Fail(op);
           int objVReg = HoistUpvalObj(uvIdx, ic->ptrA, ic->ptrF);
-          if (objVReg < 0) return false;
-          if (!EmitIndex(a, objVReg, ic, layout, key, NULL, pc)) return false;
+          if (objVReg < 0) return Fail(op);
+          if (!EmitIndex(a, objVReg, ic, layout, key, NULL, pc)) return Fail(op);
           continue;
         }
-        return false;
+        return Fail(op);
       }
 
       if (op == OP_GETTABLE) {
-        if (ic->epoch != curEpoch || ic->kind == ZLUA_IC_EMPTY)
-          return false;
         int rb = GETARG_B(inst);
-        if (!EnsureLuaRegLoaded(rb)) return false;
+        if (!EnsureLuaRegLoaded(rb)) return Fail(op);
         const RegAbs tbl = regs[rb];
         RegAbs key;
-        if (!ResolveRK(GETARG_C(inst), key)) return false;
+        if (!ResolveRK(GETARG_C(inst), key)) return Fail(op);
         NoteRegReadAtPc(pc, rb);
         NoteRegReadAtPc(pc, GETARG_C(inst));
 
+        /* Pure Lua dense array a[i] read (does not require C# IC!). */
+        if (tbl.kind == RS_VREG && (tbl.valType == JV_TABLE || tbl.valType == JV_OPT_TABLE) &&
+            key.valType == JV_I64) {
+          if (!EmitLuaArrGet(a, rb, tbl, GETARG_C(inst), key, ic, pc)) return Fail(op);
+          continue;
+        }
+
+        if (ic->epoch != curEpoch || ic->kind == ZLUA_IC_EMPTY)
+          return Fail(op);
+
         if (ic->kind == ZLUA_IC_LUA_TABLE_SLOT) {
-          if (a < forBaseReg) return false;
-          if (tbl.kind != RS_CONST_TABLE || tbl.ptr != ic->ptrA) return false;
           /* Verify table shape_ver BEFORE dereferencing ic->ptrB (prevents UAF after rehash!). */
-          if (((const Table *)ic->ptrA)->zlua_shape_ver != ic->u32A) return false;
+          const Table *ht = (const Table *)ic->ptrA;
+          if (ht == NULL || ht->zlua_shape_ver != ic->u32A) return Fail(op);
           const TValue *sv = (const TValue *)ic->ptrB;
-          if (!ttistable(sv)) return false;
-          EntryGuard g{};
-          g.kind = JG_TABLE_SLOT_TABLE;
-          g.vreg = 0xFF;
-          g.u32A = ic->u32A;
-          g.ptrA = ic->ptrA;
-          g.ptrB = ic->ptrB;
-          g.ptrC = hvalue(sv);
-          if (!AddGuard(g)) return false;
-          regs[a] = {};
-          regs[a].kind = RS_CONST_TABLE;
-          regs[a].ptr = hvalue(sv);
-          regs[a].originPc = (uint32_t)pc;
+          if (tbl.kind == RS_CONST_TABLE && tbl.ptr == ic->ptrA) {
+            if (ttistable(sv)) {
+              if (a < forBaseReg) return Fail(op);
+              EntryGuard g{};
+              g.kind = JG_TABLE_SLOT_TABLE;
+              g.vreg = 0xFF;
+              g.u32A = ic->u32A;
+              g.ptrA = ic->ptrA;
+              g.ptrB = ic->ptrB;
+              g.ptrC = hvalue(sv);
+              if (!AddGuard(g)) return Fail(op);
+              ((Table *)ht)->zlua_ic_cached |= ZLUA_WATCH_ADDRESS | ZLUA_WATCH_VERSION;
+              hvalue(sv)->zlua_ic_cached |= ZLUA_WATCH_ADDRESS;
+              regs[a] = {};
+              regs[a].kind = RS_CONST_TABLE;
+              regs[a].ptr = hvalue(sv);
+              regs[a].originPc = (uint32_t)pc;
+              continue;
+            }
+            ValType svt = ValTypeFromLuaTt(rttype(sv), false);
+            if (svt != JV_NONE) {
+              if (!GuardTableShape(ht, ic->u32A)) return Fail(op);
+              ((Table *)ht)->zlua_ic_cached |= ZLUA_WATCH_ADDRESS;
+              if (!CheckAndSetVRegType(a, svt)) return Fail(op);
+              IROp iop{};
+              iop.op = JOP_LUA_SLOT_GET;
+              iop.dst = (uint8_t)a;
+              iop.ptrA = sv;
+              iop.ptrB = ht;
+              iop.u32A = (uint32_t)rttype(sv);
+              iop.u32B = (hasTableWrites || hasAnyCall) ? 1u : 0u;
+              iop.u32C = ic->u32A;
+              iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+              if (!AddOp(iop)) return Fail(op);
+              regs[a] = {};
+              regs[a].kind = RS_VREG;
+              regs[a].valType = svt;
+              regs[a].vreg = (uint8_t)a;
+              regs[a].originPc = (uint32_t)pc;
+              continue;
+            }
+            return Fail(op);
+          }
+          if (tbl.kind == RS_VREG && (tbl.valType == JV_TABLE || tbl.valType == JV_OPT_TABLE)) {
+            if (ttistable(sv) && a >= forBaseReg && !hasBranch && tbl.valType == JV_TABLE &&
+                tbl.ptr == ic->ptrA && !hasTableWrites && !hasAnyCall &&
+                RequireTableIdentity(tbl.vreg, ic->ptrA)) {
+              EntryGuard g{};
+              g.kind = JG_TABLE_SLOT_TABLE;
+              g.vreg = 0xFF;
+              g.u32A = ic->u32A;
+              g.ptrA = ic->ptrA;
+              g.ptrB = ic->ptrB;
+              g.ptrC = hvalue(sv);
+              if (!AddGuard(g)) return Fail(op);
+              ((Table *)ht)->zlua_ic_cached |= ZLUA_WATCH_ADDRESS | ZLUA_WATCH_VERSION;
+              hvalue(sv)->zlua_ic_cached |= ZLUA_WATCH_ADDRESS;
+              regs[a] = {};
+              regs[a].kind = RS_CONST_TABLE;
+              regs[a].ptr = hvalue(sv);
+              regs[a].originPc = (uint32_t)pc;
+              continue;
+            }
+            /* Singleton table in a Lua local/upval -> ultra-fast JOP_LUA_SLOT_GET if identity matches & no writes;
+            ** otherwise polymorphic JOP_LUA_HINT_GET! */
+            ValType svt = ValTypeFromLuaTt(rttype(sv), false);
+            if (svt != JV_NONE && tbl.valType == JV_TABLE && tbl.ptr == ic->ptrA && !hasTableWrites && !hasAnyCall &&
+                RequireTableIdentity(tbl.vreg, ic->ptrA) && GuardTableShape(ht, ic->u32A)) {
+              ((Table *)ht)->zlua_ic_cached |= ZLUA_WATCH_ADDRESS;
+              if (!CheckAndSetVRegType(a, svt)) return Fail(op);
+              IROp iop{};
+              iop.op = JOP_LUA_SLOT_GET;
+              iop.dst = (uint8_t)a;
+              iop.ptrA = sv;
+              iop.ptrB = ht;
+              iop.u32A = (uint32_t)rttype(sv);
+              iop.u32B = 0u;
+              iop.u32C = ic->u32A;
+              iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+              if (!AddOp(iop)) return Fail(op);
+              regs[a] = {};
+              regs[a].kind = RS_VREG;
+              regs[a].valType = svt;
+              regs[a].vreg = (uint8_t)a;
+              regs[a].originPc = (uint32_t)pc;
+              continue;
+            }
+            if (!isdummy(ht) && key.kind == RS_IMM_STR && ic->ptrE == key.ptr) {
+              const ptrdiff_t bo = (const char *)sv - (const char *)ht->node;
+              const uint32_t cap = (ht->zlua_ic_cached & ZLUA_WATCH_COMPACT_HASH)
+                  ? (uint32_t)(ht->lastfree - ht->node) : (uint32_t)sizenode(ht);
+              if (bo >= 0 && (size_t)bo < (size_t)cap * sizeof(Node) &&
+                  ((size_t)bo % sizeof(Node)) == offsetof(Node, i_val)) {
+                if (!EmitLuaTableHintGet(a, rb, tbl, key, (uint32_t)((size_t)bo / sizeof(Node)), rttype(sv), pc))
+                  return Fail(op);
+                continue;
+              }
+            }
+          }
+          return Fail(op);
+        }
+        if (ic->kind == ZLUA_IC_LUA_TABLE_HINT) {
+          if (key.kind != RS_IMM_STR || ic->ptrE != key.ptr) return Fail(op);
+          if (!EmitLuaTableHintGet(a, rb, tbl, key, ic->u32A, (int32_t)ic->u32B, pc))
+            return Fail(op);
           continue;
         }
         if (ic->kind >= ZLUA_IC_STATIC_FIELD_I32 && ic->kind <= ZLUA_IC_STATIC_FIELD_F64) {
-          if (tbl.kind != RS_CONST_TABLE || tbl.ptr != ic->ptrA) return false;
-          if (!GuardTableShape((const Table *)ic->ptrA, ic->u32A)) return false;
-          if (!EmitStaticFieldGet(a, ic, pc)) return false;
+          if ((tbl.kind != RS_CONST_TABLE && !(tbl.kind == RS_VREG && tbl.valType == JV_TABLE)) || tbl.ptr != ic->ptrA)
+            return Fail(op);
+          if (tbl.kind == RS_VREG && !RequireTableIdentity(tbl.vreg, ic->ptrA)) return Fail(op);
+          if (!GuardTableShape((const Table *)ic->ptrA, ic->u32A)) return Fail(op);
+          if (!EmitStaticFieldGet(a, ic, pc)) return Fail(op);
           continue;
         }
 #if ZLUA_VM_INLINE_VEC
         if (ic->kind == ZLUA_IC_ZVEC_FIELD) {
           if (tbl.kind != RS_VREG || tbl.valType != JV_ZVEC3 || tbl.fullTt != (int32_t)ic->u32B)
-            return false;
-          if (!CheckAndSetVRegType(a, JV_F64)) return false;
+            return Fail(op);
+          if (!CheckAndSetVRegType(a, JV_F64)) return Fail(op);
           IROp iop{};
           iop.op = JOP_ZVEC3_GET_COMP;
           iop.dst = (uint8_t)a;
           iop.srcA = tbl.vreg;
           iop.u32A = ic->u32A; /* 0=x, 1=y, 2=z */
-          iop.luaPc = (uint32_t)pc;
-          iop.deoptRestartPc = (uint32_t)pc;
-          if (!AddOp(iop)) return false;
+          iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+          if (!AddOp(iop)) return Fail(op);
           regs[a] = {};
           regs[a].kind = RS_VREG;
           regs[a].valType = JV_F64;
@@ -1510,98 +2618,132 @@ struct LoopBuilder {
 #endif
         if ((ic->kind >= ZLUA_IC_OBJ_FIELD_I32 && ic->kind <= ZLUA_IC_OBJ_FIELD_F64) ||
             ic->kind == ZLUA_IC_OBJ_FIELD_ZVEC3) {
-          if (tbl.kind != RS_VREG || tbl.valType != JV_PTR || tbl.ptr != ic->ptrA) return false;
-          if (!EmitFieldGetFromObj(a, tbl.vreg, ic, pc)) return false;
+          if (tbl.kind != RS_VREG || tbl.valType != JV_PTR || tbl.ptr != ic->ptrA) return Fail(op);
+          if (!EmitFieldGetFromObj(a, tbl.vreg, ic, pc)) return Fail(op);
           continue;
         }
         ZLuaIndexLayout layout;
         if (zlua_ic_index_layout(ic, 0, &layout)) {
-          if (tbl.kind != RS_VREG || tbl.valType != JV_PTR || tbl.ptr != ic->ptrA) return false;
+          if (tbl.kind != RS_VREG || tbl.valType != JV_PTR || tbl.ptr != ic->ptrA) return Fail(op);
           if (!IsRegMaterializedForDeopt(rb) || !IsRegMaterializedForDeopt(GETARG_C(inst)))
-            return false; /* Unmaterialized temp tbl/key cannot resume at pc on bounds deopt. */
-          if (!EmitIndex(a, tbl.vreg, ic, layout, key, NULL, pc)) return false;
+            return Fail(op);
+          if (!EmitIndex(a, tbl.vreg, ic, layout, key, NULL, pc)) return Fail(op);
           continue;
         }
-        return false;
+        return Fail(op);
       }
 
       if (op == OP_SETTABUP) {
-        if (ic->epoch != curEpoch || ic->kind == ZLUA_IC_EMPTY)
-          return false;
         int uvIdx = a;
         RegAbs key, val;
         if (!ResolveRK(GETARG_B(inst), key) || !ResolveRK(GETARG_C(inst), val))
-          return false;
+          return Fail(op);
         NoteRegReadAtPc(pc, GETARG_B(inst));
         NoteRegReadAtPc(pc, GETARG_C(inst));
+        /* Pure Lua upvalue array write a[i] = v */
+        if (uvIdx >= 0 && uvIdx < cl->p->sizeupvalues && ttistable(cl->upvals[uvIdx]->v) &&
+            key.valType == JV_I64 && !hasAnyCall) {
+          int tv = HoistUpvalScalarOrTable(uvIdx);
+          if (tv >= 0) {
+            RegAbs utbl{};
+            utbl.kind = RS_VREG;
+            utbl.valType = JV_TABLE;
+            utbl.vreg = (uint8_t)tv;
+            if (!IsRegMaterializedForDeopt(GETARG_B(inst)) || !IsRegMaterializedForDeopt(GETARG_C(inst)))
+              return Fail(op);
+            /* Use synthetic dummy ra=-1 (upval is always live on cl->upvals). */
+            if (!EmitLuaArrSet(ir->forBaseReg, utbl, GETARG_B(inst), key, GETARG_C(inst), val, pc))
+              return Fail(op);
+            continue;
+          }
+        }
+        if (ic->epoch != curEpoch || ic->kind == ZLUA_IC_EMPTY)
+          return Fail(op);
         int objVReg = HoistUpvalObj(uvIdx, ic->ptrA, ic->ptrF);
-        if (objVReg < 0) return false;
+        if (objVReg < 0) return Fail(op);
         if (ic->kind >= ZLUA_IC_OBJ_FIELD_I32 && ic->kind <= ZLUA_IC_OBJ_FIELD_F64) {
           if (ic->kind == ZLUA_IC_OBJ_FIELD_I32 && !IsRegMaterializedForDeopt(GETARG_C(inst)))
-            return false;
-          if (!EmitFieldSetOnObj(objVReg, ic, val, pc)) return false;
+            return Fail(op);
+          if (!EmitFieldSetOnObj(objVReg, ic, val, pc)) return Fail(op);
           continue;
         }
         ZLuaIndexLayout layout;
         if (zlua_ic_index_layout(ic, 1, &layout)) {
           if (!IsRegMaterializedForDeopt(GETARG_B(inst)) || !IsRegMaterializedForDeopt(GETARG_C(inst)))
-            return false;
-          if (!EmitIndex(-1, objVReg, ic, layout, key, &val, pc)) return false;
+            return Fail(op);
+          if (!EmitIndex(-1, objVReg, ic, layout, key, &val, pc)) return Fail(op);
           continue;
         }
-        return false;
+        return Fail(op);
       }
 
       if (op == OP_SETTABLE) {
-        if (ic->epoch != curEpoch || ic->kind == ZLUA_IC_EMPTY)
-          return false;
-        if (!EnsureLuaRegLoaded(a)) return false;
+        if (!EnsureLuaRegLoaded(a)) return Fail(op);
         const RegAbs tbl = regs[a];
         RegAbs key, val;
         if (!ResolveRK(GETARG_B(inst), key) || !ResolveRK(GETARG_C(inst), val))
-          return false;
+          return Fail(op);
         NoteRegReadAtPc(pc, a);
         NoteRegReadAtPc(pc, GETARG_B(inst));
         NoteRegReadAtPc(pc, GETARG_C(inst));
+
+        /* Pure Lua table dense array a[i] = v or homogeneous field t.k = v */
+        if (tbl.kind == RS_VREG && (tbl.valType == JV_TABLE || tbl.valType == JV_OPT_TABLE)) {
+          if (key.valType == JV_I64) {
+            if (!EmitLuaArrSet(a, tbl, GETARG_B(inst), key, GETARG_C(inst), val, pc))
+              return Fail(op);
+            continue;
+          }
+          if (key.kind == RS_IMM_STR && ic->epoch == curEpoch &&
+              ic->kind == ZLUA_IC_LUA_TABLE_HINT && ic->ptrE == key.ptr) {
+            if (!EmitLuaTableHintSet(a, tbl, key, GETARG_C(inst), val, ic->u32A, pc))
+              return Fail(op);
+            continue;
+          }
+          return Fail(op);
+        }
+
+        if (ic->epoch != curEpoch || ic->kind == ZLUA_IC_EMPTY)
+          return Fail(op);
         if (tbl.kind != RS_VREG || tbl.valType != JV_PTR || tbl.ptr != ic->ptrA)
-          return false;
+          return Fail(op);
         if (ic->kind >= ZLUA_IC_OBJ_FIELD_I32 && ic->kind <= ZLUA_IC_OBJ_FIELD_F64) {
           if (ic->kind == ZLUA_IC_OBJ_FIELD_I32 &&
               (!IsRegMaterializedForDeopt(a) || !IsRegMaterializedForDeopt(GETARG_C(inst))))
-            return false;
-          if (!EmitFieldSetOnObj(tbl.vreg, ic, val, pc)) return false;
+            return Fail(op);
+          if (!EmitFieldSetOnObj(tbl.vreg, ic, val, pc)) return Fail(op);
           continue;
         }
         ZLuaIndexLayout layout;
         if (zlua_ic_index_layout(ic, 1, &layout)) {
           if (!IsRegMaterializedForDeopt(a) || !IsRegMaterializedForDeopt(GETARG_B(inst)) ||
               !IsRegMaterializedForDeopt(GETARG_C(inst)))
-            return false;
-          if (!EmitIndex(-1, tbl.vreg, ic, layout, key, &val, pc)) return false;
+            return Fail(op);
+          if (!EmitIndex(-1, tbl.vreg, ic, layout, key, &val, pc)) return Fail(op);
           continue;
         }
-        return false;
+        return Fail(op);
       }
 
       if (op == OP_SELF) {
         if (ic->epoch != curEpoch || ic->kind != ZLUA_IC_OBJ_METHOD)
-          return false;
+          return Fail(op);
         if (a < forBaseReg || a + 1 >= ir->maxLuaReg || !CheckNotFuncRef(a + 1))
-          return false;
+          return Fail(op);
         int rb = GETARG_B(inst);
-        if (!EnsureLuaRegLoaded(rb)) return false;
+        if (!EnsureLuaRegLoaded(rb)) return Fail(op);
         NoteRegReadAtPc(pc, rb);
         const RegAbs recv = regs[rb];
         if (recv.kind != RS_VREG || recv.valType != JV_PTR || recv.ptr != ic->ptrA)
-          return false;
+          return Fail(op);
         const Table *mt = (const Table *)ic->ptrA;
         if (mt == NULL || !zlua_ic_dispatchable(mt))
-          return false;
+          return Fail(op);
         const TValue *mtIdx = zlua_mt_index(G(L), mt);
         if (!ttistable(mtIdx) || !GuardTableShape(hvalue(mtIdx), ic->u32A))
-          return false;
+          return Fail(op);
         const TValue *mv = (const TValue *)ic->ptrB;
-        if (!ttisCclosure(mv)) return false;
+        if (!ttisCclosure(mv)) return Fail(op);
         regs[a + 1] = recv;
         if (IsRegMaterializedForDeopt(rb))
           regs[a + 1].originPc = (uint32_t)pc;
@@ -1612,32 +2754,38 @@ struct LoopBuilder {
         continue;
       }
 
-      if (op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_UNM ||
-          op == OP_IDIV || op == OP_MOD) {
-        if (!EmitArithmetic(inst, pc)) return false;
+      if (op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_UNM ||
+          op == OP_IDIV || op == OP_MOD || op == OP_BAND || op == OP_BOR || op == OP_BXOR ||
+          op == OP_SHL || op == OP_SHR || op == OP_BNOT) {
+        if (!EmitArithmetic(inst, pc)) return Fail(op);
         continue;
       }
 
       if (op == OP_CALL) {
         if (ic->epoch != curEpoch || ic->kind == ZLUA_IC_EMPTY)
-          return false;
+          return Fail(op);
         int b = GETARG_B(inst);
         int nres = GETARG_C(inst) - 1;
         if (a + b > ir->maxLuaReg)
-          return false;
+          return Fail(op);
         for (int ai = a; ai < a + b; ++ai) {
           if (!CheckRegSafeAfterDeopt(ai))
-            return false;
+            return Fail(op);
         }
         const RegAbs callee = regs[a];
         uint32_t restartPc = ((int)callee.originPc >= loopStartPc && (int)callee.originPc <= pc) ? callee.originPc : (uint32_t)pc;
+        if (hasBranch) {
+          for (int p2 = (int)restartPc + 1; p2 <= pc; ++p2) {
+            if (isBranchTarget[p2 - loopStartPc]) return Fail(op);
+          }
+        }
 
 #if ZLUA_VM_INLINE_VEC
         if (ic->kind == ZLUA_IC_CALL_CTOR_F3) {
           if (callee.kind != RS_CONST_TABLE || callee.ptr != ic->ptrA || b != 4 || (ic->flags & 4) == 0)
-            return false;
+            return Fail(op);
           if ((ic->aux16 & ZLUA_VTYPE_TRIVIAL_CTOR) == 0)
-            return false;
+            return Fail(op);
           const RegAbs &x = regs[a + 1], &y = regs[a + 2], &z = regs[a + 3];
           auto isImmNum = [](const RegAbs &ra) { return ra.kind == RS_IMM_I64 || ra.kind == RS_IMM_F64; };
           auto immFloat = [](const RegAbs &ra) { return ra.kind == RS_IMM_F64 ? (float)ra.immF64 : (float)ra.immI64; };
@@ -1653,11 +2801,11 @@ struct LoopBuilder {
             iop.immF3[2] = immFloat(z);
           }
           else {
-            return false;
+            return Fail(op);
           }
           if (nres > 0 && !CheckAndSetVRegType(a, JV_ZVEC3, (int32_t)ic->u32B))
-            return false;
-          if (!AddOp(iop)) return false;
+            return Fail(op);
+          if (!AddOp(iop)) return Fail(op);
           if (nres > 0) {
             regs[a] = {};
             regs[a].kind = RS_VREG;
@@ -1670,31 +2818,31 @@ struct LoopBuilder {
         }
 #endif
         if (callee.kind != RS_CONST_CCLOSURE || callee.ptr != ic->ptrA)
-          return false;
+          return Fail(op);
 
         /* A callback can inspect caller locals even without invalidating the IC. */
-        for (int r = forBaseReg + 4; r < a; ++r) {
+        for (int r = ir->loopTempBase; r < a; ++r) {
           if (!IsRegMaterializedForDeopt(r))
-            return false;
+            return Fail(op);
         }
 
         /* Pre-call deopt must safely restart from the call setup without replaying side effects,
         ** reading unmaterialized temps defined before restartPc, or clobbering pre-restart live regs. */
         if ((int)restartPc <= lastSideEffectPc || (int)restartPc <= lastDeoptPc)
-          return false;
+          return Fail(op);
         if (restartPc == (uint32_t)pc && a >= forBaseReg)
-          return false;
+          return Fail(op);
         for (int ai = a; ai < a + b; ++ai) {
           if ((int)regs[ai].originPc >= loopStartPc && (int)regs[ai].originPc < (int)restartPc)
-            return false;
+            return Fail(op);
         }
         const uint32_t liveBeforeRestart = pcPreLiveMask[(int)restartPc - loopStartPc];
         for (int p2 = (int)restartPc; p2 < pc; ++p2) {
           const int p2Off = p2 - loopStartPc;
           if (pcMinUnmatDep[p2Off] < restartPc)
-            return false;
+            return Fail(op);
           if ((pcWriteMask[p2Off] & liveBeforeRestart) != 0)
-            return false;
+            return Fail(op);
         }
 
         IROp iop{};
@@ -1707,84 +2855,84 @@ struct LoopBuilder {
 
         if (ic->kind == ZLUA_IC_CALL_INST_I4_I4_R4 && b == 4) {
           const RegAbs &self = regs[a + 1], &a0 = regs[a + 2], &a1 = regs[a + 3];
-          if (self.kind != RS_VREG || self.valType != JV_PTR || self.ptr != ic->ptrD) return false;
-          if (!RequireObjKlass(self.vreg, ic->ptrF)) return false;
+          if (self.kind != RS_VREG || self.valType != JV_PTR || self.ptr != ic->ptrD) return Fail(op);
+          if (!RequireObjKlass(self.vreg, ic->ptrF)) return Fail(op);
           iop.op = JOP_CALL_INST_I4_I4_R4;
           iop.srcA = self.vreg;
           if (a0.kind == RS_VREG && a0.valType == JV_I64) iop.srcB = a0.vreg;
           else if (a0.kind == RS_IMM_I64) { iop.srcB = kVRegImm; iop.immI64 = a0.immI64; }
-          else return false;
+          else return Fail(op);
           if (a1.kind == RS_VREG && a1.valType == JV_I64) iop.srcC = a1.vreg;
           else if (a1.kind == RS_IMM_I64) { iop.srcC = kVRegImm; iop.immI64B = a1.immI64; }
-          else return false;
-          if (nres > 0 && !CheckAndSetVRegType(a, JV_I64)) return false;
+          else return Fail(op);
+          if (nres > 0 && !CheckAndSetVRegType(a, JV_I64)) return Fail(op);
         }
         else if (ic->kind == ZLUA_IC_CALL_INST_OBJ_R4 && b == 3) {
           const RegAbs &self = regs[a + 1], &a0 = regs[a + 2];
-          if (self.kind != RS_VREG || self.valType != JV_PTR || self.ptr != ic->ptrD) return false;
-          if (a0.kind != RS_VREG || a0.valType != JV_PTR || a0.ptr != ic->ptrE) return false;
-          if (!RequireObjKlass(self.vreg, ic->ptrF)) return false;
-          if (!RequireObjKlass(a0.vreg, ic->ptrG)) return false;
+          if (self.kind != RS_VREG || self.valType != JV_PTR || self.ptr != ic->ptrD) return Fail(op);
+          if (a0.kind != RS_VREG || a0.valType != JV_PTR || a0.ptr != ic->ptrE) return Fail(op);
+          if (!RequireObjKlass(self.vreg, ic->ptrF)) return Fail(op);
+          if (!RequireObjKlass(a0.vreg, ic->ptrG)) return Fail(op);
           iop.op = JOP_CALL_INST_OBJ_R4;
           iop.srcA = self.vreg;
           iop.srcB = a0.vreg;
-          if (nres > 0 && !CheckAndSetVRegType(a, JV_I64)) return false;
+          if (nres > 0 && !CheckAndSetVRegType(a, JV_I64)) return Fail(op);
         }
         else if (ic->kind == ZLUA_IC_CALL_INST_I4_R4 && b == 3) {
           const RegAbs &self = regs[a + 1], &a0 = regs[a + 2];
-          if (self.kind != RS_VREG || self.valType != JV_PTR || self.ptr != ic->ptrD) return false;
-          if (!RequireObjKlass(self.vreg, ic->ptrF)) return false;
+          if (self.kind != RS_VREG || self.valType != JV_PTR || self.ptr != ic->ptrD) return Fail(op);
+          if (!RequireObjKlass(self.vreg, ic->ptrF)) return Fail(op);
           iop.op = JOP_CALL_INST_I4_R4;
           iop.srcA = self.vreg;
           if (a0.kind == RS_VREG && a0.valType == JV_I64) iop.srcB = a0.vreg;
           else if (a0.kind == RS_IMM_I64) { iop.srcB = kVRegImm; iop.immI64 = a0.immI64; }
-          else return false;
-          if (nres > 0 && !CheckAndSetVRegType(a, JV_I64)) return false;
+          else return Fail(op);
+          if (nres > 0 && !CheckAndSetVRegType(a, JV_I64)) return Fail(op);
         }
         else if (ic->kind == ZLUA_IC_CALL_STATIC_I4_I4_R4 && b == 3) {
           const RegAbs &a0 = regs[a + 1], &a1 = regs[a + 2];
           iop.op = JOP_CALL_STATIC_I4_I4_R4;
           if (a0.kind == RS_VREG && a0.valType == JV_I64) iop.srcA = a0.vreg;
           else if (a0.kind == RS_IMM_I64) { iop.srcA = kVRegImm; iop.immI64 = a0.immI64; }
-          else return false;
+          else return Fail(op);
           if (a1.kind == RS_VREG && a1.valType == JV_I64) iop.srcB = a1.vreg;
           else if (a1.kind == RS_IMM_I64) { iop.srcB = kVRegImm; iop.immI64B = a1.immI64; }
-          else return false;
-          if (nres > 0 && !CheckAndSetVRegType(a, JV_I64)) return false;
+          else return Fail(op);
+          if (nres > 0 && !CheckAndSetVRegType(a, JV_I64)) return Fail(op);
         }
 #if ZLUA_VM_INLINE_VEC
         else if (ic->kind == ZLUA_IC_CALL_INST_V3_RV3 && b == 3) {
           const RegAbs &self = regs[a + 1], &a0 = regs[a + 2];
-          if (self.kind != RS_VREG || self.valType != JV_PTR || self.ptr != ic->ptrD) return false;
-          if (a0.kind != RS_VREG || a0.valType != JV_ZVEC3 || a0.fullTt != (int32_t)ic->u32A) return false;
-          if (!RequireObjKlass(self.vreg, ic->ptrF)) return false;
+          if (self.kind != RS_VREG || self.valType != JV_PTR || self.ptr != ic->ptrD) return Fail(op);
+          if (a0.kind != RS_VREG || a0.valType != JV_ZVEC3 || a0.fullTt != (int32_t)ic->u32A) return Fail(op);
+          if (!RequireObjKlass(self.vreg, ic->ptrF)) return Fail(op);
           iop.op = JOP_CALL_INST_V3_RV3;
           iop.srcA = self.vreg;
           iop.srcB = a0.vreg;
           iop.u32B = ic->u32B;
-          if (nres > 0 && !CheckAndSetVRegType(a, JV_ZVEC3, (int32_t)ic->u32B)) return false;
+          if (nres > 0 && !CheckAndSetVRegType(a, JV_ZVEC3, (int32_t)ic->u32B)) return Fail(op);
         }
 #endif
         else if (ic->kind == ZLUA_IC_CALL_INST_STR_R4 && b == 3) {
           const RegAbs &self = regs[a + 1], &a0 = regs[a + 2];
-          if (self.kind != RS_VREG || self.valType != JV_PTR || self.ptr != ic->ptrD) return false;
+          if (self.kind != RS_VREG || self.valType != JV_PTR || self.ptr != ic->ptrD) return Fail(op);
           // Only embed a checked string owned by this prototype. Never
           // retain the first observed argument of a polymorphic call site.
-          if (a0.kind != RS_IMM_STR || !xzlua_valid_text((const TString *)a0.ptr)) return false;
-          if (!RequireObjKlass(self.vreg, ic->ptrF)) return false;
+          if (a0.kind != RS_IMM_STR || !xzlua_valid_text((const TString *)a0.ptr)) return Fail(op);
+          if (!RequireObjKlass(self.vreg, ic->ptrF)) return Fail(op);
           iop.op = JOP_CALL_INST_STR_R4;
           iop.srcA = self.vreg;
           iop.ptrC = a0.ptr; /* TString* */
-          if (nres > 0 && !CheckAndSetVRegType(a, JV_I64)) return false;
+          if (nres > 0 && !CheckAndSetVRegType(a, JV_I64)) return Fail(op);
         }
         else if (ic->kind == ZLUA_IC_CALL_EVENT && b == 4 && nres <= 0) {
           const RegAbs &self = regs[a + 1], &opStr = regs[a + 2], &cb = regs[a + 3];
-          if (self.kind != RS_VREG || self.valType != JV_PTR || self.ptr != ic->ptrD) return false;
-          if (!RequireObjKlass(self.vreg, ic->ptrF)) return false;
-          if (opStr.kind != RS_IMM_STR || opStr.ptr == NULL) return false;
+          if (self.kind != RS_VREG || self.valType != JV_PTR || self.ptr != ic->ptrD) return Fail(op);
+          if (!RequireObjKlass(self.vreg, ic->ptrF)) return Fail(op);
+          if (opStr.kind != RS_IMM_STR || opStr.ptr == NULL) return Fail(op);
           const TString *ts = (const TString *)opStr.ptr;
-          if (ts->shrlen != 1 || (uint8_t)getstr(ts)[0] != (uint8_t)ic->aux16) return false;
-          if (cb.kind != RS_REG_FUNC_REF) return false;
+          if (ts->shrlen != 1 || (uint8_t)getstr(ts)[0] != (uint8_t)ic->aux16) return Fail(op);
+          if (cb.kind != RS_REG_FUNC_REF) return Fail(op);
           iop.op = JOP_CALL_EVENT;
           iop.dst = 0xFF;
           iop.srcA = self.vreg;
@@ -1792,10 +2940,10 @@ struct LoopBuilder {
           iop.ptrC = ic->ptrE; /* eventContext */
         }
         else {
-          return false;
+          return Fail(op);
         }
 
-        if (!AddOp(iop)) return false;
+        if (!AddOp(iop)) return Fail(op);
         if (nres > 0) {
           regs[a] = {};
           regs[a].kind = RS_VREG;
@@ -1807,7 +2955,7 @@ struct LoopBuilder {
         continue;
       }
 
-      return false;
+      return Fail(op);
     }
 
     /* Spill all modified outer locals (< forBaseReg) on normal loop exit. */
@@ -1942,14 +3090,32 @@ static bool AnalyzeDirectC (const Proto *p, DirectCIR &ir) {
   return false;
 }
 
-/* A Proto owns a list of published loops. Each FORLOOP slot borrows one
+static int CountProtoLoops (const Proto *p) {
+  int n = 0;
+  for (int i = 0; i < p->sizecode; ++i) {
+    OpCode op = GET_OPCODE(p->code[i]);
+    if (op == OP_FORLOOP || op == OP_TFORLOOP) ++n;
+  }
+  return n;
+}
+
+/* A Proto owns a list of published loops. Each FORLOOP/TFORLOOP slot borrows one
 ** entry. Always unlink the slot before returning its allocation to the pool. */
-static void SyncLoops (Proto *p, bool failed = false) {
+static void SyncLoops (Proto *p, bool failed = false, uint32_t failedEpoch = 0) {
   auto *head = (CompiledLoopMeta *)p->zlua_jit_code;
-  p->zlua_jit_loop_pc = head ? head->forLoopPc : -1;
-  p->zlua_jit_state = (lu_byte)((p->zlua_jit_state & 0xC0u) |
-                       (head ? ZLUA_JIT_STATE_COMPILED :
-                               (failed ? ZLUA_JIT_STATE_FAILED : ZLUA_JIT_STATE_NONE)));
+  if (head != NULL) {
+    p->zlua_jit_loop_pc = head->forLoopPc;
+    p->zlua_jit_state = (lu_byte)((p->zlua_jit_state & 0xC0u) | ZLUA_JIT_STATE_COMPILED);
+  }
+  else if (failed && failedEpoch != 0 && CountProtoLoops(p) == 1) {
+    p->zlua_jit_loop_pc = -(int32_t)(failedEpoch & 0x7FFFFFFFu);
+    p->zlua_jit_state = (lu_byte)((p->zlua_jit_state & 0xC0u) | ZLUA_JIT_STATE_FAILED | ZLUA_JIT_PROTO_SINGLE_FAILED);
+  }
+  else {
+    p->zlua_jit_loop_pc = -1;
+    p->zlua_jit_state = (lu_byte)((p->zlua_jit_state & 0xC0u) |
+                         (failed ? ZLUA_JIT_STATE_FAILED : ZLUA_JIT_STATE_NONE));
+  }
 }
 
 static void RetireLoop (CodePool *pool, Proto *p, CompiledLoopMeta *meta) {
@@ -1965,11 +3131,15 @@ static void RetireLoop (CodePool *pool, Proto *p, CompiledLoopMeta *meta) {
     if (slot.ptrA == meta) slot = {};
   }
   meta->next = NULL;
+  if (pool) {
+    if (pool->activeLoops > 0) --pool->activeLoops;
+    ++pool->retires;
+  }
   SyncLoops(p);
   ReleaseCode(pool, (void *)meta->entry, meta);
 }
 
-static CompiledLoopMeta *CompileLoop (lua_State *L, CallInfo *ci, LClosure *cl, int pc) {
+static CompiledLoopMeta *CompileLoop (lua_State *L, CallInfo *ci, LClosure *cl, int pc, LoopKind kind) {
   global_State *g = G(L);
   Proto *p = cl->p;
   ZLuaICSlot &slot = p->zlua_ic[pc];
@@ -1987,11 +3157,17 @@ static CompiledLoopMeta *CompileLoop (lua_State *L, CallInfo *ci, LClosure *cl, 
   builder.k = p->k;
   builder.icTab = p->zlua_ic;
   builder.ir = &ir;
-  if (!builder.Build(start, pc, base)) {
+  if (!builder.Build(start, pc, base, kind)) {
     /* Reconsider unsupported type feedback only after invalidation. */
     slot.kind = ZLUA_IC_FORLOOP_FAILED;
     slot.epoch = g->zlua_ic_epoch;
-    SyncLoops(p, true);
+    SyncLoops(p, true, g->zlua_ic_epoch);
+    CodePool *pool = EnsureCodePool(g);
+    if (pool) {
+      ++pool->failedLoops;
+      int bo = (builder.failOp >= 0 && builder.failOp < 64) ? builder.failOp : 63;
+      ++pool->bailoutByOp[bo];
+    }
     return NULL;
   }
 
@@ -2018,6 +3194,8 @@ static CompiledLoopMeta *CompileLoop (lua_State *L, CallInfo *ci, LClosure *cl, 
   slot.ptrA = meta;
   slot.epoch = meta->compiledEpoch;
   slot.kind = ZLUA_IC_FORLOOP_COMPILED;
+  ++pool->compiledLoops;
+  ++pool->activeLoops;
   SyncLoops(p);
   return meta;
 }
@@ -2035,12 +3213,13 @@ struct LoopExecution {
   LoopExecution &operator= (const LoopExecution &) = delete;
 
   void Finish (Proto *p, CompiledLoopMeta *meta, int status) {
+    if (status == ResumeLua) ++pool->deopts;
     const ZLuaICSlot &slot = p->zlua_ic[meta->forLoopPc];
     if (slot.kind != ZLUA_IC_FORLOOP_COMPILED || slot.ptrA != meta) return;
     if (meta->compiledEpoch != pool->owner->zlua_ic_epoch ||
         (status == ResumeLua && ++meta->consecDeopts >= 16u))
       RetireLoop(pool, p, meta);
-    else if (status == 0)
+    else if (status == 0 || status == ResumeQuiet)
       meta->consecDeopts = 0;
   }
 };
@@ -2050,10 +3229,80 @@ struct LoopExecution {
 static int ZLUA_JIT_NOINLINE RunNativeLoop (CodePool *pool, Proto *p, CompiledLoopMeta *meta,
                                             ZLuaJitExecCtx &ctx) {
   LoopExecution execution(pool);
+  ++pool->entries;
   ::xzlua_record_entry();
   int status = meta->entry(&ctx);
   execution.Finish(p, meta, status);
   return status;
+}
+
+static int ExecOrCompileLoopImpl (lua_State *L, CallInfo *ci, LClosure *cl, int loopPc, LoopKind kind) {
+  global_State *g = G(L);
+  Proto *p = cl->p;
+  if (L->hookmask != 0 || !p->zlua_ic || loopPc < 0 || loopPc >= p->sizecode) return 0;
+  auto *pool = StatePool(g);
+  ZLuaICSlot &slot = p->zlua_ic[loopPc];
+  CompiledLoopMeta *meta;
+  if (slot.kind == ZLUA_IC_FORLOOP_COMPILED) {
+    meta = (CompiledLoopMeta *)slot.ptrA;
+    if (!meta || meta->forLoopPc != loopPc || !pool) return 0;
+    if (pool->owner->zlua_jit_disabled || meta->compiledEpoch != g->zlua_ic_epoch) {
+      RetireLoop(pool, p, meta);
+      return 0;
+    }
+  }
+  else {
+    if (slot.kind == ZLUA_IC_FORLOOP_FAILED && slot.epoch != g->zlua_ic_epoch) {
+      slot = {};
+      SyncLoops(p);
+    }
+    if (slot.kind != ZLUA_IC_EMPTY || slot.u32A < ZLUA_JIT_HOT_THRESHOLD) return 0;
+    if (pool && !pool->CanPublish()) {
+      slot.u32A = 0;
+      return 0;
+    }
+    meta = CompileLoop(L, ci, cl, loopPc, kind);
+    if (!meta) return 0;
+    pool = StatePool(g);
+  }
+
+  ZLuaJitExecCtx ctx;
+  ctx.L = L;
+  ctx.ci = ci;
+  ctx.cl = cl;
+  ctx.k = p->k;
+  ctx.epochPtr = &G(L)->zlua_ic_epoch;
+  ctx.pendingExc = NULL;
+  ctx.deoptPc = -1;
+  ctx.status = 0;
+
+  /* Keep the C frame through error reporting so debug APIs see the CALL.
+  ** Leave native execution first, including on re-entry or unwinding. */
+  const bool hasExt = meta->hasExternalCalls;
+  ZLuaFastFrame frame;
+  if (hasExt)
+    zlua_fast_enter_frame(L, &frame);
+  ctx.base = ci->u.l.base;
+  int rc = RunNativeLoop(pool, p, meta, ctx);
+  if (rc == RaiseException) {
+    /* Lua unwinds the C frame with the error object still on the stack. */
+    zlua_rt_raise_pending_exc(L, ctx.pendingExc);
+  }
+  if (rc == ResumeAfterCall)
+    luaD_returnhook(L, L->ci);
+  if (hasExt)
+    zlua_fast_leave_frame(L, &frame);
+
+  if (rc == 0) {
+    /* Loop finished normally or via break: savedpc advances past OP_FORLOOP / OP_TFORLOOP. */
+    ci->u.l.savedpc = p->code + loopPc + 1;
+    return 1;
+  }
+  if (ctx.deoptPc >= 0 && ctx.deoptPc < p->sizecode) {
+    ci->u.l.savedpc = p->code + ctx.deoptPc;
+    return 2;
+  }
+  return 0;
 }
 
 } /* namespace zlua_jit */
@@ -2074,8 +3323,10 @@ void zlua_jit_free_proto (lua_State *L, Proto *p) {
   while (p->zlua_jit_code)
     zlua_jit::RetireLoop(pool, p, (zlua_jit::CompiledLoopMeta *)p->zlua_jit_code);
   if (p->zlua_ic) {
-    for (int i = 0; i < p->sizecode; ++i)
-      if (GET_OPCODE(p->code[i]) == OP_FORLOOP) p->zlua_ic[i] = {};
+    for (int i = 0; i < p->sizecode; ++i) {
+      OpCode op = GET_OPCODE(p->code[i]);
+      if (op == OP_FORLOOP || op == OP_TFORLOOP) p->zlua_ic[i] = {};
+    }
   }
   zlua_jit::SyncLoops(p);
   void *direct = p->zlua_jit_native_c;
@@ -2086,72 +3337,39 @@ void zlua_jit_free_proto (lua_State *L, Proto *p) {
 }
 
 int ZLUA_JIT_NOINLINE zlua_jit_exec_or_compile_loop (lua_State *L, CallInfo *ci, LClosure *cl, int forLoopPc) {
+  return zlua_jit::ExecOrCompileLoopImpl(L, ci, cl, forLoopPc, zlua_jit::LOOP_INT_FOR);
+}
+
+int ZLUA_JIT_NOINLINE zlua_jit_exec_or_compile_tforloop (lua_State *L, CallInfo *ci, LClosure *cl, int tforLoopPc) {
+  return zlua_jit::ExecOrCompileLoopImpl(L, ci, cl, tforLoopPc, zlua_jit::LOOP_IPAIRS);
+}
+
+void zlua_jit_get_stats (lua_State *L, ZLuaJitStats *out) {
+  if (!out) return;
+  memset(out, 0, sizeof(*out));
+  out->enabled = 1u;
+  if (!L || !G(L)) return;
   global_State *g = G(L);
-  Proto *p = cl->p;
-  if (L->hookmask != 0 || !p->zlua_ic || forLoopPc < 0 || forLoopPc >= p->sizecode) return 0;
+  out->disabled = g->zlua_jit_disabled ? 1u : 0u;
   auto *pool = zlua_jit::StatePool(g);
-  ZLuaICSlot &slot = p->zlua_ic[forLoopPc];
-  zlua_jit::CompiledLoopMeta *meta;
-  if (slot.kind == ZLUA_IC_FORLOOP_COMPILED) {
-    meta = (zlua_jit::CompiledLoopMeta *)slot.ptrA;
-    if (!meta || meta->forLoopPc != forLoopPc || !pool) return 0;
-    if (pool->owner->zlua_jit_disabled || meta->compiledEpoch != g->zlua_ic_epoch) {
-      zlua_jit::RetireLoop(pool, p, meta);
-      return 0;
-    }
+  if (!pool) return;
+  zlua_jit::ArenaLock lock;
+  (void)lock;
+  out->compiled_loops = pool->compiledLoops;
+  out->failed_loops = pool->failedLoops;
+  out->active_loops = pool->activeLoops;
+  out->code_cap = (uint64_t)pool->arena.totalCap;
+  uint64_t liveBytes = 0;
+  for (size_t i = 0; i < pool->allocs.size(); ++i) {
+    if (!pool->allocs[i].retired) liveBytes += (uint64_t)pool->allocs[i].block.size;
   }
-  else {
-    if (slot.kind == ZLUA_IC_FORLOOP_FAILED && slot.epoch != g->zlua_ic_epoch) {
-      slot = {};
-      zlua_jit::SyncLoops(p);
-    }
-    if (slot.kind != ZLUA_IC_EMPTY || slot.u32A < ZLUA_JIT_HOT_THRESHOLD) return 0;
-    if (pool && !pool->CanPublish()) {
-      slot.u32A = 0;
-      return 0;
-    }
-    meta = zlua_jit::CompileLoop(L, ci, cl, forLoopPc);
-    if (!meta) return 0;
-    pool = zlua_jit::StatePool(g);
-  }
-
-  ZLuaJitExecCtx ctx;
-  ctx.L = L;
-  ctx.ci = ci;
-  ctx.cl = cl;
-  ctx.k = p->k;
-  ctx.epochPtr = &G(L)->zlua_ic_epoch;
-  ctx.pendingExc = NULL;
-  ctx.deoptPc = -1;
-  ctx.status = 0;
-
-  /* Keep the C frame through error reporting so debug APIs see the CALL.
-  ** Leave native execution first, including on re-entry or unwinding. */
-  const bool hasExt = meta->hasExternalCalls;
-  ZLuaFastFrame frame;
-  if (hasExt)
-    zlua_fast_enter_frame(L, &frame);
-  ctx.base = ci->u.l.base;
-  int rc = zlua_jit::RunNativeLoop(pool, p, meta, ctx);
-  if (rc == zlua_jit::RaiseException) {
-    /* Lua unwinds the C frame with the error object still on the stack. */
-    zlua_rt_raise_pending_exc(L, ctx.pendingExc);
-  }
-  if (rc == zlua_jit::ResumeAfterCall)
-    luaD_returnhook(L, L->ci);
-  if (hasExt)
-    zlua_fast_leave_frame(L, &frame);
-
-  if (rc == 0) {
-    /* Loop finished normally: savedpc advances past OP_FORLOOP. */
-    ci->u.l.savedpc = p->code + forLoopPc + 1;
-    return 1;
-  }
-  if (ctx.deoptPc >= 0 && ctx.deoptPc < p->sizecode) {
-    ci->u.l.savedpc = p->code + ctx.deoptPc;
-    return 2;
-  }
-  return 0;
+  out->code_bytes = liveBytes;
+  out->entries = pool->entries;
+  out->deopts = pool->deopts;
+  out->retires = pool->retires;
+  out->direct_c_compiled = pool->directCCompiled;
+  out->direct_c_failed = pool->directCFailed;
+  memcpy(out->bailout_by_op, pool->bailoutByOp, sizeof(out->bailout_by_op));
 }
 
 void ZLUA_JIT_NOINLINE zlua_jit_try_compile_direct_c (lua_State *L, Proto *p) {
@@ -2160,6 +3378,7 @@ void ZLUA_JIT_NOINLINE zlua_jit_try_compile_direct_c (lua_State *L, Proto *p) {
   zlua_jit::DirectCIR ir;
   if (!zlua_jit::AnalyzeDirectC(p, ir)) {
     p->zlua_jit_c_sig = ZLUA_JIT_CSIG_FAILED;
+    if (auto *pool = zlua_jit::StatePool(G(L))) ++pool->directCFailed;
     return;
   }
   auto *pool = zlua_jit::EnsureCodePool(G(L));
@@ -2173,6 +3392,7 @@ void ZLUA_JIT_NOINLINE zlua_jit_try_compile_direct_c (lua_State *L, Proto *p) {
   if (fn) {
     p->zlua_jit_native_c = fn;
     p->zlua_jit_c_sig = ir.sig;
+    ++pool->directCCompiled;
   }
 }
 

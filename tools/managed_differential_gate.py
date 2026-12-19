@@ -188,6 +188,25 @@ namespace XLua
                 q.Event = BindEvent<DiffOracle.AC03DirectPub, Action<int>>(q.Method);
                 return;
             }
+            // #34: Direct open-delegate signatures for expanded CallFast (instance 0-arg, bool, string, numbers, static Vector3)
+            if (q.Kind == Operation.Instance && q.Owner == typeof(DiffOracle.CallFast34Inst))
+            {
+                if (q.B == null && q.C == null && q.D == null && q.Result == typeof(bool))
+                { q.Factory = Function<DiffOracle.CallFast34Inst, bool>; q.Found = true; return; }
+                if (q.B == typeof(bool) && q.C == null && q.D == null && q.Result == typeof(void))
+                { q.Factory = Procedure<DiffOracle.CallFast34Inst, bool>; q.Found = true; return; }
+                if (q.B == typeof(string) && q.C == null && q.D == null && q.Result == typeof(int))
+                { q.Factory = Function<DiffOracle.CallFast34Inst, string, int>; q.Found = true; return; }
+                if (q.B == typeof(float) && q.C == typeof(float) && q.D == typeof(float) && q.Result == typeof(float))
+                { q.Factory = Function<DiffOracle.CallFast34Inst, float, float, float, float>; q.Found = true; return; }
+            }
+            if (q.Kind == Operation.Static && q.Owner == typeof(DiffOracle.CallFast34Inst) &&
+                q.A == typeof(Vector3) && q.B == typeof(Vector3) && q.C == null && q.D == null && q.Result == typeof(float))
+            {
+                q.Factory = Function<Vector3, Vector3, float>;
+                q.Found = true;
+                return;
+            }
         }
     }
 
@@ -868,6 +887,15 @@ namespace DiffOracle
         public static float FastProp { get { ++PropHits; return 3.25f; } }
         public static int FastAdd(int a, int b) => a + b * 10;
         public static double FastScale(double x) => x * 2.5;
+    }
+
+    public class CallFast34Inst
+    {
+        public bool Flag { get; set; } = true;
+        public void SetFlag(bool v) { Flag = v; }
+        public int StrLen(string s) => s == null ? -1 : s.Length;
+        public float Sum3(float x, float y, float z) => x + y * 2f + z * 3f;
+        public static float VecDot(Vector3 a, Vector3 b) => a.x * b.x + a.y * b.y + a.z * b.z;
     }
 
     public static class Program
@@ -2097,6 +2125,38 @@ namespace DiffOracle
                 var vAfter = env25.DoString("return CS.DiffOracle.PlanA25Host.FastAdd(1, 2)")[0];
                 // (1+1) + (2+1)*10 = 32
                 Assert(Convert.ToInt32(vAfter) == 32, "#25 CallFast failed to rebind after RegisterCaster<int>! got: " + vAfter);
+
+                // #34: Expanded CallFast (instance 0-arg, bool, string, numeric, and static Vector3) +
+                // loose fallback, bad receiver error, and dynamic RegisterCaster/RegisterChecker rebind!
+                var inst34 = new CallFast34Inst();
+                env25.Global.Set("i34", inst34);
+                var r34 = env25.DoString(@"
+                    local f0 = i34.Flag
+                    i34:SetFlag(false)
+                    local f1 = i34.Flag
+                    i34:SetFlag(nil) -- loose coercion fallback
+                    local f2 = i34.Flag
+                    local s1 = i34:StrLen('hello')
+                    local s2 = i34:StrLen(nil)
+                    local s3 = i34:StrLen(1234) -- loose number->string fallback
+                    local n1 = i34:Sum3(1.0, 2.0, 3.0)
+                    local d1 = CS.DiffOracle.CallFast34Inst.VecDot({ x = 1, y = 2, z = 3 }, { x = 4, y = 5, z = 6 })
+                    local badOk = pcall(function() return CS.DiffOracle.CallFast34Inst.SetFlag(nil, true) end)
+                    return f0, f1, f2, s1, s2, s3, n1, d1, badOk
+                ");
+                Assert((bool)r34[0] == true && (bool)r34[1] == false && (bool)r34[2] == false &&
+                       Convert.ToInt32(r34[3]) == 5 && Convert.ToInt32(r34[4]) == -1 && Convert.ToInt32(r34[5]) == 4 &&
+                       Math.Abs(Convert.ToSingle(r34[6]) - 14f) < 1e-4f &&
+                       Math.Abs(Convert.ToSingle(r34[7]) - 32f) < 1e-4f && !(bool)r34[8],
+                    $"#34 CallFast expanded paths mismatch: {string.Join(",", r34)}");
+                // Dynamic RegisterCaster<bool> must rebind OneBool CallFast!
+                tr25.RegisterCaster<bool>((IntPtr L, int idx, out bool b) => { b = !LuaAPI.lua_toboolean(L, idx); });
+                env25.DoString("i34:SetFlag(false)");
+                Assert(inst34.Flag == true, "#34 CallFast OneBool failed to rebind after RegisterCaster<bool>!");
+                // Dynamic RegisterChecker(typeof(Vector3)) must rebind DirectChecked CallFast!
+                tr25.RegisterChecker(typeof(Vector3), (L, idx) => false);
+                var okVecChk = env25.DoString("return pcall(function() return CS.DiffOracle.CallFast34Inst.VecDot({ x = 1 }, { x = 2 }) end)")[0];
+                Assert(!(bool)okVecChk, "#34 CallFast DirectChecked bypassed RegisterChecker(typeof(Vector3))!");
             }
         }
 

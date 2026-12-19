@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -548,6 +549,555 @@ def zluavm_dispatch(vm):
         '      return;\n'
         '    }',
     )
+    # #35: OP_NEWTABLE uses luaH_init_sized (zero C++ try/catch, zero empty-hash rehash loop)
+    vm = replace_once(
+        vm,
+        '      vmcase(OP_NEWTABLE) {\n'
+        '        int b = GETARG_B(i);\n'
+        '        int c = GETARG_C(i);\n'
+        '        Table *t = luaH_new(L);\n'
+        '        sethvalue(L, ra, t);\n'
+        '        if (b != 0 || c != 0)\n'
+        '          luaH_resize(L, t, luaO_fb2int(b), luaO_fb2int(c));\n'
+        '        checkGC(L, ra + 1);\n'
+        '        vmbreak;\n'
+        '      }',
+        '      vmcase(OP_NEWTABLE) {\n'
+        '        int b = GETARG_B(i);\n'
+        '        int c = GETARG_C(i);\n'
+        '        if (b != 0 || c != 0)\n'
+        '          luaH_new_sized(L, ra, luaO_fb2int(b), luaO_fb2int(c));\n'
+        '        else {\n'
+        '          Table *t = luaH_new(L);\n'
+        '          sethvalue(L, ra, t);\n'
+        '        }\n'
+        '        checkGC(L, ra + 1);\n'
+        '        vmbreak;\n'
+        '      }',
+    )
+    # #33/#32: Lua table multi-instance slot hint, Lua OOP metatable OP_SELF/OP_GETTABLE IC,
+    # computed-goto xz_read fix, and JIT array element feedback.
+    vm = replace_once(
+        vm,
+        'ZLUA_VM_FORCEINLINE int zlua_ic_try_get (lua_State *L, const ZLuaICSlot *ic,\n'
+        '                                         const TValue *tbl, const TValue *key, StkId out) {\n'
+        '  const uint8_t kind = ic->kind;\n'
+        '  if (kind == ZLUA_IC_LUA_TABLE_SLOT) {\n'
+        '    if (ttistable(tbl) && ic->ptrA == hvalue(tbl) && ic->u32A == hvalue(tbl)->zlua_shape_ver) {\n'
+        '      const TValue *sv = (const TValue *)ic->ptrB;\n'
+        '      if (!ttisnil(sv)) { setobj2s(L, out, sv); return 1; }\n'
+        '    }\n'
+        '    return 0;\n'
+        '  }',
+        'static ZLUA_VM_FORCEINLINE void zlua_ic_record_table_hint (\n'
+        '    ZLuaICSlot *ic, const Table *h, const TValue *slot, const TString *keyTs, uint32_t curEpoch) {\n'
+        '  if (isdummy(h)) return;\n'
+        '  const uint32_t cap = (h->zlua_ic_cached & ZLUA_WATCH_COMPACT_HASH)\n'
+        '      ? (uint32_t)(h->lastfree - h->node) : (uint32_t)sizenode(h);\n'
+        '  const ptrdiff_t byteOff = (const char *)slot - (const char *)h->node;\n'
+        '  if (byteOff >= 0 && (size_t)byteOff < (size_t)cap * sizeof(Node) &&\n'
+        '      ((size_t)byteOff % sizeof(Node)) == offsetof(Node, i_val)) {\n'
+        '    memset(ic, 0, sizeof(*ic));\n'
+        '    ic->kind = ZLUA_IC_LUA_TABLE_HINT;\n'
+        '    ic->u32A = (uint32_t)((size_t)byteOff / sizeof(Node));\n'
+        '    ic->u32B = (uint32_t)rttype(slot);\n'
+        '    ic->ptrE = keyTs;\n'
+        '    ic->epoch = curEpoch;\n'
+        '  }\n'
+        '}\n'
+        '\n'
+        'static ZLUA_VM_FORCEINLINE int zlua_ic_try_lua_mt_method (\n'
+        '    lua_State *L, const ZLuaICSlot *ic, const Table *h, StkId out) {\n'
+        '  const Table *mt = h->metatable;\n'
+        '  if (ZLUA_VM_LIKELY(mt != NULL && mt == (const Table *)ic->ptrA &&\n'
+        '                     mt->zlua_shape_ver == ic->u32B)) {\n'
+        '    const Table *idxTbl = (const Table *)ic->ptrC;\n'
+        '    if (ZLUA_VM_LIKELY((ic->flags == 0 || mt->metatable == idxTbl) &&\n'
+        '                       idxTbl->zlua_shape_ver == ic->u32A)) {\n'
+        '      const TValue *sv = (const TValue *)ic->ptrB;\n'
+        '      if (ZLUA_VM_LIKELY(!ttisnil(sv))) {\n'
+        '        setobj2s(L, out, sv);\n'
+        '        return 1;\n'
+        '      }\n'
+        '    }\n'
+        '  }\n'
+        '  return 0;\n'
+        '}\n'
+        '\n'
+        'static void zlua_ic_populate_lua_mt_method (\n'
+        '    lua_State *L, ZLuaICSlot *ic, Table *h, TString *key, uint32_t curEpoch) {\n'
+        '  if (h == NULL || h->metatable == NULL || h->metatable->zlua_mt_kind != 0 ||\n'
+        '      (h->metatable->zlua_ic_cached & ZLUA_WATCH_XLUA))\n'
+        '    return;\n'
+        '  Table *mt = h->metatable;\n'
+        '  const TValue *mtIdx = luaH_getshortstr(mt, G(L)->tmname[TM_INDEX]);\n'
+        '  if (!ttistable(mtIdx)) return;\n'
+        '  Table *idxTbl = hvalue(mtIdx);\n'
+        '  const TValue *slot = luaH_getshortstr(idxTbl, key);\n'
+        '  if (!ttisnil(slot)) {\n'
+        '    memset(ic, 0, sizeof(*ic));\n'
+        '    ic->kind = ZLUA_IC_LUA_MT_METHOD;\n'
+        '    ic->flags = 0;\n'
+        '    ic->ptrA = mt;\n'
+        '    ic->ptrB = slot;\n'
+        '    ic->ptrC = idxTbl;\n'
+        '    ic->ptrE = key;\n'
+        '    ic->u32A = idxTbl->zlua_shape_ver;\n'
+        '    ic->u32B = mt->zlua_shape_ver;\n'
+        '    ic->epoch = curEpoch;\n'
+        '    mt->zlua_ic_cached |= ZLUA_WATCH_ADDRESS | ZLUA_WATCH_VERSION;\n'
+        '    idxTbl->zlua_ic_cached |= ZLUA_WATCH_ADDRESS | ZLUA_WATCH_VERSION;\n'
+        '    return;\n'
+        '  }\n'
+        '  if (idxTbl == mt && mt->metatable != NULL && mt->metatable->zlua_mt_kind == 0 &&\n'
+        '      !(mt->metatable->zlua_ic_cached & ZLUA_WATCH_XLUA)) {\n'
+        '    Table *baseMt = mt->metatable;\n'
+        '    const TValue *baseIdx = luaH_getshortstr(baseMt, G(L)->tmname[TM_INDEX]);\n'
+        '    if (ttistable(baseIdx) && hvalue(baseIdx) == baseMt) {\n'
+        '      const TValue *slot2 = luaH_getshortstr(baseMt, key);\n'
+        '      if (!ttisnil(slot2)) {\n'
+        '        memset(ic, 0, sizeof(*ic));\n'
+        '        ic->kind = ZLUA_IC_LUA_MT_METHOD;\n'
+        '        ic->flags = 1;\n'
+        '        ic->ptrA = mt;\n'
+        '        ic->ptrB = slot2;\n'
+        '        ic->ptrC = baseMt;\n'
+        '        ic->ptrE = key;\n'
+        '        ic->u32A = baseMt->zlua_shape_ver;\n'
+        '        ic->u32B = mt->zlua_shape_ver;\n'
+        '        ic->epoch = curEpoch;\n'
+        '        mt->zlua_ic_cached |= ZLUA_WATCH_ADDRESS | ZLUA_WATCH_VERSION;\n'
+        '        baseMt->zlua_ic_cached |= ZLUA_WATCH_ADDRESS | ZLUA_WATCH_VERSION;\n'
+        '      }\n'
+        '    }\n'
+        '  }\n'
+        '}\n'
+        '\n'
+        'ZLUA_VM_FORCEINLINE int zlua_ic_try_get (lua_State *L, const ZLuaICSlot *ic,\n'
+        '                                         const TValue *tbl, const TValue *key, StkId out) {\n'
+        '  const uint8_t kind = ic->kind;\n'
+        '  if (kind == ZLUA_IC_LUA_TABLE_SLOT) {\n'
+        '    if (ttistable(tbl) && ic->ptrA == hvalue(tbl) && ic->u32A == hvalue(tbl)->zlua_shape_ver) {\n'
+        '      const TValue *sv = (const TValue *)ic->ptrB;\n'
+        '      if (!ttisnil(sv)) { setobj2s(L, out, sv); return 1; }\n'
+        '    }\n'
+        '    return 0;\n'
+        '  }\n'
+        '  if (kind == ZLUA_IC_LUA_TABLE_HINT) {\n'
+        '    if (ZLUA_VM_LIKELY(ttistable(tbl))) {\n'
+        '      const Table *h = hvalue(tbl);\n'
+        '      const uint32_t idx = ic->u32A;\n'
+        '      const uint32_t cap = (h->zlua_ic_cached & ZLUA_WATCH_COMPACT_HASH)\n'
+        '          ? (uint32_t)(h->lastfree - h->node) : (uint32_t)sizenode(h);\n'
+        '      if (ZLUA_VM_LIKELY(idx < cap)) {\n'
+        '        const Node *n = &h->node[idx];\n'
+        '        if (ZLUA_VM_LIKELY(ttisshrstring(gkey(n)) && tsvalue(gkey(n)) == (const TString *)ic->ptrE)) {\n'
+        '          const TValue *sv = gval(n);\n'
+        '          if (ZLUA_VM_LIKELY(!ttisnil(sv))) { setobj2s(L, out, sv); return 1; }\n'
+        '        }\n'
+        '      }\n'
+        '    }\n'
+        '    return 0;\n'
+        '  }\n'
+        '  if (kind == ZLUA_IC_LUA_MT_METHOD) {\n'
+        '    if (ZLUA_VM_LIKELY(ttistable(tbl))) {\n'
+        '      const Table *h = hvalue(tbl);\n'
+        '      const TValue *own = luaH_getshortstr((Table *)h, (TString *)ic->ptrE);\n'
+        '      if (ZLUA_VM_UNLIKELY(!ttisnil(own))) { setobj2s(L, out, own); return 1; }\n'
+        '      return zlua_ic_try_lua_mt_method(L, ic, h, out);\n'
+        '    }\n'
+        '    return 0;\n'
+        '  }',
+    )
+    # Under computed-goto, keep OP_GETTABLE hit on its own per-opcode vmbreak BTB slot.
+    vm = replace_once(
+        vm,
+        '      xz_read:\n'
+        '        vmfetch();\n'
+        '        if (GET_OPCODE(i) == OP_ADD) goto xz_add;\n'
+        '        if (GET_OPCODE(i) != OP_GETTABLE) goto xz_dispatch;',
+        '      xz_read:\n'
+        '#if defined(ZLUA_USE_COMPUTED_GOTO) && ZLUA_USE_COMPUTED_GOTO\n'
+        '        vmbreak;\n'
+        '#else\n'
+        '        vmfetch();\n'
+        '        if (GET_OPCODE(i) == OP_ADD) goto xz_add;\n'
+        '        if (GET_OPCODE(i) != OP_GETTABLE) goto xz_dispatch;\n'
+        '#endif',
+    )
+    # Record 1-time Lua dense array element type & sparsity feedback for E2 JIT (zero E1 cost).
+    vm = replace_once(
+        vm,
+        '            if (ZLUA_VM_LIKELY((lua_Unsigned)idx - 1u < (lua_Unsigned)h->sizearray)) {\n'
+        '              const TValue *slot = &h->array[idx - 1];\n'
+        '              if (ZLUA_VM_LIKELY(!ttisnil(slot))) {\n'
+        '                setobj2s(L, ra, slot);\n'
+        '                vmbreak;\n'
+        '              }\n'
+        '              if (ZLUA_VM_LIKELY(h->metatable == NULL)) {\n'
+        '                setnilvalue(ra);\n'
+        '                vmbreak;\n'
+        '              }\n'
+        '            }',
+        '            if (ZLUA_VM_LIKELY((lua_Unsigned)idx - 1u < (lua_Unsigned)h->sizearray)) {\n'
+        '              const TValue *slot = &h->array[idx - 1];\n'
+        '              if (ZLUA_VM_LIKELY(!ttisnil(slot))) {\n'
+        '#if ZLUA_VM_NATIVE_JIT\n'
+        '                if (ZLUA_VM_UNLIKELY(icTable != NULL)) {\n'
+        '                  ZLuaICSlot *aic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);\n'
+        '                  const uint32_t ep = G(L)->zlua_ic_epoch;\n'
+        '                  if (ZLUA_VM_UNLIKELY(aic->kind == ZLUA_IC_EMPTY || aic->epoch != ep)) {\n'
+        '                    memset(aic, 0, sizeof(*aic));\n'
+        '                    aic->kind = ZLUA_IC_LUA_ARR_FEEDBACK;\n'
+        '                    aic->u32B = (uint32_t)rttype(slot);\n'
+        '                    aic->epoch = ep;\n'
+        '                  } else if (ZLUA_VM_UNLIKELY(aic->kind == ZLUA_IC_LUA_ARR_FEEDBACK)) {\n'
+        '                    if (aic->u32B == LUA_TNIL) aic->u32B = (uint32_t)rttype(slot);\n'
+        '                    else if (aic->u32B != (uint32_t)rttype(slot)) aic->flags |= 2u;\n'
+        '                  }\n'
+        '                }\n'
+        '#endif\n'
+        '                setobj2s(L, ra, slot);\n'
+        '                vmbreak;\n'
+        '              }\n'
+        '              if (ZLUA_VM_LIKELY(h->metatable == NULL)) {\n'
+        '#if ZLUA_VM_NATIVE_JIT\n'
+        '                if (ZLUA_VM_UNLIKELY(icTable != NULL)) {\n'
+        '                  ZLuaICSlot *aic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);\n'
+        '                  const uint32_t ep = G(L)->zlua_ic_epoch;\n'
+        '                  if (ZLUA_VM_UNLIKELY(aic->kind == ZLUA_IC_EMPTY || aic->epoch != ep)) {\n'
+        '                    memset(aic, 0, sizeof(*aic));\n'
+        '                    aic->kind = ZLUA_IC_LUA_ARR_FEEDBACK;\n'
+        '                    aic->u32B = LUA_TNIL;\n'
+        '                    aic->flags = 1u;\n'
+        '                    aic->epoch = ep;\n'
+        '                  } else if (aic->kind == ZLUA_IC_LUA_ARR_FEEDBACK) {\n'
+        '                    aic->flags |= 1u;\n'
+        '                  }\n'
+        '                }\n'
+        '#endif\n'
+        '                setnilvalue(ra);\n'
+        '                vmbreak;\n'
+        '              }\n'
+        '            }',
+    )
+    # OP_GETTABLE: upgrade ZLUA_IC_LUA_TABLE_SLOT -> ZLUA_IC_LUA_TABLE_HINT on multi-instance tables,
+    # record key/type hint, and populate ZLUA_IC_LUA_MT_METHOD on Lua table metatable miss.
+    vm = replace_once(
+        vm,
+        '            if ((ic->kind == ZLUA_IC_EMPTY || ic->epoch != curEpoch ||\n'
+        '                 (ic->kind == ZLUA_IC_LUA_TABLE_SLOT && ic->ptrA == h && ic->u32A != h->zlua_shape_ver)) &&\n'
+        '                ISK(GETARG_C(i)) && ttisshrstring(rc) && h != NULL && h->zlua_mt_kind == 0) {\n'
+        '              memset(ic, 0, sizeof(*ic));\n'
+        '              ic->kind = ZLUA_IC_LUA_TABLE_SLOT;\n'
+        '              ic->ptrA = h;\n'
+        '              ic->ptrB = slot;\n'
+        '              ic->u32A = h->zlua_shape_ver;\n'
+        '              ic->epoch = curEpoch;\n'
+        '              h->zlua_ic_cached |= ZLUA_WATCH_ADDRESS;\n'
+        '            }',
+        '            if (ISK(GETARG_C(i)) && ttisshrstring(rc) && h != NULL && h->zlua_mt_kind == 0) {\n'
+        '              if (ic->kind == ZLUA_IC_EMPTY || ic->epoch != curEpoch ||\n'
+        '                  (ic->kind == ZLUA_IC_LUA_TABLE_SLOT && ic->ptrA == h && ic->u32A != h->zlua_shape_ver)) {\n'
+        '                memset(ic, 0, sizeof(*ic));\n'
+        '                ic->kind = ZLUA_IC_LUA_TABLE_SLOT;\n'
+        '                ic->ptrA = h;\n'
+        '                ic->ptrB = slot;\n'
+        '                ic->ptrE = tsvalue(rc);\n'
+        '                ic->u32A = h->zlua_shape_ver;\n'
+        '                ic->u32B = (uint32_t)rttype(slot);\n'
+        '                ic->epoch = curEpoch;\n'
+        '                h->zlua_ic_cached |= ZLUA_WATCH_ADDRESS;\n'
+        '              } else if ((ic->kind == ZLUA_IC_LUA_TABLE_SLOT && ic->ptrA != h) ||\n'
+        '                         ic->kind == ZLUA_IC_LUA_TABLE_HINT) {\n'
+        '                zlua_ic_record_table_hint(ic, h, slot, tsvalue(rc), curEpoch);\n'
+        '              }\n'
+        '            }',
+    )
+    vm = replace_once(
+        vm,
+        '            const int icCandidate =\n'
+        '                ttisfulluserdata(rb) ||\n'
+        '#if ZLUA_VM_INLINE_VEC\n'
+        '                ttis_zvec(rb) ||\n'
+        '#endif\n'
+        '                (ttistable(rb) && hvalue(rb)->metatable != NULL && zlua_ic_dispatchable(hvalue(rb)->metatable));\n'
+        '            const int needAnchor = icCandidate && (GETARG_A(i) == GETARG_B(i));',
+        '            const int luaMtCandidate =\n'
+        '                ISK(GETARG_C(i)) && ttisshrstring(rc) && ttistable(rb) &&\n'
+        '                hvalue(rb)->metatable != NULL && hvalue(rb)->metatable->zlua_mt_kind == 0 &&\n'
+        '                !(hvalue(rb)->metatable->zlua_ic_cached & ZLUA_WATCH_XLUA);\n'
+        '            const int icCandidate =\n'
+        '                ttisfulluserdata(rb) ||\n'
+        '#if ZLUA_VM_INLINE_VEC\n'
+        '                ttis_zvec(rb) ||\n'
+        '#endif\n'
+        '                (ttistable(rb) && hvalue(rb)->metatable != NULL && zlua_ic_dispatchable(hvalue(rb)->metatable));\n'
+        '            const int needAnchor = (icCandidate || luaMtCandidate) && (GETARG_A(i) == GETARG_B(i));',
+    )
+    vm = replace_once(
+        vm,
+        '            if (icCandidate && (ic->kind == ZLUA_IC_EMPTY || ic->epoch != G(L)->zlua_ic_epoch)) {\n'
+        '              const TValue *origTbl = needAnchor ? restorestack(L, anchorOff) : RB(i);\n'
+        '              zlua_ic_populate_access(L, ic, ZLUA_READ, origTbl, RKC(i), ISK(GETARG_C(i)));\n'
+        '            }',
+        '            icTable = cl->p->zlua_ic;\n'
+        '            if (icTable != NULL) {\n'
+        '              ZLuaICSlot *ic2 = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);\n'
+        '              if (icCandidate && (ic2->kind == ZLUA_IC_EMPTY || ic2->epoch != G(L)->zlua_ic_epoch)) {\n'
+        '                const TValue *origTbl = needAnchor ? restorestack(L, anchorOff) : RB(i);\n'
+        '                zlua_ic_populate_access(L, ic2, ZLUA_READ, origTbl, RKC(i), ISK(GETARG_C(i)));\n'
+        '              } else if (luaMtCandidate && (ic2->kind == ZLUA_IC_EMPTY || ic2->epoch != G(L)->zlua_ic_epoch ||\n'
+        '                                            ic2->kind == ZLUA_IC_LUA_MT_METHOD)) {\n'
+        '                const TValue *origTbl = needAnchor ? restorestack(L, anchorOff) : RB(i);\n'
+        '                if (ttistable(origTbl) && ttisshrstring(RKC(i)))\n'
+        '                  zlua_ic_populate_lua_mt_method(L, ic2, hvalue(origTbl), tsvalue(RKC(i)), G(L)->zlua_ic_epoch);\n'
+        '              }\n'
+        '            }',
+    )
+    # OP_SETTABLE: fast Lua table short-string hint write (accelerates E1 & feeds E2 JIT nodeIdx).
+    vm = replace_once(
+        vm,
+        '          settableProtected(L, ra, rb, rc);\n'
+        '          vmbreak;\n'
+        '        }\n'
+        '        if (ZLUA_VM_UNLIKELY(icTable == NULL)) {\n'
+        '          settableProtected(L, ra, rb, rc);\n'
+        '          vmbreak;\n'
+        '        }\n'
+        '        {\n'
+        '          ZLuaICSlot *ic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);\n'
+        '          if (ZLUA_VM_LIKELY(!L->hookmask && ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(L, ic, ra, rb, rc))) {',
+        '          if (icTable != NULL && !L->hookmask && ISK(GETARG_B(i)) && ttisshrstring(rb) &&\n'
+        '              !zlua_table_watches_mutation(h) && h->zlua_mt_kind == 0) {\n'
+        '            const size_t pcIdx = (size_t)(ci->u.l.savedpc - codeStart - 1);\n'
+        '            ZLuaICSlot *sic = icTable + pcIdx;\n'
+        '            const uint32_t ep = G(L)->zlua_ic_epoch;\n'
+        '            if (ZLUA_VM_LIKELY(sic->epoch == ep && sic->kind == ZLUA_IC_LUA_TABLE_HINT)) {\n'
+        '              const uint32_t cap = (h->zlua_ic_cached & ZLUA_WATCH_COMPACT_HASH)\n'
+        '                  ? (uint32_t)(h->lastfree - h->node) : (uint32_t)sizenode(h);\n'
+        '              if (ZLUA_VM_LIKELY(sic->u32A < cap)) {\n'
+        '                Node *n = &h->node[sic->u32A];\n'
+        '                if (ZLUA_VM_LIKELY(ttisshrstring(gkey(n)) && tsvalue(gkey(n)) == (const TString *)sic->ptrE &&\n'
+        '                                   !ttisnil(gval(n)))) {\n'
+        '                  setobj2t(L, gval(n), rc);\n'
+        '                  luaC_barrierback(L, h, rc);\n'
+        '                  vmbreak;\n'
+        '                }\n'
+        '              }\n'
+        '            }\n'
+        '            settableProtected(L, ra, rb, rc);\n'
+        '            icTable = cl->p->zlua_ic;\n'
+        '            if (icTable != NULL) {\n'
+        '              ZLuaICSlot *sic2 = icTable + pcIdx;\n'
+        '              const uint32_t ep2 = G(L)->zlua_ic_epoch;\n'
+        '              if ((sic2->kind == ZLUA_IC_EMPTY || sic2->epoch != ep2 ||\n'
+        '                   sic2->kind == ZLUA_IC_LUA_TABLE_HINT) &&\n'
+        '                  ttistable(RA(i)) && ttisshrstring(RKB(i))) {\n'
+        '                Table *h2 = hvalue(RA(i));\n'
+        '                if (!zlua_table_watches_mutation(h2) && h2->zlua_mt_kind == 0) {\n'
+        '                  const TValue *s2 = luaH_getshortstr(h2, tsvalue(RKB(i)));\n'
+        '                  if (!ttisnil(s2))\n'
+        '                    zlua_ic_record_table_hint(sic2, h2, s2, tsvalue(RKB(i)), ep2);\n'
+        '                }\n'
+        '              }\n'
+        '            }\n'
+        '            vmbreak;\n'
+        '          }\n'
+        '          settableProtected(L, ra, rb, rc);\n'
+        '          vmbreak;\n'
+        '        }\n'
+        '        if (ZLUA_VM_UNLIKELY(icTable == NULL)) {\n'
+        '          settableProtected(L, ra, rb, rc);\n'
+        '          vmbreak;\n'
+        '        }\n'
+        '        {\n'
+        '          ZLuaICSlot *ic = icTable + (size_t)(ci->u.l.savedpc - codeStart - 1);\n'
+        '          if (ZLUA_VM_LIKELY(!L->hookmask && ic->epoch == G(L)->zlua_ic_epoch && zlua_ic_try_set(L, ic, ra, rb, rc))) {',
+    )
+    # OP_SELF: Lua table OOP metatable method IC (1-hop & 2-hop Class.lua inheritance).
+    vm = replace_once(
+        vm,
+        '        if (ZLUA_VM_LIKELY(ttistable(rb) || icTable == NULL)) {\n'
+        '          TString *key = tsvalue(rc);  /* key must be a string */\n'
+        '          setobjs2s(L, ra + 1, rb);\n'
+        '          if (luaV_fastget(L, rb, key, aux, luaH_getstr)) {\n'
+        '            setobj2s(L, ra, aux);\n'
+        '          }\n'
+        '          else Protect(luaV_finishget(L, rb, rc, ra, aux));\n'
+        '          vmbreak;\n'
+        '        }',
+        '        if (ZLUA_VM_UNLIKELY(icTable == NULL)) {\n'
+        '          TString *key = tsvalue(rc);  /* key must be a string */\n'
+        '          setobjs2s(L, ra + 1, rb);\n'
+        '          if (luaV_fastget(L, rb, key, aux, luaH_getstr)) {\n'
+        '            setobj2s(L, ra, aux);\n'
+        '          }\n'
+        '          else Protect(luaV_finishget(L, rb, rc, ra, aux));\n'
+        '          vmbreak;\n'
+        '        }\n'
+        '        if (ZLUA_VM_LIKELY(ttistable(rb))) {\n'
+        '          TString *key = tsvalue(rc);  /* key must be a string */\n'
+        '          Table *h = hvalue(rb);\n'
+        '          setobjs2s(L, ra + 1, rb);\n'
+        '          aux = luaH_getstr(h, key);\n'
+        '          if (ZLUA_VM_UNLIKELY(!ttisnil(aux))) {\n'
+        '            setobj2s(L, ra, aux);\n'
+        '            vmbreak;\n'
+        '          }\n'
+        '          const size_t pcIdx = (size_t)(ci->u.l.savedpc - codeStart - 1);\n'
+        '          ZLuaICSlot *ic = icTable + pcIdx;\n'
+        '          const uint32_t curEpoch = G(L)->zlua_ic_epoch;\n'
+        '          if (ZLUA_VM_LIKELY(!L->hookmask && ic->epoch == curEpoch && ic->kind == ZLUA_IC_LUA_MT_METHOD &&\n'
+        '                             zlua_ic_try_lua_mt_method(L, ic, h, ra))) {\n'
+        '            vmbreak;\n'
+        '          }\n'
+        '          Protect(luaV_finishget(L, rb, rc, ra, aux));\n'
+        '          icTable = cl->p->zlua_ic;\n'
+        '          if (icTable != NULL && ISK(GETARG_C(i)) && ttisshrstring(RKC(i)) && ttistable(RA(i) + 1)) {\n'
+        '            ZLuaICSlot *ic2 = icTable + pcIdx;\n'
+        '            if (ic2->kind == ZLUA_IC_EMPTY || ic2->epoch != G(L)->zlua_ic_epoch ||\n'
+        '                ic2->kind == ZLUA_IC_LUA_MT_METHOD) {\n'
+        '              zlua_ic_populate_lua_mt_method(L, ic2, hvalue(RA(i) + 1), tsvalue(RKC(i)), G(L)->zlua_ic_epoch);\n'
+        '            }\n'
+        '          }\n'
+        '          vmbreak;\n'
+        '        }',
+    )
+    # #32: OP_FORLOOP single-loop failed fast-skip + float loop JIT hook + OP_TFORLOOP ipairs JIT hook.
+    vm = replace_once(
+        vm,
+        '#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE && ZLUA_VM_NATIVE_JIT\n'
+        '            if (ZLUA_VM_LIKELY(icTable != NULL) && L->hookmask == 0) {\n'
+        '              Proto *fp = cl->p;\n'
+        '              const int forPc = (int)((ci->u.l.savedpc - GETARG_sBx(i)) - fp->code - 1);\n'
+        '              ZLuaICSlot *forIc = &icTable[forPc];\n'
+        '              if (ZLUA_VM_UNLIKELY(forIc->kind == ZLUA_IC_FORLOOP_COMPILED ||\n'
+        '                                   (forIc->kind == ZLUA_IC_FORLOOP_FAILED &&\n'
+        '                                    forIc->epoch != G(L)->zlua_ic_epoch) ||\n'
+        '                                   (forIc->kind == ZLUA_IC_EMPTY && !G(L)->zlua_in_jit_loop &&\n'
+        '                                    ++forIc->u32A >= ZLUA_JIT_HOT_THRESHOLD))) {\n'
+        '                if (zlua_jit_exec_or_compile_loop(L, ci, cl, forPc) != 0) {\n'
+        '                  base = ci->u.l.base;\n'
+        '                }\n'
+        '              }\n'
+        '            }\n'
+        '#endif\n'
+        '          }\n'
+        '        }\n'
+        '        else {  /* floating loop */\n'
+        '          lua_Number step = fltvalue(ra + 2);\n'
+        '          lua_Number idx = luai_numadd(L, fltvalue(ra), step); /* inc. index */\n'
+        '          lua_Number limit = fltvalue(ra + 1);\n'
+        '          if (luai_numlt(0, step) ? luai_numle(idx, limit)\n'
+        '                                  : luai_numle(limit, idx)) {\n'
+        '            ci->u.l.savedpc += GETARG_sBx(i);  /* jump back */\n'
+        '            chgfltvalue(ra, idx);  /* update internal index... */\n'
+        '            setfltvalue(ra + 3, idx);  /* ...and external index */\n'
+        '#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE\n'
+        '            zlua_check_loop_ic(L, ci, cl, icTable, base);\n'
+        '#endif\n'
+        '          }\n'
+        '        }',
+        '#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE && ZLUA_VM_NATIVE_JIT\n'
+        '            if (ZLUA_VM_LIKELY(icTable != NULL) && L->hookmask == 0 &&\n'
+        '                !((cl->p->zlua_jit_state & ZLUA_JIT_PROTO_SINGLE_FAILED) &&\n'
+        '                  cl->p->zlua_jit_loop_pc == -(int32_t)(G(L)->zlua_ic_epoch & 0x7FFFFFFFu))) {\n'
+        '              Proto *fp = cl->p;\n'
+        '              const int forPc = (int)((ci->u.l.savedpc - GETARG_sBx(i)) - fp->code - 1);\n'
+        '              ZLuaICSlot *forIc = &icTable[forPc];\n'
+        '              if (ZLUA_VM_UNLIKELY(forIc->kind == ZLUA_IC_FORLOOP_COMPILED ||\n'
+        '                                   (forIc->kind == ZLUA_IC_FORLOOP_FAILED &&\n'
+        '                                    forIc->epoch != G(L)->zlua_ic_epoch) ||\n'
+        '                                   (forIc->kind == ZLUA_IC_EMPTY && !G(L)->zlua_in_jit_loop &&\n'
+        '                                    ++forIc->u32A >= ZLUA_JIT_HOT_THRESHOLD))) {\n'
+        '                if (zlua_jit_exec_or_compile_loop(L, ci, cl, forPc) != 0) {\n'
+        '                  base = ci->u.l.base;\n'
+        '                  icTable = cl->p->zlua_ic;\n'
+        '                }\n'
+        '              }\n'
+        '            }\n'
+        '#endif\n'
+        '          }\n'
+        '        }\n'
+        '        else {  /* floating loop */\n'
+        '          lua_Number step = fltvalue(ra + 2);\n'
+        '          lua_Number idx = luai_numadd(L, fltvalue(ra), step); /* inc. index */\n'
+        '          lua_Number limit = fltvalue(ra + 1);\n'
+        '          if (luai_numlt(0, step) ? luai_numle(idx, limit)\n'
+        '                                  : luai_numle(limit, idx)) {\n'
+        '            ci->u.l.savedpc += GETARG_sBx(i);  /* jump back */\n'
+        '            chgfltvalue(ra, idx);  /* update internal index... */\n'
+        '            setfltvalue(ra + 3, idx);  /* ...and external index */\n'
+        '#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE\n'
+        '            zlua_check_loop_ic(L, ci, cl, icTable, base);\n'
+        '#endif\n'
+        '#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE && ZLUA_VM_NATIVE_JIT\n'
+        '            if (ZLUA_VM_LIKELY(icTable != NULL) && L->hookmask == 0 &&\n'
+        '                !((cl->p->zlua_jit_state & ZLUA_JIT_PROTO_SINGLE_FAILED) &&\n'
+        '                  cl->p->zlua_jit_loop_pc == -(int32_t)(G(L)->zlua_ic_epoch & 0x7FFFFFFFu))) {\n'
+        '              Proto *fp = cl->p;\n'
+        '              const int forPc = (int)((ci->u.l.savedpc - GETARG_sBx(i)) - fp->code - 1);\n'
+        '              ZLuaICSlot *forIc = &icTable[forPc];\n'
+        '              if (ZLUA_VM_UNLIKELY(forIc->kind == ZLUA_IC_FORLOOP_COMPILED ||\n'
+        '                                   (forIc->kind == ZLUA_IC_FORLOOP_FAILED &&\n'
+        '                                    forIc->epoch != G(L)->zlua_ic_epoch) ||\n'
+        '                                   (forIc->kind == ZLUA_IC_EMPTY && !G(L)->zlua_in_jit_loop &&\n'
+        '                                    ++forIc->u32A >= ZLUA_JIT_HOT_THRESHOLD))) {\n'
+        '                if (zlua_jit_exec_or_compile_loop(L, ci, cl, forPc) != 0) {\n'
+        '                  base = ci->u.l.base;\n'
+        '                  icTable = cl->p->zlua_ic;\n'
+        '                }\n'
+        '              }\n'
+        '            }\n'
+        '#endif\n'
+        '          }\n'
+        '        }',
+    )
+    vm = replace_once(
+        vm,
+        '      vmcase(OP_TFORLOOP) {\n'
+        '        l_tforloop:\n'
+        '        if (!ttisnil(ra + 1)) {  /* continue loop? */\n'
+        '          setobjs2s(L, ra, ra + 1);  /* save control variable */\n'
+        '           ci->u.l.savedpc += GETARG_sBx(i);  /* jump back */\n'
+        '#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE\n'
+        '          zlua_check_loop_ic(L, ci, cl, icTable, base);\n'
+        '#endif\n'
+        '        }\n'
+        '        vmbreak;\n'
+        '      }',
+        '      vmcase(OP_TFORLOOP) {\n'
+        '        l_tforloop:\n'
+        '        if (!ttisnil(ra + 1)) {  /* continue loop? */\n'
+        '          setobjs2s(L, ra, ra + 1);  /* save control variable */\n'
+        '          ci->u.l.savedpc += GETARG_sBx(i);  /* jump back */\n'
+        '#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE\n'
+        '          zlua_check_loop_ic(L, ci, cl, icTable, base);\n'
+        '#endif\n'
+        '#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE && ZLUA_VM_NATIVE_JIT\n'
+        '          if (ZLUA_VM_LIKELY(icTable != NULL) && L->hookmask == 0 &&\n'
+        '              !((cl->p->zlua_jit_state & ZLUA_JIT_PROTO_SINGLE_FAILED) &&\n'
+        '                cl->p->zlua_jit_loop_pc == -(int32_t)(G(L)->zlua_ic_epoch & 0x7FFFFFFFu))) {\n'
+        '            Proto *fp = cl->p;\n'
+        '            const int tforPc = (int)((ci->u.l.savedpc - GETARG_sBx(i)) - fp->code - 1);\n'
+        '            ZLuaICSlot *forIc = &icTable[tforPc];\n'
+        '            if (ZLUA_VM_UNLIKELY(forIc->kind == ZLUA_IC_FORLOOP_COMPILED ||\n'
+        '                                 (forIc->kind == ZLUA_IC_FORLOOP_FAILED &&\n'
+        '                                  forIc->epoch != G(L)->zlua_ic_epoch) ||\n'
+        '                                 (forIc->kind == ZLUA_IC_EMPTY && !G(L)->zlua_in_jit_loop &&\n'
+        '                                  ++forIc->u32A >= ZLUA_JIT_HOT_THRESHOLD))) {\n'
+        '              if (zlua_jit_exec_or_compile_tforloop(L, ci, cl, tforPc) != 0) {\n'
+        '                base = ci->u.l.base;\n'
+        '                icTable = cl->p->zlua_ic;\n'
+        '              }\n'
+        '            }\n'
+        '          }\n'
+        '#endif\n'
+        '        }\n'
+        '        vmbreak;\n'
+        '      }',
+    )
     return vm
 
 
@@ -802,6 +1352,7 @@ def xlua_memory_api(src):
         'extern int xzlua_freeze_batch(lua_State *L);\n'
         'extern int xzlua_freeze_protos(lua_State *L);\n'
         'extern int xzlua_memory_stats(lua_State *L);\n'
+        'extern int xzlua_jit_stats(lua_State *L);\n'
         'static const luaL_Reg xlualib[] = {\n'
         '\t{"sethook", profiler_set_hook},\n'
         '\t{"genaccessor", gen_css_access},\n'
@@ -812,6 +1363,7 @@ def xlua_memory_api(src):
         '\t{"freeze_batch", xzlua_freeze_batch},\n'
         '\t{"freeze_protos", xzlua_freeze_protos},\n'
         '\t{"memory_stats", xzlua_memory_stats},\n'
+        '\t{"jit_stats", xzlua_jit_stats},\n'
         '\t{NULL, NULL}\n'
         '};'
     )
@@ -1050,7 +1602,138 @@ def _collect_sources(out, *, standard, posix, luasocket=True, compat51=False):
     return vm, xlua, src
 
 
-def _compile_win64(out, jit, *, standard=False, luasocket=True, compat51=False):
+def _clang_version(path):
+    proc = subprocess.run(
+        [str(path), '--version'],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    m = re.search(r'clang version (\d+)\.(\d+)', proc.stdout or '')
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+
+def _find_clang_cl():
+    """Locate newest modern Windows clang-cl.exe and optional lld-link.exe (for ThinLTO)."""
+    env_override = os.environ.get('XZLUA_CLANG_CL')
+    if env_override:
+        p = Path(env_override)
+        if not p.is_file():
+            raise FileNotFoundError(f'XZLUA_CLANG_CL does not exist: {p}')
+        lld = p.parent / 'lld-link.exe'
+        if not lld.is_file():
+            w_lld = shutil.which('lld-link')
+            lld = Path(w_lld) if w_lld else None
+        return p, lld
+
+    cands = []
+    vswhere = Path(r'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe')
+    if vswhere.is_file():
+        proc = subprocess.run(
+            [str(vswhere), '-latest', '-products', '*', '-property', 'installationPath'],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )
+        vs_root = proc.stdout.strip()
+        if vs_root:
+            cands.append(Path(vs_root) / 'VC/Tools/Llvm/x64/bin/clang-cl.exe')
+    which = shutil.which('clang-cl')
+    if which:
+        cands.append(Path(which))
+    cands.append(Path(r'C:\Program Files\LLVM\bin\clang-cl.exe'))
+
+    found = []
+    seen = set()
+    for p in cands:
+        if p.is_file():
+            key = str(p.resolve()).lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            lld = p.parent / 'lld-link.exe'
+            if not lld.is_file():
+                w_lld = shutil.which('lld-link')
+                lld = Path(w_lld) if w_lld else None
+            ver = _clang_version(p)
+            found.append((ver, lld is not None, p, lld))
+    if found:
+        found.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return found[0][2], found[0][3]
+    raise FileNotFoundError(
+        'clang-cl.exe not found in PATH, C:\\Program Files\\LLVM\\bin, or VS LLVM tools. '
+        'Install LLVM / Visual Studio C++ Clang tools or set XZLUA_CLANG_CL.'
+    )
+
+
+def _compile_win64_clang_cl(out, jit, *, standard=False, luasocket=True, compat51=False, lto=True):
+    setup_compiler()
+    clang_cl, lld_link = _find_clang_cl()
+    use_thin_lto = bool(lto and lld_link is not None)
+    vm, xlua, src = _collect_sources(out, standard=standard, posix=False, luasocket=luasocket, compat51=compat51)
+    common = [
+        '/nologo', '/utf-8', '/EHsc', '/GR-', '/Gy', '/MD',
+        '-Wno-unused-function', '-Wno-deprecated-declarations', '-Wno-unused-command-line-argument',
+        '/D_CRT_SECURE_NO_WARNINGS', '/D_WINSOCK_DEPRECATED_NO_WARNINGS',
+        '/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH',
+        '/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR', '/DLUA_COMPAT_APIINTCASTS',
+        '/DLUA_LIB', '/DLUA_BUILD_AS_DLL', '/DZLUA_FAST_METATABLE=1',
+        '/DZLUA_VM_NATIVE_JIT=' + str(int(jit)),
+        '/DZLUA_VM_INLINE_VEC=' + str(int(not standard)),
+        *(['/DXLUA_NO_LUASOCKET'] if not luasocket else []),
+        *(['/D' + d for d in COMPAT51_DEFS] if compat51 else []),
+        *(['/DXZ_STANDARD', '/FI' + str(NATIVE / 'standard_hooks.h'), '/I' + str(out)] if standard else []),
+        '/I' + str(NATIVE), '/I' + str(vm), '/I' + str(xlua),
+    ]
+    if use_thin_lto:
+        common.append('-flto=thin')
+
+    jobs = []
+    objs = []
+    for p in src:
+        obj = out / (p.stem + '.obj')
+        objs.append(obj)
+        opt = ['/clang:-O3', '/Ob2'] if p.name in HOT_NAMES else ['/O1']
+        std_flag = ['/std:c++17'] if p.suffix == '.cpp' else []
+        cmd = [str(clang_cl), *std_flag, *common, *opt, '/c', str(p), f'/Fo{obj}']
+        jobs.append((p.name, cmd))
+
+    (out / 'compile-clang-cl.json').write_text(
+        json.dumps([c for _, c in jobs], indent=2) + '\n', encoding='utf8'
+    )
+    logs = []
+
+    def run_one(item):
+        name, cmd = item
+        proc = subprocess.run(cmd, cwd=out, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return name, proc.returncode, proc.stdout
+
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+        for name, rc, text in pool.map(run_one, jobs):
+            if text:
+                logs.append(f'=== {name} ===\n{text}')
+            if rc != 0:
+                (out / 'compile.log').write_text('\n'.join(logs), encoding='utf8')
+                raise RuntimeError(f'clang-cl compile failed on {name}:\n{text}')
+
+    linker = str(lld_link) if use_thin_lto else 'link.exe'
+    link_args = [
+        '/nologo', '/DLL', '/Brepro', '/INCREMENTAL:NO', '/OPT:REF', '/OPT:ICF',
+        *(['/OPT:LLDLTO=3'] if use_thin_lto else []),
+        '/OUT:xlua.dll', *[str(o) for o in objs], *(['ws2_32.lib'] if luasocket else []),
+    ]
+    (out / 'link.rsp').write_text(
+        '\n'.join(subprocess.list2cmdline([str(arg)]) for arg in link_args) + '\n',
+        encoding='utf-8-sig', newline='\n',
+    )
+    proc = subprocess.run([linker, '@link.rsp'], cwd=out, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if proc.stdout:
+        logs.append('=== link ===\n' + proc.stdout)
+    (out / 'compile.log').write_text('\n'.join(logs), encoding='utf8')
+    if proc.returncode != 0:
+        raise RuntimeError(f'clang-cl link failed ({linker}):\n{proc.stdout}')
+    return out / 'xlua.dll'
+
+
+def _compile_win64(out, jit, *, standard=False, luasocket=True, compat51=False, clang_cl=False, lto=True):
+    if clang_cl:
+        return _compile_win64_clang_cl(out, jit, standard=standard, luasocket=luasocket, compat51=compat51, lto=lto)
     setup_compiler()
     vm, xlua, src = _collect_sources(out, standard=standard, posix=False, luasocket=luasocket, compat51=compat51)
     hot = [p for p in src if p.name in HOT_NAMES]
@@ -1312,7 +1995,8 @@ def _compile_ps5(out, jit, *, standard=False, sdk=None, luasocket=False, static_
 
 
 def compile_vm(out, jit, *, standard=False, target='win64', ndk=None, sdk=None,
-               luasocket=None, restricted=False, prx=False, bundle_version=None, compat51=False):
+               luasocket=None, restricted=False, prx=False, bundle_version=None, compat51=False,
+               clang_cl=False, lto=True):
     if standard and jit:
         raise ValueError('standard Lua has no JIT')
     if target not in TARGETS:
@@ -1322,7 +2006,8 @@ def compile_vm(out, jit, *, standard=False, target='win64', ndk=None, sdk=None,
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     if target == 'win64':
-        dll = _compile_win64(out, jit, standard=standard, luasocket=luasocket, compat51=compat51)
+        dll = _compile_win64(out, jit, standard=standard, luasocket=luasocket, compat51=compat51,
+                             clang_cl=clang_cl, lto=lto)
         binary_gates.verify_win64_dll(dll)
         return dll
     if target == 'android-arm64':
@@ -1351,9 +2036,12 @@ if __name__ == '__main__':
     parser.add_argument('--restricted', action='store_true', help='enforce iOS/PS5 forbidden-API compliance header')
     parser.add_argument('--prx', action='store_true', help='build PS5 PRX dynamic library instead of static libxlua.a')
     parser.add_argument('--compat-51', action='store_true', help='enable optional -DXZLUA_COMPAT_5_1 Lua 5.1 / LuaJIT compat layer')
+    parser.add_argument('--clang-cl', action='store_true', help='use Windows Clang-CL (+ lld-link ThinLTO) instead of MSVC cl.exe')
+    parser.add_argument('--no-lto', action='store_true', help='disable ThinLTO when compiling with --clang-cl')
     parser.add_argument('--version', default=None, help='optional macOS Info.plist bundle version (defaults to XZLUA_VERSION)')
     args = parser.parse_args()
     ls = False if args.no_luasocket else None
     print(compile_vm(args.out, args.jit, standard=args.standard, target=args.target,
                      ndk=args.ndk, sdk=args.sdk, luasocket=ls, restricted=args.restricted,
-                     prx=args.prx, bundle_version=args.version, compat51=args.compat_51))
+                     prx=args.prx, bundle_version=args.version, compat51=args.compat_51,
+                     clang_cl=args.clang_cl, lto=not args.no_lto))

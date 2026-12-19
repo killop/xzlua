@@ -90,11 +90,17 @@ typedef enum ZLuaICKind {
 
   /* xLua serialized userdata has its own header, no ZLua class pointer. */
   XZ_IC_PACKED_I32 = 42, XZ_IC_PACKED_F32 = 43, XZ_IC_PACKED_F64 = 44,
-  XZ_IC_ACCESSOR = 45
+  XZ_IC_ACCESSOR = 45,
+
+  /* #33/#32: Pure Lua table OOP metatable IC, multi-instance slot hint & array feedback. */
+  ZLUA_IC_LUA_MT_METHOD    = 46,
+  ZLUA_IC_LUA_TABLE_HINT   = 47,
+  ZLUA_IC_LUA_ARR_FEEDBACK = 48
 } ZLuaICKind;
 
-/* Lazy IC warm-up thresholds: cold functions pay 0 bytes for zlua_ic. */
-#define ZLUA_IC_HOT_THRESHOLD  16u
+/* Lazy IC warm-up thresholds: cold & one-shot init functions pay 0 bytes for zlua_ic.
+** #36: raise call-only threshold from 16 -> 64 to suppress entity/UI init burst IC. */
+#define ZLUA_IC_HOT_THRESHOLD  64u
 #define ZLUA_IC_LOOP_THRESHOLD 4u
 
 /*

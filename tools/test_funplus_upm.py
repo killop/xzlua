@@ -333,7 +333,7 @@ class FunPlusUnifiedPackageTests(unittest.TestCase):
         self.assertIn('xzlua_staged_lgc_guard', patched_gc)
         self.assertEqual((ROOT / 'native/zluavm/lgc.cpp').read_bytes(), frozen_gc)
         patched_vm = native.zluavm_dispatch((ROOT / 'native/zluavm/lvm.cpp').read_text('utf8'))
-        self.assertIn('const int needAnchor = icCandidate && (GETARG_A(i) == GETARG_B(i));', patched_vm)
+        self.assertIn('const int needAnchor = (icCandidate || luaMtCandidate) && (GETARG_A(i) == GETARG_B(i));', patched_vm)
         self.assertIn('!L->hookmask && (G(L)->zlua_vtypes[vid].flags & ZLUA_VTYPE_COMP_ADD)', patched_vm)
         self.assertIn('!L->hookmask && (G(L)->zlua_vtypes[vid].flags & ZLUA_VTYPE_COMP_SUB)', patched_vm)
         self.assertIn('!L->hookmask && (G(L)->zlua_vtypes[vid].flags & ZLUA_VTYPE_COMP_NEG)', patched_vm)

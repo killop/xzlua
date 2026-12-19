@@ -47,6 +47,8 @@ enum Cond : uint8_t {
   COND_EQ = 0x0, COND_NE = 0x1,
   COND_HS = 0x2, COND_LO = 0x3, /* unsigned >= / < */
   COND_MI = 0x4, COND_PL = 0x5,
+  COND_VS = 0x6, COND_VC = 0x7, /* overflow / unordered FP */
+  COND_HI = 0x8, COND_LS = 0x9, /* unsigned > / <= (also FP > / <=) */
   COND_GE = 0xA, COND_LT = 0xB, /* signed >= / < */
   COND_GT = 0xC, COND_LE = 0xD, /* signed > / <= */
 };
@@ -126,6 +128,32 @@ public:
     }
   }
 
+  void cbnz (Reg rt, Label &lbl) {
+    uint32_t idx = (uint32_t)code.size();
+    if (lbl.boundIdx >= 0) {
+      int32_t delta = lbl.boundIdx - (int32_t)idx;
+      emit(0xB5000000u | (((uint32_t)delta & 0x7FFFFu) << 5) | rt);
+    }
+    else {
+      Fixup f{ idx, 1 };
+      if (!lbl.fixups.push_back(f)) code.oom_ = true;
+      emit(0xB5000000u | rt);
+    }
+  }
+
+  void cbzW (Reg rt, Label &lbl) {
+    uint32_t idx = (uint32_t)code.size();
+    if (lbl.boundIdx >= 0) {
+      int32_t delta = lbl.boundIdx - (int32_t)idx;
+      emit(0x34000000u | (((uint32_t)delta & 0x7FFFFu) << 5) | rt);
+    }
+    else {
+      Fixup f{ idx, 1 };
+      if (!lbl.fixups.push_back(f)) code.oom_ = true;
+      emit(0x34000000u | rt);
+    }
+  }
+
   void cbnzW (Reg rt, Label &lbl) {
     uint32_t idx = (uint32_t)code.size();
     if (lbl.boundIdx >= 0) {
@@ -195,7 +223,23 @@ public:
     emit(0x9B008000u | ((uint32_t)rm << 16) | ((uint32_t)ra << 10) | ((uint32_t)rn << 5) | rd);
   }
   void andReg (Reg rd, Reg rn, Reg rm) { emit(0x8A000000u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | rd); }
+  void orrReg (Reg rd, Reg rn, Reg rm) { emit(0xAA000000u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | rd); }
   void eorReg (Reg rd, Reg rn, Reg rm) { emit(0xCA000000u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | rd); }
+  void mvnReg (Reg rd, Reg rm)         { emit(0xAA2003E0u | ((uint32_t)rm << 16) | rd); }
+  void lslv (Reg rd, Reg rn, Reg rm)   { emit(0x9AC02000u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | rd); }
+  void lsrv (Reg rd, Reg rn, Reg rm)   { emit(0x9AC02400u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | rd); }
+  void lslImm (Reg rd, Reg rn, uint8_t shift) {
+    uint8_t s = shift & 63u;
+    if (s == 0) { mov(rd, rn); return; }
+    uint32_t immr = (uint32_t)((64u - s) & 63u);
+    uint32_t imms = (uint32_t)(63u - s);
+    emit(0xD3400000u | (immr << 16) | (imms << 10) | ((uint32_t)rn << 5) | rd);
+  }
+  void lsrImm (Reg rd, Reg rn, uint8_t shift) {
+    uint8_t s = shift & 63u;
+    if (s == 0) { mov(rd, rn); return; }
+    emit(0xD340FC00u | (((uint32_t)s) << 16) | ((uint32_t)rn << 5) | rd);
+  }
   void asrImm (Reg rd, Reg rn, uint8_t shift) {
     emit(0x9340FC00u | (((uint32_t)(shift & 63u)) << 16) | ((uint32_t)rn << 5) | rd);
   }
@@ -294,6 +338,10 @@ public:
     Reg b; uint32_t s; resolveAddr(base, off, 4, b, s);
     emit(0xB9000000u | (s << 10) | ((uint32_t)b << 5) | rt);
   }
+  void ldrB (Reg rt, Reg base, int32_t off) {
+    Reg b; uint32_t s; resolveAddr(base, off, 1, b, s);
+    emit(0x39400000u | (s << 10) | ((uint32_t)b << 5) | rt);
+  }
   void ldrSWIdx4 (Reg rt, Reg base, Reg idx) {
     /* LDRSW Xt, [Xn, Xm, LSL #2] */
     emit(0xB8A07800u | ((uint32_t)idx << 16) | ((uint32_t)base << 5) | rt);
@@ -338,6 +386,9 @@ public:
   void faddD (uint8_t dd, uint8_t dn, uint8_t dm) { emit(0x1E602800u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5) | dd); }
   void fsubD (uint8_t dd, uint8_t dn, uint8_t dm) { emit(0x1E603800u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5) | dd); }
   void fmulD (uint8_t dd, uint8_t dn, uint8_t dm) { emit(0x1E600800u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5) | dd); }
+  void fdivD (uint8_t dd, uint8_t dn, uint8_t dm) { emit(0x1E601800u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5) | dd); }
+  void fcmpD (uint8_t dn, uint8_t dm)             { emit(0x1E602000u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5)); }
+  void fcmpZeroD (uint8_t dn)                     { emit(0x1E602008u | ((uint32_t)dn << 5)); }
 
   /* NEON 4S SIMD Vec3 ops */
   void movV16B (uint8_t vd, uint8_t vn) {
@@ -370,18 +421,18 @@ public:
 ** Fixed AAPCS64 Stack Frame Layout (16-byte aligned)
 **   [SP + 0x000 .. 0x05F]: Saved X29,X30, X19..X28 (12 * 8 = 96B)
 **   [SP + 0x060 .. 0x09F]: Saved D8..D15 (8 * 8 = 64B)
-**   [SP + 0x0A0 .. 0x21F]: VSlot[0..23] (24 * 16 = 384B, 16B aligned)
-**   [SP + 0x220 .. 0x25F]: Call scratch (outRet +0x220, outExc +0x228, inVec3 +0x230, outVec3 +0x240)
-**   Total frame = 0x260 = 608 bytes (multiple of 16!).
+**   [SP + 0x0A0 .. 0x29F]: VSlot[0..31] (32 * 16 = 512B, 16B aligned)
+**   [SP + 0x2A0 .. 0x2DF]: Call scratch (outRet +0x2A0, outExc +0x2A8, inVec3 +0x2B0, outVec3 +0x2C0)
+**   Total frame = 0x2E0 = 736 bytes (multiple of 16!).
 ** ========================================================================= */
-static constexpr int32_t kFrameSize  = 0x260;
+static constexpr int32_t kFrameSize  = 0x2E0;
 static constexpr int32_t kOffSaveGpr = 0x000;
 static constexpr int32_t kOffSaveFp  = 0x060;
 static constexpr int32_t kOffVSlots  = 0x0A0;
-static constexpr int32_t kOffOutRet  = 0x220;
-static constexpr int32_t kOffOutExc  = 0x228;
-static constexpr int32_t kOffInVec3  = 0x230;
-static constexpr int32_t kOffOutVec3 = 0x240;
+static constexpr int32_t kOffOutRet  = 0x2A0;
+static constexpr int32_t kOffOutExc  = 0x2A8;
+static constexpr int32_t kOffInVec3  = 0x2B0;
+static constexpr int32_t kOffOutVec3 = 0x2C0;
 
 static constexpr int32_t kOffCtxL          = (int32_t)offsetof(ZLuaJitExecCtx, L);
 static constexpr int32_t kOffCtxCi         = (int32_t)offsetof(ZLuaJitExecCtx, ci);
@@ -400,18 +451,29 @@ static constexpr int32_t kSizeTv    = (int32_t)sizeof(TValue);
 static constexpr int32_t kOffUdMt   = (int32_t)offsetof(Udata, metatable);
 static constexpr int32_t kOffUdLen  = (int32_t)offsetof(Udata, len);
 static constexpr int32_t kOffUdMem  = (int32_t)sizeof(UUdata);
-static constexpr int32_t kOffTblVer = (int32_t)offsetof(Table, zlua_shape_ver);
+static constexpr int32_t kOffTblVer       = (int32_t)offsetof(Table, zlua_shape_ver);
+static constexpr int32_t kOffTblIcCached  = (int32_t)offsetof(Table, zlua_ic_cached);
+static constexpr int32_t kOffTblMtKind    = (int32_t)offsetof(Table, zlua_mt_kind);
+static constexpr int32_t kOffTblLsizenode = (int32_t)offsetof(Table, lsizenode);
+static constexpr int32_t kOffTblSizearray = (int32_t)offsetof(Table, sizearray);
+static constexpr int32_t kOffTblArray     = (int32_t)offsetof(Table, array);
+static constexpr int32_t kOffTblNode      = (int32_t)offsetof(Table, node);
+static constexpr int32_t kOffTblLastfree  = (int32_t)offsetof(Table, lastfree);
+static constexpr int32_t kOffTblMetatable = (int32_t)offsetof(Table, metatable);
+static constexpr int32_t kOffNodeVal      = (int32_t)offsetof(Node, i_val);
+static constexpr int32_t kOffNodeKeyVal   = (int32_t)offsetof(Node, i_key.nk.value_);
+static constexpr int32_t kOffNodeKeyTt    = (int32_t)offsetof(Node, i_key.nk.tt_);
 static constexpr int32_t kOffClUpv  = (int32_t)offsetof(LClosure, upvals);
 static constexpr int32_t kOffUpvV   = (int32_t)offsetof(UpVal, v);
 static constexpr int32_t kOffCiBase = (int32_t)offsetof(CallInfo, u.l.base);
 
 /* Fixed loop registers:
 **   X19 = ZLuaJitExecCtx *ctx
-**   X20 = loop idx
-**   X21 = loop limit
-**   X22 = loop step
+**   LOOP_INT_FOR:   X20 = idx, X21 = limit, X22 = step
+**   LOOP_IPAIRS:    X20 = idx (1-based), X21 = Table*
+**   LOOP_FLOAT_FOR: D13 = idx, D14 = limit, D15 = step (all callee-saved in AAPCS64!)
 **   X23..X28 = up to 6 pinned hot GPR vregs!
-**   D8..D15  = up to 8 pinned hot F64 vregs (or V8..V15 128-bit Vec3 ONLY when !hasExternalCalls!).
+**   D8..D15 (or D8..D12 for LOOP_FLOAT_FOR) = pinned hot F64 vregs (or V8..V15 Vec3 when !hasExternalCalls).
 */
 struct RegAlloc {
   int8_t gprOf[kMaxVRegs];
@@ -421,6 +483,7 @@ struct RegAlloc {
 static void AssignRegs (const LoopIR &ir, RegAlloc &ra) {
   static const Reg kPinnedGprs[6] = { X23, X24, X25, X26, X27, X28 };
   static const uint8_t kPinnedFps[8] = { 8, 9, 10, 11, 12, 13, 14, 15 };
+  const int maxF = (ir.loopKind == LOOP_FLOAT_FOR) ? 5 : 8;
   int nextG = 0, nextF = 0;
   for (int i = 0; i < kMaxVRegs; ++i) { ra.gprOf[i] = -1; ra.fpOf[i] = -1; }
 
@@ -429,22 +492,32 @@ static void AssignRegs (const LoopIR &ir, RegAlloc &ra) {
 
   for (int v = 0; v < ir.forBaseReg && v < ir.numVRegs; ++v) {
     if (!ir.vregModified[v]) continue;
-    if ((ir.vregType[v] == JV_I64 || ir.vregType[v] == JV_PTR) && nextG < 6)
+    if (IsGprValType(ir.vregType[v]) && nextG < 6)
       ra.gprOf[v] = (int8_t)kPinnedGprs[nextG++];
-    else if ((ir.vregType[v] == JV_F64 || (canPinVec3 && ir.vregType[v] == JV_ZVEC3)) && nextF < 8)
+    else if ((ir.vregType[v] == JV_F64 || (canPinVec3 && ir.vregType[v] == JV_ZVEC3)) && nextF < maxF)
       ra.fpOf[v] = (int8_t)kPinnedFps[nextF++];
   }
+  if (ir.loopKind == LOOP_IPAIRS && ir.ipairsNvars == 2) {
+    const int vv = ir.forBaseReg + 4;
+    if (vv < ir.numVRegs) {
+      if (IsGprValType(ir.vregType[vv]) && nextG < 6)
+        ra.gprOf[vv] = (int8_t)kPinnedGprs[nextG++];
+      else if ((ir.vregType[vv] == JV_F64 || (canPinVec3 && ir.vregType[vv] == JV_ZVEC3)) && nextF < maxF)
+        ra.fpOf[vv] = (int8_t)kPinnedFps[nextF++];
+    }
+  }
   for (int v = ir.maxLuaReg; v < ir.numVRegs; ++v) {
-    if ((ir.vregType[v] == JV_I64 || ir.vregType[v] == JV_PTR) && nextG < 6)
+    if (ra.gprOf[v] >= 0 || ra.fpOf[v] >= 0) continue;
+    if (IsGprValType(ir.vregType[v]) && nextG < 6)
       ra.gprOf[v] = (int8_t)kPinnedGprs[nextG++];
-    else if ((ir.vregType[v] == JV_F64 || (canPinVec3 && ir.vregType[v] == JV_ZVEC3)) && nextF < 8)
+    else if ((ir.vregType[v] == JV_F64 || (canPinVec3 && ir.vregType[v] == JV_ZVEC3)) && nextF < maxF)
       ra.fpOf[v] = (int8_t)kPinnedFps[nextF++];
   }
   for (int v = 0; v < ir.numVRegs; ++v) {
     if (ra.gprOf[v] >= 0 || ra.fpOf[v] >= 0) continue;
-    if ((ir.vregType[v] == JV_I64 || ir.vregType[v] == JV_PTR) && nextG < 6)
+    if (IsGprValType(ir.vregType[v]) && nextG < 6)
       ra.gprOf[v] = (int8_t)kPinnedGprs[nextG++];
-    else if ((ir.vregType[v] == JV_F64 || (canPinVec3 && ir.vregType[v] == JV_ZVEC3)) && nextF < 8)
+    else if ((ir.vregType[v] == JV_F64 || (canPinVec3 && ir.vregType[v] == JV_ZVEC3)) && nextF < maxF)
       ra.fpOf[v] = (int8_t)kPinnedFps[nextF++];
   }
 }
@@ -493,6 +566,7 @@ struct LoopEmitter {
     a.strX(src, SP, kOffVSlots + (int32_t)vreg * 16);
   }
   void LoadF64 (uint8_t dstD, uint8_t vreg) {
+    if (vreg == kVRegLoopIdx) { a.fmovD(dstD, 13); return; }
     if (ra.fpOf[vreg] >= 0) { a.fmovD(dstD, (uint8_t)ra.fpOf[vreg]); return; }
     a.ldrD(dstD, SP, kOffVSlots + (int32_t)vreg * 16);
   }
@@ -554,6 +628,26 @@ struct LoopEmitter {
     StoreGpr(dstVReg, X9);
   }
 
+  void UnboxVerifiedTv (Reg tvBase, int32_t tvDisp, int32_t expectedTt, uint8_t dstVReg) {
+    if (expectedTt == LUA_TNUMFLT) {
+      a.ldrD(0, tvBase, tvDisp + kOffTvVal);
+      StoreF64(dstVReg, 0);
+    }
+    else if (expectedTt == LUA_TBOOLEAN) {
+      Label isZ;
+      a.ldrW(X9, tvBase, tvDisp + kOffTvVal);
+      a.movImm32(X10, 0);
+      a.cbzW(X9, isZ);
+      a.movImm32(X10, 1);
+      a.bind(isZ);
+      StoreGpr(dstVReg, X10);
+    }
+    else {
+      a.ldrX(X9, tvBase, tvDisp + kOffTvVal);
+      StoreGpr(dstVReg, X9);
+    }
+  }
+
   void EmitSpill (uint32_t mask, bool isNormalExit, bool spillLoop = true) {
     if (!spillLoop && mask == 0) return;
     /* Reload fresh base = ctx->ci->u.l.base into X11. */
@@ -561,38 +655,95 @@ struct LoopEmitter {
     a.ldrX(X11, X10, kOffCiBase);
 
     if (spillLoop) {
-      a.mov(X9, X20);
-      if (isNormalExit) a.sub(X9, X9, X22);
       const int32_t fbOff = ir.forBaseReg * kSizeTv;
       const int32_t fiOff = (ir.forBaseReg + 3) * kSizeTv;
-      a.movImm32(X12, LUA_TNUMINT);
-      a.strX(X9, X11, fbOff + kOffTvVal);
-      a.strW(X12, X11, fbOff + kOffTvTt);
-      a.strX(X9, X11, fiOff + kOffTvVal);
-      a.strW(X12, X11, fiOff + kOffTvTt);
+      if (ir.loopKind == LOOP_INT_FOR) {
+        a.mov(X9, X20);
+        if (isNormalExit) a.sub(X9, X9, X22);
+        a.movImm32(X12, LUA_TNUMINT);
+        a.strX(X9, X11, fbOff + kOffTvVal);
+        a.strW(X12, X11, fbOff + kOffTvTt);
+        a.strX(X9, X11, fiOff + kOffTvVal);
+        a.strW(X12, X11, fiOff + kOffTvTt);
+      }
+      else if (ir.loopKind == LOOP_FLOAT_FOR) {
+        a.movImm32(X12, LUA_TNUMFLT);
+        a.strD(13, X11, fbOff + kOffTvVal);
+        a.strW(X12, X11, fbOff + kOffTvTt);
+        a.strD(13, X11, fiOff + kOffTvVal);
+        a.strW(X12, X11, fiOff + kOffTvTt);
+      }
+      else {
+        const int32_t ctrlOff = (ir.forBaseReg + 2) * kSizeTv;
+        a.movImm32(X12, LUA_TNUMINT);
+        a.strX(X20, X11, ctrlOff + kOffTvVal);
+        a.strW(X12, X11, ctrlOff + kOffTvTt);
+        if (isNormalExit) {
+          a.strW(XZR, X11, fiOff + kOffTvTt);
+          if (ir.ipairsNvars == 2)
+            a.strW(XZR, X11, (ir.forBaseReg + 4) * kSizeTv + kOffTvTt);
+        }
+        else {
+          a.strX(X20, X11, fiOff + kOffTvVal);
+          a.strW(X12, X11, fiOff + kOffTvTt);
+        }
+      }
     }
 
     for (int r = 0; r < ir.maxLuaReg && r < 32; ++r) {
       if ((mask & (1u << r)) == 0) continue;
-      if (r == ir.forBaseReg || r == ir.forBaseReg + 3) continue;
+      if (ir.loopKind == LOOP_IPAIRS) {
+        if (r >= ir.forBaseReg && r <= ir.forBaseReg + 3) continue;
+        if (isNormalExit && ir.ipairsNvars == 2 && r == ir.forBaseReg + 4) continue;
+      }
+      else {
+        if (r == ir.forBaseReg || r == ir.forBaseReg + 3) continue;
+      }
+      const uint8_t vr = (uint8_t)r;
+      if (vr >= ir.numVRegs) continue;
       const int32_t off = r * kSizeTv;
-      if (ir.vregType[r] == JV_I64) {
-        LoadGpr(X9, (uint8_t)r);
+      const ValType vt = ir.vregType[vr];
+      if (vt == JV_I64) {
+        LoadGpr(X9, vr);
         a.movImm32(X12, LUA_TNUMINT);
         a.strX(X9, X11, off + kOffTvVal);
         a.strW(X12, X11, off + kOffTvTt);
       }
-      else if (ir.vregType[r] == JV_F64) {
-        LoadF64(0, (uint8_t)r);
+      else if (vt == JV_F64) {
+        LoadF64(0, vr);
         a.movImm32(X12, LUA_TNUMFLT);
         a.strD(0, X11, off + kOffTvVal);
         a.strW(X12, X11, off + kOffTvTt);
       }
+      else if (vt == JV_BOOL) {
+        LoadGpr(X9, vr);
+        a.movImm32(X12, LUA_TBOOLEAN);
+        a.strW(X9, X11, off + kOffTvVal);
+        a.strW(X12, X11, off + kOffTvTt);
+      }
+      else if (vt == JV_TABLE) {
+        LoadGpr(X9, vr);
+        a.movImm32(X12, ctb(LUA_TTABLE));
+        a.strX(X9, X11, off + kOffTvVal);
+        a.strW(X12, X11, off + kOffTvTt);
+      }
+      else if (vt == JV_OPT_TABLE) {
+        Label lblNil, lblDone;
+        LoadGpr(X9, vr);
+        a.cbz(X9, lblNil);
+        a.movImm32(X12, ctb(LUA_TTABLE));
+        a.strX(X9, X11, off + kOffTvVal);
+        a.strW(X12, X11, off + kOffTvTt);
+        a.b(lblDone);
+        a.bind(lblNil);
+        a.strW(XZR, X11, off + kOffTvTt);
+        a.bind(lblDone);
+      }
 #if ZLUA_VM_INLINE_VEC
-      else if (ir.vregType[r] == JV_ZVEC3) {
-        LoadVec3(0, (uint8_t)r);
+      else if (vt == JV_ZVEC3) {
+        LoadVec3(0, vr);
         a.strD(0, X11, off + kOffTvVal);
-        a.movImm32(X12, ir.vregFullTt[r]);
+        a.movImm32(X12, ir.vregFullTt[vr]);
         a.strW(X12, X11, off + kOffTvTt);
         a.dupScalarS(1, 0, 2);
         a.strS(1, X11, off + kOffTvZ);
@@ -674,6 +825,16 @@ struct LoopEmitter {
 
   void EmitAll () {
     Label lblEntryFail, lblLoopBody, lblExitOk, lblEpilogue;
+    Label pcLabels[kMaxLoopBytecodes + 2];
+    auto PcLbl = [&](int32_t targetPc) -> Label& {
+      int32_t idx = targetPc - ir.loopStartPc;
+      if (idx < 0 || idx >= kMaxLoopBytecodes + 2) {
+        oom = true;
+        a.code.oom_ = true;
+        return oomFallbackLbl;
+      }
+      return pcLabels[idx];
+    };
 
     /* ---- Prologue (AAPCS64) ---- */
     a.subImm(SP, SP, kFrameSize);
@@ -699,28 +860,94 @@ struct LoopEmitter {
 
     a.ldrX(X15, X19, kOffCtxBase); /* X15 = base */
     const int32_t fbOff = ir.forBaseReg * kSizeTv;
-    a.movImm32(X11, LUA_TNUMINT);
-    a.ldrW(X9, X15, fbOff + kOffTvTt);              a.cmpW(X9, X11); a.bcond(COND_NE, lblEntryFail);
-    a.ldrW(X9, X15, fbOff + kSizeTv + kOffTvTt);    a.cmpW(X9, X11); a.bcond(COND_NE, lblEntryFail);
-    a.ldrW(X9, X15, fbOff + 2 * kSizeTv + kOffTvTt);a.cmpW(X9, X11); a.bcond(COND_NE, lblEntryFail);
-    a.ldrX(X20, X15, fbOff + kOffTvVal);             /* idx */
-    a.ldrX(X21, X15, fbOff + kSizeTv + kOffTvVal);   /* limit */
-    a.ldrX(X22, X15, fbOff + 2 * kSizeTv + kOffTvVal); /* step */
-    if (ir.stepSign > 0) {
-      a.cmpImm(X22, 0);
-      a.bcond(COND_LE, lblEntryFail);
-      a.movImm64(X9, (uint64_t)INT64_MAX);
-      a.sub(X9, X9, X22);
-      a.cmp(X21, X9);
-      a.bcond(COND_GT, lblEntryFail);
+    if (ir.loopKind == LOOP_INT_FOR) {
+      a.movImm32(X11, LUA_TNUMINT);
+      a.ldrW(X9, X15, fbOff + kOffTvTt);               a.cmpW(X9, X11); a.bcond(COND_NE, lblEntryFail);
+      a.ldrW(X9, X15, fbOff + kSizeTv + kOffTvTt);     a.cmpW(X9, X11); a.bcond(COND_NE, lblEntryFail);
+      a.ldrW(X9, X15, fbOff + 2 * kSizeTv + kOffTvTt); a.cmpW(X9, X11); a.bcond(COND_NE, lblEntryFail);
+      a.ldrX(X20, X15, fbOff + kOffTvVal);               /* idx */
+      a.ldrX(X21, X15, fbOff + kSizeTv + kOffTvVal);     /* limit */
+      a.ldrX(X22, X15, fbOff + 2 * kSizeTv + kOffTvVal); /* step */
+      if (ir.stepSign > 0) {
+        a.cmpImm(X22, 0);
+        a.bcond(COND_LE, lblEntryFail);
+        a.movImm64(X9, (uint64_t)INT64_MAX);
+        a.sub(X9, X9, X22);
+        a.cmp(X21, X9);
+        a.bcond(COND_GT, lblEntryFail);
+      }
+      else {
+        a.cmpImm(X22, 0);
+        a.bcond(COND_GE, lblEntryFail);
+        a.movImm64(X9, (uint64_t)INT64_MIN);
+        a.sub(X9, X9, X22);
+        a.cmp(X21, X9);
+        a.bcond(COND_LT, lblEntryFail);
+      }
+    }
+    else if (ir.loopKind == LOOP_FLOAT_FOR) {
+      a.movImm32(X11, LUA_TNUMFLT);
+      a.ldrW(X9, X15, fbOff + kOffTvTt);               a.cmpW(X9, X11); a.bcond(COND_NE, lblEntryFail);
+      a.ldrW(X9, X15, fbOff + kSizeTv + kOffTvTt);     a.cmpW(X9, X11); a.bcond(COND_NE, lblEntryFail);
+      a.ldrW(X9, X15, fbOff + 2 * kSizeTv + kOffTvTt); a.cmpW(X9, X11); a.bcond(COND_NE, lblEntryFail);
+      a.ldrD(13, X15, fbOff + kOffTvVal);               /* D13 = idx */
+      a.ldrD(14, X15, fbOff + kSizeTv + kOffTvVal);     /* D14 = limit */
+      a.ldrD(15, X15, fbOff + 2 * kSizeTv + kOffTvVal); /* D15 = step */
+      if (ir.stepSign > 0) {
+        /* Fail if step <= 0.0 or NaN (COND_LE: Z==1 || N!=V, true on NaN!) */
+        a.fcmpZeroD(15);
+        a.bcond(COND_LE, lblEntryFail);
+        /* Fail if idx > limit or NaN (COND_HI: C==1 && Z==0, true on NaN!) */
+        a.fcmpD(13, 14);
+        a.bcond(COND_HI, lblEntryFail);
+      }
+      else {
+        /* Fail if step >= 0.0 or NaN (COND_PL: N==0, true on >=0 and NaN!) */
+        a.fcmpZeroD(15);
+        a.bcond(COND_PL, lblEntryFail);
+        /* Fail if limit > idx or NaN (COND_HI: C==1 && Z==0, true on NaN!) */
+        a.fcmpD(14, 13);
+        a.bcond(COND_HI, lblEntryFail);
+      }
     }
     else {
-      a.cmpImm(X22, 0);
-      a.bcond(COND_GE, lblEntryFail);
-      a.movImm64(X9, (uint64_t)INT64_MIN);
-      a.sub(X9, X9, X22);
-      a.cmp(X21, X9);
+      /* LOOP_IPAIRS: X20 = idx, X21 = Table* */
+      a.ldrW(X9, X15, fbOff + kOffTvTt);
+      a.movImm32(X10, LUA_TLCF);
+      a.cmpW(X9, X10);
+      a.bcond(COND_NE, lblEntryFail);
+      a.ldrX(X9, X15, fbOff + kOffTvVal);
+      a.movImm64(X10, (uint64_t)(uintptr_t)ir.ipairsAuxPtr);
+      a.cmp(X9, X10);
+      a.bcond(COND_NE, lblEntryFail);
+
+      a.ldrW(X9, X15, fbOff + kSizeTv + kOffTvTt);
+      a.movImm32(X10, ctb(LUA_TTABLE));
+      a.cmpW(X9, X10);
+      a.bcond(COND_NE, lblEntryFail);
+      a.ldrX(X21, X15, fbOff + kSizeTv + kOffTvVal);
+      a.ldrX(X9, X21, kOffTblMetatable);
+      a.cbnz(X9, lblEntryFail);
+
+      a.movImm32(X10, LUA_TNUMINT);
+      a.ldrW(X9, X15, fbOff + 2 * kSizeTv + kOffTvTt); a.cmpW(X9, X10); a.bcond(COND_NE, lblEntryFail);
+      a.ldrW(X9, X15, fbOff + 3 * kSizeTv + kOffTvTt); a.cmpW(X9, X10); a.bcond(COND_NE, lblEntryFail);
+      a.ldrX(X20, X15, fbOff + 2 * kSizeTv + kOffTvVal);
+      a.cmpImm(X20, 1);
       a.bcond(COND_LT, lblEntryFail);
+      a.ldrX(X9, X15, fbOff + 3 * kSizeTv + kOffTvVal);
+      a.cmp(X9, X20);
+      a.bcond(COND_NE, lblEntryFail);
+
+      if (ir.ipairsNvars == 2) {
+        const uint8_t valReg = (uint8_t)(ir.forBaseReg + 4);
+        const int32_t valOff = (int32_t)valReg * kSizeTv;
+        a.ldrW(X9, X15, valOff + kOffTvTt);
+        a.movImm32(X10, ir.ipairsValTt);
+        a.cmpW(X9, X10);
+        a.bcond(COND_NE, lblEntryFail);
+        UnboxVerifiedTv(X15, valOff, ir.ipairsValTt, valReg);
+      }
     }
 
     for (int gi = 0; gi < ir.numGuards; ++gi) {
@@ -744,6 +971,92 @@ struct LoopEmitter {
           a.bcond(COND_NE, lblEntryFail);
           a.ldrD(0, X15, off + kOffTvVal);
           StoreF64(g.vreg, 0);
+          break;
+        }
+        case JG_REG_BOOL: {
+          int32_t off = (int32_t)g.luaRegOrUv * kSizeTv;
+          a.ldrW(X9, X15, off + kOffTvTt);
+          a.movImm32(X10, LUA_TBOOLEAN);
+          a.cmpW(X9, X10);
+          a.bcond(COND_NE, lblEntryFail);
+          a.ldrW(X9, X15, off + kOffTvVal);
+          StoreGpr(g.vreg, X9);
+          break;
+        }
+        case JG_REG_TABLE: {
+          int32_t off = (int32_t)g.luaRegOrUv * kSizeTv;
+          a.ldrW(X9, X15, off + kOffTvTt);
+          a.movImm32(X10, ctb(LUA_TTABLE));
+          a.cmpW(X9, X10);
+          a.bcond(COND_NE, lblEntryFail);
+          a.ldrX(X9, X15, off + kOffTvVal);
+          if (g.ptrA) {
+            a.movImm64(X10, (uint64_t)(uintptr_t)g.ptrA);
+            a.cmp(X9, X10);
+            a.bcond(COND_NE, lblEntryFail);
+          }
+          StoreGpr(g.vreg, X9);
+          break;
+        }
+        case JG_REG_OPT_TABLE: {
+          int32_t off = (int32_t)g.luaRegOrUv * kSizeTv;
+          Label lblIsTbl, lblOptDone;
+          a.ldrW(X9, X15, off + kOffTvTt);
+          a.movImm32(X10, ctb(LUA_TTABLE));
+          a.cmpW(X9, X10);
+          a.bcond(COND_EQ, lblIsTbl);
+          a.cbnzW(X9, lblEntryFail); /* LUA_TNIL == 0 */
+          a.movImm32(X9, 0);
+          a.b(lblOptDone);
+          a.bind(lblIsTbl);
+          a.ldrX(X9, X15, off + kOffTvVal);
+          a.bind(lblOptDone);
+          StoreGpr(g.vreg, X9);
+          break;
+        }
+        case JG_UPVAL_TABLE: {
+          LoadUpvalPtr(X14, g.luaRegOrUv);
+          a.ldrW(X9, X14, kOffTvTt);
+          a.movImm32(X10, ctb(LUA_TTABLE));
+          a.cmpW(X9, X10);
+          a.bcond(COND_NE, lblEntryFail);
+          a.ldrX(X9, X14, kOffTvVal);
+          if (g.ptrA) {
+            a.movImm64(X10, (uint64_t)(uintptr_t)g.ptrA);
+            a.cmp(X9, X10);
+            a.bcond(COND_NE, lblEntryFail);
+          }
+          StoreGpr(g.vreg, X9);
+          break;
+        }
+        case JG_UPVAL_I64: {
+          LoadUpvalPtr(X14, g.luaRegOrUv);
+          a.ldrW(X9, X14, kOffTvTt);
+          a.movImm32(X10, LUA_TNUMINT);
+          a.cmpW(X9, X10);
+          a.bcond(COND_NE, lblEntryFail);
+          a.ldrX(X9, X14, kOffTvVal);
+          StoreGpr(g.vreg, X9);
+          break;
+        }
+        case JG_UPVAL_F64: {
+          LoadUpvalPtr(X14, g.luaRegOrUv);
+          a.ldrW(X9, X14, kOffTvTt);
+          a.movImm32(X10, LUA_TNUMFLT);
+          a.cmpW(X9, X10);
+          a.bcond(COND_NE, lblEntryFail);
+          a.ldrD(0, X14, kOffTvVal);
+          StoreF64(g.vreg, 0);
+          break;
+        }
+        case JG_UPVAL_BOOL: {
+          LoadUpvalPtr(X14, g.luaRegOrUv);
+          a.ldrW(X9, X14, kOffTvTt);
+          a.movImm32(X10, LUA_TBOOLEAN);
+          a.cmpW(X9, X10);
+          a.bcond(COND_NE, lblEntryFail);
+          a.ldrW(X9, X14, kOffTvVal);
+          StoreGpr(g.vreg, X9);
           break;
         }
 #if ZLUA_VM_INLINE_VEC
@@ -933,22 +1246,102 @@ struct LoopEmitter {
           EmitDivision(op);
           break;
 
+        case JOP_LOAD_IMM_BOOL:
+          a.movImm32(X9, op.immI64 ? 1 : 0);
+          StoreGpr(op.dst, X9);
+          break;
+        case JOP_MOVE_BOOL:
+        case JOP_MOVE_TABLE:
+          LoadGpr(X9, op.srcA);
+          StoreGpr(op.dst, X9);
+          break;
+        case JOP_NOT_VAL: {
+          Label lblNonZero;
+          LoadGpr(X10, op.srcA);
+          a.movImm32(X9, 0);
+          a.cbnz(X10, lblNonZero);
+          a.movImm32(X9, 1);
+          a.bind(lblNonZero);
+          StoreGpr(op.dst, X9);
+          break;
+        }
+
+        case JOP_BAND_I64:
+        case JOP_BOR_I64:
+        case JOP_BXOR_I64: {
+          LoadGpr(X9, op.srcA);
+          if (op.srcB == kVRegImm) a.movImm64(X10, (uint64_t)op.immI64);
+          else LoadGpr(X10, op.srcB);
+          if (op.op == JOP_BAND_I64) a.andReg(X9, X9, X10);
+          else if (op.op == JOP_BOR_I64) a.orrReg(X9, X9, X10);
+          else a.eorReg(X9, X9, X10);
+          StoreGpr(op.dst, X9);
+          break;
+        }
+        case JOP_BNOT_I64:
+          LoadGpr(X9, op.srcA);
+          a.mvnReg(X9, X9);
+          StoreGpr(op.dst, X9);
+          break;
+        case JOP_SHL_I64:
+        case JOP_SHR_I64: {
+          if (op.srcB == kVRegImm) {
+            if (op.immI64 <= -64 || op.immI64 >= 64) {
+              a.movImm32(X9, 0);
+            }
+            else {
+              int sh = (op.op == JOP_SHR_I64) ? -(int)op.immI64 : (int)op.immI64;
+              LoadGpr(X9, op.srcA);
+              if (sh > 0) a.lslImm(X9, X9, (uint8_t)sh);
+              else if (sh < 0) a.lsrImm(X9, X9, (uint8_t)(-sh));
+            }
+            StoreGpr(op.dst, X9);
+          }
+          else {
+            Label lblRight, lblZero, lblDone;
+            LoadGpr(X9, op.srcA);
+            LoadGpr(X10, op.srcB);
+            if (op.op == JOP_SHR_I64)
+              a.neg(X10, X10);
+            a.cmp(X10, XZR);
+            a.bcond(COND_LT, lblRight);
+            a.cmpImm(X10, 64);
+            a.bcond(COND_HS, lblZero);
+            a.lslv(X9, X9, X10);
+            a.b(lblDone);
+            a.bind(lblRight);
+            a.neg(X10, X10);
+            a.cmpImm(X10, 64);
+            a.bcond(COND_HS, lblZero);
+            a.lsrv(X9, X9, X10);
+            a.b(lblDone);
+            a.bind(lblZero);
+            a.movImm32(X9, 0);
+            a.bind(lblDone);
+            StoreGpr(op.dst, X9);
+          }
+          break;
+        }
+
         case JOP_ADD_F64:
         case JOP_SUB_F64:
-        case JOP_MUL_F64: {
-          uint8_t da = (ra.fpOf[op.srcA] >= 0) ? (uint8_t)ra.fpOf[op.srcA] : 0;
-          if (ra.fpOf[op.srcA] < 0) LoadF64(0, op.srcA);
+        case JOP_MUL_F64:
+        case JOP_DIV_F64: {
+          uint8_t da = (op.srcA == kVRegLoopIdx) ? 13 : ((op.srcA < kMaxVRegs && ra.fpOf[op.srcA] >= 0) ? (uint8_t)ra.fpOf[op.srcA] : 0);
+          if (op.srcA != kVRegLoopIdx && (op.srcA >= kMaxVRegs || ra.fpOf[op.srcA] < 0)) LoadF64(0, op.srcA);
           uint8_t db = 1;
           if (op.srcB == kVRegImm) {
             uint64_t bits = 0; memcpy(&bits, &op.immF64, 8);
             a.movImm64(X9, bits); a.fmovXToD(1, X9);
           }
-          else if (ra.fpOf[op.srcB] >= 0) db = (uint8_t)ra.fpOf[op.srcB];
+          else if (op.srcB == kVRegLoopIdx) db = 13;
+          else if (op.srcB < kMaxVRegs && ra.fpOf[op.srcB] >= 0) db = (uint8_t)ra.fpOf[op.srcB];
           else LoadF64(1, op.srcB);
           uint8_t dd = (op.dst < kMaxVRegs && ra.fpOf[op.dst] >= 0) ? (uint8_t)ra.fpOf[op.dst] : 0;
           if (op.op == JOP_ADD_F64) a.faddD(dd, da, db);
           else if (op.op == JOP_SUB_F64) a.fsubD(dd, da, db);
-          else a.fmulD(dd, da, db);
+          else if (op.op == JOP_MUL_F64) a.fmulD(dd, da, db);
+          else a.fdivD(dd, da, db);
           if (op.dst < kMaxVRegs && ra.fpOf[op.dst] < 0) StoreF64(op.dst, dd);
           break;
         }
@@ -1291,19 +1684,370 @@ struct LoopEmitter {
           EmitPostCallCheck(exits.after);
           break;
         }
+
+        /* ---- Phase 3A/3B: Pure Lua Array / Table Field Ops ---- */
+        case JOP_LUA_ARR_GET: {
+          Label &deoptLbl = MakeDeopt(op.GuardExit());
+          Reg tblR = X11;
+          if (op.srcA == kVRegImm) {
+            a.movImm64(tblR, (uint64_t)(uintptr_t)op.ptrA);
+          }
+          else {
+            tblR = (op.srcA < kMaxVRegs && ra.gprOf[op.srcA] >= 0) ? (Reg)ra.gprOf[op.srcA] : X11;
+            if (op.srcA >= kMaxVRegs || ra.gprOf[op.srcA] < 0) LoadGpr(X11, op.srcA);
+            if (op.u32B & 2u) a.cbz(tblR, deoptLbl);
+          }
+          if (op.srcB == kVRegImm) a.movImm64(X10, (uint64_t)op.immI64 - 1u);
+          else { LoadGpr(X10, op.srcB); a.subImm(X10, X10, 1); }
+          a.ldrW(X12, tblR, kOffTblSizearray);
+          a.cmp(X10, X12);
+          a.bcond(COND_HS, deoptLbl);
+
+          a.ldrX(X13, tblR, kOffTblArray);
+          a.addLsl(X13, X13, X10, 4); /* X13 = &h->array[idx - 1] */
+          a.ldrW(X9, X13, kOffTvTt);
+          a.movImm32(X10, (int32_t)op.u32A);
+          if (op.u32B & 1u) {
+            Label lblGotTbl, lblDone;
+            a.cmpW(X9, X10);
+            a.bcond(COND_EQ, lblGotTbl);
+            a.cbnzW(X9, deoptLbl); /* must be LUA_TNIL (0) */
+            a.ldrX(X9, tblR, kOffTblMetatable);
+            a.cbnz(X9, deoptLbl);
+            a.movImm32(X9, 0);
+            StoreGpr(op.dst, X9);
+            a.b(lblDone);
+            a.bind(lblGotTbl);
+            UnboxVerifiedTv(X13, 0, (int32_t)op.u32A, op.dst);
+            a.bind(lblDone);
+          }
+          else {
+            a.cmpW(X9, X10);
+            a.bcond(COND_NE, deoptLbl);
+            UnboxVerifiedTv(X13, 0, (int32_t)op.u32A, op.dst);
+          }
+          break;
+        }
+
+        case JOP_LUA_ARR_SET: {
+          Label &deoptLbl = MakeDeopt(op.GuardExit());
+          Reg tblR = X11;
+          if (op.srcA == kVRegImm) {
+            a.movImm64(tblR, (uint64_t)(uintptr_t)op.ptrA);
+          }
+          else {
+            tblR = (op.srcA < kMaxVRegs && ra.gprOf[op.srcA] >= 0) ? (Reg)ra.gprOf[op.srcA] : X11;
+            if (op.srcA >= kMaxVRegs || ra.gprOf[op.srcA] < 0) LoadGpr(X11, op.srcA);
+            if (op.u32B & 2u) a.cbz(tblR, deoptLbl);
+          }
+          a.ldrB(X9, tblR, kOffTblMtKind);
+          a.cbnzW(X9, deoptLbl);
+          a.ldrB(X9, tblR, kOffTblIcCached);
+          a.movImm32(X10, ZLUA_WATCH_FROZEN | ZLUA_WATCH_MUTATION | ZLUA_WATCH_COMPACT_HASH);
+          a.andReg(X9, X9, X10);
+          a.cbnzW(X9, deoptLbl);
+
+          if (op.srcB == kVRegImm) a.movImm64(X10, (uint64_t)op.immI64 - 1u);
+          else { LoadGpr(X10, op.srcB); a.subImm(X10, X10, 1); }
+          a.ldrW(X12, tblR, kOffTblSizearray);
+          a.cmp(X10, X12);
+          a.bcond(COND_HS, deoptLbl);
+
+          a.ldrX(X13, tblR, kOffTblArray);
+          a.addLsl(X13, X13, X10, 4); /* X13 = &h->array[idx - 1] */
+
+          Label lblSlotWritable;
+          a.ldrX(X9, tblR, kOffTblMetatable);
+          a.cbz(X9, lblSlotWritable);
+          a.ldrW(X9, X13, kOffTvTt);
+          a.cbzW(X9, deoptLbl); /* LUA_TNIL == 0 */
+          a.bind(lblSlotWritable);
+
+          if (op.u32A == LUA_TNUMFLT) {
+            if (op.srcC == kVRegImm) {
+              uint64_t bits = 0; memcpy(&bits, &op.immF64, 8);
+              a.movImm64(X9, bits);
+              a.strX(X9, X13, kOffTvVal);
+            }
+            else {
+              LoadF64(0, op.srcC);
+              a.strD(0, X13, kOffTvVal);
+            }
+            a.movImm32(X10, LUA_TNUMFLT);
+            a.strW(X10, X13, kOffTvTt);
+          }
+          else if (op.u32A == LUA_TBOOLEAN) {
+            if (op.srcC == kVRegImm) a.movImm32(X9, op.immI64B ? 1 : 0);
+            else LoadGpr(X9, op.srcC);
+            a.movImm32(X10, LUA_TBOOLEAN);
+            a.strW(X9, X13, kOffTvVal);
+            a.strW(X10, X13, kOffTvTt);
+          }
+          else {
+            if (op.srcC == kVRegImm) a.movImm64(X9, (uint64_t)op.immI64B);
+            else LoadGpr(X9, op.srcC);
+            a.movImm32(X10, LUA_TNUMINT);
+            a.strX(X9, X13, kOffTvVal);
+            a.strW(X10, X13, kOffTvTt);
+          }
+          break;
+        }
+
+        case JOP_LUA_SLOT_GET: {
+          Label &deoptLbl = MakeDeopt(op.GuardExit());
+          if (op.u32B != 0) {
+            a.movImm64(X11, (uint64_t)(uintptr_t)op.ptrB);
+            a.ldrW(X9, X11, kOffTblVer);
+            a.movImm32(X10, (int32_t)op.u32C);
+            a.cmpW(X9, X10);
+            a.bcond(COND_NE, deoptLbl);
+          }
+          a.movImm64(X13, (uint64_t)(uintptr_t)op.ptrA);
+          a.ldrW(X9, X13, kOffTvTt);
+          a.movImm32(X10, (int32_t)op.u32A);
+          a.cmpW(X9, X10);
+          a.bcond(COND_NE, deoptLbl);
+          UnboxVerifiedTv(X13, 0, (int32_t)op.u32A, op.dst);
+          break;
+        }
+
+        case JOP_LUA_HINT_GET: {
+          Label &deoptLbl = MakeDeopt(op.GuardExit());
+          Reg tblR = (op.srcA < kMaxVRegs && ra.gprOf[op.srcA] >= 0) ? (Reg)ra.gprOf[op.srcA] : X11;
+          if (op.srcA >= kMaxVRegs || ra.gprOf[op.srcA] < 0) LoadGpr(X11, op.srcA);
+          if (op.indexIsList) a.cbz(tblR, deoptLbl);
+          a.ldrX(X12, tblR, kOffTblLastfree);
+          a.cbz(X12, deoptLbl);
+
+          a.ldrX(X13, tblR, kOffTblNode);
+          Label lblCompact, lblCapOk;
+          a.ldrB(X9, tblR, kOffTblIcCached);
+          a.movImm32(X10, ZLUA_WATCH_COMPACT_HASH);
+          a.andReg(X9, X9, X10);
+          a.cbnzW(X9, lblCompact);
+          if (op.u32B > 0) {
+            a.ldrB(X9, tblR, kOffTblLsizenode);
+            a.cmpWImm(X9, op.u32B);
+            a.bcond(COND_LO, deoptLbl);
+          }
+          a.b(lblCapOk);
+          a.bind(lblCompact);
+          a.sub(X12, X12, X13);
+          a.movImm64(X10, (uint64_t)op.u32A);
+          a.cmp(X12, X10);
+          a.bcond(COND_LS, deoptLbl);
+          a.bind(lblCapOk);
+
+          if (op.u32A != 0)
+            a.addImm(X13, X13, op.u32A);
+          a.ldrW(X9, X13, kOffNodeKeyTt);
+          a.movImm32(X10, ctb(LUA_TSHRSTR));
+          a.cmpW(X9, X10);
+          a.bcond(COND_NE, deoptLbl);
+          a.ldrX(X9, X13, kOffNodeKeyVal);
+          a.movImm64(X10, (uint64_t)(uintptr_t)op.ptrA);
+          a.cmp(X9, X10);
+          a.bcond(COND_NE, deoptLbl);
+          a.ldrW(X9, X13, kOffNodeVal + kOffTvTt);
+          a.movImm32(X10, (int32_t)op.u32C);
+          a.cmpW(X9, X10);
+          a.bcond(COND_NE, deoptLbl);
+          UnboxVerifiedTv(X13, kOffNodeVal, (int32_t)op.u32C, op.dst);
+          break;
+        }
+
+        case JOP_LUA_HINT_SET: {
+          Label &deoptLbl = MakeDeopt(op.GuardExit());
+          Reg tblR = (op.srcA < kMaxVRegs && ra.gprOf[op.srcA] >= 0) ? (Reg)ra.gprOf[op.srcA] : X11;
+          if (op.srcA >= kMaxVRegs || ra.gprOf[op.srcA] < 0) LoadGpr(X11, op.srcA);
+          if (op.indexIsList) a.cbz(tblR, deoptLbl);
+          a.ldrB(X9, tblR, kOffTblMtKind);
+          a.cbnzW(X9, deoptLbl);
+          a.ldrB(X9, tblR, kOffTblIcCached);
+          a.movImm32(X10, ZLUA_WATCH_FROZEN | ZLUA_WATCH_MUTATION | ZLUA_WATCH_COMPACT_HASH);
+          a.andReg(X9, X9, X10);
+          a.cbnzW(X9, deoptLbl);
+          a.ldrX(X12, tblR, kOffTblLastfree);
+          a.cbz(X12, deoptLbl);
+          if (op.u32B > 0) {
+            a.ldrB(X9, tblR, kOffTblLsizenode);
+            a.cmpWImm(X9, op.u32B);
+            a.bcond(COND_LO, deoptLbl);
+          }
+          a.ldrX(X13, tblR, kOffTblNode);
+          if (op.u32A != 0)
+            a.addImm(X13, X13, op.u32A);
+          a.ldrW(X9, X13, kOffNodeKeyTt);
+          a.movImm32(X10, ctb(LUA_TSHRSTR));
+          a.cmpW(X9, X10);
+          a.bcond(COND_NE, deoptLbl);
+          a.ldrX(X9, X13, kOffNodeKeyVal);
+          a.movImm64(X10, (uint64_t)(uintptr_t)op.ptrA);
+          a.cmp(X9, X10);
+          a.bcond(COND_NE, deoptLbl);
+          a.ldrW(X9, X13, kOffNodeVal + kOffTvTt);
+          a.cbzW(X9, deoptLbl); /* LUA_TNIL == 0 */
+
+          if (op.u32C == LUA_TNUMFLT) {
+            if (op.srcB == kVRegImm) {
+              uint64_t bits = 0; memcpy(&bits, &op.immF64, 8);
+              a.movImm64(X9, bits);
+              a.strX(X9, X13, kOffNodeVal + kOffTvVal);
+            }
+            else {
+              LoadF64(0, op.srcB);
+              a.strD(0, X13, kOffNodeVal + kOffTvVal);
+            }
+            a.movImm32(X10, LUA_TNUMFLT);
+            a.strW(X10, X13, kOffNodeVal + kOffTvTt);
+          }
+          else if (op.u32C == LUA_TBOOLEAN) {
+            if (op.srcB == kVRegImm) a.movImm32(X9, op.immI64 ? 1 : 0);
+            else LoadGpr(X9, op.srcB);
+            a.movImm32(X10, LUA_TBOOLEAN);
+            a.strW(X9, X13, kOffNodeVal + kOffTvVal);
+            a.strW(X10, X13, kOffNodeVal + kOffTvTt);
+          }
+          else {
+            if (op.srcB == kVRegImm) a.movImm64(X9, (uint64_t)op.immI64);
+            else LoadGpr(X9, op.srcB);
+            a.movImm32(X10, LUA_TNUMINT);
+            a.strX(X9, X13, kOffNodeVal + kOffTvVal);
+            a.strW(X10, X13, kOffNodeVal + kOffTvTt);
+          }
+          break;
+        }
+
+        /* ---- Phase 3B: Intra-loop Forward Control Flow ---- */
+        case JOP_PC_LABEL:
+          a.bind(PcLbl((int32_t)op.u32A));
+          break;
+        case JOP_JMP:
+          a.b(PcLbl((int32_t)op.u32A));
+          break;
+        case JOP_TEST_NZ_JMP: {
+          LoadGpr(X9, op.srcA);
+          if (op.u32B) a.cbnz(X9, PcLbl((int32_t)op.u32A));
+          else a.cbz(X9, PcLbl((int32_t)op.u32A));
+          break;
+        }
+        case JOP_CMP_I64_JMP: {
+          LoadGpr(X9, op.srcA);
+          if (op.srcB == kVRegImm) a.movImm64(X10, (uint64_t)op.immI64);
+          else LoadGpr(X10, op.srcB);
+          a.cmp(X9, X10);
+          Cond c = COND_EQ;
+          switch (op.u32B) {
+            case 0: c = COND_EQ; break;
+            case 1: c = COND_NE; break;
+            case 2: c = COND_LT; break;
+            case 3: c = COND_GE; break;
+            case 4: c = COND_LE; break;
+            default: c = COND_GT; break;
+          }
+          a.bcond(c, PcLbl((int32_t)op.u32A));
+          break;
+        }
+        case JOP_CMP_F64_JMP: {
+          LoadF64(0, op.srcA);
+          if (op.srcB == kVRegImm) {
+            uint64_t bits = 0; memcpy(&bits, &op.immF64, 8);
+            a.movImm64(X9, bits); a.fmovXToD(1, X9);
+          }
+          else {
+            LoadF64(1, op.srcB);
+          }
+          a.fcmpD(0, 1);
+          /* FCMP sets NZCV = 0011 on NaN:
+           *   0 (==): EQ (Z==1, false on NaN)
+           *   1 (~=): NE (Z==0, true on NaN)
+           *   2 (<):  MI (N==1, false on NaN)
+           *   3 (>=? no, !(a<b)): PL (N==0, true on NaN)
+           *   4 (<=): LS (C==0 || Z==1, false on NaN)
+           *   5 (!(a<=b)): HI (C==1 && Z==0, true on NaN) */
+          Cond c = COND_EQ;
+          switch (op.u32B) {
+            case 0: c = COND_EQ; break;
+            case 1: c = COND_NE; break;
+            case 2: c = COND_MI; break;
+            case 3: c = COND_PL; break;
+            case 4: c = COND_LS; break;
+            default: c = COND_HI; break;
+          }
+          a.bcond(c, PcLbl((int32_t)op.u32A));
+          break;
+        }
         default:
           break;
       }
     }
 
-    /* ---- Loop Backedge: X20 += X22; CMP X20, X21; B.LE/GE .loop_body ---- */
-    a.add(X20, X20, X22);
-    a.cmp(X20, X21);
-    a.bcond(ir.stepSign > 0 ? COND_LE : COND_GE, lblLoopBody);
+    /* ---- Loop Backedge ---- */
+    a.bind(PcLbl(ir.loopEndPc));
+    if (ir.loopKind == LOOP_INT_FOR) {
+      a.add(X20, X20, X22);
+      a.cmp(X20, X21);
+      a.bcond(ir.stepSign > 0 ? COND_LE : COND_GE, lblLoopBody);
+    }
+    else if (ir.loopKind == LOOP_FLOAT_FOR) {
+      a.faddD(0, 13, 15);
+      if (ir.stepSign > 0) {
+        a.fcmpD(0, 14);
+        a.bcond(COND_HI, lblExitOk);
+      }
+      else {
+        a.fcmpD(14, 0);
+        a.bcond(COND_HI, lblExitOk);
+      }
+      a.fmovD(13, 0);
+      a.b(lblLoopBody);
+    }
+    else {
+      const uint32_t quietMask =
+          ir.exitSpillMask | (ir.ipairsNvars == 2 ? (1u << (ir.forBaseReg + 4)) : 0u);
+      Label &quietLbl = MakeDeopt({ quietMask, ir.loopEndPc, ResumeQuiet, true });
+      a.movImm64(X9, (uint64_t)INT64_MAX);
+      a.cmp(X20, X9);
+      a.bcond(COND_HS, quietLbl);
+      a.ldrX(X9, X21, kOffTblMetatable);
+      a.cbnz(X9, quietLbl);
+
+      a.ldrW(X10, X21, kOffTblSizearray);
+      Label lblOutArr;
+      a.cmp(X20, X10);
+      a.bcond(COND_HS, lblOutArr);
+
+      a.ldrX(X13, X21, kOffTblArray);
+      a.addLsl(X13, X13, X20, 4); /* X13 = &h->array[idx] (1-based idx + 1) */
+      a.ldrW(X9, X13, kOffTvTt);
+      a.cbzW(X9, lblExitOk); /* LUA_TNIL == 0 */
+      if (ir.ipairsNvars == 2) {
+        a.movImm32(X10, ir.ipairsValTt);
+        a.cmpW(X9, X10);
+        a.bcond(COND_NE, quietLbl);
+        UnboxVerifiedTv(X13, 0, ir.ipairsValTt, (uint8_t)(ir.forBaseReg + 4));
+      }
+      a.addImm(X20, X20, 1);
+      a.b(lblLoopBody);
+
+      a.bind(lblOutArr);
+      a.ldrX(X9, X21, kOffTblLastfree);
+      a.cbnz(X9, quietLbl);
+    }
 
     /* ---- Normal Loop Exit ---- */
     a.bind(lblExitOk);
     EmitSpill(ir.exitSpillMask, /*isNormalExit*/ true);
+    a.movImm32(X0, 0);
+    a.b(lblEpilogue);
+
+    /* ---- Early Break Exit ---- */
+    a.bind(PcLbl(ir.loopEndPc + 1));
+    {
+      const uint32_t brkMask =
+          ir.exitSpillMask | ((ir.loopKind == LOOP_IPAIRS && ir.ipairsNvars == 2) ? (1u << (ir.forBaseReg + 4)) : 0u);
+      EmitSpill(brkMask, /*isNormalExit*/ false);
+    }
     a.movImm32(X0, 0);
     a.b(lblEpilogue);
 

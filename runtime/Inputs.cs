@@ -23,6 +23,7 @@ namespace XLua
             tableLikeUserdata = table && !type.IsInterface();
         }
 
+        internal bool AcceptsTable => table;
         internal bool Check(IntPtr state, int slot) => Match(state, slot, out _);
 
         internal bool Match(IntPtr state, int slot, out object pooled)

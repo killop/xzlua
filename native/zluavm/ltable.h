@@ -100,6 +100,10 @@ LUAI_FUNC const TValue *luaH_get (Table *t, const TValue *key);
 LUAI_FUNC TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key);
 LUAI_FUNC TValue *luaH_set (lua_State *L, Table *t, const TValue *key);
 LUAI_FUNC Table *luaH_new (lua_State *L);
+LUAI_FUNC void luaH_new_sized (lua_State *L, TValue *slot, unsigned int nasize,
+                                                           unsigned int nhsize);
+LUAI_FUNC void luaH_init_sized (lua_State *L, Table *t, unsigned int nasize,
+                                                        unsigned int nhsize);
 LUAI_FUNC void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
                                                     unsigned int nhsize);
 LUAI_FUNC void luaH_resizearray (lua_State *L, Table *t, unsigned int nasize);

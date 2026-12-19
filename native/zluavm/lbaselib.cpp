@@ -249,6 +249,12 @@ static int ipairsaux (lua_State *L) {
   return (lua_geti(L, 1, i) == LUA_TNIL) ? 1 : 2;
 }
 
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+extern "C" lua_CFunction zlua_ipairsaux_fn (void) {
+  return ipairsaux;
+}
+#endif
+
 
 /*
 ** 'ipairs' function. Returns 'ipairsaux', given "table", 0.

@@ -164,9 +164,61 @@ jobs:
           name: linux-plugins
           path: out/linux
 
+  win64-clangcl:
+    name: Win64 x86_64 Clang-CL ThinLTO (D+ / E1 / E2)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build Win64 DLLs with Clang-CL ThinLTO (D+ bridge, E1 aot, E2 jit)
+        run: |
+          python -B tools/native.py build/win64/bridge --standard --clang-cl
+          python -B tools/native.py build/win64/aot --clang-cl
+          python -B tools/native.py build/win64/jit --jit --clang-cl
+
+      - name: Verify Win64 Clang-CL DLLs (PE32+ gate + 16-suite fault_harness)
+        run: |
+          python -c "
+          import pathlib, subprocess, sys
+          sys.path.insert(0, 'tools')
+          import binary_gates, native_fault_test
+          for tag in ('bridge', 'aot', 'jit'):
+              dll = pathlib.Path(f'build/win64/{tag}/xlua.dll')
+              binary_gates.verify_win64_dll(dll)
+              print(f'Win64 {tag} PE32+ OK: {dll.stat().st_size:,} bytes')
+          w = pathlib.Path('build/win64/verify')
+          harness = native_fault_test._compile_harness(w / 'harness', asan=False)
+          guard = native_fault_test._compile_mock_gameassembly(w / 'guard', asan=False)
+          for tag, exp_inl in (('bridge', '0'), ('aot', '1'), ('jit', '1')):
+              dll = pathlib.Path(f'build/win64/{tag}/xlua.dll')
+              proc = subprocess.run([str(harness), str(dll), exp_inl, str(guard)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+              if proc.returncode != 0:
+                  print(proc.stdout)
+                  raise RuntimeError(f'fault_harness failed on Win64 Clang-CL {tag}')
+              print(f'Win64 Clang-CL {tag}: ALL 16 SUITES PASSED')
+          "
+
+      - name: Stage Win64 artifacts
+        run: |
+          New-Item -ItemType Directory -Force out/win64/bridge, out/win64/aot, out/win64/jit | Out-Null
+          Copy-Item build/win64/bridge/xlua.dll out/win64/bridge/xlua.dll
+          Copy-Item build/win64/aot/xlua.dll out/win64/aot/xlua.dll
+          Copy-Item build/win64/jit/xlua.dll out/win64/jit/xlua.dll
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win64-plugins
+          path: out/win64
+
   assemble-prebuilt:
     name: Assemble & Gate Multi-Platform com.funplus.xzlua
-    needs: [apple-ios-macos, linux-x86_64]
+    needs: [apple-ios-macos, linux-x86_64, win64-clangcl]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -182,6 +234,11 @@ jobs:
         with:
           name: linux-plugins
           path: prebuilt/linux
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: win64-plugins
+          path: prebuilt/win64
 
       - name: Guard native fingerprint & overlay iOS, macOS, and Linux binaries
         run: |
@@ -213,6 +270,9 @@ jobs:
           python3 -B tools/funplus_upm.py --overlay "$PKG" D+ linux-x86_64    prebuilt/linux/bridge/libxlua.so
           python3 -B tools/funplus_upm.py --overlay "$PKG" E1 linux-x86_64    prebuilt/linux/aot/libxlua.so
           python3 -B tools/funplus_upm.py --overlay "$PKG" E2 linux-x86_64    prebuilt/linux/jit/libxlua.so
+          python3 -B tools/funplus_upm.py --overlay "$PKG" D+ win64           prebuilt/win64/bridge/xlua.dll
+          python3 -B tools/funplus_upm.py --overlay "$PKG" E1 win64           prebuilt/win64/aot/xlua.dll
+          python3 -B tools/funplus_upm.py --overlay "$PKG" E2 win64           prebuilt/win64/jit/xlua.dll
           find "$PKG" -type f \( -name '*.so' -o -path '*/Contents/MacOS/xlua' \) -exec chmod 755 {} +
           python3 -B tools/funplus_upm.py --verify-managed-sources "$PKG"
           python3 -B tools/funplus_upm.py --refresh-validation "$PKG"

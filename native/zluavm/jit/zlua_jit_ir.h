@@ -56,18 +56,41 @@ struct JitVec {
   void clear () { size_ = 0; }
 };
 
-static constexpr int kMaxVRegs   = 24;
-static constexpr int kMaxGuards  = 24;
-static constexpr int kMaxOps     = 64;
+static constexpr int kMaxVRegs         = 31;
+static constexpr int kMaxGuards        = 48;
+static constexpr int kMaxOps           = 192;
+static constexpr int kMaxLoopBytecodes = 256;
+
+enum LoopKind : uint8_t {
+  LOOP_INT_FOR   = 0, /* integer OP_FORLOOP */
+  LOOP_FLOAT_FOR = 1, /* floating-point OP_FORLOOP */
+  LOOP_IPAIRS    = 2, /* ipairs OP_TFORCALL + OP_TFORLOOP */
+};
 
 enum ValType : uint8_t {
-  JV_NONE   = 0,
-  JV_I64    = 1, /* unboxed lua_Integer */
-  JV_F64    = 2, /* unboxed double */
-  JV_ZVEC3  = 3, /* unboxed 3-float inline Vec3 (x,y,z,0) with known fullTt */
-  JV_PTR    = 4, /* hoisted C# object / array / list pointer (unboxed void*) */
-  JV_TVAL   = 5, /* address of a live TValue* (e.g. callback closure in base[reg]) */
-  JV_CONST  = 6, /* compile-time known Table* / CClosure* (not stored in a runtime slot) */
+  JV_NONE      = 0,
+  JV_I64       = 1, /* unboxed lua_Integer (GPR) */
+  JV_F64       = 2, /* unboxed double (XMM / D) */
+  JV_ZVEC3     = 3, /* unboxed 3-float inline Vec3 (x,y,z,0) with known fullTt */
+  JV_PTR       = 4, /* hoisted C# object / array / list pointer (unboxed void*) */
+  JV_TVAL      = 5, /* address of a live TValue* (e.g. callback closure in base[reg]) */
+  JV_CONST     = 6, /* compile-time known Table* / CClosure* (not stored in a runtime slot) */
+  JV_BOOL      = 7, /* unboxed 0/1 boolean (GPR, spilled as LUA_TBOOLEAN) */
+  JV_TABLE     = 8, /* unboxed non-null Lua Table* (GPR, spilled as ctb(LUA_TTABLE)) */
+  JV_OPT_TABLE = 9, /* unboxed Lua Table* or NULL=nil (GPR, spilled as Table or LUA_TNIL) */
+};
+
+static inline bool IsGprValType (ValType vt) {
+  return vt == JV_I64 || vt == JV_PTR || vt == JV_BOOL || vt == JV_TABLE || vt == JV_OPT_TABLE;
+}
+
+enum CmpKind : uint8_t {
+  JCMP_EQ = 0,
+  JCMP_NE = 1,
+  JCMP_LT = 2,
+  JCMP_GE = 3,
+  JCMP_LE = 4,
+  JCMP_GT = 5,
 };
 
 enum GuardKind : uint8_t {
@@ -82,6 +105,13 @@ enum GuardKind : uint8_t {
   JG_TABLE_SLOT_TABLE = 9, /* Table* ptrA has shape_ver == u32A && *slot == ptrB (Table*) */
   JG_REG_FUNC = 10,        /* base[luaReg] is LUA_TFUNCTION (LClosure or CClosure) */
   JG_TABLE_SHAPE = 11,     /* Table* ptrA has zlua_shape_ver == u32A */
+  JG_REG_BOOL = 12,        /* base[luaReg] is LUA_TBOOLEAN -> load 0/1 into vreg */
+  JG_REG_TABLE = 13,       /* base[luaReg] is ctb(LUA_TTABLE) -> load Table* into vreg (if ptrA!=NULL also check ==ptrA) */
+  JG_REG_OPT_TABLE = 14,   /* base[luaReg] is ctb(LUA_TTABLE) or LUA_TNIL -> load Table* or 0 into vreg */
+  JG_UPVAL_TABLE = 15,     /* cl->upvals[uvIdx]->v is ctb(LUA_TTABLE) -> load Table* into vreg */
+  JG_UPVAL_I64 = 16,       /* cl->upvals[uvIdx]->v is LUA_TNUMINT -> load into vreg */
+  JG_UPVAL_F64 = 17,       /* cl->upvals[uvIdx]->v is LUA_TNUMFLT -> load into vreg */
+  JG_UPVAL_BOOL = 18,      /* cl->upvals[uvIdx]->v is LUA_TBOOLEAN -> load into vreg */
 };
 
 struct EntryGuard {
@@ -150,9 +180,44 @@ enum IROpKind : uint8_t {
   JOP_CALL_INST_V3_RV3,    /* dst(v3)  = tramp(ptrA=fn, ptrB=mi, self=srcA, argV3=srcB) */
   JOP_CALL_INST_STR_R4,    /* dst(i64) = tramp(ptrA=fn, ptrB=mi, self=srcA, keyTs=ptrC) */
   JOP_CALL_EVENT,          /* tramp(L, ptrA=fn, ptrB=mi, self=srcA, cbTv=&base[u32A], eventContext=ptrC) */
+
+  /* Phase 3A: Float division & 64-bit integer bitwise operations. */
+  JOP_DIV_F64,             /* dst(f64) = srcA / srcB (or immF64) */
+  JOP_BAND_I64,            /* dst(i64) = srcA & srcB (or immI64) */
+  JOP_BOR_I64,             /* dst(i64) = srcA | srcB (or immI64) */
+  JOP_BXOR_I64,            /* dst(i64) = srcA ^ srcB (or immI64) */
+  JOP_BNOT_I64,            /* dst(i64) = ~srcA */
+  JOP_SHL_I64,             /* dst(i64) = luaV_shiftl(srcA, srcB/immI64) */
+  JOP_SHR_I64,             /* dst(i64) = luaV_shiftl(srcA, -srcB/-immI64) */
+
+  /* Phase 3A/3B: Bool & Table scalar ops. */
+  JOP_LOAD_IMM_BOOL,       /* dst(bool) = immI64 ? 1 : 0 */
+  JOP_MOVE_BOOL,           /* dst(bool) = srcA */
+  JOP_MOVE_TABLE,          /* dst(tbl/opt_tbl) = srcA */
+  JOP_NOT_VAL,             /* dst(bool) = (srcA == 0) ? 1 : 0 (for JV_BOOL or JV_OPT_TABLE) */
+
+  /* Phase 3A/3B: Pure Lua dense array a[i] R/W (1-based idx, bounds+type guarded).
+  ** u32A = expected TValue::tt_; u32B = flags (bit0: allowNil -> JV_OPT_TABLE, bit1: nilSlotNeedsNoMt). */
+  JOP_LUA_ARR_GET,         /* dst = tbl(srcA)->array[idx(srcB/imm) - 1] */
+  JOP_LUA_ARR_SET,         /* tbl(srcA)->array[idx(srcB/imm) - 1] = val(srcC/imm) (scalar only) */
+
+  /* Phase 3A/3B: Pure Lua table short-string field t.k R/W. */
+  /* Singleton fast slot: ptrA = TValue* slot, u32A = expectedTt, ptrB = Table* (if u32B != 0 recheck shape u32C). */
+  JOP_LUA_SLOT_GET,        /* dst = *(TValue*)ptrA */
+  /* Multi-instance homogeneous slot hint: srcA = Table* or OptTable*, ptrA = expectedKeyTs (p->k rooted),
+  ** u32A = nodeIdx * sizeof(Node), u32B = minLsizenode, u32C = expectedTt, indexIsList = allowNil/optTable. */
+  JOP_LUA_HINT_GET,        /* dst = tbl(srcA)->node[nodeIdx].i_val */
+  JOP_LUA_HINT_SET,        /* tbl(srcA)->node[nodeIdx].i_val = srcB/imm (scalar only, non-frozen/unwatched) */
+
+  /* Phase 3B: Structured forward control flow within [loopStartPc .. loopEndPc+1]. */
+  JOP_PC_LABEL,            /* binds branch label for luaPc (0 machine bytes) */
+  JOP_JMP,                 /* unconditional jump to targetPc (u32A) */
+  JOP_CMP_I64_JMP,         /* compare srcA vs srcB/immI64 (CmpKind in u32B) -> jump to u32A */
+  JOP_CMP_F64_JMP,         /* IEEE-754 NaN-exact compare srcA vs srcB/immF64 (CmpKind in u32B) -> jump to u32A */
+  JOP_TEST_NZ_JMP,         /* test GPR srcA (bool/opt_table): jump to u32A if (u32B ? !=0 : ==0) */
 };
 
-enum ExitStatus { ResumeLua = 1, RaiseException = 2, ResumeAfterCall = 3 };
+enum ExitStatus { ResumeLua = 1, RaiseException = 2, ResumeAfterCall = 3, ResumeQuiet = 4 };
 
 struct ResumePoint {
   uint32_t spillMask;
@@ -219,14 +284,21 @@ static_assert(sizeof(((lua_State *)0)->hookmask) == 4, "JIT reads hookmask as a 
 
 struct LoopIR {
   const Instruction *code; /* owned by the compiled Proto */
+  LoopKind loopKind;
+  uint8_t  ipairsNvars;    /* 1 or 2 for LOOP_IPAIRS */
+  int32_t  ipairsValTt;    /* expected TValue::tt_ of loop value v for LOOP_IPAIRS (nvars==2) */
+  const void *ipairsAuxPtr;/* zlua_ipairsaux_fn() for LOOP_IPAIRS entry guard */
   int loopStartPc;
-  int forLoopPc;
-  int forBaseReg;          /* Lua register R(forBase); R(forBase+3) is external i */
+  int loopEndPc;           /* forLoopPc (FORLOOP) or tforLoopPc-1 (IPAIRS) */
+  int forLoopPc;           /* actual OP_FORLOOP / OP_TFORLOOP PC */
+  int forBaseReg;          /* Lua register R(forBase) */
+  int loopTempBase;        /* first temp reg: forBaseReg+4 (FORLOOP) or forBaseReg+3+nvars (IPAIRS) */
   int stepSign;            /* +1 if step > 0, -1 if step < 0 */
   int maxLuaReg;           /* cl->p->maxstacksize (clamped <= kMaxVRegs) */
   int numVRegs;
   uint32_t compiledEpoch;
   bool hasExternalCalls;   /* true if loop invokes any C# trampoline */
+  bool hasBranch;          /* true if loop contains any forward branch / break */
 
   ValType  vregType[kMaxVRegs];
   int32_t  vregFullTt[kMaxVRegs]; /* for JV_ZVEC3 */

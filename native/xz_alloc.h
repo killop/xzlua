@@ -39,6 +39,10 @@ LUA_API lua_State *xzlua_newstate(void);
  * Returns 1 if slab allocator is active on L, 0 otherwise (e.g. custom alloc or ASan). */
 LUA_API int xzlua_alloc_stats(lua_State *L, size_t *outSlabs, size_t *outSlabBytes, size_t *outUsedBlocks);
 
+/* Query SwapHeap / aligned page-hook statistics for a lua_State created via xzlua_newstate().
+ * Returns 1 if custom/compile-time page hook is active on L, 0 otherwise. */
+LUA_API int xzlua_page_stats(lua_State *L, size_t *outLargePages, size_t *outLargePageBytes);
+
 #ifdef __cplusplus
 }
 #endif
