@@ -173,6 +173,12 @@ namespace XLua
         internal Func<int, int, int> Scalar { get; private set; }
         internal ObjectTranslator OwnerTranslator => translator;
         internal bool NeedsCodecRebind => translator != null && boundCodecVersion != translator.codecVersion;
+        internal SignatureCalls.Invoke DirectZeroArgStatic =>
+            direct != null && FixedTop == 0 && !targetNeeded && luaStackPosStart == 1 && inputTypes.Length == 0
+                ? direct : null;
+        internal SignatureCalls.Invoke DirectStaticNumbers =>
+            direct != null && numbersOnly && FixedTop >= 1 && !targetNeeded && luaStackPosStart == 1
+                ? direct : null;
 
         internal bool TryGetDirectParamsArray(IntPtr L, int pos, int top, out Array array)
         {
@@ -361,6 +367,8 @@ namespace XLua
             inexactFloat = false;
             type = Nullable.GetUnderlyingType(type) ?? type;
             if (type == typeof(object)) return 8;
+            if (type == typeof(IntPtr))
+                return Lua.lua_type(L, index) == LuaTypes.LUA_TLIGHTUSERDATA ? 0 : 7;
             if (Lua.lua_isnil(L, index)) return 0;
             bool isInt = Lua.lua_isinteger(L, index);
             if (type == typeof(double))
@@ -981,8 +989,81 @@ namespace XLua
         // A single declaration keeps no candidate list. Large overload
         // groups can skip impossible sizes before entering the same matcher.
         OverloadMethodWrap single;
+        SignatureCalls.Invoke fastZeroStatic;
+        SignatureCalls.Invoke fastStaticNumbers;
+        int fastStaticNumbersTop;
+        static readonly SignatureCalls.Inputs EmptyInputs = default;
         int CandidateCount => single == null ? overloads.Count : 1;
         OverloadMethodWrap Candidate(int i) => single ?? overloads[i];
+
+        void RefreshFastDirect()
+        {
+            if (single != null && !IsIndexer)
+            {
+                fastZeroStatic = single.DirectZeroArgStatic;
+                fastStaticNumbers = single.DirectStaticNumbers;
+                fastStaticNumbersTop = fastStaticNumbers != null ? single.FixedTop : -1;
+            }
+            else
+            {
+                fastZeroStatic = null;
+                fastStaticNumbers = null;
+                fastStaticNumbersTop = -1;
+            }
+        }
+
+        // Shared Mono/IL2CPP fast entry for single-overload 0-arg static getters/methods
+        // and fixed-arity numeric static methods (zero divergence, respects codecVersion & Hotfix).
+        internal int CallFast(IntPtr L, int top)
+        {
+            var zeroFn = fastZeroStatic;
+            if (zeroFn != null && top == 0 && !single.NeedsCodecRebind)
+            {
+                try
+                {
+                    XZDiagnostics.Selected(true);
+                    return zeroFn(L, in EmptyInputs);
+                }
+                catch (TargetInvocationException e)
+                {
+                    XZDiagnostics.FailedCall();
+                    return Lua.luaL_error(L, "c# exception:" + e.InnerException.Message + ",stack:" + e.InnerException.StackTrace);
+                }
+                catch (Exception e)
+                {
+                    XZDiagnostics.FailedCall();
+                    return Lua.luaL_error(L, "c# exception:" + e.Message + ",stack:" + e.StackTrace);
+                }
+            }
+            var numFn = fastStaticNumbers;
+            if (numFn != null && top == fastStaticNumbersTop && !single.NeedsCodecRebind)
+            {
+                bool ok = true;
+                for (int i = 1; i <= top; ++i)
+                {
+                    if (!ObjectCheckers.IsNumber(L, i)) { ok = false; break; }
+                }
+                if (ok)
+                {
+                    try
+                    {
+                        XZDiagnostics.Selected(true);
+                        return numFn(L, in EmptyInputs);
+                    }
+                    catch (TargetInvocationException e)
+                    {
+                        XZDiagnostics.FailedCall();
+                        return Lua.luaL_error(L, "c# exception:" + e.InnerException.Message + ",stack:" + e.InnerException.StackTrace);
+                    }
+                    catch (Exception e)
+                    {
+                        XZDiagnostics.FailedCall();
+                        return Lua.luaL_error(L, "c# exception:" + e.Message + ",stack:" + e.StackTrace);
+                    }
+                }
+            }
+            return Call(L, top);
+        }
 
         sealed class Multiple : System.Collections.Generic.List<OverloadMethodWrap>
         {
@@ -1043,6 +1124,7 @@ namespace XLua
                 else overloads = new Multiple(this);
                 // Retain the declarations until the entire group and any
                 // backend capabilities are ready. Retry only preparation.
+                RefreshFastDirect();
                 OnPrepared(state);
                 first = null;
                 rest = null;
@@ -1068,6 +1150,7 @@ namespace XLua
             if (CandidateCount > 0 && Candidate(0).NeedsCodecRebind)
             {
                 for (int i = 0; i < CandidateCount; ++i) Candidate(i).RebindCodecs();
+                RefreshFastDirect();
                 if (IndexerSlots != null && IndexerTranslator != null)
                 {
                     var checkers = IndexerTranslator.objectCheckers;

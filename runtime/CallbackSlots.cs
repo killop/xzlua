@@ -267,7 +267,7 @@ namespace XLua
         }
 
         static int Dispatch(LuaCSFunction callback,IntPtr state,int top) =>
-            callback.Target is MethodWrap method ? method.Call(state,top) : callback(state);
+            callback.Target is MethodWrap method ? method.CallFast(state,top) : callback(state);
 
         // Binding can reenter Lua and mutate the directory. Work on a copy
         // until the slot has a stable callback, including after an exception.

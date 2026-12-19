@@ -1775,7 +1775,8 @@ void luaV_execute (lua_State *L) {
           if (luaV_fastget(L, rb, rc, slot, luaH_get)) {
             Table *h = ttistable(rb) ? hvalue(rb) : NULL;
             setobj2s(L, ra, slot);
-            if ((ic->kind == ZLUA_IC_EMPTY || ic->epoch != curEpoch) &&
+            if ((ic->kind == ZLUA_IC_EMPTY || ic->epoch != curEpoch ||
+                 (ic->kind == ZLUA_IC_LUA_TABLE_SLOT && ic->ptrA == h && ic->u32A != h->zlua_shape_ver)) &&
                 ISK(GETARG_C(i)) && ttisshrstring(rc) && h != NULL && h->zlua_mt_kind == 0) {
               memset(ic, 0, sizeof(*ic));
               ic->kind = ZLUA_IC_LUA_TABLE_SLOT;

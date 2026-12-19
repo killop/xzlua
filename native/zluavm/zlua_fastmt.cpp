@@ -26,6 +26,7 @@
 #include "zlua_fastmt.h"
 #include "zlua_ic.h"
 #include "../frame.h"
+#include "../xz_alloc.h"
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
 #include "jit/zlua_jit.h"
 #endif
@@ -1185,6 +1186,80 @@ LUA_API int xzlua_freeze_protos (lua_State *L) {
     fixedCount = zlua_freeze_sweep_pending(g);
   lua_unlock(L);
   lua_pushinteger(L, fixedCount);
+  return 1;
+}
+
+static void zlua_accum_gc_list (const GCObject *head, int isFixed,
+                                lua_Integer *protoCount, lua_Integer *protoBytes,
+                                lua_Integer *icProtoCount, lua_Integer *icBytes,
+                                lua_Integer *frozenTableCount, lua_Integer *compactFrozenCount,
+                                lua_Integer *fixedCount) {
+  for (const GCObject *co = head; co != NULL; co = co->next) {
+    if (isFixed)
+      (*fixedCount)++;
+    if (co->tt == LUA_TPROTO) {
+      const Proto *p = gco2p(co);
+      (*protoCount)++;
+      size_t pb = sizeof(Proto)
+                + (size_t)p->sizecode * sizeof(Instruction)
+                + (size_t)p->sizep * sizeof(Proto *)
+                + (size_t)p->sizek * sizeof(TValue)
+                + (size_t)p->sizelineinfo * sizeof(ls_byte)
+                + (size_t)p->sizeabslineinfo * sizeof(AbsLineInfo)
+                + (size_t)p->sizelocvars * sizeof(LocVar)
+                + (size_t)p->sizeupvalues * sizeof(Upvaldesc);
+      *protoBytes += (lua_Integer)pb;
+      if (p->zlua_ic != NULL) {
+        (*icProtoCount)++;
+        *icBytes += (lua_Integer)((size_t)p->sizecode * sizeof(ZLuaICSlot));
+      }
+    }
+    else if (co->tt == LUA_TTABLE) {
+      const Table *h = gco2t(co);
+      if (h->zlua_ic_cached & ZLUA_WATCH_FROZEN) {
+        (*frozenTableCount)++;
+        if (h->zlua_ic_cached & ZLUA_WATCH_COMPACT_HASH)
+          (*compactFrozenCount)++;
+      }
+    }
+  }
+}
+
+LUA_API int xzlua_memory_stats (lua_State *L) {
+  global_State *g = G(L);
+  lua_Integer totalBytes = 0;
+  lua_Integer protoCount = 0;
+  lua_Integer protoBytes = 0;
+  lua_Integer icProtoCount = 0;
+  lua_Integer icBytes = 0;
+  lua_Integer frozenTableCount = 0;
+  lua_Integer compactFrozenCount = 0;
+  lua_Integer fixedCount = 0;
+  size_t slabs = 0, slabBytes = 0, usedBlocks = 0;
+
+  lua_lock(L);
+  totalBytes = (lua_Integer)gettotalbytes(g);
+  zlua_accum_gc_list(g->allgc, 0, &protoCount, &protoBytes, &icProtoCount, &icBytes,
+                     &frozenTableCount, &compactFrozenCount, &fixedCount);
+  zlua_accum_gc_list(g->fixedgc, 1, &protoCount, &protoBytes, &icProtoCount, &icBytes,
+                     &frozenTableCount, &compactFrozenCount, &fixedCount);
+  lua_unlock(L);
+
+  int slabActive = xzlua_alloc_stats(L, &slabs, &slabBytes, &usedBlocks);
+
+  lua_createtable(L, 0, 12);
+  lua_pushinteger(L, totalBytes);                  lua_setfield(L, -2, "total_bytes");
+  lua_pushinteger(L, protoBytes);                  lua_setfield(L, -2, "proto_bytes");
+  lua_pushinteger(L, protoCount);                  lua_setfield(L, -2, "proto_count");
+  lua_pushinteger(L, icBytes);                     lua_setfield(L, -2, "ic_bytes");
+  lua_pushinteger(L, icProtoCount);                lua_setfield(L, -2, "ic_proto_count");
+  lua_pushinteger(L, frozenTableCount);            lua_setfield(L, -2, "frozen_table_count");
+  lua_pushinteger(L, compactFrozenCount);          lua_setfield(L, -2, "compact_frozen_table_count");
+  lua_pushinteger(L, fixedCount);                  lua_setfield(L, -2, "fixedgc_count");
+  lua_pushboolean(L, slabActive);                  lua_setfield(L, -2, "slab_active");
+  lua_pushinteger(L, (lua_Integer)slabs);          lua_setfield(L, -2, "slab_count");
+  lua_pushinteger(L, (lua_Integer)slabBytes);      lua_setfield(L, -2, "slab_bytes");
+  lua_pushinteger(L, (lua_Integer)usedBlocks);     lua_setfield(L, -2, "slab_used_blocks");
   return 1;
 }
 #endif

@@ -1213,6 +1213,13 @@ namespace CSObjectWrapEditor
                     throw new BuildFailedException(wxError);
             }
 
+            if (XZLuaEngineSwitcher.GetPackageInfo() == null)
+            {
+                Debug.Log("[XZLua] Non-UPM source-embedded integration detected (PackageInfo is null); " +
+                    "skipping UPM Plugins~/manifest.json verification for target=" + target + ".");
+                return;
+            }
+
             if (manifest == null)
                 throw new BuildFailedException("[XZLua] Missing or invalid Plugins~/manifest.json in com.funplus.xzlua; refusing unverified Player build.");
 

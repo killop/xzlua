@@ -732,8 +732,64 @@ namespace DiffOracle
         public int Tag = 77;
     }
 
+    public static class PlanA23Host
+    {
+        public static string LogForLua(int level, IntPtr ptr, int len) =>
+            level + ":" + (ptr != IntPtr.Zero ? "ok" : "null") + ":" + len;
+        public static long PinPtr(IntPtr ptr) => ptr.ToInt64();
+        public static string Pick(IntPtr p) => "intptr:" + p.ToInt64();
+        public static string Pick(string s) => "string:" + s;
+        public static string Pick(LuaTable t) => "table:" + (t != null ? "ok" : "null");
+    }
+
+    public struct PlanA24Point
+    {
+        public float x;
+        public float y;
+        public float z;
+    }
+
+    public static class PlanA24Host
+    {
+        public static float AddPolygon(int layer, int id, PlanA24Point pos, float h, float[] pts, bool en)
+        {
+            float sum = layer + id + pos.x + pos.y + pos.z + h + (en ? 1f : 0f);
+            if (pts != null) for (int i = 0; i < pts.Length; ++i) sum += pts[i];
+            return sum;
+        }
+        public static int SumList(List<int> items)
+        {
+            int s = 0;
+            if (items != null) foreach (var x in items) s += x;
+            return s;
+        }
+        public static int SumDict(Dictionary<string, int> map)
+        {
+            int s = 0;
+            if (map != null) foreach (var kv in map) s += kv.Key.Length * 10 + kv.Value;
+            return s;
+        }
+        public static int SumIntDict(Dictionary<int, int> map)
+        {
+            int s = 0;
+            if (map != null) foreach (var kv in map) s += kv.Key * 100 + kv.Value;
+            return s;
+        }
+    }
+
+    public static class PlanA25Host
+    {
+        public static int PropHits;
+        public static float FastProp { get { ++PropHits; return 3.25f; } }
+        public static int FastAdd(int a, int b) => a + b * 10;
+        public static double FastScale(double x) => x * 2.5;
+    }
+
     public static class Program
     {
+        [System.Runtime.InteropServices.DllImport("xlua", CallingConvention = System.Runtime.InteropServices.CallingConvention.Cdecl)]
+        static extern IntPtr lua_newuserdata(IntPtr L, UIntPtr size);
+
         static void Assert(bool cond, string msg)
         {
             if (!cond) throw new Exception("ORACLE FAILURE: " + msg);
@@ -1656,6 +1712,168 @@ namespace DiffOracle
                 for (int k = 0; k < 5; ++k)
                     Assert(!(bool)rStrict[k], $"WorldX #2 StrictParams=true did not reject category {k + 1}!");
                 env.StrictParams = false;
+
+                // #25: Shared Mono/IL2CPP CallFast for 0-arg static getter & fixed numeric static methods + codecVersion rebind
+                PlanA25Host.PropHits = 0;
+                var r25 = env.DoString(@"
+                    local s = 0
+                    for i = 1, 20 do s = s + CS.DiffOracle.PlanA25Host.FastProp end
+                    return s, CS.DiffOracle.PlanA25Host.FastAdd(3, 4), CS.DiffOracle.PlanA25Host.FastScale(4.0)
+                ");
+                Assert(PlanA25Host.PropHits == 20 && Math.Abs(Convert.ToSingle(r25[0]) - 65f) < 1e-4f &&
+                       Convert.ToInt32(r25[1]) == 43 && Math.Abs(Convert.ToDouble(r25[2]) - 10.0) < 1e-6,
+                    $"#25 CallFast mismatch: hits={PlanA25Host.PropHits} r={string.Join(",", r25)}");
+            }
+
+            // #23: Custom IntPtr codec (OverridePushAndGetAndUpdate<IntPtr> + RegisterChecker) & overload cost 7
+            using (var env23 = new LuaEnv())
+            {
+                var tr23 = TranslatorOf(env23);
+                var rawL23 = RawL(env23);
+
+                // Default IntPtr must STILL reject string before custom IntPtr codec is installed
+                var okDef = env23.DoString("return pcall(function() return CS.DiffOracle.PlanA23Host.LogForLua(1, 'abc', 3) end)")[0];
+                Assert(!(bool)okDef, "#23 default IntPtr should reject Lua string before override");
+
+                // OverridePushAndGetAndUpdate<IntPtr> must succeed (no longer blocked by Builtins!)
+                tr23.OverridePushAndGetAndUpdate<IntPtr>(
+                    (L, p) => LuaAPI.lua_pushlightuserdata(L, p),
+                    (IntPtr L, int idx, out IntPtr p) =>
+                    {
+                        var t = LuaAPI.lua_type(L, idx);
+                        if (t == LuaTypes.LUA_TLIGHTUSERDATA || t == LuaTypes.LUA_TUSERDATA)
+                            p = LuaAPI.lua_touserdata(L, idx);
+                        else if (t == LuaTypes.LUA_TSTRING)
+                            p = LuaAPI.lua_tolstring(L, idx, out _);
+                        else if (t == LuaTypes.LUA_TTABLE)
+                            p = new IntPtr(0x2222);
+                        else
+                            p = IntPtr.Zero;
+                    },
+                    (L, idx, p) => { }
+                );
+                LuaAPI.lua_pushlightuserdata(rawL23, new IntPtr(0x1111));
+                LuaAPI.xlua_setglobal(rawL23, "lud23");
+                var r23 = env23.DoString(@"
+                    local a = CS.DiffOracle.PlanA23Host.LogForLua(2, 'hello_msg', 9)
+                    local b = CS.DiffOracle.PlanA23Host.PinPtr({ x = 1 })
+                    local c = CS.DiffOracle.PlanA23Host.PinPtr(lud23)
+                    local pStr = CS.DiffOracle.PlanA23Host.Pick('abc')
+                    local pTbl = CS.DiffOracle.PlanA23Host.Pick({ k = 1 })
+                    local pLud = CS.DiffOracle.PlanA23Host.Pick(lud23)
+                    return a, b, c, pStr, pTbl, pLud
+                ");
+                Assert((string)r23[0] == "2:ok:9", "#23 LogForLua(string -> IntPtr) failed: " + r23[0]);
+                Assert(Convert.ToInt64(r23[1]) == 0x2222, "#23 PinPtr(table -> IntPtr) failed: " + r23[1]);
+                Assert(Convert.ToInt64(r23[2]) == 0x1111, "#23 PinPtr(lightuserdata -> IntPtr) failed: " + r23[2]);
+                Assert((string)r23[3] == "string:abc", "#23 IntPtr stole (string) overload! got: " + r23[3]);
+                Assert((string)r23[4] == "table:ok", "#23 IntPtr stole (LuaTable) overload! got: " + r23[4]);
+                Assert((string)r23[5] == "intptr:" + 0x1111, "#23 lightuserdata did not pick (IntPtr) overload! got: " + r23[5]);
+
+                // RegisterChecker(typeof(IntPtr), ...) takes explicit control & rebinds existing MethodWraps
+                tr23.RegisterChecker(typeof(IntPtr), (L, idx) => LuaAPI.lua_type(L, idx) == LuaTypes.LUA_TLIGHTUSERDATA);
+                var okCustomChk = env23.DoString("return pcall(function() return CS.DiffOracle.PlanA23Host.PinPtr({ x = 1 }) end)")[0];
+                Assert(!(bool)okCustomChk, "#23 RegisterChecker(typeof(IntPtr)) did not rebind existing MethodWrap!");
+            }
+
+            // #24: IsTableLikeUserdata predicate + ObjectCasters (Array, List, Dictionary, Struct) via xlua_objlen + xlua_pgettable + __pairs
+            using (var env24 = new LuaEnv())
+            {
+                var tr24 = TranslatorOf(env24);
+                var rawL24 = RawL(env24);
+                // Helper to create a non-C# LUA_TUSERDATA (mock BddData proxy) from Lua
+                Action<string, string> makeBddProxy = (globalName, luaSetup) =>
+                {
+                    int top0 = LuaAPI.lua_gettop(rawL24);
+                    lua_newuserdata(rawL24, new UIntPtr(16));
+                    LuaAPI.xlua_setglobal(rawL24, globalName);
+                    LuaAPI.lua_settop(rawL24, top0);
+                    env24.DoString(luaSetup);
+                };
+                makeBddProxy("bddPts", @"
+                    local backing = { 1.5, 2.5, 6.0 }
+                    debug.setmetatable(bddPts, {
+                        _BddData_ = true,
+                        __len = function() return #backing end,
+                        __index = function(_, k) return backing[k] end,
+                    })
+                ");
+                makeBddProxy("bddPos", @"
+                    local backing = { x = 10.0, y = 20.0, z = 30.0 }
+                    debug.setmetatable(bddPos, {
+                        _BddData_ = true,
+                        __index = function(_, k) return backing[k] end,
+                    })
+                ");
+                makeBddProxy("bddList", @"
+                    local backing = { 10, 20, 30, 40 }
+                    debug.setmetatable(bddList, {
+                        _BddData_ = true,
+                        __len = function() return #backing end,
+                        __index = function(_, k) return backing[k] end,
+                    })
+                ");
+                makeBddProxy("bddDict", @"
+                    local backing = { alpha = 1, beta = 2 }
+                    debug.setmetatable(bddDict, {
+                        _BddData_ = true,
+                        __index = function(_, k) return backing[k] end,
+                        __pairs = function() return next, backing, nil end,
+                    })
+                ");
+                makeBddProxy("bddIntDict", @"
+                    local backing = { 7, 9 }
+                    debug.setmetatable(bddIntDict, {
+                        _BddData_ = true,
+                        __len = function() return #backing end,
+                        __index = function(_, k) return backing[k] end,
+                    })
+                ");
+
+                // With IsTableLikeUserdata == null (default), non-C# userdata must be rejected!
+                var okNoPred = env24.DoString("return pcall(function() return CS.DiffOracle.PlanA24Host.SumList(bddList) end)")[0];
+                Assert(!(bool)okNoPred, "#24 default (IsTableLikeUserdata == null) must reject non-C# userdata!");
+
+                // Install host predicate recognizing _BddData_ == true
+                tr24.IsTableLikeUserdata = (L, idx, targetType) =>
+                {
+                    if (LuaAPI.lua_getmetatable(L, idx) == 0) return false;
+                    LuaAPI.xlua_pushasciistring(L, "_BddData_");
+                    LuaAPI.lua_rawget(L, -2);
+                    bool hit = LuaAPI.lua_toboolean(L, -1);
+                    LuaAPI.lua_pop(L, 2);
+                    return hit;
+                };
+
+                int topBefore24 = LuaAPI.lua_gettop(rawL24);
+                var r24 = env24.DoString(@"
+                    local poly = CS.DiffOracle.PlanA24Host.AddPolygon(1, 2, bddPos, 4.0, bddPts, true)
+                    local listSum = CS.DiffOracle.PlanA24Host.SumList(bddList)
+                    local dictSum = CS.DiffOracle.PlanA24Host.SumDict(bddDict)
+                    local intDictSum = CS.DiffOracle.PlanA24Host.SumIntDict(bddIntDict)
+                    return poly, listSum, dictSum, intDictSum
+                ");
+                Assert(LuaAPI.lua_gettop(rawL24) == topBefore24, "#24 Lua stack leaked after table-like userdata casts!");
+                // poly = 1 + 2 + (10+20+30) + 4 + 1 + (1.5+2.5+6.0) = 78.0
+                Assert(Math.Abs(Convert.ToSingle(r24[0]) - 78.0f) < 1e-4f, "#24 AddPolygon(BddData struct + float[]) failed: " + r24[0]);
+                // listSum = 10+20+30+40 = 100
+                Assert(Convert.ToInt32(r24[1]) == 100, "#24 SumList(BddData -> List<int>) failed: " + r24[1]);
+                // dictSum = (5*10+1) + (4*10+2) = 51 + 42 = 93
+                Assert(Convert.ToInt32(r24[2]) == 93, "#24 SumDict(BddData __pairs -> Dictionary<string,int>) failed: " + r24[2]);
+                // intDictSum = (1*100+7) + (2*100+9) = 107 + 209 = 316
+                Assert(Convert.ToInt32(r24[3]) == 316, "#24 SumIntDict(BddData __len -> Dictionary<int,int>) failed: " + r24[3]);
+            }
+
+            // #25 codecVersion invalidation check on CallFast numeric static method
+            using (var env25 = new LuaEnv())
+            {
+                var tr25 = TranslatorOf(env25);
+                var vBefore = env25.DoString("return CS.DiffOracle.PlanA25Host.FastAdd(1, 2)")[0];
+                Assert(Convert.ToInt32(vBefore) == 21, "#25 pre-caster FastAdd failed");
+                tr25.RegisterCaster<int>((IntPtr L, int idx, out int v) => { v = LuaAPI.xlua_tointeger(L, idx) + 1; });
+                var vAfter = env25.DoString("return CS.DiffOracle.PlanA25Host.FastAdd(1, 2)")[0];
+                // (1+1) + (2+1)*10 = 32
+                Assert(Convert.ToInt32(vAfter) == 32, "#25 CallFast failed to rebind after RegisterCaster<int>! got: " + vAfter);
             }
         }
 
@@ -2710,7 +2928,20 @@ def _verify_production_slab(dll_path: Path):
         )
         assert u_reuse.value > u_after.value
         assert lib.luaL_loadstring(L, script_z06_free) == 0 and lib.lua_pcallk(L, 0, 0, 0, 0, None) == 0
-        return {
+        # #29: Verify xlua.memory_stats() on production non-ASan DLL reports active slab metrics
+        lib.luaopen_xlua.argtypes = [ctypes.c_void_p]
+        lib.luaopen_xlua.restype = ctypes.c_int
+        lib.lua_settop.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.luaopen_xlua(L)
+        lib.lua_settop(L, 0)
+        script_mstats = (
+            b"local st = xlua.memory_stats()\n"
+            b"assert(st.slab_active == true, 'slab_active must be true on production DLL')\n"
+            b"assert(st.slab_count >= 1 and st.slab_bytes == st.slab_count * 16384)\n"
+            b"assert(st.total_bytes > 0 and st.proto_count >= 1 and st.proto_bytes > 0)\n"
+        )
+        assert lib.luaL_loadstring(L, script_mstats) == 0 and lib.lua_pcallk(L, 0, 0, 0, 0, None) == 0
+        res = {
             'slabsInit': slabs0.value,
             'slabsPeak': slabs1.value,
             'slabsAfterGc': slabs2.value,
@@ -2720,6 +2951,75 @@ def _verify_production_slab(dll_path: Path):
         }
     finally:
         lib.lua_close(L)
+
+    # #30a: Verify xzlua_set_page_allocator (Unity SwapHeap hook contract: 16 KiB alignment,
+    # large >=16 KiB blocks, per-VM snapshotting, and exact 0-leak alloc/free pairing!)
+    page_alloc_t = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t)
+    page_free_t = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_size_t)
+    lib.xzlua_set_page_allocator.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    lib.xzlua_set_page_allocator.restype = ctypes.c_int
+    ucrt = ctypes.CDLL('ucrtbase')
+    ucrt._aligned_malloc.argtypes = [ctypes.c_size_t, ctypes.c_size_t]
+    ucrt._aligned_malloc.restype = ctypes.c_void_p
+    ucrt._aligned_free.argtypes = [ctypes.c_void_p]
+    ucrt._aligned_free.restype = None
+
+    live_pages: dict[int, int] = {}
+    hook_stats = {'slab_allocs': 0, 'large_allocs': 0, 'frees': 0, 'bad_align': 0, 'bad_free': 0}
+
+    @page_alloc_t
+    def _mock_page_alloc(align: int, size: int):
+        if align != 16384 or size < 16384:
+            hook_stats['bad_align'] += 1
+        ptr = ucrt._aligned_malloc(size, align)
+        if ptr:
+            if (ptr & 16383) != 0:
+                hook_stats['bad_align'] += 1
+            live_pages[ptr] = size
+            if size == 16384:
+                hook_stats['slab_allocs'] += 1
+            else:
+                hook_stats['large_allocs'] += 1
+        return ptr
+
+    @page_free_t
+    def _mock_page_free(ptr: int, size: int):
+        if not ptr:
+            return
+        expected = live_pages.pop(ptr, None)
+        if expected != size:
+            hook_stats['bad_free'] += 1
+        hook_stats['frees'] += 1
+        ucrt._aligned_free(ptr)
+
+    alloc_ptr = ctypes.cast(_mock_page_alloc, ctypes.c_void_p).value
+    free_ptr = ctypes.cast(_mock_page_free, ctypes.c_void_p).value
+    # Partial hook registration must fail cleanly (return 0)
+    assert lib.xzlua_set_page_allocator(alloc_ptr, None) == 0
+    assert lib.xzlua_set_page_allocator(None, free_ptr) == 0
+    assert lib.xzlua_set_page_allocator(alloc_ptr, free_ptr) == 1
+    L2 = lib.luaL_newstate()
+    assert L2, f'{dll_path}: luaL_newstate with custom page hook failed'
+    # Immediately restore default hooks BEFORE running/closing L2 to prove per-VM snapshotting!
+    assert lib.xzlua_set_page_allocator(None, None) == 1
+    try:
+        lib.luaL_openlibs(L2)
+        script_pages = (
+            b"local t = {}\n"
+            b"for i = 1, 2000 do t[i] = { x = i, y = i * 2 } end\n"
+            b"local big = string.rep('A', 40000)\n"
+            b"assert(#big == 40000 and t[2000].y == 4000)\n"
+        )
+        assert lib.luaL_loadstring(L2, script_pages) == 0 and lib.lua_pcallk(L2, 0, 0, 0, 0, None) == 0
+    finally:
+        lib.lua_close(L2)
+    assert hook_stats['slab_allocs'] >= 2, f'{dll_path}: page hook missed slabs: {hook_stats}'
+    assert hook_stats['large_allocs'] >= 1, f'{dll_path}: page hook missed >=16 KiB large block: {hook_stats}'
+    assert hook_stats['bad_align'] == 0, f'{dll_path}: page hook alignment violation: {hook_stats}'
+    assert hook_stats['bad_free'] == 0, f'{dll_path}: page hook mismatched ptr/size free: {hook_stats}'
+    assert len(live_pages) == 0, f'{dll_path}: page hook leaked {len(live_pages)} pages after lua_close!'
+    res['pageHook'] = hook_stats
+    return res
 
 
 def run_managed_differential_gate():

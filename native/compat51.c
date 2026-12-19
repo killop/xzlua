@@ -166,26 +166,125 @@ static int xz_table_clear(lua_State *L) {
     return 0;
 }
 
+static int xz_table_isempty(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_pushnil(L);
+    if (lua_next(L, 1) == 0) {
+        lua_pushboolean(L, 1);
+    } else {
+        lua_pop(L, 2);
+        lua_pushboolean(L, 0);
+    }
+    return 1;
+}
+
+static int xz_table_isarray(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    int isarr = 1;
+    lua_pushnil(L);
+    while (lua_next(L, 1) != 0) {
+        lua_pop(L, 1); /* pop value, keep key at -1 */
+        if (lua_type(L, -1) != LUA_TNUMBER) {
+            lua_pop(L, 1);
+            isarr = 0;
+            break;
+        }
+        int isint = 0;
+        lua_Integer k = lua_tointegerx(L, -1, &isint);
+        if (!isint || k <= 0) {
+            lua_pop(L, 1);
+            isarr = 0;
+            break;
+        }
+    }
+    lua_pushboolean(L, isarr);
+    return 1;
+}
+
+static int xz_table_nkeys(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_Integer count = 0;
+    lua_pushnil(L);
+    while (lua_next(L, 1) != 0) {
+        ++count;
+        lua_pop(L, 1);
+    }
+    lua_pushinteger(L, count);
+    return 1;
+}
+
+static int xz_table_clone(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    luaL_checkstack(L, 4, "table.clone");
+    size_t rawlen = lua_rawlen(L, 1);
+    int narr = (rawlen > (size_t)INT32_MAX) ? INT32_MAX : (int)rawlen;
+    lua_createtable(L, narr, 0);
+    int dst = lua_gettop(L);
+    lua_pushnil(L);
+    while (lua_next(L, 1) != 0) {
+        lua_pushvalue(L, -2); /* push key copy */
+        lua_insert(L, -2);    /* stack: key, key_copy, val */
+        lua_rawset(L, dst);   /* dst[key_copy] = val; stack: key */
+    }
+    return 1;
+}
+
+static int xz_preload_return_upval(lua_State *L) {
+    lua_pushvalue(L, lua_upvalueindex(1));
+    return 1;
+}
+
+static void xz_register_table_ext(lua_State *L, int tblIdx, int preloadIdx, const char *name, lua_CFunction fn) {
+    lua_pushcfunction(L, fn);
+    lua_setfield(L, tblIdx, name);
+    if (preloadIdx != 0) {
+        char modname[32];
+        int i = 0;
+        const char *prefix = "table.";
+        while (*prefix) modname[i++] = *prefix++;
+        while (*name && i < (int)sizeof(modname) - 1) modname[i++] = *name++;
+        modname[i] = '\0';
+        lua_pushcfunction(L, fn);
+        lua_pushcclosure(L, xz_preload_return_upval, 1);
+        lua_setfield(L, preloadIdx, modname);
+    }
+}
+
 void xzlua_compat51_openlibs(lua_State *L) {
     /* 1. Register LuaJIT-compatible bit library globally and in package.loaded */
     luaL_requiref(L, "bit", luaopen_bit, 1);
     lua_pop(L, 1);
 
-    /* 2. Add table.new / table.clear and global unpack = table.unpack */
+    /* 2. Add OpenResty/LuaJIT table extensions + package.preload["table.*"] and global unpack */
+    int preloadIdx = 0;
+    lua_getglobal(L, "package");
+    if (lua_istable(L, -1)) {
+        lua_getfield(L, -1, "preload");
+        if (lua_istable(L, -1)) {
+            preloadIdx = lua_gettop(L);
+        } else {
+            lua_pop(L, 1);
+        }
+    }
     lua_getglobal(L, "table");
     if (lua_istable(L, -1)) {
-        lua_pushcfunction(L, xz_table_new);
-        lua_setfield(L, -2, "new");
-        lua_pushcfunction(L, xz_table_clear);
-        lua_setfield(L, -2, "clear");
-        lua_getfield(L, -1, "unpack");
+        int tblIdx = lua_gettop(L);
+        xz_register_table_ext(L, tblIdx, preloadIdx, "new",     xz_table_new);
+        xz_register_table_ext(L, tblIdx, preloadIdx, "clear",   xz_table_clear);
+        xz_register_table_ext(L, tblIdx, preloadIdx, "isempty", xz_table_isempty);
+        xz_register_table_ext(L, tblIdx, preloadIdx, "isarray", xz_table_isarray);
+        xz_register_table_ext(L, tblIdx, preloadIdx, "nkeys",   xz_table_nkeys);
+        xz_register_table_ext(L, tblIdx, preloadIdx, "clone",   xz_table_clone);
+        lua_getfield(L, tblIdx, "unpack");
         if (!lua_isnil(L, -1)) {
             lua_setglobal(L, "unpack");
         } else {
             lua_pop(L, 1);
         }
     }
-    lua_pop(L, 1);
+    lua_pop(L, 1); /* table */
+    if (preloadIdx != 0) lua_pop(L, 1); /* package.preload */
+    lua_pop(L, 1); /* package */
 
     /* 3. Ensure math.mod = math.fmod and global loadstring = load */
     lua_getglobal(L, "math");

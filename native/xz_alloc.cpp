@@ -20,6 +20,7 @@
 
 #include "xz_alloc.h"
 
+#include <atomic>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -64,6 +65,18 @@ static inline uint8_t size_to_bucket(size_t sz) {
     return 9u;
 }
 
+static std::atomic_flag g_page_hook_lock = ATOMIC_FLAG_INIT;
+static xz_page_alloc_fn g_page_alloc = nullptr;
+static xz_page_free_fn  g_page_free  = nullptr;
+
+static inline void xz_lock_page_hooks(void) {
+    while (g_page_hook_lock.test_and_set(std::memory_order_acquire)) {}
+}
+
+static inline void xz_unlock_page_hooks(void) {
+    g_page_hook_lock.clear(std::memory_order_release);
+}
+
 #if !XZ_ALLOC_BYPASS
 
 enum XZSlabState {
@@ -92,33 +105,92 @@ struct XZBucket {
 };
 
 struct XZAllocState {
-    void    *mainBlock;
-    size_t   mainSize;
-    bool    *initFreedFlag;
-    size_t   liveSlabs;
-    size_t   usedBlocks;
-    XZBucket buckets[XZ_NUM_BUCKETS];
+    void            *mainBlock;
+    size_t           mainSize;
+    bool            *initFreedFlag;
+    xz_page_alloc_fn pageAlloc;
+    xz_page_free_fn  pageFree;
+    size_t           liveSlabs;
+    size_t           usedBlocks;
+    size_t           largePageCount;
+    size_t           largePageBytes;
+    XZBucket         buckets[XZ_NUM_BUCKETS];
 };
 
-static void *xz_aligned_alloc_slab(void) {
+static void *xz_default_page_alloc(size_t align, size_t size) {
 #if defined(_WIN32)
-    return _aligned_malloc(XZ_SLAB_SIZE, XZ_SLAB_SIZE);
+    return _aligned_malloc(size, align);
 #else
     void *p = nullptr;
-    if (posix_memalign(&p, XZ_SLAB_SIZE, XZ_SLAB_SIZE) != 0) {
+    if (posix_memalign(&p, align, size) != 0) {
         return nullptr;
     }
     return p;
 #endif
 }
 
-static void xz_aligned_free_slab(void *p) {
+static void xz_default_page_free(void *p, size_t size) {
+    (void)size;
     if (!p) return;
 #if defined(_WIN32)
     _aligned_free(p);
 #else
     free(p);
 #endif
+}
+
+#ifndef XZ_PAGE_ALLOC
+#define XZ_PAGE_ALLOC(align, size) xz_default_page_alloc((align), (size))
+#define XZ_HAS_COMPILE_TIME_PAGE_HOOK 0
+#else
+#define XZ_HAS_COMPILE_TIME_PAGE_HOOK 1
+#endif
+
+#ifndef XZ_PAGE_FREE
+#define XZ_PAGE_FREE(ptr, size) xz_default_page_free((ptr), (size))
+#endif
+
+static inline bool xz_uses_page_hook(const XZAllocState *st) {
+    return st->pageAlloc != nullptr || XZ_HAS_COMPILE_TIME_PAGE_HOOK != 0;
+}
+
+static void *xz_aligned_alloc_slab(const XZAllocState *st) {
+    void *p = (st->pageAlloc != nullptr)
+        ? st->pageAlloc(XZ_SLAB_SIZE, XZ_SLAB_SIZE)
+        : XZ_PAGE_ALLOC(XZ_SLAB_SIZE, XZ_SLAB_SIZE);
+    if (p != nullptr && ((reinterpret_cast<uintptr_t>(p) & (XZ_SLAB_SIZE - 1u)) != 0u)) {
+        /* Defensive alignment guard: a misaligned slab would corrupt O(1) mask lookup. */
+        if (st->pageFree != nullptr) st->pageFree(p, XZ_SLAB_SIZE);
+        else XZ_PAGE_FREE(p, XZ_SLAB_SIZE);
+        return nullptr;
+    }
+    return p;
+}
+
+static void xz_aligned_free_slab(const XZAllocState *st, void *p) {
+    if (!p) return;
+    if (st->pageFree != nullptr) st->pageFree(p, XZ_SLAB_SIZE);
+    else XZ_PAGE_FREE(p, XZ_SLAB_SIZE);
+}
+
+static void *xz_large_page_alloc(XZAllocState *st, size_t size) {
+    void *p = (st->pageAlloc != nullptr)
+        ? st->pageAlloc(XZ_SLAB_SIZE, size)
+        : XZ_PAGE_ALLOC(XZ_SLAB_SIZE, size);
+    if (p != nullptr) {
+        ++st->largePageCount;
+        st->largePageBytes += size;
+    }
+    return p;
+}
+
+static void xz_large_page_free(XZAllocState *st, void *p, size_t size) {
+    if (!p) return;
+    if (st->largePageCount > 0) --st->largePageCount;
+    if (st->largePageBytes >= size) st->largePageBytes -= size;
+    else st->largePageBytes = 0;
+    if (st->pageFree != nullptr) st->pageFree(p, size);
+    else XZ_PAGE_FREE(p, size);
 }
 
 static inline void list_push(XZSlab **head, XZSlab *s) {
@@ -151,7 +223,7 @@ static void *xz_slab_alloc(XZAllocState *st, uint8_t cls) {
             slab = b->spare;
             b->spare = nullptr;
         } else {
-            slab = static_cast<XZSlab *>(xz_aligned_alloc_slab());
+            slab = static_cast<XZSlab *>(xz_aligned_alloc_slab(st));
             if (slab == nullptr) {
                 return nullptr;
             }
@@ -211,7 +283,7 @@ static void xz_slab_free(XZAllocState *st, void *ptr, uint8_t cls) {
             slab->state = XZ_SLAB_SPARE;
             b->spare = slab;
         } else {
-            xz_aligned_free_slab(slab);
+            xz_aligned_free_slab(st, slab);
             --st->liveSlabs;
         }
     }
@@ -223,20 +295,44 @@ static void xz_destroy_state(XZAllocState *st) {
         XZSlab *s = b->partial;
         while (s != nullptr) {
             XZSlab *nxt = s->next;
-            xz_aligned_free_slab(s);
+            xz_aligned_free_slab(st, s);
             s = nxt;
         }
         s = b->full;
         while (s != nullptr) {
             XZSlab *nxt = s->next;
-            xz_aligned_free_slab(s);
+            xz_aligned_free_slab(st, s);
             s = nxt;
         }
         if (b->spare != nullptr) {
-            xz_aligned_free_slab(b->spare);
+            xz_aligned_free_slab(st, b->spare);
         }
     }
     free(st);
+}
+
+static inline bool xz_is_page_large(const XZAllocState *st, size_t sz) {
+    return xz_uses_page_hook(st) && sz >= XZ_SLAB_SIZE;
+}
+
+static void *xz_alloc_tier(XZAllocState *st, size_t nsize) {
+    if (nsize <= XZ_MAX_SMALL_SIZE) {
+        return xz_slab_alloc(st, size_to_bucket(nsize));
+    }
+    if (xz_is_page_large(st, nsize)) {
+        return xz_large_page_alloc(st, nsize);
+    }
+    return malloc(nsize);
+}
+
+static void xz_free_tier(XZAllocState *st, void *ptr, size_t osize) {
+    if (osize > 0 && osize <= XZ_MAX_SMALL_SIZE) {
+        xz_slab_free(st, ptr, size_to_bucket(osize));
+    } else if (xz_is_page_large(st, osize)) {
+        xz_large_page_free(st, ptr, osize);
+    } else if (osize > XZ_MAX_SMALL_SIZE) {
+        free(ptr);
+    }
 }
 
 static void *xzlua_slab_allocf(void *ud, void *ptr, size_t osize, size_t nsize) {
@@ -244,10 +340,7 @@ static void *xzlua_slab_allocf(void *ud, void *ptr, size_t osize, size_t nsize) 
 
     if (ptr == nullptr) {
         if (nsize == 0) return nullptr;
-        if (nsize <= XZ_MAX_SMALL_SIZE) {
-            return xz_slab_alloc(st, size_to_bucket(nsize));
-        }
-        void *p = malloc(nsize);
+        void *p = xz_alloc_tier(st, nsize);
         if (p != nullptr && st->mainBlock == nullptr && osize == LUA_TTHREAD) {
             st->mainBlock = p;
             st->mainSize = nsize;
@@ -260,15 +353,15 @@ static void *xzlua_slab_allocf(void *ud, void *ptr, size_t osize, size_t nsize) 
             if (st->initFreedFlag != nullptr) {
                 *st->initFreedFlag = true;
             }
-            free(ptr);
+            if (xz_is_page_large(st, st->mainSize)) {
+                xz_large_page_free(st, ptr, st->mainSize);
+            } else {
+                free(ptr);
+            }
             xz_destroy_state(st);
             return nullptr;
         }
-        if (osize > 0 && osize <= XZ_MAX_SMALL_SIZE) {
-            xz_slab_free(st, ptr, size_to_bucket(osize));
-        } else if (osize > XZ_MAX_SMALL_SIZE) {
-            free(ptr);
-        }
+        xz_free_tier(st, ptr, osize);
         return nullptr;
     }
 
@@ -278,6 +371,8 @@ static void *xzlua_slab_allocf(void *ud, void *ptr, size_t osize, size_t nsize) 
 
     const bool oldSmall = (osize > 0 && osize <= XZ_MAX_SMALL_SIZE);
     const bool newSmall = (nsize <= XZ_MAX_SMALL_SIZE);
+    const bool oldPage  = !oldSmall && xz_is_page_large(st, osize);
+    const bool newPage  = !newSmall && xz_is_page_large(st, nsize);
 
     if (oldSmall && newSmall) {
         uint8_t oldCls = size_to_bucket(osize);
@@ -292,23 +387,15 @@ static void *xzlua_slab_allocf(void *ud, void *ptr, size_t osize, size_t nsize) 
         return np;
     }
 
-    if (oldSmall && !newSmall) {
-        void *np = malloc(nsize);
-        if (np == nullptr) return nullptr;
-        memcpy(np, ptr, osize);
-        xz_slab_free(st, ptr, size_to_bucket(osize));
-        return np;
+    if (!oldSmall && !newSmall && !oldPage && !newPage) {
+        return realloc(ptr, nsize);
     }
 
-    if (!oldSmall && newSmall) {
-        void *np = xz_slab_alloc(st, size_to_bucket(nsize));
-        if (np == nullptr) return nullptr;
-        memcpy(np, ptr, nsize);
-        free(ptr);
-        return np;
-    }
-
-    return realloc(ptr, nsize);
+    void *np = xz_alloc_tier(st, nsize);
+    if (np == nullptr) return nullptr;
+    memcpy(np, ptr, osize < nsize ? osize : nsize);
+    xz_free_tier(st, ptr, osize);
+    return np;
 }
 
 #else /* XZ_ALLOC_BYPASS */
@@ -327,12 +414,27 @@ static void *xzlua_bypass_allocf(void *ud, void *ptr, size_t osize, size_t nsize
 
 extern "C" {
 
+LUA_API int xzlua_set_page_allocator(xz_page_alloc_fn allocFn, xz_page_free_fn freeFn) {
+    if ((allocFn == nullptr) != (freeFn == nullptr)) {
+        return 0;
+    }
+    xz_lock_page_hooks();
+    g_page_alloc = allocFn;
+    g_page_free = freeFn;
+    xz_unlock_page_hooks();
+    return 1;
+}
+
 LUA_API lua_State *xzlua_newstate(void) {
 #if !XZ_ALLOC_BYPASS
     XZAllocState *st = static_cast<XZAllocState *>(calloc(1, sizeof(XZAllocState)));
     if (st == nullptr) {
         return nullptr;
     }
+    xz_lock_page_hooks();
+    st->pageAlloc = g_page_alloc;
+    st->pageFree = g_page_free;
+    xz_unlock_page_hooks();
     bool freedDuringInit = false;
     st->initFreedFlag = &freedDuringInit;
     lua_State *L = lua_newstate(xzlua_slab_allocf, st);

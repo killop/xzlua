@@ -24,7 +24,8 @@ def _compile_win64_asan(out: Path, jit: bool, *, standard: bool, asan: bool):
     common = [
         '/nologo', '/utf-8', '/std:c++17', '/EHsc', '/GR-', '/Gy', '/MD', '/MP5', '/bigobj', '/Zi',
         *(['/fsanitize=address', '/Oy-'] if asan else []),
-        '/D_CRT_SECURE_NO_WARNINGS', '/D_WINSOCK_DEPRECATED_NO_WARNINGS', '/DLUA_COMPAT_APIINTCASTS',
+        '/D_CRT_SECURE_NO_WARNINGS', '/D_WINSOCK_DEPRECATED_NO_WARNINGS',
+        '/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR', '/DLUA_COMPAT_APIINTCASTS',
         '/DLUA_LIB', '/DLUA_BUILD_AS_DLL', '/DZLUA_FAST_METATABLE=1',
         '/DZLUA_VM_NATIVE_JIT=' + str(int(jit)), '/DZLUA_VM_INLINE_VEC=' + str(int(not standard)),
         *(['/DXZ_STANDARD', '/FI' + str(NATIVE / 'standard_hooks.h'), '/I' + str(out)] if standard else []),

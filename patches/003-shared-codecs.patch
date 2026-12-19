@@ -1984,7 +1984,7 @@
          }
  
          public bool HasCustomOp(Type type)
-@@ -1520,108 +1807,255 @@
+@@ -1520,108 +1807,260 @@
              return custom_push_funcs.ContainsKey(type);
          }
  
@@ -2013,6 +2013,9 @@
 +        {
 +            return objectCasters != null && objectCasters.HasCustomCaster(type);
 +        }
++
++        internal bool HasCustomIntPtrReader =>
++            HasCustomCaster(typeof(IntPtr)) || HasCustomOp(typeof(IntPtr));
 +
 +        public bool HasAnyCustomCaster => objectCasters != null && objectCasters.HasAnyCustomCaster;
 +
@@ -2109,7 +2112,6 @@
 +                {typeof(bool), new Action<RealStatePtr, bool>(LuaAPI.lua_pushboolean) },
 +                {typeof(long), new Action<RealStatePtr, long>(LuaAPI.lua_pushint64) },
 +                {typeof(ulong), new Action<RealStatePtr, ulong>(LuaAPI.lua_pushuint64) },
-+                {typeof(IntPtr), new Action<RealStatePtr, IntPtr>(LuaAPI.lua_pushlightuserdata) },
 +                {typeof(byte),  new Action<RealStatePtr, byte>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
 +                {typeof(sbyte),  new Action<RealStatePtr, sbyte>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
 +                {typeof(char),  new Action<RealStatePtr, char>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
@@ -2127,7 +2129,6 @@
 +                {typeof(bool), new Func<RealStatePtr, int, bool>(LuaAPI.lua_toboolean) },
 +                {typeof(long), new Func<RealStatePtr, int, long>(LuaAPI.lua_toint64) },
 +                {typeof(ulong), new Func<RealStatePtr, int, ulong>(LuaAPI.lua_touint64) },
-+                {typeof(IntPtr), new Func<RealStatePtr, int, IntPtr>(LuaAPI.lua_touserdata) },
 +                {typeof(byte), new Func<RealStatePtr, int, byte>((L, idx) => (byte)LuaAPI.xlua_tointeger(L, idx) ) },
 +                {typeof(sbyte), new Func<RealStatePtr, int, sbyte>((L, idx) => (sbyte)LuaAPI.xlua_tointeger(L, idx) ) },
 +                {typeof(char), new Func<RealStatePtr, int, char>((L, idx) => (char)LuaAPI.xlua_tointeger(L, idx) ) },
@@ -2163,7 +2164,7 @@
 -                    {typeof(bool), new Action<RealStatePtr, bool>(LuaAPI.lua_pushboolean) },
 -                    {typeof(long), new Action<RealStatePtr, long>(LuaAPI.lua_pushint64) },
 -                    {typeof(ulong), new Action<RealStatePtr, ulong>(LuaAPI.lua_pushuint64) },
--                    {typeof(IntPtr), new Action<RealStatePtr, IntPtr>(LuaAPI.lua_pushlightuserdata) },
+                     {typeof(IntPtr), new Action<RealStatePtr, IntPtr>(LuaAPI.lua_pushlightuserdata) },
                      {typeof(decimal), new Action<RealStatePtr, decimal>(PushDecimal) },
 -                    {typeof(byte),  new Action<RealStatePtr, byte>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
 -                    {typeof(sbyte),  new Action<RealStatePtr, sbyte>((L, v) => LuaAPI.xlua_pushinteger(L, v)) },
@@ -2214,7 +2215,7 @@
 -                    {typeof(bool), new Func<RealStatePtr, int, bool>(LuaAPI.lua_toboolean) },
 -                    {typeof(long), new Func<RealStatePtr, int, long>(LuaAPI.lua_toint64) },
 -                    {typeof(ulong), new Func<RealStatePtr, int, ulong>(LuaAPI.lua_touint64) },
--                    {typeof(IntPtr), new Func<RealStatePtr, int, IntPtr>(LuaAPI.lua_touserdata) },
+                     {typeof(IntPtr), new Func<RealStatePtr, int, IntPtr>(LuaAPI.lua_touserdata) },
                      {typeof(decimal), new Func<RealStatePtr, int, decimal>((L, idx) => {
                          decimal ret;
                          Get(L, idx, out ret);
@@ -2256,6 +2257,7 @@
 +            {
 +                push_func_with_type = new Dictionary<Type, Delegate>()
 +                {
++                    {typeof(IntPtr), new Action<RealStatePtr, IntPtr>(LuaAPI.lua_pushlightuserdata) },
 +                    {typeof(decimal), new Action<RealStatePtr, decimal>(PushDecimal) },
 +                };
 +            }
@@ -2263,6 +2265,7 @@
 +            {
 +                get_func_with_type = new Dictionary<Type, Delegate>()
 +                {
++                    {typeof(IntPtr), new Func<RealStatePtr, int, IntPtr>(LuaAPI.lua_touserdata) },
 +                    {typeof(decimal), new Func<RealStatePtr, int, decimal>((L, idx) => {
 +                        decimal ret;
 +                        Get(L, idx, out ret);
@@ -2312,7 +2315,7 @@
  
              registerCustomOp(type, 
                  (RealStatePtr L, object obj) => {
-@@ -1634,18 +2068,41 @@
+@@ -1634,18 +2073,51 @@
                  },
                  (RealStatePtr L, int idx, object obj) => {
                      update(L, idx, (T)obj);
@@ -2329,6 +2332,16 @@
 +                System.Threading.Interlocked.Increment(ref globalCustomCodecCount);
 +                OnCodecChanged();
 +            }
++        }
++
++        public void RegisterChecker(Type type, ObjectCheck check)
++        {
++            if (type == null) throw new ArgumentNullException(nameof(type));
++            if (check == null) throw new ArgumentNullException(nameof(check));
++            objectCheckers.AddChecker(type, check);
++            ++codecVersion;
++            System.Threading.Interlocked.Increment(ref globalCustomCodecCount);
++            OnCodecChanged();
          }
  
          public void RegisterCaster<T>(GetFunc<T> get)

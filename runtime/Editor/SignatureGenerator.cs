@@ -39,9 +39,43 @@ namespace CSObjectWrapEditor
             return "global::" + name + "<" + string.Join(", ", arguments) + ">";
         }
 
+        // Optional extra C# source roots for offline tests or non-standard layouts.
+        internal static string[] AdditionalSourceRoots;
+
+        static string WrapGuard(string snippet, string guard, string indent)
+        {
+            return string.IsNullOrEmpty(guard)
+                ? snippet
+                : "#if " + guard + "\n" + indent + snippet + "\n" + indent + "#endif";
+        }
+
+        static string AndGuard(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a)) return b;
+            if (string.IsNullOrEmpty(b)) return a;
+            if (string.Equals(a, b, StringComparison.Ordinal)) return a;
+            return "(" + a + ") && (" + b + ")";
+        }
+
+        static string OrGuard(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return null;
+            if (string.Equals(a, b, StringComparison.Ordinal)) return a;
+            return "(" + a + ") || (" + b + ")";
+        }
+
+        static void AddLayout(Dictionary<string, string> layoutGuards, string snippet, string guard)
+        {
+            if (layoutGuards.TryGetValue(snippet, out string existing))
+                layoutGuards[snippet] = OrGuard(existing, guard);
+            else
+                layoutGuards[snippet] = guard;
+        }
+
         public static void Write(IEnumerable<Type> types, IEnumerable<Type> structs, string folder,
                                  Func<MethodBase, bool> excluded, Func<MemberInfo, bool> excludedField)
         {
+            var editorScanner = EditorOnlySourceScanner.Create(folder, AdditionalSourceRoots);
             var values = new HashSet<Type>(structs) {
                 typeof(int), typeof(uint), typeof(long), typeof(ulong),
                 typeof(short), typeof(ushort), typeof(byte), typeof(sbyte),
@@ -83,9 +117,10 @@ namespace CSObjectWrapEditor
             foreach (var type in types.Distinct().Where(t => Name(t) != null).OrderBy(Name, StringComparer.Ordinal))
             {
                 string owner = Name(type);
+                string ownerGuard = editorScanner.GetTypeGuard(type);
                 int adapters = 0;
                 var members = new SortedSet<string>(StringComparer.Ordinal);
-                var layouts = new SortedSet<string>(StringComparer.Ordinal);
+                var layoutGuards = new Dictionary<string, string>(StringComparer.Ordinal);
                 var directFields = new List<string>();
                 const BindingFlags allDeclared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly | BindingFlags.Static | BindingFlags.Instance;
                 var declaredCtors = type.GetConstructors(BindingFlags.Public | BindingFlags.DeclaredOnly | BindingFlags.Instance);
@@ -111,6 +146,9 @@ namespace CSObjectWrapEditor
                             allNativeLayouts = false;
                             continue;
                         }
+                        string fieldGuard = AndGuard(editorScanner.GetMemberGuard(f), editorScanner.GetTypeGuard(f.FieldType));
+                        string localFieldGuard = string.Equals(fieldGuard, ownerGuard, StringComparison.Ordinal) ? null : fieldGuard;
+                        string totalFieldGuard = AndGuard(ownerGuard, fieldGuard);
                         string access = (f.IsStatic ? owner : "o") + ".@" + f.Name;
                         string value = Name(f.FieldType);
                         string get = f.IsStatic ? $"StaticGetter<{value}>(q.Translator,()=>{access})" :
@@ -132,12 +170,15 @@ namespace CSObjectWrapEditor
                         {
                             string setter = write ? $"(o,v)=>{access}=v" : "null";
                             string match = $"q.Field(\"{f.Name}\",{(write?"true":"false")})";
-                            directFields.Add($"if ({match}) q.ManagedField<{owner},{value}>(o=>{access},{setter});");
-                            layouts.Add($"if ({match}) {{ q.BindField<{value}>(); return; }}");
+                            string dfLine = $"if ({match}) q.ManagedField<{owner},{value}>(o=>{access},{setter});";
+                            directFields.Add(WrapGuard(dfLine, localFieldGuard, "                "));
+                            string layLine = $"if ({match}) {{ q.BindField<{value}>(); return; }}";
+                            AddLayout(layoutGuards, layLine, totalFieldGuard);
                             continue;
                         }
                         allNativeLayouts = false;
-                        members.Add($"if (q.Field(\"{f.Name}\",{(write?"true":"false")})) {{ if (q.Translator != null) q.Accessor = {bind}; return; }}");
+                        string memLine = $"if (q.Field(\"{f.Name}\",{(write?"true":"false")})) {{ if (q.Translator != null) q.Accessor = {bind}; return; }}";
+                        members.Add(WrapGuard(memLine, localFieldGuard, "                "));
                     }
                 }
                 if (!type.IsValueType)
@@ -146,11 +187,15 @@ namespace CSObjectWrapEditor
                     {
                         if (excludedField(e) || e.GetAddMethod() == null || e.GetAddMethod().IsStatic ||
                             e.IsDefined(typeof(ObsoleteAttribute), false)) continue;
+                        string eventGuard = AndGuard(ownerGuard, AndGuard(editorScanner.GetMemberGuard(e), editorScanner.GetTypeGuard(e.EventHandlerType)));
                         // The same generated index validates Player event names
                         // without materializing EventInfo for every owner.
                         if (e.GetRemoveMethod() != null && !e.GetRemoveMethod().IsStatic &&
                             System.Text.RegularExpressions.Regex.IsMatch(e.Name, @"^[a-zA-Z_]\w*$"))
-                            layouts.Add($"if (q.Kind == Operation.EventName && q.Name == \"{e.Name}\") {{ q.Found = true; return; }}");
+                        {
+                            string evNameLine = $"if (q.Kind == Operation.EventName && q.Name == \"{e.Name}\") {{ q.Found = true; return; }}";
+                            AddLayout(layoutGuards, evNameLine, eventGuard);
+                        }
                         // Native types always materialize events to C# EventPlan, so never
                         // strip Operation.Event layouts (including Action) under NativeOnly.
                         allNativeLayouts = false;
@@ -163,8 +208,11 @@ namespace CSObjectWrapEditor
                             argument = "global::System.Action<" + Name(handler.GetGenericArguments()[0]) + ">";
                         }
                         if (argument != null)
-                            layouts.Add($"if (q.Kind == Operation.Event && q.A == typeof({argument}))\n" +
-                                $"            {{\n                q.Event = BindEvent<O,{argument}>(q.Method);\n                return;\n            }}");
+                        {
+                            string evLine = $"if (q.Kind == Operation.Event && q.A == typeof({argument}))\n" +
+                                $"            {{\n                q.Event = BindEvent<O,{argument}>(q.Method);\n                return;\n            }}";
+                            AddLayout(layoutGuards, evLine, eventGuard);
+                        }
                     }
                 }
                 if (values.Contains(type) && type.IsValueType && !type.IsEnum)
@@ -174,9 +222,13 @@ namespace CSObjectWrapEditor
                         var args = ctor.GetParameters();
                         if (args.Length != 3 || excluded(ctor) || ctor.IsDefined(typeof(ObsoleteAttribute), false) ||
                             args.Any(a => !values.Contains(a.ParameterType) || Name(a.ParameterType)==null)) continue;
+                        string ctorGuard = editorScanner.GetMemberGuard(ctor);
+                        foreach (var a in args) ctorGuard = AndGuard(ctorGuard, editorScanner.GetTypeGuard(a.ParameterType));
+                        string localCtorGuard = string.Equals(ctorGuard, ownerGuard, StringComparison.Ordinal) ? null : ctorGuard;
                         var names = args.Select(a => Name(a.ParameterType)).ToArray();
-                        members.Add($"if (q.Kind == Operation.Constructor && q.A == typeof({names[0]}) && q.B == typeof({names[1]}) && q.C == typeof({names[2]}))\n" +
-                            $"                {{\n                    q.Constructor = Create<{string.Join(", ",names)}, {owner}>(q.Translator,(a,b,c) => new {owner}(a,b,c));\n                    return;\n                }}");
+                        string ctorLine = $"if (q.Kind == Operation.Constructor && q.A == typeof({names[0]}) && q.B == typeof({names[1]}) && q.C == typeof({names[2]}))\n" +
+                            $"                {{\n                    q.Constructor = Create<{string.Join(", ",names)}, {owner}>(q.Translator,(a,b,c) => new {owner}(a,b,c));\n                    return;\n                }}";
+                        members.Add(WrapGuard(ctorLine, localCtorGuard, "                "));
                     }
                 }
                 var seenMethodNames = new HashSet<string>(StringComparer.Ordinal);
@@ -220,6 +272,8 @@ namespace CSObjectWrapEditor
                         allNativeLayouts = false;
                         continue;
                     }
+                    string methodGuard = AndGuard(ownerGuard, AndGuard(editorScanner.GetMemberGuard(m), editorScanner.GetTypeGuard(m.ReturnType)));
+                    foreach (var a in args) methodGuard = AndGuard(methodGuard, editorScanner.GetTypeGuard(a.ParameterType));
                     // Only parameterize the open receiver. Concrete argument types,
                     // output direction and the selected MethodInfo are never erased.
                     bool nativeAction = !m.IsStatic && !m.IsVirtual && !m.IsSpecialName &&
@@ -240,9 +294,13 @@ namespace CSObjectWrapEditor
                     string Slot(int i) => i >= layout.Count ? "null" :
                         "typeof(" + Argument(layout[i]) + ")" + (pair && i == 2 ? ".MakeByRefType()" : "");
                     string condition = m.IsStatic ? "Operation.Static && q.A == " + Slot(0) : "Operation.Instance";
-                    layouts.Add($"if (q.Kind == {condition} && q.B == {Slot(1)} && q.Result == typeof({result}) && q.C == {Slot(2)} && q.D == {Slot(3)})\n" +
-                        "            {\n                if (q.Probe) q.Found = true; else q.Factory = " + name + ";\n                return;\n            }");
+                    string layEntry = $"if (q.Kind == {condition} && q.B == {Slot(1)} && q.Result == typeof({result}) && q.C == {Slot(2)} && q.D == {Slot(3)})\n" +
+                        "            {\n                if (q.Probe) q.Found = true; else q.Factory = " + name + ";\n                return;\n            }";
+                    AddLayout(layoutGuards, layEntry, methodGuard);
                 }
+                var layouts = new SortedSet<string>(StringComparer.Ordinal);
+                foreach (var kv in layoutGuards)
+                    layouts.Add(WrapGuard(kv.Key, kv.Value, "            "));
                 // Keep Find entries and shared Layout<O> open-delegate factories available even for
                 // native-capable classes so EnableNativeFastPath=false, ABI probe fallback,
                 // private_accessible, and hook misses never degrade to boxing MethodInfo.Invoke.
@@ -265,7 +323,7 @@ namespace CSObjectWrapEditor
                 }
                 if (members.Count != 0)
                     owners.Add(new Owner { Name=owner, Key=Key(type), Adapters=adapters, Fields=directFields,
-                        NativeOnly=nativeOnly, LayoutId=layoutId,
+                        NativeOnly=nativeOnly, Guard=ownerGuard, LayoutId=layoutId,
                         Body=string.Join("\n                ",members.OrderBy(x=>x.StartsWith("Layout",StringComparison.Ordinal))) });
             }
             var code = new CodeWriter();
@@ -352,7 +410,7 @@ namespace CSObjectWrapEditor
             code.WriteLine("}");
         }
 
-        sealed class Owner { internal string Name, Key, Body; internal List<string> Fields; internal int Adapters; internal bool NativeOnly; internal int LayoutId; }
+        sealed class Owner { internal string Name, Key, Body, Guard; internal List<string> Fields; internal int Adapters; internal bool NativeOnly; internal int LayoutId; }
 
         // Roslyn places non-capturing lambdas and their cached delegates on a
         // single helper type per containing type. IL2CPP stores both counts as
@@ -436,7 +494,9 @@ namespace CSObjectWrapEditor
                 for (int i=start;i<end;++i)
                 {
                     var item=items[i];
+                    bool wrapGuard = !string.IsNullOrEmpty(item.Guard);
                     bool wrapItem = !childManaged && item.NativeOnly;
+                    if (wrapGuard) code.WriteLine("#if " + item.Guard);
                     if (wrapItem) code.WriteLine("#if XZLUA_MANAGED_FIELDS");
                     code.WriteLine($"if (q.Owner == typeof({item.Name}))");
                     Open(code);
@@ -450,12 +510,1009 @@ namespace CSObjectWrapEditor
                     code.WriteLine("return;");
                     Close(code);
                     if (wrapItem) code.WriteLine("#endif");
+                    if (wrapGuard) code.WriteLine("#endif");
                 }
                 if (wrapBody) code.WriteLine("#endif");
                 Close(code);
             }
             if (nested) Close(code);
             if (wrapMethod) code.WriteLine("#endif");
+        }
+
+        // Lightweight C# preprocessor + declaration scanner used at Editor code-generation
+        // time to detect types and members that only compile when UNITY_EDITOR is defined,
+        // so XZSignatures.g.cs wraps them in #if UNITY_EDITOR and never breaks Player builds.
+        sealed class EditorOnlySourceScanner
+        {
+            readonly Dictionary<string, string> typeGuards = new Dictionary<string, string>(StringComparer.Ordinal);
+            readonly Dictionary<string, string> memberGuards = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            static readonly HashSet<string> TypeKeywords = new HashSet<string>(StringComparer.Ordinal) {
+                "class", "struct", "interface", "enum", "record"
+            };
+            static readonly HashSet<string> Modifiers = new HashSet<string>(StringComparer.Ordinal) {
+                "public", "private", "protected", "internal", "static", "readonly", "volatile",
+                "const", "virtual", "override", "abstract", "sealed", "extern", "unsafe", "new",
+                "async", "partial", "ref", "required", "fixed", "event", "file", "scoped"
+            };
+
+            static void RecordGuard(Dictionary<string, string> map, string key, string guard)
+            {
+                if (map.TryGetValue(key, out string existing))
+                    map[key] = OrGuard(existing, guard);
+                else
+                    map[key] = guard;
+            }
+
+            public static EditorOnlySourceScanner Create(string outputFolder, string[] extraRoots)
+            {
+                var scanner = new EditorOnlySourceScanner();
+                var roots = DiscoverSourceRoots(outputFolder, extraRoots);
+                if (roots.Count == 0) return scanner;
+
+                string excludeDir = null;
+                if (!string.IsNullOrEmpty(outputFolder))
+                {
+                    try { excludeDir = Path.GetFullPath(outputFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar; }
+                    catch { excludeDir = null; }
+                }
+
+                var rawTypes = new Dictionary<string, string>(StringComparer.Ordinal);
+                var guardedPartialTypes = new Dictionary<string, string>(StringComparer.Ordinal);
+                var rawMembers = new Dictionary<string, string>(StringComparer.Ordinal);
+                var otherFiles = new List<string>();
+
+                foreach (var root in roots)
+                {
+                    foreach (var file in EnumerateCsFiles(root, excludeDir))
+                    {
+                        string text;
+                        try { text = File.ReadAllText(file); }
+                        catch { continue; }
+                        if (text.IndexOf("UNITY_EDITOR", StringComparison.Ordinal) < 0)
+                        {
+                            otherFiles.Add(file);
+                            continue;
+                        }
+                        ScanFile(text, rawTypes, guardedPartialTypes, rawMembers);
+                    }
+                }
+
+                // If a partial type was declared inside a guarded branch, verify no unconditional
+                // partial declaration exists in non-UNITY_EDITOR files before guarding the type.
+                if (guardedPartialTypes.Count > 0 && otherFiles.Count > 0)
+                {
+                    var pending = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (var kv in guardedPartialTypes)
+                        if (rawTypes.TryGetValue(kv.Key, out string g) && !string.IsNullOrEmpty(g))
+                            pending[kv.Key] = kv.Value;
+
+                    if (pending.Count > 0)
+                    {
+                        var simpleNames = new HashSet<string>(pending.Values, StringComparer.Ordinal);
+                        var dummyP = new Dictionary<string, string>(StringComparer.Ordinal);
+                        var dummyM = new Dictionary<string, string>(StringComparer.Ordinal);
+                        foreach (var file in otherFiles)
+                        {
+                            string text;
+                            try { text = File.ReadAllText(file); }
+                            catch { continue; }
+                            bool maybeHit = false;
+                            foreach (var sn in simpleNames)
+                            {
+                                if (text.IndexOf(sn, StringComparison.Ordinal) >= 0) { maybeHit = true; break; }
+                            }
+                            if (!maybeHit) continue;
+                            ScanFile(text, rawTypes, dummyP, dummyM);
+                        }
+                    }
+                }
+
+                foreach (var kv in rawTypes)
+                    if (!string.IsNullOrEmpty(kv.Value))
+                        scanner.typeGuards[kv.Key] = kv.Value;
+                foreach (var kv in rawMembers)
+                    if (!string.IsNullOrEmpty(kv.Value))
+                        scanner.memberGuards[kv.Key] = kv.Value;
+
+                return scanner;
+            }
+
+            static List<string> DiscoverSourceRoots(string outputFolder, string[] extraRoots)
+            {
+                var result = new List<string>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                void AddDir(string d)
+                {
+                    if (string.IsNullOrEmpty(d)) return;
+                    try
+                    {
+                        string full = Path.GetFullPath(d).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        if (Directory.Exists(full) && seen.Add(full)) result.Add(full);
+                    }
+                    catch { }
+                }
+
+                if (extraRoots != null)
+                {
+                    foreach (var r in extraRoots) AddDir(r);
+                }
+
+                if (!string.IsNullOrEmpty(outputFolder))
+                {
+                    try
+                    {
+                        string cur = Path.GetFullPath(outputFolder);
+                        while (!string.IsNullOrEmpty(cur))
+                        {
+                            string name = Path.GetFileName(cur);
+                            string parent = Path.GetDirectoryName(cur);
+                            if (string.Equals(name, "Assets", StringComparison.OrdinalIgnoreCase) &&
+                                !string.IsNullOrEmpty(parent) && Directory.Exists(Path.Combine(parent, "ProjectSettings")))
+                            {
+                                AddDir(cur);
+                                string pkgs = Path.Combine(parent, "Packages");
+                                if (Directory.Exists(pkgs)) AddDir(pkgs);
+                                break;
+                            }
+                            if (Directory.Exists(Path.Combine(cur, "Assets")) &&
+                                Directory.Exists(Path.Combine(cur, "ProjectSettings")))
+                            {
+                                AddDir(Path.Combine(cur, "Assets"));
+                                string pkgs = Path.Combine(cur, "Packages");
+                                if (Directory.Exists(pkgs)) AddDir(pkgs);
+                                break;
+                            }
+                            if (parent == cur) break;
+                            cur = parent;
+                        }
+                    }
+                    catch { }
+                }
+                return result;
+            }
+
+            static IEnumerable<string> EnumerateCsFiles(string root, string excludeDir)
+            {
+                var stack = new Stack<string>();
+                stack.Push(root);
+                while (stack.Count > 0)
+                {
+                    string dir = stack.Pop();
+                    string dirNorm = dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    if (excludeDir != null && dirNorm.StartsWith(excludeDir, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string[] files;
+                    try { files = Directory.GetFiles(dir, "*.cs"); }
+                    catch { continue; }
+                    for (int i = 0; i < files.Length; ++i) yield return files[i];
+
+                    string[] subdirs;
+                    try { subdirs = Directory.GetDirectories(dir); }
+                    catch { continue; }
+                    for (int i = 0; i < subdirs.Length; ++i)
+                    {
+                        string subName = Path.GetFileName(subdirs[i]);
+                        if (string.IsNullOrEmpty(subName) || subName[0] == '.' ||
+                            subName.EndsWith("~", StringComparison.Ordinal) ||
+                            string.Equals(subName, "obj", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(subName, "bin", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(subName, "Library", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(subName, "Temp", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        stack.Push(subdirs[i]);
+                    }
+                }
+            }
+
+            public string GetTypeGuard(Type t)
+            {
+                if (t == null) return null;
+                if (t.IsArray || t.IsByRef || t.IsPointer) return GetTypeGuard(t.GetElementType());
+                string guard = null;
+                if (t.IsGenericType)
+                {
+                    guard = AndGuard(guard, GetTypeGuard(t.GetGenericTypeDefinition()));
+                    var args = t.GetGenericArguments();
+                    for (int i = 0; i < args.Length; ++i)
+                        guard = AndGuard(guard, GetTypeGuard(args[i]));
+                }
+                string asm = t.Assembly != null ? t.Assembly.GetName().Name : null;
+                if (!string.IsNullOrEmpty(asm))
+                {
+                    if (string.Equals(asm, "UnityEditor", StringComparison.Ordinal) ||
+                        asm.StartsWith("UnityEditor.", StringComparison.Ordinal) ||
+                        string.Equals(asm, "Assembly-CSharp-Editor", StringComparison.Ordinal) ||
+                        string.Equals(asm, "Assembly-CSharp-Editor-firstpass", StringComparison.Ordinal) ||
+                        asm.EndsWith(".Editor", StringComparison.Ordinal) ||
+                        asm.EndsWith("-Editor", StringComparison.Ordinal))
+                        return "UNITY_EDITOR";
+                }
+                string full = t.IsGenericType ? t.GetGenericTypeDefinition().FullName : t.FullName;
+                if (full != null && typeGuards.TryGetValue(full, out string tg))
+                    guard = AndGuard(guard, tg);
+                if (t.DeclaringType != null)
+                    guard = AndGuard(guard, GetTypeGuard(t.DeclaringType));
+                return guard;
+            }
+
+            public string GetMemberGuard(MemberInfo member)
+            {
+                if (member == null) return null;
+                string guard = null;
+                try
+                {
+                    var attrs = member.GetCustomAttributes(typeof(System.Diagnostics.ConditionalAttribute), true);
+                    for (int i = 0; i < attrs.Length; ++i)
+                    {
+                        if (attrs[i] is System.Diagnostics.ConditionalAttribute ca &&
+                            string.Equals(ca.ConditionString, "UNITY_EDITOR", StringComparison.Ordinal))
+                            return "UNITY_EDITOR";
+                    }
+                }
+                catch { }
+                var decl = member.DeclaringType;
+                if (decl == null) return guard;
+                guard = AndGuard(guard, GetTypeGuard(decl));
+                string declFull = decl.IsGenericType ? decl.GetGenericTypeDefinition().FullName : decl.FullName;
+                if (declFull != null && memberGuards.TryGetValue(declFull + "::" + member.Name, out string mg))
+                    guard = AndGuard(guard, mg);
+                return guard;
+            }
+
+            // --- Preprocessor boolean AST & exact small-SAT evaluator ---
+            abstract class PpExpr
+            {
+                public abstract void CollectSymbols(HashSet<string> syms);
+                public abstract bool Eval(Dictionary<string, bool> env);
+                public abstract string ToCode(bool topLevel = false);
+            }
+            sealed class PpBool : PpExpr
+            {
+                readonly bool val;
+                public PpBool(bool v) { val = v; }
+                public override void CollectSymbols(HashSet<string> syms) {}
+                public override bool Eval(Dictionary<string, bool> env) => val;
+                public override string ToCode(bool topLevel = false) => val ? "true" : "false";
+            }
+            sealed class PpSym : PpExpr
+            {
+                readonly string name;
+                public PpSym(string n) { name = n; }
+                public override void CollectSymbols(HashSet<string> syms) => syms.Add(name);
+                public override bool Eval(Dictionary<string, bool> env) => env.TryGetValue(name, out bool v) && v;
+                public override string ToCode(bool topLevel = false) => name;
+            }
+            sealed class PpNot : PpExpr
+            {
+                internal readonly PpExpr Inner;
+                public PpNot(PpExpr e) { Inner = e; }
+                public override void CollectSymbols(HashSet<string> syms) => Inner.CollectSymbols(syms);
+                public override bool Eval(Dictionary<string, bool> env) => !Inner.Eval(env);
+                public override string ToCode(bool topLevel = false)
+                {
+                    if (Inner is PpNot doubleNot) return doubleNot.Inner.ToCode(topLevel);
+                    return "!" + Inner.ToCode(false);
+                }
+            }
+            sealed class PpBin : PpExpr
+            {
+                readonly string op;
+                readonly PpExpr left, right;
+                public PpBin(string o, PpExpr l, PpExpr r) { op = o; left = l; right = r; }
+                public override void CollectSymbols(HashSet<string> syms) { left.CollectSymbols(syms); right.CollectSymbols(syms); }
+                public override bool Eval(Dictionary<string, bool> env)
+                {
+                    switch (op)
+                    {
+                        case "&&": return left.Eval(env) && right.Eval(env);
+                        case "||": return left.Eval(env) || right.Eval(env);
+                        case "==": return left.Eval(env) == right.Eval(env);
+                        case "!=": return left.Eval(env) != right.Eval(env);
+                        default: return true;
+                    }
+                }
+                public override string ToCode(bool topLevel = false)
+                {
+                    string expr = left.ToCode(false) + " " + op + " " + right.ToCode(false);
+                    return topLevel ? expr : "(" + expr + ")";
+                }
+            }
+
+            static PpExpr ParsePpExpr(string raw)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) return null;
+                var toks = new List<string>();
+                int i = 0, n = raw.Length;
+                while (i < n)
+                {
+                    char c = raw[i];
+                    if (char.IsWhiteSpace(c)) { ++i; continue; }
+                    if (c == '/' && i + 1 < n && raw[i + 1] == '/') break;
+                    if (c == '/' && i + 1 < n && raw[i + 1] == '*')
+                    {
+                        int end = raw.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                        if (end < 0) break;
+                        i = end + 2;
+                        continue;
+                    }
+                    if (i + 1 < n && ((c == '&' && raw[i + 1] == '&') || (c == '|' && raw[i + 1] == '|') ||
+                        (c == '=' && raw[i + 1] == '=') || (c == '!' && raw[i + 1] == '=')))
+                    {
+                        toks.Add(raw.Substring(i, 2));
+                        i += 2;
+                        continue;
+                    }
+                    if (c == '!' || c == '(' || c == ')')
+                    {
+                        toks.Add(c.ToString());
+                        ++i;
+                        continue;
+                    }
+                    if (char.IsLetter(c) || c == '_')
+                    {
+                        int start = i;
+                        while (i < n && (char.IsLetterOrDigit(raw[i]) || raw[i] == '_')) ++i;
+                        toks.Add(raw.Substring(start, i - start));
+                        continue;
+                    }
+                    return null;
+                }
+                int pos = 0;
+                PpExpr ParseOr()
+                {
+                    var left = ParseAnd();
+                    if (left == null) return null;
+                    while (pos < toks.Count && toks[pos] == "||") { ++pos; var r = ParseAnd(); if (r == null) return null; left = new PpBin("||", left, r); }
+                    return left;
+                }
+                PpExpr ParseAnd()
+                {
+                    var left = ParseEq();
+                    if (left == null) return null;
+                    while (pos < toks.Count && toks[pos] == "&&") { ++pos; var r = ParseEq(); if (r == null) return null; left = new PpBin("&&", left, r); }
+                    return left;
+                }
+                PpExpr ParseEq()
+                {
+                    var left = ParseUnary();
+                    if (left == null) return null;
+                    while (pos < toks.Count && (toks[pos] == "==" || toks[pos] == "!=")) { string op = toks[pos++]; var r = ParseUnary(); if (r == null) return null; left = new PpBin(op, left, r); }
+                    return left;
+                }
+                PpExpr ParseUnary()
+                {
+                    if (pos >= toks.Count) return null;
+                    if (toks[pos] == "!") { ++pos; var inner = ParseUnary(); return inner == null ? null : new PpNot(inner); }
+                    if (toks[pos] == "(")
+                    {
+                        ++pos;
+                        var inner = ParseOr();
+                        if (inner == null || pos >= toks.Count || toks[pos] != ")") return null;
+                        ++pos;
+                        return inner;
+                    }
+                    string tok = toks[pos++];
+                    if (tok == "true") return new PpBool(true);
+                    if (tok == "false") return new PpBool(false);
+                    if (tok == ")" || tok == "&&" || tok == "||" || tok == "==" || tok == "!=") return null;
+                    return new PpSym(tok);
+                }
+                var expr = ParseOr();
+                return pos == toks.Count ? expr : null;
+            }
+
+            sealed class PpFrame
+            {
+                public readonly List<PpExpr> Prior = new List<PpExpr>();
+                public PpExpr Current; // null for #else or unparseable
+                public bool CurrentUnknown;
+                public bool CurrentEditorOnly;
+                public List<Scope> SavedScopes;
+                public List<Scope> BestEndScopes;
+                public bool HasNonEditorBranch;
+                public string SavedFileNs;
+                public string BestFileNs;
+            }
+
+            static string ComputeStackGuard(List<PpFrame> stack)
+            {
+                if (stack.Count == 0) return null;
+                var conds = new List<PpExpr>();
+                var syms = new HashSet<string>(StringComparer.Ordinal);
+                for (int i = 0; i < stack.Count; ++i)
+                {
+                    var f = stack[i];
+                    if (f.CurrentUnknown) continue;
+                    for (int j = 0; j < f.Prior.Count; ++j)
+                    {
+                        if (f.Prior[j] == null) continue;
+                        var neg = new PpNot(f.Prior[j]);
+                        neg.CollectSymbols(syms);
+                        conds.Add(neg);
+                    }
+                    if (f.Current != null)
+                    {
+                        f.Current.CollectSymbols(syms);
+                        conds.Add(f.Current);
+                    }
+                }
+                if (!syms.Contains("UNITY_EDITOR") || conds.Count == 0) return null;
+                syms.Remove("UNITY_EDITOR");
+                if (syms.Count > 8) return null;
+                var others = syms.ToArray();
+                var env = new Dictionary<string, bool>(StringComparer.Ordinal) { ["UNITY_EDITOR"] = false };
+                int combos = 1 << others.Length;
+                bool anyTrue = false;
+                bool anyFalse = false;
+                for (int mask = 0; mask < combos; ++mask)
+                {
+                    for (int b = 0; b < others.Length; ++b)
+                        env[others[b]] = ((mask >> b) & 1) != 0;
+                    bool allTrue = true;
+                    for (int c = 0; c < conds.Count; ++c)
+                    {
+                        if (!conds[c].Eval(env)) { allTrue = false; break; }
+                    }
+                    if (allTrue) anyTrue = true; else anyFalse = true;
+                }
+                if (!anyTrue) return "UNITY_EDITOR";
+                if (!anyFalse) return null;
+                // Mixed guard (e.g. UNITY_EDITOR || DEVELOPMENT_BUILD): emit exact condition so
+                // Release Player excludes it while Editor and Development Player include it!
+                if (conds.Count == 1) return conds[0].ToCode(true);
+                var parts = new string[conds.Count];
+                for (int c = 0; c < conds.Count; ++c) parts[c] = conds[c].ToCode(false);
+                return string.Join(" && ", parts);
+            }
+
+            enum ScopeKind { Namespace, Type, CodeBlock }
+            struct Scope
+            {
+                public ScopeKind Kind;
+                public string FullName;
+                public string SimpleName;
+            }
+
+            static string CombineNs(string ns, string name) =>
+                string.IsNullOrEmpty(ns) ? name : ns + "." + name;
+
+            static string CurrentNamespace(List<Scope> scopes, string fileNs)
+            {
+                string ns = fileNs ?? "";
+                for (int i = 0; i < scopes.Count; ++i)
+                    if (scopes[i].Kind == ScopeKind.Namespace)
+                        ns = CombineNs(ns, scopes[i].FullName);
+                return ns;
+            }
+
+            static void ScanFile(string text,
+                Dictionary<string, string> rawTypes,
+                Dictionary<string, string> guardedPartialTypes,
+                Dictionary<string, string> rawMembers)
+            {
+                var scopes = new List<Scope>();
+                var ppStack = new List<PpFrame>();
+                string fileNs = "";
+                bool inBlockComment = false;
+                bool inVerbatimString = false;
+                var stmt = new List<string>();
+                int parenDepth = 0;
+                int bracketDepth = 0;
+                bool skipUntilSemi = false;
+                int skipScopeDepth = 0;
+                string curGuard = null;
+
+                void FlushBranchResult(PpFrame top)
+                {
+                    if (!top.HasNonEditorBranch || !top.CurrentEditorOnly)
+                    {
+                        if (!top.CurrentEditorOnly)
+                        {
+                            top.HasNonEditorBranch = true;
+                            top.BestEndScopes = new List<Scope>(scopes);
+                            top.BestFileNs = fileNs;
+                        }
+                        else if (top.BestEndScopes == null)
+                        {
+                            top.BestEndScopes = new List<Scope>(scopes);
+                            top.BestFileNs = fileNs;
+                        }
+                    }
+                }
+
+                void HandleDeclaration(char terminator)
+                {
+                    if (stmt.Count == 0)
+                    {
+                        if (terminator == '{') scopes.Add(new Scope { Kind = ScopeKind.CodeBlock });
+                        return;
+                    }
+                    ScopeKind parentKind = scopes.Count == 0 ? ScopeKind.Namespace : scopes[scopes.Count - 1].Kind;
+                    if (parentKind == ScopeKind.CodeBlock)
+                    {
+                        stmt.Clear();
+                        if (terminator == '{') scopes.Add(new Scope { Kind = ScopeKind.CodeBlock });
+                        return;
+                    }
+
+                    // 1. Namespace declaration
+                    if (parentKind == ScopeKind.Namespace && stmt[0] == "namespace")
+                    {
+                        var sb = new System.Text.StringBuilder();
+                        for (int k = 1; k < stmt.Count; ++k)
+                        {
+                            if (stmt[k] == "." || IsIdent(stmt[k])) sb.Append(stmt[k]);
+                        }
+                        string nsName = sb.ToString();
+                        stmt.Clear();
+                        if (terminator == ';')
+                        {
+                            fileNs = CombineNs(fileNs, nsName);
+                        }
+                        else if (terminator == '{')
+                        {
+                            scopes.Add(new Scope { Kind = ScopeKind.Namespace, FullName = nsName, SimpleName = nsName });
+                        }
+                        return;
+                    }
+
+                    // 2. Type declaration (top-level or nested)
+                    int typeKwIdx = FindTopLevelTypeKeyword(stmt);
+                    if (typeKwIdx >= 0)
+                    {
+                        int nameIdx = typeKwIdx + 1;
+                        if (stmt[typeKwIdx] == "record" && nameIdx < stmt.Count &&
+                            (stmt[nameIdx] == "class" || stmt[nameIdx] == "struct"))
+                            ++nameIdx;
+                        if (nameIdx < stmt.Count && IsIdent(stmt[nameIdx]))
+                        {
+                            string simple = stmt[nameIdx];
+                            int arity = CountGenericArity(stmt, nameIdx + 1);
+                            string clrSimple = arity > 0 ? simple + "`" + arity : simple;
+                            string fullName;
+                            if (parentKind == ScopeKind.Type)
+                                fullName = scopes[scopes.Count - 1].FullName + "+" + clrSimple;
+                            else
+                                fullName = CombineNs(CurrentNamespace(scopes, fileNs), clrSimple);
+                            bool isPartial = false;
+                            for (int k = 0; k < typeKwIdx; ++k)
+                                if (stmt[k] == "partial") { isPartial = true; break; }
+                            RecordGuard(rawTypes, fullName, curGuard);
+                            if (!string.IsNullOrEmpty(curGuard) && isPartial && !guardedPartialTypes.ContainsKey(fullName))
+                                guardedPartialTypes[fullName] = simple;
+                            stmt.Clear();
+                            if (terminator == '{')
+                                scopes.Add(new Scope { Kind = ScopeKind.Type, FullName = fullName, SimpleName = simple });
+                            return;
+                        }
+                    }
+
+                    // 3. Member declaration inside a Type
+                    if (parentKind == ScopeKind.Type)
+                    {
+                        string ownerFull = scopes[scopes.Count - 1].FullName;
+                        string ownerSimple = scopes[scopes.Count - 1].SimpleName;
+                        ExtractMembers(stmt, terminator, ownerFull, ownerSimple, rawMembers, curGuard);
+                    }
+
+                    stmt.Clear();
+                    if (terminator == '{')
+                        scopes.Add(new Scope { Kind = ScopeKind.CodeBlock });
+                }
+
+                int len = text.Length;
+                int lineStart = 0;
+                while (lineStart < len)
+                {
+                    int lineEnd = text.IndexOf('\n', lineStart);
+                    if (lineEnd < 0) lineEnd = len;
+                    int rawEnd = lineEnd > lineStart && text[lineEnd - 1] == '\r' ? lineEnd - 1 : lineEnd;
+
+                    // Check preprocessor directive on this line (outside block comments & verbatim strings)
+                    if (!inBlockComment && !inVerbatimString)
+                    {
+                        int p = lineStart;
+                        while (p < rawEnd && (text[p] == ' ' || text[p] == '\t')) ++p;
+                        if (p < rawEnd && text[p] == '#')
+                        {
+                            ++p;
+                            while (p < rawEnd && (text[p] == ' ' || text[p] == '\t')) ++p;
+                            int kwStart = p;
+                            while (p < rawEnd && char.IsLetter(text[p])) ++p;
+                            string kw = text.Substring(kwStart, p - kwStart);
+                            string rest = p < rawEnd ? text.Substring(p, rawEnd - p) : "";
+                            if (kw == "if")
+                            {
+                                var expr = ParsePpExpr(rest);
+                                var frame = new PpFrame {
+                                    Current = expr,
+                                    CurrentUnknown = expr == null,
+                                    SavedScopes = new List<Scope>(scopes),
+                                    SavedFileNs = fileNs,
+                                };
+                                ppStack.Add(frame);
+                                curGuard = ComputeStackGuard(ppStack);
+                                frame.CurrentEditorOnly = !string.IsNullOrEmpty(curGuard);
+                                stmt.Clear(); parenDepth = 0; bracketDepth = 0; skipUntilSemi = false;
+                            }
+                            else if (kw == "elif" && ppStack.Count > 0)
+                            {
+                                var top = ppStack[ppStack.Count - 1];
+                                FlushBranchResult(top);
+                                if (top.Current != null) top.Prior.Add(top.Current);
+                                var expr = ParsePpExpr(rest);
+                                top.Current = expr;
+                                top.CurrentUnknown = expr == null;
+                                scopes = new List<Scope>(top.SavedScopes);
+                                fileNs = top.SavedFileNs;
+                                curGuard = ComputeStackGuard(ppStack);
+                                top.CurrentEditorOnly = !string.IsNullOrEmpty(curGuard);
+                                stmt.Clear(); parenDepth = 0; bracketDepth = 0; skipUntilSemi = false;
+                            }
+                            else if (kw == "else" && ppStack.Count > 0)
+                            {
+                                var top = ppStack[ppStack.Count - 1];
+                                FlushBranchResult(top);
+                                if (top.Current != null) top.Prior.Add(top.Current);
+                                top.Current = null;
+                                top.CurrentUnknown = false;
+                                scopes = new List<Scope>(top.SavedScopes);
+                                fileNs = top.SavedFileNs;
+                                curGuard = ComputeStackGuard(ppStack);
+                                top.CurrentEditorOnly = !string.IsNullOrEmpty(curGuard);
+                                stmt.Clear(); parenDepth = 0; bracketDepth = 0; skipUntilSemi = false;
+                            }
+                            else if (kw == "endif" && ppStack.Count > 0)
+                            {
+                                var top = ppStack[ppStack.Count - 1];
+                                FlushBranchResult(top);
+                                ppStack.RemoveAt(ppStack.Count - 1);
+                                if (top.BestEndScopes != null)
+                                {
+                                    scopes = top.BestEndScopes;
+                                    fileNs = top.BestFileNs;
+                                }
+                                curGuard = ComputeStackGuard(ppStack);
+                                stmt.Clear(); parenDepth = 0; bracketDepth = 0; skipUntilSemi = false;
+                            }
+                            lineStart = lineEnd + 1;
+                            continue;
+                        }
+                    }
+
+                    // Tokenize line
+                    int i = lineStart;
+                    while (i < rawEnd)
+                    {
+                        if (inBlockComment)
+                        {
+                            int end = text.IndexOf("*/", i, rawEnd - i, StringComparison.Ordinal);
+                            if (end < 0) { i = rawEnd; break; }
+                            inBlockComment = false;
+                            i = end + 2;
+                            continue;
+                        }
+                        if (inVerbatimString)
+                        {
+                            while (i < rawEnd)
+                            {
+                                if (text[i] == '"')
+                                {
+                                    if (i + 1 < rawEnd && text[i + 1] == '"') { i += 2; continue; }
+                                    inVerbatimString = false;
+                                    ++i;
+                                    break;
+                                }
+                                ++i;
+                            }
+                            continue;
+                        }
+
+                        char c = text[i];
+                        if (char.IsWhiteSpace(c)) { ++i; continue; }
+                        if (c == '/' && i + 1 < rawEnd && text[i + 1] == '/') break;
+                        if (c == '/' && i + 1 < rawEnd && text[i + 1] == '*') { inBlockComment = true; i += 2; continue; }
+                        if (c == '@' && i + 1 < rawEnd && text[i + 1] == '"') { inVerbatimString = true; i += 2; continue; }
+                        if ((c == '$' && i + 2 < rawEnd && text[i + 1] == '@' && text[i + 2] == '"') ||
+                            (c == '@' && i + 2 < rawEnd && text[i + 1] == '$' && text[i + 2] == '"'))
+                        { inVerbatimString = true; i += 3; continue; }
+                        if (c == '$' && i + 1 < rawEnd && text[i + 1] == '"') { ++i; c = '"'; }
+                        if (c == '"')
+                        {
+                            ++i;
+                            while (i < rawEnd)
+                            {
+                                if (text[i] == '\\') { i += 2; continue; }
+                                if (text[i] == '"') { ++i; break; }
+                                ++i;
+                            }
+                            continue;
+                        }
+                        if (c == '\'')
+                        {
+                            ++i;
+                            while (i < rawEnd)
+                            {
+                                if (text[i] == '\\') { i += 2; continue; }
+                                if (text[i] == '\'') { ++i; break; }
+                                ++i;
+                            }
+                            continue;
+                        }
+
+                        // Skip inside expression-bodied member until terminating ';'
+                        if (skipUntilSemi)
+                        {
+                            if (c == '{') scopes.Add(new Scope { Kind = ScopeKind.CodeBlock });
+                            else if (c == '}')
+                            {
+                                if (scopes.Count > 0) scopes.RemoveAt(scopes.Count - 1);
+                                if (scopes.Count < skipScopeDepth) skipUntilSemi = false;
+                            }
+                            else if (c == '(') ++parenDepth;
+                            else if (c == ')') { if (parenDepth > 0) --parenDepth; }
+                            else if (c == '[') ++bracketDepth;
+                            else if (c == ']') { if (bracketDepth > 0) --bracketDepth; }
+                            else if (c == ';' && parenDepth == 0 && bracketDepth == 0 && scopes.Count == skipScopeDepth)
+                                skipUntilSemi = false;
+                            ++i;
+                            continue;
+                        }
+
+                        if (c == '{')
+                        {
+                            if (parenDepth == 0 && bracketDepth == 0)
+                                HandleDeclaration('{');
+                            else
+                                scopes.Add(new Scope { Kind = ScopeKind.CodeBlock });
+                            ++i;
+                            continue;
+                        }
+                        if (c == '}')
+                        {
+                            stmt.Clear();
+                            if (scopes.Count > 0) scopes.RemoveAt(scopes.Count - 1);
+                            ++i;
+                            continue;
+                        }
+                        if (c == ';')
+                        {
+                            if (parenDepth == 0 && bracketDepth == 0)
+                                HandleDeclaration(';');
+                            ++i;
+                            continue;
+                        }
+                        if (c == '=' && i + 1 < rawEnd && text[i + 1] == '>')
+                        {
+                            if (parenDepth == 0 && bracketDepth == 0)
+                            {
+                                bool inType = scopes.Count > 0 && scopes[scopes.Count - 1].Kind == ScopeKind.Type;
+                                if (inType)
+                                {
+                                    HandleDeclaration('>');
+                                    skipUntilSemi = true;
+                                    skipScopeDepth = scopes.Count;
+                                }
+                                else stmt.Clear();
+                            }
+                            i += 2;
+                            continue;
+                        }
+
+                        bool collect = scopes.Count == 0 || scopes[scopes.Count - 1].Kind != ScopeKind.CodeBlock;
+                        if (c == '[')
+                        {
+                            if (collect && bracketDepth == 0 && parenDepth == 0 && stmt.Count > 0) stmt.Add("[");
+                            ++bracketDepth;
+                            ++i;
+                            continue;
+                        }
+                        if (c == ']')
+                        {
+                            if (bracketDepth > 0) --bracketDepth;
+                            if (collect && bracketDepth == 0 && parenDepth == 0 && stmt.Count > 0 && stmt[stmt.Count - 1] == "[") stmt.Add("]");
+                            ++i;
+                            continue;
+                        }
+                        if (c == '(')
+                        {
+                            if (collect && bracketDepth == 0 && parenDepth == 0) stmt.Add("(");
+                            ++parenDepth;
+                            ++i;
+                            continue;
+                        }
+                        if (c == ')')
+                        {
+                            if (parenDepth > 0) --parenDepth;
+                            if (collect && bracketDepth == 0 && parenDepth == 0) stmt.Add(")");
+                            ++i;
+                            continue;
+                        }
+
+                        if (c == '@' && i + 1 < rawEnd && (char.IsLetter(text[i + 1]) || text[i + 1] == '_'))
+                        {
+                            ++i;
+                            int s = i;
+                            while (i < rawEnd && (char.IsLetterOrDigit(text[i]) || text[i] == '_')) ++i;
+                            if (collect && parenDepth == 0 && bracketDepth == 0) stmt.Add(text.Substring(s, i - s));
+                            continue;
+                        }
+                        if (char.IsLetter(c) || c == '_')
+                        {
+                            int s = i;
+                            while (i < rawEnd && (char.IsLetterOrDigit(text[i]) || text[i] == '_')) ++i;
+                            if (collect && parenDepth == 0 && bracketDepth == 0) stmt.Add(text.Substring(s, i - s));
+                            continue;
+                        }
+                        if (collect && parenDepth == 0 && bracketDepth == 0 &&
+                            (c == '<' || c == '>' || c == ',' || c == '=' || c == ':' || c == '.' || c == '?'))
+                        {
+                            stmt.Add(c.ToString());
+                        }
+                        ++i;
+                    }
+                    lineStart = lineEnd + 1;
+                }
+            }
+
+            static bool IsIdent(string s)
+            {
+                if (string.IsNullOrEmpty(s)) return false;
+                char c0 = s[0];
+                if (!char.IsLetter(c0) && c0 != '_') return false;
+                for (int i = 1; i < s.Length; ++i)
+                    if (!char.IsLetterOrDigit(s[i]) && s[i] != '_') return false;
+                return true;
+            }
+
+            static int FindTopLevelTypeKeyword(List<string> stmt)
+            {
+                int angle = 0;
+                for (int i = 0; i < stmt.Count; ++i)
+                {
+                    string t = stmt[i];
+                    if (t == "<") { ++angle; continue; }
+                    if (t == ">") { if (angle > 0) --angle; continue; }
+                    if (angle > 0) continue;
+                    if (t == ":" || t == "=" || t == "(" || t == "where") return -1;
+                    if (TypeKeywords.Contains(t)) return i;
+                }
+                return -1;
+            }
+
+            static int CountGenericArity(List<string> stmt, int startIdx)
+            {
+                if (startIdx >= stmt.Count || stmt[startIdx] != "<") return 0;
+                int depth = 0, commas = 0;
+                for (int i = startIdx; i < stmt.Count; ++i)
+                {
+                    if (stmt[i] == "<") ++depth;
+                    else if (stmt[i] == ">") { --depth; if (depth == 0) return commas + 1; }
+                    else if (stmt[i] == "," && depth == 1) ++commas;
+                }
+                return 0;
+            }
+
+            static void RecordMember(Dictionary<string, string> target, string ownerFull, string name, bool includeAccessors, string guard)
+            {
+                if (string.IsNullOrEmpty(name) || Modifiers.Contains(name)) return;
+                RecordGuard(target, ownerFull + "::" + name, guard);
+                if (includeAccessors)
+                {
+                    RecordGuard(target, ownerFull + "::get_" + name, guard);
+                    RecordGuard(target, ownerFull + "::set_" + name, guard);
+                    RecordGuard(target, ownerFull + "::add_" + name, guard);
+                    RecordGuard(target, ownerFull + "::remove_" + name, guard);
+                }
+            }
+
+            static void ExtractMembers(List<string> stmt, char terminator, string ownerFull, string ownerSimple, Dictionary<string, string> target, string guard)
+            {
+                if (stmt.Count == 0) return;
+                bool isEvent = false;
+                int start = 0;
+                while (start < stmt.Count && Modifiers.Contains(stmt[start]))
+                {
+                    if (stmt[start] == "event") isEvent = true;
+                    ++start;
+                }
+                if (start >= stmt.Count) return;
+                if (stmt[start] == "=" || stmt[start] == "using" || stmt[start] == "delegate") return;
+
+                // Scan for top-level '(' or '=' before anything else
+                int parenIdx = -1, eqIdx = -1, angle = 0;
+                for (int i = start; i < stmt.Count; ++i)
+                {
+                    string t = stmt[i];
+                    if (t == "<") { ++angle; continue; }
+                    if (t == ">") { if (angle > 0) --angle; continue; }
+                    if (angle > 0) continue;
+                    if (t == "=" && eqIdx < 0) eqIdx = i;
+                    if (t == "(" && parenIdx < 0) parenIdx = i;
+                }
+
+                // Case A: Method / Constructor (top-level '(' before any '=')
+                if (parenIdx >= 0 && (eqIdx < 0 || parenIdx < eqIdx))
+                {
+                    int nameIdx = parenIdx - 1;
+                    // Skip generic parameter list <T, U> immediately before '('
+                    if (nameIdx >= start && stmt[nameIdx] == ">")
+                    {
+                        int d = 0;
+                        while (nameIdx >= start)
+                        {
+                            if (stmt[nameIdx] == ">") ++d;
+                            else if (stmt[nameIdx] == "<") { --d; if (d == 0) { --nameIdx; break; } }
+                            --nameIdx;
+                        }
+                    }
+                    if (nameIdx >= start && IsIdent(stmt[nameIdx]))
+                    {
+                        string mName = stmt[nameIdx];
+                        if (mName == "operator") return;
+                        if (mName == ownerSimple) RecordMember(target, ownerFull, ".ctor", false, guard);
+                        else RecordMember(target, ownerFull, mName, false, guard);
+                    }
+                    return;
+                }
+
+                // Case B: Property / Event accessor block or expression-bodied property ('{' or '=>' with no '=' before it)
+                if ((terminator == '{' || terminator == '>') && eqIdx < 0)
+                {
+                    for (int i = stmt.Count - 1; i >= start; --i)
+                    {
+                        if (stmt[i] == "this")
+                        {
+                            RecordMember(target, ownerFull, "get_Item", false, guard);
+                            RecordMember(target, ownerFull, "set_Item", false, guard);
+                            return;
+                        }
+                        if (IsIdent(stmt[i]))
+                        {
+                            RecordMember(target, ownerFull, stmt[i], true, guard);
+                            return;
+                        }
+                    }
+                    return;
+                }
+
+                // Case C: Field(s) / field-like event(s) (possibly with '= new T[] { ... }' initializer)
+                int segStart = start;
+                angle = 0;
+                for (int i = start; i <= stmt.Count; ++i)
+                {
+                    bool atEnd = i == stmt.Count;
+                    if (!atEnd)
+                    {
+                        if (stmt[i] == "<") { ++angle; continue; }
+                        if (stmt[i] == ">") { if (angle > 0) --angle; continue; }
+                    }
+                    if (atEnd || (angle == 0 && stmt[i] == ","))
+                    {
+                        int segEnd = i;
+                        int segEq = -1;
+                        int a2 = 0;
+                        for (int k = segStart; k < segEnd; ++k)
+                        {
+                            if (stmt[k] == "<") { ++a2; continue; }
+                            if (stmt[k] == ">") { if (a2 > 0) --a2; continue; }
+                            if (a2 == 0 && stmt[k] == "=") { segEq = k; break; }
+                        }
+                        int searchEnd = segEq >= 0 ? segEq : segEnd;
+                        for (int k = searchEnd - 1; k >= segStart; --k)
+                        {
+                            if (IsIdent(stmt[k]))
+                            {
+                                RecordMember(target, ownerFull, stmt[k], isEvent, guard);
+                                break;
+                            }
+                        }
+                        segStart = i + 1;
+                    }
+                }
+            }
         }
     }
 }

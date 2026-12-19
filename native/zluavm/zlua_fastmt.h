@@ -130,6 +130,7 @@ LUA_API int xzlua_freeze (lua_State *L);
 LUA_API int xzlua_is_frozen (lua_State *L);
 LUA_API int xzlua_freeze_batch (lua_State *L);
 LUA_API int xzlua_freeze_protos (lua_State *L);
+LUA_API int xzlua_memory_stats (lua_State *L);
 #endif
 
 /* Single-lookup strict primitive pops (avoids double index2addr on hot bridges). */

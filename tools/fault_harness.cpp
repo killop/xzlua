@@ -3441,6 +3441,61 @@ static void suite16_memory_and_vm_0228(int expectInline) {
         env.destroy();
     }
 
+    // 16h (#29 xlua.memory_stats + #25 OP_GETTABLE same-table shape-version IC refresh)
+    {
+        TestEnv env;
+        env.create();
+        REQUIRE(runLua(env.L, expectInline ? "EXPECT_INLINE = true" : "EXPECT_INLINE = false") == 0, "16h flag failed");
+        REQUIRE(runLua(env.L,
+            "-- #29: xlua.memory_stats() schema and invariants\n"
+            "assert(type(xlua.memory_stats) == 'function', '#29 xlua.memory_stats missing!')\n"
+            "local s0 = xlua.memory_stats()\n"
+            "assert(type(s0) == 'table')\n"
+            "assert(type(s0.total_bytes) == 'number' and s0.total_bytes > 0)\n"
+            "assert(type(s0.proto_bytes) == 'number' and s0.proto_bytes > 0)\n"
+            "assert(type(s0.proto_count) == 'number' and s0.proto_count >= 1)\n"
+            "assert(type(s0.ic_bytes) == 'number' and s0.ic_bytes >= 0)\n"
+            "assert(type(s0.ic_proto_count) == 'number' and s0.ic_proto_count >= 0)\n"
+            "assert(type(s0.frozen_table_count) == 'number')\n"
+            "assert(type(s0.compact_frozen_table_count) == 'number')\n"
+            "assert(type(s0.fixedgc_count) == 'number' and s0.fixedgc_count >= 0)\n"
+            "assert(type(s0.slab_active) == 'boolean')\n"
+            "assert(type(s0.slab_count) == 'number' and s0.slab_count >= 0)\n"
+            "assert(type(s0.slab_bytes) == 'number' and s0.slab_bytes == s0.slab_count * 16384)\n"
+            "assert(type(s0.slab_used_blocks) == 'number' and s0.slab_used_blocks >= 0)\n"
+            "-- Create hot function & frozen compact table, verify counts increase\n"
+            "local function hotRead(tbl)\n"
+            "  local acc = 0\n"
+            "  for i = 1, 100 do acc = acc + tbl.x end\n"
+            "  return acc\n"
+            "end\n"
+            "local growTbl = { x = 7 }\n"
+            "assert(hotRead(growTbl) == 700)\n"
+            "-- #25: grow/rehash same table (bumping zlua_shape_ver) and mutate x -> refreshed IC must read new value!\n"
+            "for i = 1, 200 do growTbl['k_' .. i] = i end\n"
+            "growTbl.x = 13\n"
+            "assert(hotRead(growTbl) == 1300, '#25 REGRESSION: OP_GETTABLE stale slot after same-table rehash!')\n"
+            "for i = 201, 600 do growTbl['k_' .. i] = i end\n"
+            "growTbl.x = 29\n"
+            "assert(hotRead(growTbl) == 2900, '#25 REGRESSION: OP_GETTABLE stale slot after 2nd rehash!')\n"
+            "local cfg = { a = 1, b = 2, c = 3, d = 4, e = 5 }\n"
+            "xlua.freeze(cfg)\n"
+            "local s1 = xlua.memory_stats()\n"
+            "if EXPECT_INLINE then\n"
+            "  assert(s1.frozen_table_count >= s0.frozen_table_count + 1, '#29 frozen_table_count did not rise')\n"
+            "  assert(s1.compact_frozen_table_count >= s0.compact_frozen_table_count + 1, '#29 compact_frozen_table_count did not rise')\n"
+            "  assert(s1.ic_proto_count >= 1 and s1.ic_bytes > 0, '#29 ic_bytes should be > 0 after hotRead')\n"
+            "  local freedP, freedB = xlua.trim_ic()\n"
+            "  assert(freedP >= 1 and freedB > 0)\n"
+            "  local s2 = xlua.memory_stats()\n"
+            "  assert(s2.ic_bytes < s1.ic_bytes, '#29 ic_bytes did not drop after trim_ic')\n"
+            "else\n"
+            "  assert(s1.ic_bytes == 0 and s1.frozen_table_count == 0)\n"
+            "end\n") == 0,
+            "16h #29 memory_stats & #25 OP_GETTABLE shape refresh failed!");
+        env.destroy();
+    }
+
     REQUIRE(G_MOCK.activeRoots.empty(), "Suite 16 leaked mono_gc_register_root!");
     REQUIRE(G_MOCK.activeFixed.empty(), "Suite 16 leaked il2cpp_gc_alloc_fixed!");
 }

@@ -786,7 +786,7 @@ def xlua_bom_loadbuffer(src):
 
 
 def xlua_memory_api(src):
-    """Expose xlua.trim_ic, xlua.freeze, xlua.is_frozen, xlua.freeze_batch, and xlua.freeze_protos in xlualib without editing frozen native/xlua/."""
+    """Expose xlua.trim_ic, xlua.freeze, xlua.is_frozen, xlua.freeze_batch, xlua.freeze_protos, and xlua.memory_stats in xlualib without editing frozen native/xlua/."""
     old = (
         'static const luaL_Reg xlualib[] = {\n'
         '\t{"sethook", profiler_set_hook},\n'
@@ -801,6 +801,7 @@ def xlua_memory_api(src):
         'extern int xzlua_is_frozen(lua_State *L);\n'
         'extern int xzlua_freeze_batch(lua_State *L);\n'
         'extern int xzlua_freeze_protos(lua_State *L);\n'
+        'extern int xzlua_memory_stats(lua_State *L);\n'
         'static const luaL_Reg xlualib[] = {\n'
         '\t{"sethook", profiler_set_hook},\n'
         '\t{"genaccessor", gen_css_access},\n'
@@ -810,6 +811,7 @@ def xlua_memory_api(src):
         '\t{"is_frozen", xzlua_is_frozen},\n'
         '\t{"freeze_batch", xzlua_freeze_batch},\n'
         '\t{"freeze_protos", xzlua_freeze_protos},\n'
+        '\t{"memory_stats", xzlua_memory_stats},\n'
         '\t{NULL, NULL}\n'
         '};'
     )
@@ -1054,7 +1056,8 @@ def _compile_win64(out, jit, *, standard=False, luasocket=True, compat51=False):
     hot = [p for p in src if p.name in HOT_NAMES]
     cold = [p for p in src if p.name not in HOT_NAMES]
     common = ['/nologo', '/utf-8', '/std:c++17', '/EHsc', '/GR-', '/Gy', '/MD', '/MP5', '/bigobj',
-              '/D_CRT_SECURE_NO_WARNINGS', '/D_WINSOCK_DEPRECATED_NO_WARNINGS', '/DLUA_COMPAT_APIINTCASTS',
+              '/D_CRT_SECURE_NO_WARNINGS', '/D_WINSOCK_DEPRECATED_NO_WARNINGS',
+              '/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR', '/DLUA_COMPAT_APIINTCASTS',
               '/DLUA_LIB', '/DLUA_BUILD_AS_DLL', '/DZLUA_FAST_METATABLE=1',
               '/DZLUA_VM_NATIVE_JIT='+str(int(jit)), '/DZLUA_VM_INLINE_VEC='+str(int(not standard)),
               *(['/DXLUA_NO_LUASOCKET'] if not luasocket else []),
@@ -1064,9 +1067,9 @@ def _compile_win64(out, jit, *, standard=False, luasocket=True, compat51=False):
     objs = [out/(p.stem+'.obj') for p in src]
     # Long Unity work paths and /MP can exceed the toolchain's command line.
     # Keep replayable response files alongside the captured build log.
-    hot_args = [*common, '/O2', '/c', *hot]
-    cold_args = [*common, '/O1', '/c', *cold]
-    link_args = ['/nologo', '/DLL', '/Brepro', '/INCREMENTAL:NO', '/OPT:REF', '/OPT:ICF',
+    hot_args = [*common, '/O2', '/Ob2', '/Ot', '/GL', '/c', *hot]
+    cold_args = [*common, '/O1', '/GL', '/c', *cold]
+    link_args = ['/nologo', '/DLL', '/Brepro', '/LTCG', '/INCREMENTAL:NO', '/OPT:REF', '/OPT:ICF',
                  '/OUT:xlua.dll', *objs, *(['ws2_32.lib'] if luasocket else [])]
     for name, items in [('compile.rsp', hot_args), ('compile-cold.rsp', cold_args), ('link.rsp', link_args)]:
         (out/name).write_text('\n'.join(subprocess.list2cmdline([str(arg)]) for arg in items)+'\n',

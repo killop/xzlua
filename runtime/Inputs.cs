@@ -9,7 +9,7 @@ namespace XLua
     {
         readonly ObjectTranslator translator;
         readonly Type type;
-        readonly bool function, nil, table;
+        readonly bool function, nil, table, tableLikeUserdata;
 
         internal InputCheck(ObjectTranslator translator, Type type)
         {
@@ -20,6 +20,7 @@ namespace XLua
             table = !function && !type.IsEnum() &&
                 (type.IsInterface() || type.IsValueType() || type.IsArray ||
                  (type.IsClass() && type.GetConstructor(Type.EmptyTypes) != null));
+            tableLikeUserdata = table && !type.IsInterface();
         }
 
         internal bool Check(IntPtr state, int slot) => Match(state, slot, out _);
@@ -35,11 +36,17 @@ namespace XLua
                 case LuaTypes.LUA_TUSERDATA:
                     object value = translator.SafeGetCSObj(state, slot, out bool fromPool);
                     Type actual = value != null ? value.GetType() : translator.GetTypeOf(state, slot);
-                    if (actual == null || !type.IsAssignableFrom(actual)) return false;
-                    // GetObject unwraps RawObject. Inline structs and custom
-                    // getters also need their original conversion after selection.
-                    if (fromPool && !(value is RawObject)) pooled = value;
-                    return true;
+                    if (actual != null && type.IsAssignableFrom(actual))
+                    {
+                        // GetObject unwraps RawObject. Inline structs and custom
+                        // getters also need their original conversion after selection.
+                        if (fromPool && !(value is RawObject)) pooled = value;
+                        return true;
+                    }
+                    if (tableLikeUserdata && !fromPool && actual == null &&
+                        translator.MatchTableLikeUserdata(state, slot, type))
+                        return true;
+                    return false;
                 default: return false;
             }
         }
@@ -47,6 +54,29 @@ namespace XLua
 
     public partial class ObjectTranslator
     {
+        /// <summary>Optional host predicate identifying non-C# LUA_TUSERDATA proxies
+        /// (such as binary config tables / FlatBuffers / Protobuf proxies) that behave
+        /// like Lua tables via __index / __len / __pairs and can be marshaled to C#
+        /// arrays, lists, dictionaries, or table-mapped structs/classes.</summary>
+        public Func<IntPtr, int, Type, bool> IsTableLikeUserdata;
+
+        internal bool MatchTableLikeUserdata(IntPtr state, int slot, Type targetType)
+        {
+            var predicate = IsTableLikeUserdata;
+            if (predicate == null) return false;
+            if (Lua.lua_type(state, slot) != LuaTypes.LUA_TUSERDATA) return false;
+            if (Lua.xlua_tocsobj_safe(state, slot) != -1) return false;
+            int top = Lua.lua_gettop(state);
+            try
+            {
+                return predicate(state, slot, targetType);
+            }
+            finally
+            {
+                Lua.lua_settop(state, top);
+            }
+        }
+
         internal object SafeGetCSObj(IntPtr state, int slot, out bool fromPool)
         {
             int id = Lua.xlua_tocsobj_safe(state, slot);
