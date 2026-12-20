@@ -350,7 +350,7 @@
         "lfunc.cpp": {
           "origin": "ZLua~/zlua-vm/lfunc.cpp",
           "original": "7323f5c18ea0663f04fe783390029e794635a17acec6866783956b13d3f1fcb6",
-          "local": "b98733abb20682798987b2f304b58f30bab0fce21ccea2d4a6696d970d7efeea",
+          "local": "b9cf3094858d5f9d6186644b8327978c46147b20edc903aa9263bec0225b4acc",
           "role": "adapted"
         },
         "lfunc.h": {
@@ -440,7 +440,7 @@
         "lobject.h": {
           "origin": "ZLua~/zlua-vm/lobject.h",
           "original": "4a980cfdf1dee5200dfc0c85d2b513b44ca0ddb30217e20705307625ab34f386",
-          "local": "2d2206f003e11670da9bb1686b918446fe393621be3695b9050cd719cd0cb9f4",
+          "local": "42d8415f1ba3e17cf0ff84133adb3251b8d81b624b6a9254b24a4232a949f834",
           "role": "adapted"
         },
         "lopcodes.cpp": {
@@ -608,7 +608,7 @@
         "zlua_fastmt.cpp": {
           "origin": "ZLua~/zlua-vm/zlua_fastmt.cpp",
           "original": "cf5183552e4a49d2581273ca327f353e452b3e37805d04d85ffd80fa9567be75",
-          "local": "2e07d1a4ea6a252b99fe4377043d09db413085d00be9289fadf03d99478bd225",
+          "local": "e755625ee274c25d0adad151c6472368bde22c223aeb38fc75994ccf358334ff",
           "role": "adapted"
         },
         "zlua_fastmt.h": {

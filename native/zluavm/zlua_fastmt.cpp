@@ -435,6 +435,11 @@ static void zlua_trim_protos_in_list (lua_State *L, GCObject *o,
         size_t bytes = sizeof(ZLuaICSlot) * (size_t)p->sizecode;
         luaM_freearray(L, p->zlua_ic, p->sizecode);
         p->zlua_ic = NULL;
+        if (p->zlua_slot_hint != NULL) {
+          bytes += (size_t)p->sizecode;
+          luaM_freearray(L, p->zlua_slot_hint, p->sizecode);
+          p->zlua_slot_hint = NULL;
+        }
         p->zlua_ic_calls = 0;
         p->zlua_ic_loops = 0;
         (*freedProtos)++;

@@ -1507,6 +1507,78 @@ def zluavm_dispatch(vm):
         '        L->top = cb + 3;  /* func. + 2 args (state and index) */\n'
         '        Protect(luaD_call(L, cb, GETARG_C(i)));',
     )
+    # Allocate 1-byte compact slot hint array alongside zlua_ic (1 byte/inst, 0 64B IC churn).
+    vm = replace_once(
+        vm,
+        '  ZLuaICSlot *ic = luaM_newvector(L, p->sizecode, ZLuaICSlot);\n'
+        '  memset(ic, 0, sizeof(ZLuaICSlot) * (size_t)p->sizecode);\n'
+        '  p->zlua_ic = ic;\n'
+        '  return ic;',
+        '  ZLuaICSlot *ic = luaM_newvector(L, p->sizecode, ZLuaICSlot);\n'
+        '  memset(ic, 0, sizeof(ZLuaICSlot) * (size_t)p->sizecode);\n'
+        '  p->zlua_ic = ic;\n'
+        '  if (p->zlua_slot_hint == NULL) {\n'
+        '    lu_byte *sh = luaM_newvector(L, p->sizecode, lu_byte);\n'
+        '    memset(sh, 0, (size_t)p->sizecode);\n'
+        '    p->zlua_slot_hint = sh;\n'
+        '  }\n'
+        '  return ic;',
+    )
+    # OP_GETTABLE: 1-byte compact slot-hint fast path (Luau-style, 0 64B IC cache-line churn).
+    vm = replace_once(
+        vm,
+        '      vmcase(OP_GETTABLE) {\n'
+        '        StkId rb = RB(i);\n'
+        '        TValue *rc = RKC(i);\n'
+        '#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE\n'
+        '        if (ZLUA_VM_LIKELY(ttistable(rb) && !ISK(GETARG_C(i)))) {',
+        '      vmcase(OP_GETTABLE) {\n'
+        '        StkId rb = RB(i);\n'
+        '        TValue *rc = RKC(i);\n'
+        '#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE\n'
+        '        if (ZLUA_VM_LIKELY(ttistable(rb) && ISK(GETARG_C(i)) && !L->hookmask)) {\n'
+        '          lu_byte *sh = cl->p->zlua_slot_hint;\n'
+        '          if (ZLUA_VM_LIKELY(sh != NULL)) {\n'
+        '            lu_byte hint = sh[(size_t)(ci->u.l.savedpc - codeStart - 1)];\n'
+        '            if (ZLUA_VM_LIKELY(hint != 0u)) {\n'
+        '              const Table *h = hvalue(rb);\n'
+        '              if (ZLUA_VM_LIKELY(h->zlua_mt_kind == 0 && !(h->zlua_ic_cached & ZLUA_WATCH_COMPACT_HASH) && ttisshrstring(rc))) {\n'
+        '                const Node *n = &h->node[((uint32_t)(hint - 1u)) & ((1u << h->lsizenode) - 1u)];\n'
+        '                if (ZLUA_VM_LIKELY(ttisshrstring(gkey(n)) && tsvalue(gkey(n)) == tsvalue(rc) && !ttisnil(gval(n)))) {\n'
+        '                  setobj2s(L, ra, gval(n));\n'
+        '                  vmbreak;\n'
+        '                }\n'
+        '              }\n'
+        '            }\n'
+        '          }\n'
+        '        }\n'
+        '        if (ZLUA_VM_LIKELY(ttistable(rb) && !ISK(GETARG_C(i)))) {',
+    )
+    vm = replace_once(
+        vm,
+        '                ic->epoch = curEpoch;\n'
+        '                h->zlua_ic_cached |= ZLUA_WATCH_ADDRESS;\n'
+        '              } else if ((ic->kind == ZLUA_IC_LUA_TABLE_SLOT && ic->ptrA != h) ||\n'
+        '                         ic->kind == ZLUA_IC_LUA_TABLE_HINT) {\n'
+        '                zlua_ic_record_table_hint(ic, h, slot, tsvalue(rc), curEpoch);\n'
+        '              }\n'
+        '            }',
+        '                ic->epoch = curEpoch;\n'
+        '                h->zlua_ic_cached |= ZLUA_WATCH_ADDRESS;\n'
+        '              } else if ((ic->kind == ZLUA_IC_LUA_TABLE_SLOT && ic->ptrA != h) ||\n'
+        '                         ic->kind == ZLUA_IC_LUA_TABLE_HINT) {\n'
+        '                zlua_ic_record_table_hint(ic, h, slot, tsvalue(rc), curEpoch);\n'
+        '              }\n'
+        '              if (cl->p->zlua_slot_hint != NULL && !isdummy(h) && !(h->zlua_ic_cached & ZLUA_WATCH_COMPACT_HASH)) {\n'
+        '                const ptrdiff_t bo = (const char *)slot - (const char *)h->node;\n'
+        '                const uint32_t ncap = (uint32_t)sizenode(h);\n'
+        '                if (bo >= 0 && (size_t)bo < (size_t)ncap * sizeof(Node) && ((size_t)bo % sizeof(Node)) == offsetof(Node, i_val)) {\n'
+        '                  uint32_t idx = (uint32_t)((size_t)bo / sizeof(Node));\n'
+        '                  if (idx < 255u) cl->p->zlua_slot_hint[(size_t)(ci->u.l.savedpc - codeStart - 1)] = (lu_byte)(idx + 1u);\n'
+        '                }\n'
+        '              }\n'
+        '            }',
+    )
     return vm
 
 
