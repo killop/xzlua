@@ -1,4 +1,4 @@
-"""Live Unity 2022.3 verification of com.funplus.xzlua unified package (0.2.33).
+"""Live Unity 2022.3 verification of com.funplus.xzlua unified package (0.2.34).
 
 Proves in real Unity 2022.3.62f2 IL2CPP:
   1. Manifest, upstream commits, SettingsProvider, W^X allow-list guard (iOS/PS5/WSA/Switch/tvOS/WebGL),
@@ -989,7 +989,7 @@ def verify_live(pkg_dir, work, unity, *, reuse_work=False, fast_e1_only=False):
     )
     out_json = work / 'switch_verification.json'
     upm.put(out_json, proof)
-    print('ALL 0.2.33 ARCHITECTURAL HARDENING PROOFS PASSED IN REAL UNITY IL2CPP!', flush=True)
+    print('ALL 0.2.34 ARCHITECTURAL HARDENING PROOFS PASSED IN REAL UNITY IL2CPP!', flush=True)
     return proof
 
 
