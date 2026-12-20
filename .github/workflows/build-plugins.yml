@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  XZLUA_VERSION: '0.2.34'
+  XZLUA_VERSION: '0.2.35'
 
 jobs:
   apple-ios-macos:
