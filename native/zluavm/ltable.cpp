@@ -643,8 +643,9 @@ void luaH_clone_template (lua_State *L, TValue *slot, const Table *tmpl) {
 
 Table *luaH_build_template (lua_State *L, unsigned int nhsize, TString **keys, int nkeys) {
   if (nkeys <= 0 || nkeys > 16 || nhsize == 0) return NULL;
-  /* Root templates in a private registry table (capped at 256 templates) so GC marks
-  ** both the template Table and its short-string keys and frees everything on lua_close. */
+  /* Root templates in a private 256-slot registry array (slot 0 = monotonic count,
+  ** slots 1..255 = rooted templates) so GC always marks every template and its keys
+  ** and frees everything cleanly on lua_close (fixes AG01 / #44 UAF). */
   Table *reg = hvalue(&G(L)->l_registry);
   TValue rk;
   setpvalue(&rk, (void *)(uintptr_t)0x585A544Du); /* 'XZTM' private lightuserdata key */
@@ -652,7 +653,7 @@ Table *luaH_build_template (lua_State *L, unsigned int nhsize, TString **keys, i
   Table *pool = NULL;
   if (ttistable(rslot)) {
     pool = hvalue(rslot);
-    if (pool->sizearray >= 256u) return NULL;
+    if (pool->sizearray < 256u || !ttisinteger(&pool->array[0])) return NULL;
   }
   else {
     pool = luaH_new(L);
@@ -661,14 +662,21 @@ Table *luaH_build_template (lua_State *L, unsigned int nhsize, TString **keys, i
     TValue *dst = luaH_set(L, reg, &rk);
     setobj2t(L, dst, &pv);
     luaC_barrierback(L, reg, &pv);
+    luaH_init_sized(L, pool, 256u, 0u);
+    setivalue(&pool->array[0], 0);
   }
+  lua_Integer nextSlot = ivalue(&pool->array[0]) + 1;
+  if (nextSlot <= 0 || nextSlot >= 256) return NULL;
+
   Table *tmpl = luaH_new(L);
-  /* Anchor tmpl inside pool immediately so setnodevector/newkey OOM or GC stays 100% safe. */
-  lua_Integer nextSlot = (lua_Integer)pool->sizearray + 1;
+  tmpl->zlua_ic_cached |= ZLUA_WATCH_ADDRESS;
+  /* Anchor tmpl inside pool->array[nextSlot] immediately so setnodevector/newkey OOM or GC stays 100% safe. */
   TValue tv;
   sethvalue(L, &tv, tmpl);
-  luaH_setint(L, pool, nextSlot, &tv);
+  setobj2t(L, &pool->array[nextSlot], &tv);
+  setivalue(&pool->array[0], nextSlot);
   luaC_barrierback(L, pool, &tv);
+
   luaH_init_sized(L, tmpl, 0, nhsize);
   for (int i = 0; i < nkeys; ++i) {
     TValue kv;

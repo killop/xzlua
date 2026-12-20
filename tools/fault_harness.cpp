@@ -3625,8 +3625,18 @@ static void suite16_memory_and_vm_0228(int expectInline) {
             "  assert(f41_one(i) == i + 5 and f41_one(i, 2) == i + 2 and f41_one(i, 2, 99) == i + 2)\n"
             "  f41_void(box41)\n"
             "end\n"
-            "assert(box41.v == 200)\n") == 0,
-            "16h #29/#36 memory_stats, #32/#33 JIT 3A+3B, #35 OP_NEWTABLE & #37/#38/#41 fast call/iter failed!");
+            "assert(box41.v == 200)\n"
+            "-- AG01 / #44: multi-Proto template table GC rooting + Slab reuse UAF regression\n"
+            "local tmplFns = {}\n"
+            "for p = 1, 12 do\n"
+            "  local src = 'local s = 0; for i = 1, 20 do local t = { a = i, b = i + 1, c = i + 2 }; s = s + t.a + t.b + t.c end; return s'\n"
+            "  tmplFns[p] = assert(load(src))\n"
+            "  assert(tmplFns[p]() == 690)\n"
+            "end\n"
+            "collectgarbage('collect'); collectgarbage('collect')\n"
+            "local churn = {}; for i = 1, 500 do churn[i] = 'value_' .. i end\n"
+            "for p = 1, 12 do assert(tmplFns[p]() == 690) end\n") == 0,
+            "16h #29/#36 memory_stats, #32/#33 JIT 3A+3B, #35 OP_NEWTABLE, #37/#38/#41 \u0026 AG01/#44 failed!");
         env.destroy();
     }
 

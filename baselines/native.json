@@ -512,7 +512,7 @@
         "ltable.cpp": {
           "origin": "ZLua~/zlua-vm/ltable.cpp",
           "original": "411986fc21775b94fbf6971d10507fba596026792ecdc0e87124562ad146649e",
-          "local": "8a3f550df2e9c9983c58e6f23bae974c2b07f4d24b39111c0b993c127f74e3fa",
+          "local": "e7224be4a7d0531eab9051252a32ff5d7cf0fdc1105afa02cbaf28189b6c4db4",
           "role": "adapted"
         },
         "ltable.h": {
