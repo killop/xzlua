@@ -21,7 +21,7 @@ import upm
 from workdirs import scratch
 
 NAME = 'com.funplus.xzlua'
-VERSION = '0.2.39'
+VERSION = '0.2.40'
 DEFAULT_ENGINE = 'E1'
 UI_EDITOR_DIR = ROOT / 'upm' / 'Editor'
 
