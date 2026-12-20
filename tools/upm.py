@@ -21,7 +21,7 @@ SIGNATURE_LOADER = 'XZLua.SignatureLoader'
 EDITOR = 'XZLua.Editor'
 MODULE = 'Assets/XZLuaGenerated'
 PLUGIN = 'Runtime/Plugins/x86_64/xlua.dll'
-VERSION = '0.2.35'
+VERSION = '0.2.36'
 PROTOCOL = 2
 
 # Canonical UPM plugin layout and Unity PluginImporter platform filters.
