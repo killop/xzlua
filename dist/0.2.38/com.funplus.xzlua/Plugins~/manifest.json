@@ -34,12 +34,6 @@
       "luaVersion": "5.3.5",
       "files": [
         {
-          "path": "x86_64/xlua.dll",
-          "platform": "Win64 (Editor + Player)",
-          "bytes": 403456,
-          "sha256": "d46f3c1a1f59714b3c040a466a14bf7c77b914b751db1f6c14f0001b952040f4"
-        },
-        {
           "path": "Android/libs/arm64-v8a/libxlua.so",
           "platform": "Android ARM64",
           "bytes": 636560,
@@ -50,6 +44,30 @@
           "platform": "Android x86_64",
           "bytes": 665032,
           "sha256": "585ff24c368fd1473f57e1a9c30393fc984496e35d904485404664043a85a8a5"
+        },
+        {
+          "path": "iOS/libxlua.a",
+          "platform": "iOS ARM64",
+          "bytes": 676368,
+          "sha256": "d4400999118287c4a4e4bd9f43de969be5cef414e38c0371b11e4d42896a6dc5"
+        },
+        {
+          "path": "macOS/xlua.bundle",
+          "platform": "macOS Universal2",
+          "bytes": 804585,
+          "sha256": "bd086e378b3733d7229979a89f700b71b923645768966d236cb9d92840d7c233"
+        },
+        {
+          "path": "Linux/x86_64/libxlua.so",
+          "platform": "Linux x86_64",
+          "bytes": 568576,
+          "sha256": "34efa6b1a34a6220680f5c92dbbdfe0b2d45ec0c4b7e325d117c07c9838becf0"
+        },
+        {
+          "path": "x86_64/xlua.dll",
+          "platform": "Win64",
+          "bytes": 420352,
+          "sha256": "14ecbb9a0a365478114bacb8c58370ec825fda341e99fec6f4d4304414eb1f7c"
         }
       ]
     },
@@ -82,12 +100,6 @@
       "luaVersion": "5.3.5",
       "files": [
         {
-          "path": "x86_64/xlua.dll",
-          "platform": "Win64 (Editor + Player)",
-          "bytes": 478208,
-          "sha256": "29edb0f97ddb56d130a5b5b16eda7721d4ae306c4662e0e3a34ede10f84df92c"
-        },
-        {
           "path": "Android/libs/arm64-v8a/libxlua.so",
           "platform": "Android ARM64",
           "bytes": 720992,
@@ -98,6 +110,30 @@
           "platform": "Android x86_64",
           "bytes": 752272,
           "sha256": "a0761e567fa85c1d53603bef24585c606a71dd6ffb70c797d06d4baed2f62b5b"
+        },
+        {
+          "path": "iOS/libxlua.a",
+          "platform": "iOS ARM64",
+          "bytes": 778536,
+          "sha256": "ae9ad9e71d3a4192d53c77e276b71459dd74e86027e3ee37200e339936ca9295"
+        },
+        {
+          "path": "macOS/xlua.bundle",
+          "platform": "macOS Universal2",
+          "bytes": 963433,
+          "sha256": "e4580c8651409b9baaa4301da19148fbfaf7dc5e6d99a8b29464ab7745d1a140"
+        },
+        {
+          "path": "Linux/x86_64/libxlua.so",
+          "platform": "Linux x86_64",
+          "bytes": 659000,
+          "sha256": "f5fc505f27021a57b2165fbc8b90f14bcb7ccae386f80134315f7df782aea99c"
+        },
+        {
+          "path": "x86_64/xlua.dll",
+          "platform": "Win64",
+          "bytes": 511488,
+          "sha256": "51759d6384ed6aaa7ede713065c601e40294be99fe22b7ab07d80df857121471"
         }
       ]
     },
@@ -131,12 +167,6 @@
       "luaVersion": "5.3.5",
       "files": [
         {
-          "path": "x86_64/xlua.dll",
-          "platform": "Win64 (Editor + Player)",
-          "bytes": 575488,
-          "sha256": "f39033bb3a12cbddc3be972763f2ca4577b59a4ac1d7b1e50651414e6b7b28e1"
-        },
-        {
           "path": "Android/libs/arm64-v8a/libxlua.so",
           "platform": "Android ARM64",
           "bytes": 866896,
@@ -147,6 +177,24 @@
           "platform": "Android x86_64",
           "bytes": 924432,
           "sha256": "ec8bd6993722e20c804d68bc7035dda46b39c5f5f1bbb91aa7066849156f1aa6"
+        },
+        {
+          "path": "macOS/xlua.bundle",
+          "platform": "macOS Universal2",
+          "bytes": 1228393,
+          "sha256": "0bc5f81116783b4af294e29b68f108a764714545e4638b20e09b2bb374ba4578"
+        },
+        {
+          "path": "Linux/x86_64/libxlua.so",
+          "platform": "Linux x86_64",
+          "bytes": 782008,
+          "sha256": "80e8a912fc5f39ec067bfac5225860641316c4cc93dc1724324c503164ca3238"
+        },
+        {
+          "path": "x86_64/xlua.dll",
+          "platform": "Win64",
+          "bytes": 658944,
+          "sha256": "9d8f20bc689051a0fa538bcc62a795b27e8810ed3bfcd379a4c7727797682cd1"
         }
       ]
     }
