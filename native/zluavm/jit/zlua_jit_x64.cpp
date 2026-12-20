@@ -2307,9 +2307,12 @@ struct LoopEmitter {
       if (ir.ipairsNvars == 2) {
         a.cmpMem32Imm(R9, kOffNodeVal + kOffTvTt, ir.ipairsValTt);
         a.jcc(CC_NE, quietLbl);
+        a.movRR(R12, RAX); /* commit scanIdx BEFORE UnboxVerifiedTv (which clobbers RAX!) */
         UnboxVerifiedTv(R9, kOffNodeVal, ir.ipairsValTt, (uint8_t)(ir.forBaseReg + 4));
       }
-      a.movRR(R12, RAX);
+      else {
+        a.movRR(R12, RAX);
+      }
       a.jmp(lblLoopBody);
     }
 

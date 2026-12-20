@@ -2199,9 +2199,12 @@ struct LoopEmitter {
         a.movImm32(X10, ir.ipairsValTt);
         a.cmpW(X9, X10);
         a.bcond(COND_NE, quietLbl);
+        a.mov(X20, X12); /* commit scanIdx before UnboxVerifiedTv */
         UnboxVerifiedTv(X13, kOffNodeVal, ir.ipairsValTt, (uint8_t)(ir.forBaseReg + 4));
       }
-      a.mov(X20, X12);
+      else {
+        a.mov(X20, X12);
+      }
       a.b(lblLoopBody);
     }
 
