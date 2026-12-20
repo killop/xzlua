@@ -755,7 +755,7 @@ struct LoopBuilder {
       if (vt == JV_ZVEC3) ir->vregFullTt[luaReg] = fullTt;
       return luaReg;
     }
-    if (!ir->hasBranch && luaReg >= ir->loopTempBase) {
+    if (luaReg >= ir->loopTempBase) {
       int tv = AllocTempVReg(vt, fullTt);
       if (tv >= 0) {
         curLiveMask &= ~(1u << luaReg);

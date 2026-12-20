@@ -218,7 +218,7 @@
         "jit/zlua_jit.cpp": {
           "origin": "ZLua~/zlua-vm/jit/zlua_jit.cpp",
           "original": "f6118a301387132105f7174d2e350d9172f4396bdaff0904bb6c88661f4229f3",
-          "local": "53d97979fbb23709461f62367418285f06ac63cf19307bcd891ec352bcf26e67",
+          "local": "fd5c79f59d79bbef80dfb322f8ef36e4628a237274706740bb132dbfd4970b3b",
           "role": "adapted"
         },
         "jit/zlua_jit.h": {
@@ -242,7 +242,7 @@
         "jit/zlua_jit_x64.cpp": {
           "origin": "ZLua~/zlua-vm/jit/zlua_jit_x64.cpp",
           "original": "d74f60fb3a7312515391120b532946a710d9449934f22c38d07d3a833ae498df",
-          "local": "7ed3f79d3de35f47f1e56c9ed3e2a4b96d96796ff569e46b841036aba340fe54",
+          "local": "915bb6738ec64d980de642a9fcaa58ba92e8fef6b63027de7c1160e21e29d535",
           "role": "adapted"
         },
         "lapi.cpp": {

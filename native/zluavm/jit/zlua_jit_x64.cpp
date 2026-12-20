@@ -2006,9 +2006,11 @@ struct LoopEmitter {
           break;
         }
         case JOP_MATH_SQRT_F64: {
-          LoadF64(0, op.srcA);
-          a.sqrtsd(0, 0);
-          StoreF64(op.dst, 0);
+          uint8_t sx = (ra.xmmOf[op.srcA] >= 0) ? (uint8_t)ra.xmmOf[op.srcA] : 0;
+          if (ra.xmmOf[op.srcA] < 0) LoadF64(0, op.srcA);
+          uint8_t dx = (op.dst < kMaxVRegs && ra.xmmOf[op.dst] >= 0) ? (uint8_t)ra.xmmOf[op.dst] : 0;
+          a.sqrtsd(dx, sx);
+          if (op.dst < kMaxVRegs && ra.xmmOf[op.dst] < 0) StoreF64(op.dst, dx);
           break;
         }
         case JOP_MATH_ABS_I64: {
