@@ -307,6 +307,9 @@ static constexpr int32_t kOffCtxEpochPtr   = (int32_t)offsetof(ZLuaJitExecCtx, e
 static constexpr int32_t kOffCtxPendingExc = (int32_t)offsetof(ZLuaJitExecCtx, pendingExc);
 static constexpr int32_t kOffCtxDeoptPc    = (int32_t)offsetof(ZLuaJitExecCtx, deoptPc);
 static constexpr int32_t kOffCtxStatus     = (int32_t)offsetof(ZLuaJitExecCtx, status);
+static constexpr int32_t kOffCtxPairsIdx   = (int32_t)offsetof(ZLuaJitExecCtx, pairsStartIdx);
+static constexpr int32_t kOffCtxPairsNode  = (int32_t)offsetof(ZLuaJitExecCtx, pairsNodePtr);
+static_assert(sizeof(Node) == 32, "LOOP_PAIRS assumes 32-byte Node");
 
 static constexpr int32_t kOffTvVal  = (int32_t)offsetof(TValue, value_);
 static constexpr int32_t kOffTvTt   = (int32_t)offsetof(TValue, tt_);
@@ -368,7 +371,7 @@ static void AssignRegs (const LoopIR &ir, RegAlloc &ra) {
       ra.xmmOf[v] = (int8_t)kPinnedXmms[nextX++];
   }
   /* Pass 2: hoisted upvalue slots (>= maxLuaReg) & ipairs value var get next priority. */
-  if (ir.loopKind == LOOP_IPAIRS && ir.ipairsNvars == 2) {
+  if ((ir.loopKind == LOOP_IPAIRS || ir.loopKind == LOOP_PAIRS) && ir.ipairsNvars == 2) {
     int vv = ir.forBaseReg + 4;
     if (vv < ir.numVRegs) {
       if (IsGprValType(ir.vregType[vv]) && nextG < maxGpr)
@@ -513,7 +516,7 @@ struct LoopEmitter {
         a.movsdStore(R11, fiOff + kOffTvVal, 0);
         a.storeMem32Imm(R11, fiOff + kOffTvTt, LUA_TNUMFLT);
       }
-      else {
+      else if (ir.loopKind == LOOP_IPAIRS) {
         /* LOOP_IPAIRS: R12 = current idx; forBase+2 = ctrl, forBase+3 = i, forBase+4 = v (if nvars==2). */
         const int32_t ctrlOff = (ir.forBaseReg + 2) * kSizeTv;
         a.storeMem64(R11, ctrlOff + kOffTvVal, R12);
@@ -530,11 +533,34 @@ struct LoopEmitter {
           a.storeMem32Imm(R11, fiOff + kOffTvTt, LUA_TNUMINT);
         }
       }
+      else {
+        /* LOOP_PAIRS: R12 = last valid node index, R13 = Table*. */
+        if (isNormalExit) {
+          a.storeMem32Imm(R11, fiOff + kOffTvTt, LUA_TNIL);
+          if (ir.ipairsNvars == 2) {
+            const int32_t valOff = (ir.forBaseReg + 4) * kSizeTv;
+            a.storeMem32Imm(R11, valOff + kOffTvTt, LUA_TNIL);
+          }
+        }
+        else {
+          const int32_t ctrlOff = (ir.forBaseReg + 2) * kSizeTv;
+          a.movMem64(R9, R13, kOffTblNode);
+          a.movRR(RCX, R12);
+          a.shlImm8(RCX, 5);
+          a.addRR(R9, RCX); /* R9 = &h->node[R12] */
+          a.movMem64(RAX, R9, kOffNodeKeyVal);
+          a.movMem32(RDX, R9, kOffNodeKeyTt);
+          a.storeMem64(R11, ctrlOff + kOffTvVal, RAX);
+          a.storeMem32(R11, ctrlOff + kOffTvTt, RDX);
+          a.storeMem64(R11, fiOff + kOffTvVal, RAX);
+          a.storeMem32(R11, fiOff + kOffTvTt, RDX);
+        }
+      }
     }
 
     for (int r = 0; r < ir.maxLuaReg && r < 32; ++r) {
       if ((mask & (1u << r)) == 0) continue;
-      if (ir.loopKind == LOOP_IPAIRS) {
+      if (ir.loopKind == LOOP_IPAIRS || ir.loopKind == LOOP_PAIRS) {
         if (r >= ir.forBaseReg && r <= ir.forBaseReg + 3) continue;
         if (isNormalExit && ir.ipairsNvars == 2 && r == ir.forBaseReg + 4) continue;
       }
@@ -810,7 +836,7 @@ struct LoopEmitter {
         a.movsdStore(RSP, kOffLoopF64Step, xStep);
       }
     }
-    else {
+    else if (ir.loopKind == LOOP_IPAIRS) {
       /* LOOP_IPAIRS:
        *   base[forBase]   == LUA_TLCF (ipairsaux)
        *   base[forBase+1] == plain Lua Table* (metatable == NULL) -> R13
@@ -839,6 +865,38 @@ struct LoopEmitter {
       a.cmpMem64R(R11, fbOff + 3 * kSizeTv + kOffTvVal, R12);
       a.jcc(CC_NE, lblEntryFail);
 
+      if (ir.ipairsNvars == 2) {
+        const uint8_t valReg = (uint8_t)(ir.forBaseReg + 4);
+        const int32_t valOff = (int32_t)valReg * kSizeTv;
+        a.cmpMem32Imm(R11, valOff + kOffTvTt, ir.ipairsValTt);
+        a.jcc(CC_NE, lblEntryFail);
+        UnboxVerifiedTv(R11, valOff, ir.ipairsValTt, valReg);
+      }
+    }
+    else {
+      /* LOOP_PAIRS:
+       *   base[forBase]   == LUA_TLCF (luaB_next)
+       *   base[forBase+1] == plain hash Table* (metatable == NULL, sizearray == 0, node == ctx->pairsNodePtr) -> R13
+       *   R12             = ctx->pairsStartIdx (0-based node index of current key)
+       *   base[forBase+4] == ipairsValTt -> unboxed into vreg(forBase+4) when ipairsNvars == 2 */
+      a.cmpMem32Imm(R11, fbOff + kOffTvTt, LUA_TLCF);
+      a.jcc(CC_NE, lblEntryFail);
+      a.movImm64(RAX, (uint64_t)(uintptr_t)ir.ipairsAuxPtr);
+      a.cmpMem64R(R11, fbOff + kOffTvVal, RAX);
+      a.jcc(CC_NE, lblEntryFail);
+
+      a.cmpMem32Imm(R11, fbOff + kSizeTv + kOffTvTt, ctb(LUA_TTABLE));
+      a.jcc(CC_NE, lblEntryFail);
+      a.movMem64(R13, R11, fbOff + kSizeTv + kOffTvVal);
+      a.cmpMem64Imm(R13, kOffTblMetatable, 0);
+      a.jcc(CC_NE, lblEntryFail);
+      a.cmpMem32Imm(R13, kOffTblSizearray, 0);
+      a.jcc(CC_NE, lblEntryFail);
+      a.movMem64(RAX, RBX, kOffCtxPairsNode);
+      a.cmpMem64R(R13, kOffTblNode, RAX);
+      a.jcc(CC_NE, lblEntryFail);
+
+      a.movMem32(R12, RBX, kOffCtxPairsIdx); /* zero-extends >= 0 int32_t */
       if (ir.ipairsNvars == 2) {
         const uint8_t valReg = (uint8_t)(ir.forBaseReg + 4);
         const int32_t valOff = (int32_t)valReg * kSizeTv;
@@ -2176,7 +2234,7 @@ struct LoopEmitter {
         a.jmp(lblLoopBody);
       }
     }
-    else {
+    else if (ir.loopKind == LOOP_IPAIRS) {
       /* LOOP_IPAIRS backedge:
        * Quietly hand off to OP_TFORCALL at ir.loopEndPc if idx == INT64_MAX, metatable appeared,
        * array[idx] has unexpected non-nil tag, or idx >= sizearray while table has hash part. */
@@ -2215,6 +2273,45 @@ struct LoopEmitter {
       a.jcc(CC_NE, quietLbl);
       /* Pure array table exhausted cleanly -> normal termination! */
     }
+    else {
+      /* LOOP_PAIRS backedge: inline linear scan of h->node[R12+1 .. sizenode-1].
+       * R12 holds last valid node index (preserved until next value tag is verified so
+       * quietLbl restores the exact previous key into base[forBase+2] for OP_TFORCALL). */
+      const uint32_t quietMask =
+          ir.exitSpillMask | (ir.ipairsNvars == 2 ? (1u << (ir.forBaseReg + 4)) : 0u);
+      Label &quietLbl = MakeDeopt({ quietMask, ir.loopEndPc, ResumeQuiet, true });
+      a.cmpMem64Imm(R13, kOffTblMetatable, 0);
+      a.jcc(CC_NE, quietLbl);
+      a.movMem64(R8, RBX, kOffCtxPairsNode);
+      a.cmpMem64R(R13, kOffTblNode, R8);
+      a.jcc(CC_NE, quietLbl);
+
+      /* RDX = sizenode = 1u << h->lsizenode; R8 = h->node; RAX = scanIdx (starts at R12). */
+      a.movzxByteMem(RCX, R13, kOffTblLsizenode);
+      a.movImm32(RDX, 1);
+      a.shlCl(RDX);
+      a.movRR(RAX, R12);
+
+      Label lblPairsScan;
+      a.bind(lblPairsScan);
+      a.addImm32(RAX, 1);
+      a.cmpRR(RAX, RDX);
+      a.jcc(CC_AE, lblExitOk);
+      a.movRR(RCX, RAX);
+      a.shlImm8(RCX, 5); /* sizeof(Node) == 32 */
+      a.movRR(R9, R8);
+      a.addRR(R9, RCX);  /* R9 = &h->node[scanIdx] */
+      a.cmpMem32Imm(R9, kOffNodeVal + kOffTvTt, LUA_TNIL);
+      a.jcc(CC_E, lblPairsScan);
+
+      if (ir.ipairsNvars == 2) {
+        a.cmpMem32Imm(R9, kOffNodeVal + kOffTvTt, ir.ipairsValTt);
+        a.jcc(CC_NE, quietLbl);
+        UnboxVerifiedTv(R9, kOffNodeVal, ir.ipairsValTt, (uint8_t)(ir.forBaseReg + 4));
+      }
+      a.movRR(R12, RAX);
+      a.jmp(lblLoopBody);
+    }
 
     /* ---- Normal Loop Exit ---- */
     a.bind(lblExitOk);
@@ -2227,7 +2324,7 @@ struct LoopEmitter {
     a.bind(PcLbl(ir.loopEndPc + 1));
     {
       const uint32_t brkMask =
-          ir.exitSpillMask | ((ir.loopKind == LOOP_IPAIRS && ir.ipairsNvars == 2) ? (1u << (ir.forBaseReg + 4)) : 0u);
+          ir.exitSpillMask | (((ir.loopKind == LOOP_IPAIRS || ir.loopKind == LOOP_PAIRS) && ir.ipairsNvars == 2) ? (1u << (ir.forBaseReg + 4)) : 0u);
       EmitSpill(brkMask, /*isNormalExit*/ false);
     }
     a.movImm32(RAX, 0);

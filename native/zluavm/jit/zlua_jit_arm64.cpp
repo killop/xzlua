@@ -447,6 +447,9 @@ static constexpr int32_t kOffCtxBase       = (int32_t)offsetof(ZLuaJitExecCtx, b
 static constexpr int32_t kOffCtxEpochPtr   = (int32_t)offsetof(ZLuaJitExecCtx, epochPtr);
 static constexpr int32_t kOffCtxPendingExc = (int32_t)offsetof(ZLuaJitExecCtx, pendingExc);
 static constexpr int32_t kOffCtxDeoptPc    = (int32_t)offsetof(ZLuaJitExecCtx, deoptPc);
+static constexpr int32_t kOffCtxPairsIdx   = (int32_t)offsetof(ZLuaJitExecCtx, pairsStartIdx);
+static constexpr int32_t kOffCtxPairsNode  = (int32_t)offsetof(ZLuaJitExecCtx, pairsNodePtr);
+static_assert(sizeof(Node) == 32, "LOOP_PAIRS assumes 32-byte Node");
 
 static constexpr int32_t kOffTvVal  = (int32_t)offsetof(TValue, value_);
 static constexpr int32_t kOffTvTt   = (int32_t)offsetof(TValue, tt_);
@@ -503,7 +506,7 @@ static void AssignRegs (const LoopIR &ir, RegAlloc &ra) {
     else if ((ir.vregType[v] == JV_F64 || (canPinVec3 && ir.vregType[v] == JV_ZVEC3)) && nextF < maxF)
       ra.fpOf[v] = (int8_t)kPinnedFps[nextF++];
   }
-  if (ir.loopKind == LOOP_IPAIRS && ir.ipairsNvars == 2) {
+  if ((ir.loopKind == LOOP_IPAIRS || ir.loopKind == LOOP_PAIRS) && ir.ipairsNvars == 2) {
     const int vv = ir.forBaseReg + 4;
     if (vv < ir.numVRegs) {
       if (IsGprValType(ir.vregType[vv]) && nextG < 6)
@@ -679,7 +682,7 @@ struct LoopEmitter {
         a.strD(13, X11, fiOff + kOffTvVal);
         a.strW(X12, X11, fiOff + kOffTvTt);
       }
-      else {
+      else if (ir.loopKind == LOOP_IPAIRS) {
         const int32_t ctrlOff = (ir.forBaseReg + 2) * kSizeTv;
         a.movImm32(X12, LUA_TNUMINT);
         a.strX(X20, X11, ctrlOff + kOffTvVal);
@@ -694,11 +697,30 @@ struct LoopEmitter {
           a.strW(X12, X11, fiOff + kOffTvTt);
         }
       }
+      else {
+        /* LOOP_PAIRS: X20 = last valid node index, X21 = Table*. */
+        if (isNormalExit) {
+          a.strW(XZR, X11, fiOff + kOffTvTt);
+          if (ir.ipairsNvars == 2)
+            a.strW(XZR, X11, (ir.forBaseReg + 4) * kSizeTv + kOffTvTt);
+        }
+        else {
+          const int32_t ctrlOff = (ir.forBaseReg + 2) * kSizeTv;
+          a.ldrX(X13, X21, kOffTblNode);
+          a.addLsl(X13, X13, X20, 5); /* X13 = &h->node[X20] */
+          a.ldrX(X9, X13, kOffNodeKeyVal);
+          a.ldrW(X12, X13, kOffNodeKeyTt);
+          a.strX(X9, X11, ctrlOff + kOffTvVal);
+          a.strW(X12, X11, ctrlOff + kOffTvTt);
+          a.strX(X9, X11, fiOff + kOffTvVal);
+          a.strW(X12, X11, fiOff + kOffTvTt);
+        }
+      }
     }
 
     for (int r = 0; r < ir.maxLuaReg && r < 32; ++r) {
       if ((mask & (1u << r)) == 0) continue;
-      if (ir.loopKind == LOOP_IPAIRS) {
+      if (ir.loopKind == LOOP_IPAIRS || ir.loopKind == LOOP_PAIRS) {
         if (r >= ir.forBaseReg && r <= ir.forBaseReg + 3) continue;
         if (isNormalExit && ir.ipairsNvars == 2 && r == ir.forBaseReg + 4) continue;
       }
@@ -916,7 +938,7 @@ struct LoopEmitter {
         a.bcond(COND_HI, lblEntryFail);
       }
     }
-    else {
+    else if (ir.loopKind == LOOP_IPAIRS) {
       /* LOOP_IPAIRS: X20 = idx, X21 = Table* */
       a.ldrW(X9, X15, fbOff + kOffTvTt);
       a.movImm32(X10, LUA_TLCF);
@@ -945,6 +967,42 @@ struct LoopEmitter {
       a.cmp(X9, X20);
       a.bcond(COND_NE, lblEntryFail);
 
+      if (ir.ipairsNvars == 2) {
+        const uint8_t valReg = (uint8_t)(ir.forBaseReg + 4);
+        const int32_t valOff = (int32_t)valReg * kSizeTv;
+        a.ldrW(X9, X15, valOff + kOffTvTt);
+        a.movImm32(X10, ir.ipairsValTt);
+        a.cmpW(X9, X10);
+        a.bcond(COND_NE, lblEntryFail);
+        UnboxVerifiedTv(X15, valOff, ir.ipairsValTt, valReg);
+      }
+    }
+    else {
+      /* LOOP_PAIRS: X20 = node index, X21 = Table* */
+      a.ldrW(X9, X15, fbOff + kOffTvTt);
+      a.movImm32(X10, LUA_TLCF);
+      a.cmpW(X9, X10);
+      a.bcond(COND_NE, lblEntryFail);
+      a.ldrX(X9, X15, fbOff + kOffTvVal);
+      a.movImm64(X10, (uint64_t)(uintptr_t)ir.ipairsAuxPtr);
+      a.cmp(X9, X10);
+      a.bcond(COND_NE, lblEntryFail);
+
+      a.ldrW(X9, X15, fbOff + kSizeTv + kOffTvTt);
+      a.movImm32(X10, ctb(LUA_TTABLE));
+      a.cmpW(X9, X10);
+      a.bcond(COND_NE, lblEntryFail);
+      a.ldrX(X21, X15, fbOff + kSizeTv + kOffTvVal);
+      a.ldrX(X9, X21, kOffTblMetatable);
+      a.cbnz(X9, lblEntryFail);
+      a.ldrW(X9, X21, kOffTblSizearray);
+      a.cbnzW(X9, lblEntryFail);
+      a.ldrX(X9, X21, kOffTblNode);
+      a.ldrX(X10, X19, kOffCtxPairsNode);
+      a.cmp(X9, X10);
+      a.bcond(COND_NE, lblEntryFail);
+
+      a.ldrW(X20, X19, kOffCtxPairsIdx); /* zero-extends >= 0 int32_t */
       if (ir.ipairsNvars == 2) {
         const uint8_t valReg = (uint8_t)(ir.forBaseReg + 4);
         const int32_t valOff = (int32_t)valReg * kSizeTv;
@@ -2078,7 +2136,7 @@ struct LoopEmitter {
       a.fmovD(13, 0);
       a.b(lblLoopBody);
     }
-    else {
+    else if (ir.loopKind == LOOP_IPAIRS) {
       const uint32_t quietMask =
           ir.exitSpillMask | (ir.ipairsNvars == 2 ? (1u << (ir.forBaseReg + 4)) : 0u);
       Label &quietLbl = MakeDeopt({ quietMask, ir.loopEndPc, ResumeQuiet, true });
@@ -2110,6 +2168,42 @@ struct LoopEmitter {
       a.ldrX(X9, X21, kOffTblLastfree);
       a.cbnz(X9, quietLbl);
     }
+    else {
+      /* LOOP_PAIRS backedge: inline linear scan of h->node[X20+1 .. sizenode-1]. */
+      const uint32_t quietMask =
+          ir.exitSpillMask | (ir.ipairsNvars == 2 ? (1u << (ir.forBaseReg + 4)) : 0u);
+      Label &quietLbl = MakeDeopt({ quietMask, ir.loopEndPc, ResumeQuiet, true });
+      a.ldrX(X9, X21, kOffTblMetatable);
+      a.cbnz(X9, quietLbl);
+      a.ldrX(X14, X19, kOffCtxPairsNode);
+      a.ldrX(X9, X21, kOffTblNode);
+      a.cmp(X9, X14);
+      a.bcond(COND_NE, quietLbl);
+
+      /* X11 = sizenode = 1u << h->lsizenode; X14 = h->node; X12 = scanIdx. */
+      a.ldrB(X9, X21, kOffTblLsizenode);
+      a.movImm32(X11, 1);
+      a.lslv(X11, X11, X9);
+      a.mov(X12, X20);
+
+      Label lblPairsScan;
+      a.bind(lblPairsScan);
+      a.addImm(X12, X12, 1);
+      a.cmp(X12, X11);
+      a.bcond(COND_HS, lblExitOk);
+      a.addLsl(X13, X14, X12, 5); /* X13 = &h->node[scanIdx] (sizeof(Node) == 32) */
+      a.ldrW(X9, X13, kOffNodeVal + kOffTvTt);
+      a.cbzW(X9, lblPairsScan);    /* LUA_TNIL == 0 */
+
+      if (ir.ipairsNvars == 2) {
+        a.movImm32(X10, ir.ipairsValTt);
+        a.cmpW(X9, X10);
+        a.bcond(COND_NE, quietLbl);
+        UnboxVerifiedTv(X13, kOffNodeVal, ir.ipairsValTt, (uint8_t)(ir.forBaseReg + 4));
+      }
+      a.mov(X20, X12);
+      a.b(lblLoopBody);
+    }
 
     /* ---- Normal Loop Exit ---- */
     a.bind(lblExitOk);
@@ -2121,7 +2215,7 @@ struct LoopEmitter {
     a.bind(PcLbl(ir.loopEndPc + 1));
     {
       const uint32_t brkMask =
-          ir.exitSpillMask | ((ir.loopKind == LOOP_IPAIRS && ir.ipairsNvars == 2) ? (1u << (ir.forBaseReg + 4)) : 0u);
+          ir.exitSpillMask | (((ir.loopKind == LOOP_IPAIRS || ir.loopKind == LOOP_PAIRS) && ir.ipairsNvars == 2) ? (1u << (ir.forBaseReg + 4)) : 0u);
       EmitSpill(brkMask, /*isNormalExit*/ false);
     }
     a.movImm32(X0, 0);

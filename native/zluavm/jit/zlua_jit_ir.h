@@ -65,6 +65,7 @@ enum LoopKind : uint8_t {
   LOOP_INT_FOR   = 0, /* integer OP_FORLOOP */
   LOOP_FLOAT_FOR = 1, /* floating-point OP_FORLOOP */
   LOOP_IPAIRS    = 2, /* ipairs OP_TFORCALL + OP_TFORLOOP */
+  LOOP_PAIRS     = 3, /* pairs OP_TFORCALL + OP_TFORLOOP (pure hash table) */
 };
 
 enum ValType : uint8_t {

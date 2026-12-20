@@ -218,31 +218,31 @@
         "jit/zlua_jit.cpp": {
           "origin": "ZLua~/zlua-vm/jit/zlua_jit.cpp",
           "original": "f6118a301387132105f7174d2e350d9172f4396bdaff0904bb6c88661f4229f3",
-          "local": "fd5c79f59d79bbef80dfb322f8ef36e4628a237274706740bb132dbfd4970b3b",
+          "local": "76efb7b2c3bcc32c82e96628d8a232da62d65e48a3792ada06ba83add3aa8455",
           "role": "adapted"
         },
         "jit/zlua_jit.h": {
           "origin": "ZLua~/zlua-vm/jit/zlua_jit.h",
           "original": "c8285347e6e8d50603ed8a2269893f7ab08234e74a0b38edd84f02c282ecec08",
-          "local": "af569859433c627401c680182aaebbce53430522923fc7ddd40b96d581401292",
+          "local": "21adba23ec5242c7830f8fc3d47ad662e746e406e7939891939bd11b38655ab9",
           "role": "adapted"
         },
         "jit/zlua_jit_arm64.cpp": {
           "origin": "ZLua~/zlua-vm/jit/zlua_jit_arm64.cpp",
           "original": "84bfe43cc904722518ea233eb5dee9888afb9afa5a0cd9b353b5e5abb74e4c13",
-          "local": "580feb68a8c3cae812ed908cdae2d28f0337465cd8ea1f82b2c6c91d7d800cb8",
+          "local": "8e1165d3dc2b22bc44c2ec428d1fca1edec7dfd7b72c2006c8d87857887ebfd5",
           "role": "adapted"
         },
         "jit/zlua_jit_ir.h": {
           "origin": "ZLua~/zlua-vm/jit/zlua_jit_ir.h",
           "original": "0c36cfa7f83dd4b6dc9d6fcd3883363befbc65f23eacdad66bf1a8b5baed3c97",
-          "local": "beb2b6ef3c723fd1524eb0a6fb9e80bcd15339d4feef2c18ed9007e715d19828",
+          "local": "e81e67b0ebd91e380162a92994bb87c4f30c24ba2210470d144a37380f8b29ca",
           "role": "verbatim"
         },
         "jit/zlua_jit_x64.cpp": {
           "origin": "ZLua~/zlua-vm/jit/zlua_jit_x64.cpp",
           "original": "d74f60fb3a7312515391120b532946a710d9449934f22c38d07d3a833ae498df",
-          "local": "915bb6738ec64d980de642a9fcaa58ba92e8fef6b63027de7c1160e21e29d535",
+          "local": "24ac7c9effa93c55e0af2541bc11b71dd1a302fc6412e84d227dfd558cc3e804",
           "role": "adapted"
         },
         "lapi.cpp": {
@@ -608,7 +608,7 @@
         "zlua_fastmt.cpp": {
           "origin": "ZLua~/zlua-vm/zlua_fastmt.cpp",
           "original": "cf5183552e4a49d2581273ca327f353e452b3e37805d04d85ffd80fa9567be75",
-          "local": "e755625ee274c25d0adad151c6472368bde22c223aeb38fc75994ccf358334ff",
+          "local": "323931c6d68c87b8dc53a295037ec585c504898f401c960ec440cebb6e6d6143",
           "role": "adapted"
         },
         "zlua_fastmt.h": {

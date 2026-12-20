@@ -97,6 +97,8 @@ struct CompiledLoopMeta {
   uint32_t compiledEpoch;
   uint32_t consecDeopts;
   bool hasExternalCalls;
+  LoopKind loopKind;
+  uint8_t forBaseReg;
   ZLuaJitLoopEntry entry;
   CompiledLoopMeta *next;
 };
@@ -775,7 +777,8 @@ struct LoopBuilder {
       regs[r].vreg = kVRegLoopIdx;
       return true;
     }
-    if (ir->loopKind == LOOP_IPAIRS && ir->ipairsNvars == 2 && r == ir->forBaseReg + 4) {
+    if (ir->loopKind == LOOP_PAIRS && r == ir->forBaseReg + 3) return false;
+    if ((ir->loopKind == LOOP_IPAIRS || ir->loopKind == LOOP_PAIRS) && ir->ipairsNvars == 2 && r == ir->forBaseReg + 4) {
       return regs[r].kind == RS_VREG;
     }
     if (regs[r].kind != RS_UNKNOWN)
@@ -1694,7 +1697,7 @@ struct LoopBuilder {
 
   bool Build (int loopStartPc, int forLoopPc, int forBaseReg, LoopKind kind = LOOP_INT_FOR) {
     failOp = 63;
-    const int loopEndPc = (kind == LOOP_IPAIRS) ? (forLoopPc - 1) : forLoopPc;
+    const int loopEndPc = (kind == LOOP_IPAIRS || kind == LOOP_PAIRS) ? (forLoopPc - 1) : forLoopPc;
     /* Bounds-check PCs and maxstacksize BEFORE touching any fixed-size arrays! */
     if (p == NULL || loopStartPc < 0 || loopStartPc >= loopEndPc || forLoopPc >= p->sizecode)
       return Fail(63);
@@ -1703,7 +1706,7 @@ struct LoopBuilder {
     int tempBase = forBaseReg + 4;
     uint8_t ipairsNvars = 0;
     int32_t ipairsValTt = LUA_TNIL;
-    if (kind == LOOP_IPAIRS) {
+    if (kind == LOOP_IPAIRS || kind == LOOP_PAIRS) {
       if (forLoopPc <= 0) return Fail(63);
       Instruction callInst = p->code[loopEndPc];
       if (GET_OPCODE(callInst) != OP_TFORCALL) return Fail(63);
@@ -1804,6 +1807,35 @@ struct LoopBuilder {
         regs[forBaseReg + 4].vreg = (uint8_t)(forBaseReg + 4);
       }
     }
+    else if (kind == LOOP_PAIRS) {
+      const TValue *fn = base + forBaseReg;
+      const TValue *st = base + forBaseReg + 1;
+      const TValue *ctrl = base + forBaseReg + 2;
+      const ZLuaBaseFns *bf = zlua_base_fns();
+      if (!ttislcf(fn) || fvalue(fn) != bf->fn_next) return Fail(OP_TFORLOOP);
+      if (!ttistable(st)) return Fail(OP_TFORLOOP);
+      const Table *h = hvalue(st);
+      if (h->metatable != NULL || h->sizearray != 0 || isdummy(h) ||
+          (h->zlua_ic_cached & ZLUA_WATCH_COMPACT_HASH))
+        return Fail(OP_TFORLOOP);
+      if (ttisnil(ctrl)) return Fail(OP_TFORLOOP);
+      ir->ipairsAuxPtr = (const void *)(uintptr_t)bf->fn_next;
+      ir->stepSign = 1;
+      if (ipairsNvars == 2) {
+        const TValue *vv = base + forBaseReg + 4;
+        ipairsValTt = rttype(vv);
+        ValType vvt = ValTypeFromLuaTt(ipairsValTt, false);
+        if (vvt == JV_NONE) return Fail(OP_TFORLOOP);
+        ir->ipairsValTt = ipairsValTt;
+        if (!CheckAndSetVRegType(forBaseReg + 4, vvt)) return Fail(OP_TFORLOOP);
+        curLiveMask |= (1u << (forBaseReg + 4));
+        entryLoadedMask |= (1u << (forBaseReg + 4));
+        regs[forBaseReg + 4] = {};
+        regs[forBaseReg + 4].kind = RS_VREG;
+        regs[forBaseReg + 4].valType = vvt;
+        regs[forBaseReg + 4].vreg = (uint8_t)(forBaseReg + 4);
+      }
+    }
 
     /* Pre-scan: validate supported opcodes, forward-only branches, and inner-closure upvalue safety. */
     uint32_t preWriteMask = 0;
@@ -1854,7 +1886,7 @@ struct LoopBuilder {
           if (GETARG_A(inst) != 0) return Fail(OP_JMP); /* rejects open-upval close */
           int raw = (pc + 1) + GETARG_sBx(inst);
           int tgt = raw;
-          if (ir->loopKind == LOOP_IPAIRS) {
+          if (ir->loopKind == LOOP_IPAIRS || ir->loopKind == LOOP_PAIRS) {
             if (raw == forLoopPc + 1) tgt = loopEndPc + 1; /* normalize ipairs break -> lblBreakExit */
             else if (raw == loopEndPc + 1) return Fail(OP_JMP); /* cannot jump straight onto OP_TFORLOOP */
           }
@@ -1870,7 +1902,7 @@ struct LoopBuilder {
           if (GET_OPCODE(jInst) != OP_JMP || GETARG_A(jInst) != 0) return Fail(op);
           int raw = (pc + 2) + GETARG_sBx(jInst);
           int tgt = raw;
-          if (ir->loopKind == LOOP_IPAIRS) {
+          if (ir->loopKind == LOOP_IPAIRS || ir->loopKind == LOOP_PAIRS) {
             if (raw == forLoopPc + 1) tgt = loopEndPc + 1;
             else if (raw == loopEndPc + 1) return Fail(op);
           }
@@ -2223,7 +2255,7 @@ struct LoopBuilder {
 
       if (op == OP_JMP) {
         int tgt = (pc + 1) + GETARG_sBx(inst);
-        if (ir->loopKind == LOOP_IPAIRS && tgt == forLoopPc + 1) tgt = loopEndPc + 1;
+        if ((ir->loopKind == LOOP_IPAIRS || ir->loopKind == LOOP_PAIRS) && tgt == forLoopPc + 1) tgt = loopEndPc + 1;
         IROp j{};
         j.op = JOP_JMP;
         j.dst = 0xFF;
@@ -2238,7 +2270,7 @@ struct LoopBuilder {
       if (op == OP_EQ || op == OP_LT || op == OP_LE) {
         Instruction jInst = p->code[pc + 1];
         int tgt = (pc + 2) + GETARG_sBx(jInst);
-        if (ir->loopKind == LOOP_IPAIRS && tgt == forLoopPc + 1) tgt = loopEndPc + 1;
+        if ((ir->loopKind == LOOP_IPAIRS || ir->loopKind == LOOP_PAIRS) && tgt == forLoopPc + 1) tgt = loopEndPc + 1;
         if (!EmitCompareJump(inst, pc, tgt)) return Fail(op);
         if (ir->numOps > 0 && ir->ops[ir->numOps - 1].op == JOP_JMP && ir->ops[ir->numOps - 1].luaPc == (uint32_t)pc)
           fallthrough = false;
@@ -2248,7 +2280,7 @@ struct LoopBuilder {
       if (op == OP_TEST || op == OP_TESTSET) {
         Instruction jInst = p->code[pc + 1];
         int tgt = (pc + 2) + GETARG_sBx(jInst);
-        if (ir->loopKind == LOOP_IPAIRS && tgt == forLoopPc + 1) tgt = loopEndPc + 1;
+        if ((ir->loopKind == LOOP_IPAIRS || ir->loopKind == LOOP_PAIRS) && tgt == forLoopPc + 1) tgt = loopEndPc + 1;
         const int testReg = (op == OP_TESTSET) ? GETARG_B(inst) : a;
         const int cFlag = GETARG_C(inst); /* lvm.cpp: if (C ? isfalse : !isfalse) skip; else jump! */
         if (!EnsureLuaRegLoaded(testReg)) return Fail(op);
@@ -3416,6 +3448,8 @@ static CompiledLoopMeta *CompileLoop (lua_State *L, CallInfo *ci, LClosure *cl, 
   meta->forLoopPc = pc;
   meta->compiledEpoch = ir.compiledEpoch;
   meta->hasExternalCalls = ir.hasExternalCalls;
+  meta->loopKind = ir.loopKind;
+  meta->forBaseReg = (uint8_t)ir.forBaseReg;
   meta->next = (CompiledLoopMeta *)p->zlua_jit_code;
   p->zlua_jit_code = meta;
   slot.ptrA = meta;
@@ -3502,6 +3536,27 @@ static int ExecOrCompileLoopImpl (lua_State *L, CallInfo *ci, LClosure *cl, int 
   ctx.pendingExc = NULL;
   ctx.deoptPc = -1;
   ctx.status = 0;
+  ctx.pairsStartIdx = -1;
+  ctx.pairsNodePtr = NULL;
+
+  if (meta->loopKind == LOOP_PAIRS) {
+    const TValue *st = ci->u.l.base + meta->forBaseReg + 1;
+    const TValue *ctrl = ci->u.l.base + meta->forBaseReg + 2;
+    if (!ttistable(st)) return 0;
+    const Table *h = hvalue(st);
+    if (h->metatable != NULL || h->sizearray != 0 || isdummy(h) ||
+        (h->zlua_ic_cached & ZLUA_WATCH_COMPACT_HASH))
+      return 0;
+    const TValue *slot = luaH_get((Table *)h, ctrl);
+    if (ttisnil(slot)) return 0;
+    const ptrdiff_t bo = (const char *)slot - (const char *)h->node;
+    const uint32_t ncap = (uint32_t)sizenode(h);
+    if (bo < 0 || (size_t)bo >= (size_t)ncap * sizeof(Node) ||
+        ((size_t)bo % sizeof(Node)) != offsetof(Node, i_val))
+      return 0;
+    ctx.pairsStartIdx = (int32_t)((size_t)bo / sizeof(Node));
+    ctx.pairsNodePtr = (const void *)h->node;
+  }
 
   /* Keep the C frame through error reporting so debug APIs see the CALL.
   ** Leave native execution first, including on re-entry or unwinding. */
@@ -3568,7 +3623,19 @@ int ZLUA_JIT_NOINLINE zlua_jit_exec_or_compile_loop (lua_State *L, CallInfo *ci,
 }
 
 int ZLUA_JIT_NOINLINE zlua_jit_exec_or_compile_tforloop (lua_State *L, CallInfo *ci, LClosure *cl, int tforLoopPc) {
-  return zlua_jit::ExecOrCompileLoopImpl(L, ci, cl, tforLoopPc, zlua_jit::LOOP_IPAIRS);
+  Proto *p = cl->p;
+  if (tforLoopPc <= 0 || tforLoopPc >= p->sizecode) return 0;
+  Instruction callInst = p->code[tforLoopPc - 1];
+  if (GET_OPCODE(callInst) != OP_TFORCALL) return 0;
+  int forBaseReg = GETARG_A(callInst);
+  const TValue *fn = ci->u.l.base + forBaseReg;
+  if (ttislcf(fn)) {
+    if (fvalue(fn) == zlua_ipairsaux_fn())
+      return zlua_jit::ExecOrCompileLoopImpl(L, ci, cl, tforLoopPc, zlua_jit::LOOP_IPAIRS);
+    if (fvalue(fn) == zlua_base_fns()->fn_next)
+      return zlua_jit::ExecOrCompileLoopImpl(L, ci, cl, tforLoopPc, zlua_jit::LOOP_PAIRS);
+  }
+  return 0;
 }
 
 void zlua_jit_get_stats (lua_State *L, ZLuaJitStats *out) {

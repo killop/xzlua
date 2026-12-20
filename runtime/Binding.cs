@@ -1063,7 +1063,7 @@ namespace XLua
                 fastKind = FastCallKind.OneString;
                 return;
             }
-            if (types.Length <= 4)
+            if (types.Length <= 8)
             {
                 fastKind = FastCallKind.DirectChecked;
                 fastChecks = checks;
@@ -1195,6 +1195,29 @@ namespace XLua
                                 }
                             }
                             return InvokeFastDirect(L, fn, in values);
+                        }
+                    }
+                }
+            }
+            if (overloads is Multiple group && group.Arity != null && !IsIndexer && defaultConstruct == null &&
+                top >= 0 && top < group.Arity.Length)
+            {
+                int uniq = group.Arity[top] - 1;
+                if (uniq >= 0)
+                {
+                    var ov = group[uniq];
+                    var ofn = ov.DirectInvoke;
+                    if (ofn != null && top == ov.FixedTop && !ov.NeedsCodecRebind)
+                    {
+                        var otypes = ov.FastInputTypes;
+                        if (otypes.Length == 0)
+                            return InvokeFastDirect(L, ofn, in EmptyInputs);
+                        if (ov.IsNumbersOnly)
+                        {
+                            int ostart = ov.StackPosStart;
+                            for (int i = ostart; i <= top; ++i)
+                                if (!ObjectCheckers.IsNumber(L, i)) return Call(L, top);
+                            return InvokeFastDirect(L, ofn, in EmptyInputs);
                         }
                     }
                 }

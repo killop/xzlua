@@ -77,6 +77,8 @@ typedef struct ZLuaJitExecCtx {
   void *pendingExc;
   int32_t deoptPc;
   int32_t status; /* reserved; entry returns 0 on completion or a zlua_jit::ExitStatus */
+  int32_t pairsStartIdx;
+  const void *pairsNodePtr;
 } ZLuaJitExecCtx;
 
 typedef int (*ZLuaJitLoopEntry)(ZLuaJitExecCtx *ctx);

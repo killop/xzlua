@@ -430,11 +430,14 @@ static void zlua_trim_protos_in_list (lua_State *L, GCObject *o,
       if (p->zlua_jit_state & 0x80u) {
         p->zlua_jit_state &= (lu_byte)~0x80u;
       }
-      else if (p->zlua_ic != NULL) {
-        zlua_jit_free_proto(L, p);
-        size_t bytes = sizeof(ZLuaICSlot) * (size_t)p->sizecode;
-        luaM_freearray(L, p->zlua_ic, p->sizecode);
-        p->zlua_ic = NULL;
+      else if (p->zlua_ic != NULL || p->zlua_slot_hint != NULL) {
+        size_t bytes = 0;
+        if (p->zlua_ic != NULL) {
+          zlua_jit_free_proto(L, p);
+          bytes += sizeof(ZLuaICSlot) * (size_t)p->sizecode;
+          luaM_freearray(L, p->zlua_ic, p->sizecode);
+          p->zlua_ic = NULL;
+        }
         if (p->zlua_slot_hint != NULL) {
           bytes += (size_t)p->sizecode;
           luaM_freearray(L, p->zlua_slot_hint, p->sizecode);
