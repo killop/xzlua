@@ -6,14 +6,14 @@
   "defaultEngine": "E1",
   "folder": "com.funplus.xzlua",
   "archive": "com.funplus.xzlua-0.2.39.tgz",
-  "sha256": "4c7756d64ccd436288117da7833df932e0e3d99eb52728a724dcef67de2880bf",
-  "content": "8d6f7525d17211fb0ee4260ee72bfb711b915daac37dfbcc1d053e8144895b20",
+  "sha256": "6b717f0cd0b5cacbbeb39f3cf7deff2887e0523f0449fc45a34cc3211215efbb",
+  "content": "bd9065f1b3aa1761761698b3298c8778cec81baebbad7db2bec2452656e243e5",
   "native": {
     "inputs": "ebfbfe97390efe9fb83864f510dbebb41a6f2e69588b742716544afeff341aa2",
     "dlls": {
-      "bridge": "d46f3c1a1f59714b3c040a466a14bf7c77b914b751db1f6c14f0001b952040f4",
-      "aot": "6381001cf0f892e7e2e98ca5d8a81b46af00c00f0cef2a3b6f96fcad0deec8d6",
-      "jit": "a32d886afe741a1fc326d0a6f68a4acc9d8367162c02883d06d2ed85f5a4f22c"
+      "bridge": "14ecbb9a0a365478114bacb8c58370ec825fda341e99fec6f4d4304414eb1f7c",
+      "aot": "e9594a3f53ab7d73ea2761a9b8c9f2a5f6d7ee8d0a66068353078c0250d15d47",
+      "jit": "301e2f3a97576062808b49ed46d40975fb3310acb786c4dfa7813faff6083e30"
     }
   },
   "upstream": {
@@ -51,9 +51,12 @@
         "usage": "ObjectRegistry slot storage, CodeWriter, ExtensionMethodUtil, ParamsArrayUtil, demand-binding design"
       },
       "plugins": {
-        "x86_64/xlua.dll": "d46f3c1a1f59714b3c040a466a14bf7c77b914b751db1f6c14f0001b952040f4",
+        "x86_64/xlua.dll": "14ecbb9a0a365478114bacb8c58370ec825fda341e99fec6f4d4304414eb1f7c",
         "Android/libs/arm64-v8a/libxlua.so": "20efba03a1f524385e1aa1306bead2edc384a308ace512fa9bf5a05f355724a0",
-        "Android/libs/x86_64/libxlua.so": "585ff24c368fd1473f57e1a9c30393fc984496e35d904485404664043a85a8a5"
+        "Android/libs/x86_64/libxlua.so": "585ff24c368fd1473f57e1a9c30393fc984496e35d904485404664043a85a8a5",
+        "iOS/libxlua.a": "7bbb4040b5612e94851140ae2402d3be6985b057563d4ff87114cc306c0c7e7d",
+        "macOS/xlua.bundle": "a4efd2196ed697a222732448fcd2bb145059b7ec1583fae886ea8d17447cfc51",
+        "Linux/x86_64/libxlua.so": "34efa6b1a34a6220680f5c92dbbdfe0b2d45ec0c4b7e325d117c07c9838becf0"
       }
     },
     "E1": {
@@ -72,9 +75,12 @@
         "zluavmRepo": "https://github.com/killop/zxlua.git"
       },
       "plugins": {
-        "x86_64/xlua.dll": "6381001cf0f892e7e2e98ca5d8a81b46af00c00f0cef2a3b6f96fcad0deec8d6",
+        "x86_64/xlua.dll": "e9594a3f53ab7d73ea2761a9b8c9f2a5f6d7ee8d0a66068353078c0250d15d47",
         "Android/libs/arm64-v8a/libxlua.so": "fd32341732b96ee0189ed770c1c1c673cb07faa14bebaa9c870f9fcd8da7205c",
-        "Android/libs/x86_64/libxlua.so": "bc39fffc805491acc944ad2b45d50a487302eb508da29d05a45a774b57e7c948"
+        "Android/libs/x86_64/libxlua.so": "bc39fffc805491acc944ad2b45d50a487302eb508da29d05a45a774b57e7c948",
+        "iOS/libxlua.a": "6677e4058af83104d9222fdffb378f24d9d46d3a7d97e7e0bebc9f5d551812d0",
+        "macOS/xlua.bundle": "4258edc9dba8334fcce087d2b1d4285c7ff63dbc0d960437b8eee5e5dc25ce93",
+        "Linux/x86_64/libxlua.so": "b7117293858ff8fe9c3c6303763ee7ae4b0ae176f5a118e3c916abbb5ed581af"
       }
     },
     "E2": {
@@ -93,9 +99,11 @@
         "zluavmRepo": "https://github.com/killop/zxlua.git"
       },
       "plugins": {
-        "x86_64/xlua.dll": "a32d886afe741a1fc326d0a6f68a4acc9d8367162c02883d06d2ed85f5a4f22c",
+        "x86_64/xlua.dll": "301e2f3a97576062808b49ed46d40975fb3310acb786c4dfa7813faff6083e30",
         "Android/libs/arm64-v8a/libxlua.so": "f4856df5000a7160e5284cb7517e148aadeafdc0f2155f6b3ad42dac55c2f46f",
-        "Android/libs/x86_64/libxlua.so": "7aa0522d83d79ec26a8d59679e701507e8b08f19b456a695c68d12adea001f45"
+        "Android/libs/x86_64/libxlua.so": "7aa0522d83d79ec26a8d59679e701507e8b08f19b456a695c68d12adea001f45",
+        "macOS/xlua.bundle": "93b7e2c92bfd4d52700da870a14fcd608f2d08557bc89e24efbbc93b53b433f0",
+        "Linux/x86_64/libxlua.so": "0fb079f48fc819b28cc7302690c0be7a3e6e1de004e5e988e750be48769d15bb"
       }
     }
   }
