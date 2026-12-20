@@ -112,6 +112,7 @@ enum GuardKind : uint8_t {
   JG_UPVAL_I64 = 16,       /* cl->upvals[uvIdx]->v is LUA_TNUMINT -> load into vreg */
   JG_UPVAL_F64 = 17,       /* cl->upvals[uvIdx]->v is LUA_TNUMFLT -> load into vreg */
   JG_UPVAL_BOOL = 18,      /* cl->upvals[uvIdx]->v is LUA_TBOOLEAN -> load into vreg */
+  JG_REG_LCF = 19,         /* base[luaReg] is LUA_TLCF && fvalue == ptrA */
 };
 
 struct EntryGuard {
@@ -215,6 +216,16 @@ enum IROpKind : uint8_t {
   JOP_CMP_I64_JMP,         /* compare srcA vs srcB/immI64 (CmpKind in u32B) -> jump to u32A */
   JOP_CMP_F64_JMP,         /* IEEE-754 NaN-exact compare srcA vs srcB/immF64 (CmpKind in u32B) -> jump to u32A */
   JOP_TEST_NZ_JMP,         /* test GPR srcA (bool/opt_table): jump to u32A if (u32B ? !=0 : ==0) */
+
+  /* Phase 3C: Builtin math hardware intrinsics (0 CallInfo, pure leaf). */
+  JOP_MATH_SQRT_F64,       /* dst(f64) = sqrt(srcA) */
+  JOP_MATH_ABS_I64,        /* dst(i64) = abs(srcA) */
+  JOP_MATH_ABS_F64,        /* dst(f64) = fabs(srcA) */
+  JOP_MATH_FLOOR_F64_I64,  /* dst(i64) = (int64)floor(srcA), deopt if out of int53/NaN */
+  JOP_MATH_MIN_I64,        /* dst(i64) = min(srcA, srcB/immI64) */
+  JOP_MATH_MAX_I64,        /* dst(i64) = max(srcA, srcB/immI64) */
+  JOP_MATH_MIN_F64,        /* dst(f64) = min(srcA, srcB/immF64) */
+  JOP_MATH_MAX_F64,        /* dst(f64) = max(srcA, srcB/immF64) */
 };
 
 enum ExitStatus { ResumeLua = 1, RaiseException = 2, ResumeAfterCall = 3, ResumeQuiet = 4 };

@@ -262,6 +262,13 @@ public:
   void subsd (uint8_t dst, uint8_t src) { b1(0xF2); rex(false, dst, 0, src); b2(0x0F, 0x5C); modrmRR(dst, src); }
   void mulsd (uint8_t dst, uint8_t src) { b1(0xF2); rex(false, dst, 0, src); b2(0x0F, 0x59); modrmRR(dst, src); }
   void divsd (uint8_t dst, uint8_t src) { b1(0xF2); rex(false, dst, 0, src); b2(0x0F, 0x5E); modrmRR(dst, src); }
+  void sqrtsd (uint8_t dst, uint8_t src){ b1(0xF2); rex(false, dst, 0, src); b2(0x0F, 0x51); modrmRR(dst, src); }
+  void minsd (uint8_t dst, uint8_t src) { b1(0xF2); rex(false, dst, 0, src); b2(0x0F, 0x5D); modrmRR(dst, src); }
+  void maxsd (uint8_t dst, uint8_t src) { b1(0xF2); rex(false, dst, 0, src); b2(0x0F, 0x5F); modrmRR(dst, src); }
+  void andpd (uint8_t dst, uint8_t src) { b1(0x66); rex(false, dst, 0, src); b2(0x0F, 0x54); modrmRR(dst, src); }
+  void cvttsd2si (Reg dst, uint8_t xmm) { b1(0xF2); rexW(dst, 0, xmm); b2(0x0F, 0x2C); modrmRR(dst, xmm); }
+  void cmovlRR (Reg dst, Reg src)       { rexW(dst, 0, src); b2(0x0F, 0x4C); modrmRR(dst, src); }
+  void cmovgRR (Reg dst, Reg src)       { rexW(dst, 0, src); b2(0x0F, 0x4F); modrmRR(dst, src); }
   void ucomisd (uint8_t a, uint8_t b)   { b1(0x66); rex(false, a, 0, b);   b2(0x0F, 0x2E); modrmRR(a, b); }
 
   void addps (uint8_t dst, uint8_t src) { rex(false, dst, 0, src); b2(0x0F, 0x58); modrmRR(dst, src); }
@@ -1024,6 +1031,15 @@ struct LoopEmitter {
         case JG_TABLE_SHAPE: {
           a.movImm64(RAX, (uint64_t)(uintptr_t)g.ptrA);
           a.cmpMem32Imm(RAX, kOffTblVer, (int32_t)g.u32A);
+          a.jcc(CC_NE, lblEntryFail);
+          break;
+        }
+        case JG_REG_LCF: {
+          int32_t off = (int32_t)g.luaRegOrUv * kSizeTv;
+          a.cmpMem32Imm(R11, off + kOffTvTt, LUA_TLCF);
+          a.jcc(CC_NE, lblEntryFail);
+          a.movImm64(RAX, (uint64_t)(uintptr_t)g.ptrA);
+          a.cmpMem64R(R11, off + kOffTvVal, RAX);
           a.jcc(CC_NE, lblEntryFail);
           break;
         }
@@ -1987,6 +2003,68 @@ struct LoopEmitter {
           LoadGpr(RAX, op.srcA);
           a.testRR(RAX, RAX);
           a.jcc(op.u32B ? CC_NE : CC_E, PcLbl((int32_t)op.u32A));
+          break;
+        }
+        case JOP_MATH_SQRT_F64: {
+          LoadF64(0, op.srcA);
+          a.sqrtsd(0, 0);
+          StoreF64(op.dst, 0);
+          break;
+        }
+        case JOP_MATH_ABS_I64: {
+          LoadGpr(RAX, op.srcA);
+          a.cqo();
+          a.xorRR(RAX, RDX);
+          a.subRR(RAX, RDX);
+          StoreGpr(op.dst, RAX);
+          break;
+        }
+        case JOP_MATH_ABS_F64: {
+          LoadF64(0, op.srcA);
+          a.movImm64(RAX, 0x7FFFFFFFFFFFFFFFull);
+          a.movqGprToXmm(1, RAX);
+          a.andpd(0, 1);
+          StoreF64(op.dst, 0);
+          break;
+        }
+        case JOP_MATH_FLOOR_F64_I64: {
+          Label &fail = MakeDeopt(op.GuardExit());
+          LoadF64(0, op.srcA);
+          a.cvttsd2si(RAX, 0);
+          a.movImm64(RCX, (uint64_t)INT64_MIN);
+          a.cmpRR(RAX, RCX);
+          a.jcc(CC_E, fail); /* NaN or out of int64 range */
+          a.cvtsi2sd(1, RAX);
+          a.ucomisd(0, 1);
+          Label lblDone;
+          a.jcc(CC_AE, lblDone);
+          a.subImm32(RAX, 1);
+          a.bind(lblDone);
+          StoreGpr(op.dst, RAX);
+          break;
+        }
+        case JOP_MATH_MIN_I64:
+        case JOP_MATH_MAX_I64: {
+          LoadGpr(RAX, op.srcA);
+          if (op.srcB == kVRegImm) a.movImm64(RCX, (uint64_t)op.immI64);
+          else LoadGpr(RCX, op.srcB);
+          a.cmpRR(RCX, RAX);
+          if (op.op == JOP_MATH_MIN_I64) a.cmovlRR(RAX, RCX);
+          else a.cmovgRR(RAX, RCX);
+          StoreGpr(op.dst, RAX);
+          break;
+        }
+        case JOP_MATH_MIN_F64:
+        case JOP_MATH_MAX_F64: {
+          LoadF64(0, op.srcA);
+          if (op.srcB == kVRegImm) {
+            uint64_t bits = 0; memcpy(&bits, &op.immF64, 8);
+            a.movImm64(RAX, bits); a.movqGprToXmm(1, RAX);
+          }
+          else LoadF64(1, op.srcB);
+          if (op.op == JOP_MATH_MIN_F64) a.minsd(0, 1);
+          else a.maxsd(0, 1);
+          StoreF64(op.dst, 0);
           break;
         }
         case JOP_CMP_I64_JMP: {

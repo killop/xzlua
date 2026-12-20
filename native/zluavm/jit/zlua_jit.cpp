@@ -59,6 +59,18 @@ void xzlua_record_entry();
 #endif
 #endif
 
+extern "C" {
+typedef struct ZLuaMathFns {
+  lua_CFunction fn_floor;
+  lua_CFunction fn_ceil;
+  lua_CFunction fn_abs;
+  lua_CFunction fn_sqrt;
+  lua_CFunction fn_min;
+  lua_CFunction fn_max;
+} ZLuaMathFns;
+const ZLuaMathFns *zlua_math_fns (void);
+}
+
 namespace zlua_jit {
 
 /* =========================================================================
@@ -500,6 +512,7 @@ struct LoopBuilder {
   int      lastSideEffectPc;     /* last pc that wrote an outer reg or executed a side effect */
   int      lastDeoptPc;          /* last pc that can deopt mid-loop */
   int      failOp;               /* Lua OpCode (0..NUM_OPCODES-1) or 63=structural */
+  bool     permanentFail;        /* true if loop contains an opcode JIT can never compile */
   bool     hasAnyCall;
   bool     hasTableWrites;
   uint32_t pcMinUnmatDep[kMaxLoopBytecodes]; /* min originPc of any unmaterialized loop temp read at pc */
@@ -612,6 +625,7 @@ struct LoopBuilder {
       case JOP_LUA_ARR_GET:
       case JOP_LUA_SLOT_GET:
       case JOP_LUA_HINT_GET:
+      case JOP_MATH_FLOOR_F64_I64:
         return MayDeopt;
       case JOP_OBJ_SET_I64:
       case JOP_OBJ_SET_F32:
@@ -855,6 +869,26 @@ struct LoopBuilder {
       return true;
     }
     if (ttisfunction(tv)) {
+      if (ttislcf(tv)) {
+        const ZLuaMathFns *mf = zlua_math_fns();
+        lua_CFunction cf = fvalue(tv);
+        if (cf == mf->fn_floor || cf == mf->fn_abs || cf == mf->fn_sqrt ||
+            cf == mf->fn_min || cf == mf->fn_max) {
+          EntryGuard g{};
+          g.kind = JG_REG_LCF;
+          g.vreg = 0xFF;
+          g.luaRegOrUv = (uint8_t)r;
+          g.ptrA = (const void *)(uintptr_t)cf;
+          if (!AddGuard(g)) return false;
+          if (r < 32) funcRefMask |= (1u << r);
+          regs[r] = {};
+          regs[r].kind = RS_CONST_CCLOSURE;
+          regs[r].ptr = g.ptrA;
+          regs[r].fullTt = 1; /* tag: builtin LUA_TLCF */
+          regs[r].luaRegRef = (uint8_t)r;
+          return true;
+        }
+      }
       EntryGuard g{};
       g.kind = JG_REG_FUNC;
       // Only a registered xLua closure may be hoisted as a direct target.
@@ -1801,6 +1835,7 @@ struct LoopBuilder {
           break;
         }
         default:
+          permanentFail = true;
           return Fail(op);
       }
     }
@@ -2762,8 +2797,6 @@ struct LoopBuilder {
       }
 
       if (op == OP_CALL) {
-        if (ic->epoch != curEpoch || ic->kind == ZLUA_IC_EMPTY)
-          return Fail(op);
         int b = GETARG_B(inst);
         int nres = GETARG_C(inst) - 1;
         if (a + b > ir->maxLuaReg)
@@ -2773,6 +2806,78 @@ struct LoopBuilder {
             return Fail(op);
         }
         const RegAbs callee = regs[a];
+        /* Phase 3C: Builtin math LUA_TLCF hardware intrinsics (0 CallInfo, pure leaf). */
+        if (callee.kind == RS_CONST_CCLOSURE && callee.fullTt == 1 && nres == 1) {
+          const ZLuaMathFns *mf = zlua_math_fns();
+          lua_CFunction cf = (lua_CFunction)(uintptr_t)callee.ptr;
+          IROp iop{};
+          iop.dst = (uint8_t)a;
+          iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+          ValType outType = JV_NONE;
+          if (cf == mf->fn_sqrt && b == 2) {
+            const RegAbs &arg = regs[a + 1];
+            if (!NumberReg(arg, JV_F64, iop.luaPc, iop.srcA)) return Fail(op);
+            iop.op = JOP_MATH_SQRT_F64;
+            outType = JV_F64;
+          }
+          else if (cf == mf->fn_abs && b == 2) {
+            const RegAbs &arg = regs[a + 1];
+            if (arg.valType == JV_I64) {
+              if (!NumberReg(arg, JV_I64, iop.luaPc, iop.srcA)) return Fail(op);
+              iop.op = JOP_MATH_ABS_I64;
+              outType = JV_I64;
+            }
+            else if (arg.valType == JV_F64) {
+              if (!NumberReg(arg, JV_F64, iop.luaPc, iop.srcA)) return Fail(op);
+              iop.op = JOP_MATH_ABS_F64;
+              outType = JV_F64;
+            }
+            else return Fail(op);
+          }
+          else if (cf == mf->fn_floor && b == 2) {
+            const RegAbs &arg = regs[a + 1];
+            if (arg.valType == JV_I64) {
+              if (!NumberReg(arg, JV_I64, iop.luaPc, iop.srcA)) return Fail(op);
+              iop.op = JOP_MOVE_I64;
+              outType = JV_I64;
+            }
+            else if (arg.valType == JV_F64) {
+              if (!IsRegMaterializedForDeopt(a + 1)) return Fail(op);
+              if (!NumberReg(arg, JV_F64, iop.luaPc, iop.srcA)) return Fail(op);
+              iop.op = JOP_MATH_FLOOR_F64_I64;
+              outType = JV_I64;
+            }
+            else return Fail(op);
+          }
+          else if ((cf == mf->fn_min || cf == mf->fn_max) && b == 3) {
+            const RegAbs &a0 = regs[a + 1], &a1 = regs[a + 2];
+            if (a0.valType == JV_I64 && a1.valType == JV_I64) {
+              if (!NumberReg(a0, JV_I64, iop.luaPc, iop.srcA)) return Fail(op);
+              if (a1.kind == RS_IMM_I64) { iop.srcB = kVRegImm; iop.immI64 = a1.immI64; }
+              else if (!NumberReg(a1, JV_I64, iop.luaPc, iop.srcB)) return Fail(op);
+              iop.op = (cf == mf->fn_min) ? JOP_MATH_MIN_I64 : JOP_MATH_MAX_I64;
+              outType = JV_I64;
+            }
+            else if (a0.valType == JV_F64 && a1.valType == JV_F64) {
+              if (!NumberReg(a0, JV_F64, iop.luaPc, iop.srcA)) return Fail(op);
+              if (a1.kind == RS_IMM_F64) { iop.srcB = kVRegImm; iop.immF64 = a1.immF64; }
+              else if (!NumberReg(a1, JV_F64, iop.luaPc, iop.srcB)) return Fail(op);
+              iop.op = (cf == mf->fn_min) ? JOP_MATH_MIN_F64 : JOP_MATH_MAX_F64;
+              outType = JV_F64;
+            }
+            else return Fail(op);
+          }
+          else return Fail(op);
+          if (!CheckAndSetVRegType(a, outType) || !AddOp(iop)) return Fail(op);
+          regs[a] = {};
+          regs[a].kind = RS_VREG;
+          regs[a].valType = outType;
+          regs[a].vreg = (uint8_t)a;
+          regs[a].originPc = (uint32_t)pc;
+          continue;
+        }
+        if (ic->epoch != curEpoch || ic->kind == ZLUA_IC_EMPTY)
+          return Fail(op);
         uint32_t restartPc = ((int)callee.originPc >= loopStartPc && (int)callee.originPc <= pc) ? callee.originPc : (uint32_t)pc;
         if (hasBranch) {
           for (int p2 = (int)restartPc + 1; p2 <= pc; ++p2) {
@@ -3158,8 +3263,10 @@ static CompiledLoopMeta *CompileLoop (lua_State *L, CallInfo *ci, LClosure *cl, 
   builder.icTab = p->zlua_ic;
   builder.ir = &ir;
   if (!builder.Build(start, pc, base, kind)) {
-    /* Reconsider unsupported type feedback only after invalidation. */
+    /* Reconsider unsupported type feedback only after invalidation.
+    ** Structural/unsupported-opcode failures are permanent for this Proto. */
     slot.kind = ZLUA_IC_FORLOOP_FAILED;
+    slot.flags = builder.permanentFail ? 1u : 0u;
     slot.epoch = g->zlua_ic_epoch;
     SyncLoops(p, true, g->zlua_ic_epoch);
     CodePool *pool = EnsureCodePool(g);
@@ -3252,7 +3359,7 @@ static int ExecOrCompileLoopImpl (lua_State *L, CallInfo *ci, LClosure *cl, int 
     }
   }
   else {
-    if (slot.kind == ZLUA_IC_FORLOOP_FAILED && slot.epoch != g->zlua_ic_epoch) {
+    if (slot.kind == ZLUA_IC_FORLOOP_FAILED && !(slot.flags & 1u) && slot.epoch != g->zlua_ic_epoch) {
       slot = {};
       SyncLoops(p);
     }

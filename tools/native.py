@@ -319,7 +319,24 @@ def zluavm_dispatch(vm):
     vm = replace_once(
         vm,
         'if (ZLUA_VM_LIKELY(ic->epoch == curEpoch && zlua_ic_try_get(L, ic, rb, rc, ra))) {',
-        'if (ZLUA_VM_LIKELY(!L->hookmask && ic->epoch == curEpoch && zlua_ic_try_get(L, ic, rb, rc, ra))) {',
+        'if (ZLUA_VM_LIKELY(!L->hookmask && ic->epoch == curEpoch)) {\n'
+        '            if (ic->kind == ZLUA_IC_LUA_TABLE_SLOT && ttistable(rb) &&\n'
+        '                ic->ptrA == hvalue(rb) && ic->u32A == hvalue(rb)->zlua_shape_ver) {\n'
+        '              const TValue *sv = (const TValue *)ic->ptrB;\n'
+        '              if (ZLUA_VM_LIKELY(!ttisnil(sv))) { setobj2s(L, ra, sv); goto xz_read; }\n'
+        '            }\n'
+        '            else if (ic->kind == ZLUA_IC_LUA_TABLE_HINT && ttistable(rb)) {\n'
+        '              const Table *h = hvalue(rb);\n'
+        '              if (ZLUA_VM_LIKELY(!(h->zlua_ic_cached & ZLUA_WATCH_COMPACT_HASH))) {\n'
+        '                const Node *n = &h->node[ic->u32A & ((1u << h->lsizenode) - 1u)];\n'
+        '                if (ZLUA_VM_LIKELY(ttisshrstring(gkey(n)) && tsvalue(gkey(n)) == (const TString *)ic->ptrE && !ttisnil(gval(n)))) {\n'
+        '                  setobj2s(L, ra, gval(n));\n'
+        '                  goto xz_read;\n'
+        '                }\n'
+        '              }\n'
+        '            }\n'
+        '          }\n'
+        '          if (ZLUA_VM_LIKELY(!L->hookmask && ic->epoch == curEpoch && zlua_ic_try_get(L, ic, rb, rc, ra))) {',
     )
     vm = replace_once(
         vm,
@@ -1087,7 +1104,7 @@ def zluavm_dispatch(vm):
         '              const int forPc = (int)((ci->u.l.savedpc - GETARG_sBx(i)) - fp->code - 1);\n'
         '              ZLuaICSlot *forIc = &icTable[forPc];\n'
         '              if (ZLUA_VM_UNLIKELY(forIc->kind == ZLUA_IC_FORLOOP_COMPILED ||\n'
-        '                                   (forIc->kind == ZLUA_IC_FORLOOP_FAILED &&\n'
+        '                                   (forIc->kind == ZLUA_IC_FORLOOP_FAILED && !(forIc->flags & 1u) &&\n'
         '                                    forIc->epoch != G(L)->zlua_ic_epoch) ||\n'
         '                                   (forIc->kind == ZLUA_IC_EMPTY && !G(L)->zlua_in_jit_loop &&\n'
         '                                    ++forIc->u32A >= ZLUA_JIT_HOT_THRESHOLD))) {\n'
@@ -1120,7 +1137,7 @@ def zluavm_dispatch(vm):
         '              const int forPc = (int)((ci->u.l.savedpc - GETARG_sBx(i)) - fp->code - 1);\n'
         '              ZLuaICSlot *forIc = &icTable[forPc];\n'
         '              if (ZLUA_VM_UNLIKELY(forIc->kind == ZLUA_IC_FORLOOP_COMPILED ||\n'
-        '                                   (forIc->kind == ZLUA_IC_FORLOOP_FAILED &&\n'
+        '                                   (forIc->kind == ZLUA_IC_FORLOOP_FAILED && !(forIc->flags & 1u) &&\n'
         '                                    forIc->epoch != G(L)->zlua_ic_epoch) ||\n'
         '                                   (forIc->kind == ZLUA_IC_EMPTY && !G(L)->zlua_in_jit_loop &&\n'
         '                                    ++forIc->u32A >= ZLUA_JIT_HOT_THRESHOLD))) {\n'
@@ -1163,7 +1180,7 @@ def zluavm_dispatch(vm):
         '            const int tforPc = (int)((ci->u.l.savedpc - GETARG_sBx(i)) - fp->code - 1);\n'
         '            ZLuaICSlot *forIc = &icTable[tforPc];\n'
         '            if (ZLUA_VM_UNLIKELY(forIc->kind == ZLUA_IC_FORLOOP_COMPILED ||\n'
-        '                                 (forIc->kind == ZLUA_IC_FORLOOP_FAILED &&\n'
+        '                                 (forIc->kind == ZLUA_IC_FORLOOP_FAILED && !(forIc->flags & 1u) &&\n'
         '                                  forIc->epoch != G(L)->zlua_ic_epoch) ||\n'
         '                                 (forIc->kind == ZLUA_IC_EMPTY && !G(L)->zlua_in_jit_loop &&\n'
         '                                  ++forIc->u32A >= ZLUA_JIT_HOT_THRESHOLD))) {\n'

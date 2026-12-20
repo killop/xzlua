@@ -387,6 +387,12 @@ public:
   void fsubD (uint8_t dd, uint8_t dn, uint8_t dm) { emit(0x1E603800u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5) | dd); }
   void fmulD (uint8_t dd, uint8_t dn, uint8_t dm) { emit(0x1E600800u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5) | dd); }
   void fdivD (uint8_t dd, uint8_t dn, uint8_t dm) { emit(0x1E601800u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5) | dd); }
+  void fsqrtD (uint8_t dd, uint8_t dn) { emit(0x1E61C000u | ((uint32_t)dn << 5) | dd); }
+  void fabsD (uint8_t dd, uint8_t dn) { emit(0x1E60C000u | ((uint32_t)dn << 5) | dd); }
+  void fcvtmsX (Reg rd, uint8_t dn) { emit(0x9E700000u | ((uint32_t)dn << 5) | rd); }
+  void fminnmD (uint8_t dd, uint8_t dn, uint8_t dm) { emit(0x1E607800u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5) | dd); }
+  void fmaxnmD (uint8_t dd, uint8_t dn, uint8_t dm) { emit(0x1E606800u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5) | dd); }
+  void csel (Reg rd, Reg rn, Reg rm, Cond c) { emit(0x9A800000u | ((uint32_t)rm << 16) | ((uint32_t)c << 12) | ((uint32_t)rn << 5) | rd); }
   void fcmpD (uint8_t dn, uint8_t dm)             { emit(0x1E602000u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5)); }
   void fcmpZeroD (uint8_t dn)                     { emit(0x1E602008u | ((uint32_t)dn << 5)); }
 
@@ -1153,6 +1159,18 @@ struct LoopEmitter {
           a.ldrW(X9, X11, kOffTblVer);
           a.movImm32(X12, (int32_t)g.u32A);
           a.cmpW(X9, X12);
+          a.bcond(COND_NE, lblEntryFail);
+          break;
+        }
+        case JG_REG_LCF: {
+          int32_t off = (int32_t)g.luaRegOrUv * kSizeTv;
+          a.ldrW(X9, X15, off + kOffTvTt);
+          a.movImm32(X10, LUA_TLCF);
+          a.cmpW(X9, X10);
+          a.bcond(COND_NE, lblEntryFail);
+          a.ldrX(X9, X15, off + kOffTvVal);
+          a.movImm64(X10, (uint64_t)(uintptr_t)g.ptrA);
+          a.cmp(X9, X10);
           a.bcond(COND_NE, lblEntryFail);
           break;
         }
@@ -1929,6 +1947,64 @@ struct LoopEmitter {
           LoadGpr(X9, op.srcA);
           if (op.u32B) a.cbnz(X9, PcLbl((int32_t)op.u32A));
           else a.cbz(X9, PcLbl((int32_t)op.u32A));
+          break;
+        }
+        case JOP_MATH_SQRT_F64: {
+          LoadF64(0, op.srcA);
+          a.fsqrtD(0, 0);
+          StoreF64(op.dst, 0);
+          break;
+        }
+        case JOP_MATH_ABS_I64: {
+          LoadGpr(X9, op.srcA);
+          a.neg(X10, X9);
+          a.cmp(X9, XZR);
+          a.csel(X9, X10, X9, COND_LT);
+          StoreGpr(op.dst, X9);
+          break;
+        }
+        case JOP_MATH_ABS_F64: {
+          LoadF64(0, op.srcA);
+          a.fabsD(0, 0);
+          StoreF64(op.dst, 0);
+          break;
+        }
+        case JOP_MATH_FLOOR_F64_I64: {
+          Label &fail = MakeDeopt(op.GuardExit());
+          LoadF64(0, op.srcA);
+          a.fcmpD(0, 0);
+          a.bcond(COND_NE, fail); /* NaN */
+          a.fcvtmsX(X9, 0);
+          a.movImm64(X10, (uint64_t)INT64_MIN);
+          a.cmp(X9, X10);
+          a.bcond(COND_EQ, fail);
+          a.movImm64(X10, (uint64_t)INT64_MAX);
+          a.cmp(X9, X10);
+          a.bcond(COND_EQ, fail);
+          StoreGpr(op.dst, X9);
+          break;
+        }
+        case JOP_MATH_MIN_I64:
+        case JOP_MATH_MAX_I64: {
+          LoadGpr(X9, op.srcA);
+          if (op.srcB == kVRegImm) a.movImm64(X10, (uint64_t)op.immI64);
+          else LoadGpr(X10, op.srcB);
+          a.cmp(X10, X9);
+          a.csel(X9, X10, X9, (op.op == JOP_MATH_MIN_I64) ? COND_LT : COND_GT);
+          StoreGpr(op.dst, X9);
+          break;
+        }
+        case JOP_MATH_MIN_F64:
+        case JOP_MATH_MAX_F64: {
+          LoadF64(0, op.srcA);
+          if (op.srcB == kVRegImm) {
+            uint64_t bits = 0; memcpy(&bits, &op.immF64, 8);
+            a.movImm64(X9, bits); a.fmovXToD(1, X9);
+          }
+          else LoadF64(1, op.srcB);
+          if (op.op == JOP_MATH_MIN_F64) a.fminnmD(0, 0, 1);
+          else a.fmaxnmD(0, 0, 1);
+          StoreF64(op.dst, 0);
           break;
         }
         case JOP_CMP_I64_JMP: {
