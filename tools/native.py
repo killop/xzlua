@@ -1589,6 +1589,78 @@ def zluavm_dispatch(vm):
         '              zlua_record_slot_hint(cl->p, (size_t)(ci->u.l.savedpc - codeStart - 1), h, slot);\n'
         '            }',
     )
+    # Luau AOT: 1-byte compact slot-hint fast paths for OP_GETTABUP and OP_SETTABLE
+    # (0 extra memory, 0 64B IC churn; OP_SETTABLE strictly requires !ttisnil(gval(n)) for #45).
+    vm = replace_once(
+        vm,
+        '      vmcase(OP_GETTABUP) {\n'
+        '        TValue *upval = cl->upvals[GETARG_B(i)]->v;\n'
+        '        TValue *rc = RKC(i);\n'
+        '#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE\n'
+        '        if (ZLUA_VM_UNLIKELY(icTable == NULL)) {',
+        '      vmcase(OP_GETTABUP) {\n'
+        '        TValue *upval = cl->upvals[GETARG_B(i)]->v;\n'
+        '        TValue *rc = RKC(i);\n'
+        '#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE\n'
+        '        if (ZLUA_VM_LIKELY(ttistable(upval) && ISK(GETARG_C(i)) && !L->hookmask)) {\n'
+        '          lu_byte *sh = cl->p->zlua_slot_hint;\n'
+        '          if (ZLUA_VM_LIKELY(sh != NULL)) {\n'
+        '            lu_byte hint = sh[(size_t)(ci->u.l.savedpc - codeStart - 1)];\n'
+        '            if (ZLUA_VM_LIKELY(hint != 0u)) {\n'
+        '              const Table *h = hvalue(upval);\n'
+        '              if (ZLUA_VM_LIKELY(h->zlua_mt_kind == 0 && !(h->zlua_ic_cached & ZLUA_WATCH_COMPACT_HASH) && ttisshrstring(rc))) {\n'
+        '                const Node *n = &h->node[((uint32_t)(hint - 1u)) & ((1u << h->lsizenode) - 1u)];\n'
+        '                if (ZLUA_VM_LIKELY(ttisshrstring(gkey(n)) && tsvalue(gkey(n)) == tsvalue(rc) && !ttisnil(gval(n)))) {\n'
+        '                  setobj2s(L, ra, gval(n));\n'
+        '                  vmbreak;\n'
+        '                }\n'
+        '              }\n'
+        '            }\n'
+        '            if (ZLUA_VM_UNLIKELY(icTable == NULL && ttisshrstring(rc))) {\n'
+        '              Table *h = hvalue(upval);\n'
+        '              if (h->zlua_mt_kind == 0 && h->metatable == NULL) {\n'
+        '                const TValue *slot = luaH_getshortstr(h, tsvalue(rc));\n'
+        '                if (!ttisnil(slot)) {\n'
+        '                  setobj2s(L, ra, slot);\n'
+        '                  zlua_record_slot_hint(cl->p, (size_t)(ci->u.l.savedpc - codeStart - 1), h, slot);\n'
+        '                  vmbreak;\n'
+        '                }\n'
+        '              }\n'
+        '            }\n'
+        '          }\n'
+        '        }\n'
+        '        if (ZLUA_VM_UNLIKELY(icTable == NULL)) {',
+    )
+    vm = replace_once(
+        vm,
+        '        if (ZLUA_VM_LIKELY(ttistable(ra))) {\n'
+        '          Table *h = hvalue(ra);\n'
+        '          if (ZLUA_VM_LIKELY(ttisinteger(rb) && !zlua_table_watches_mutation(h))) {',
+        '        if (ZLUA_VM_LIKELY(ttistable(ra))) {\n'
+        '          Table *h = hvalue(ra);\n'
+        '          if (ZLUA_VM_LIKELY(ISK(GETARG_B(i)) && ttisshrstring(rb) && !L->hookmask && !zlua_table_watches_mutation(h))) {\n'
+        '            lu_byte *sh = cl->p->zlua_slot_hint;\n'
+        '            if (ZLUA_VM_LIKELY(sh != NULL && !(h->zlua_ic_cached & ZLUA_WATCH_COMPACT_HASH))) {\n'
+        '              lu_byte hint = sh[(size_t)(ci->u.l.savedpc - codeStart - 1)];\n'
+        '              if (ZLUA_VM_LIKELY(hint != 0u)) {\n'
+        '                Node *n = &h->node[((uint32_t)(hint - 1u)) & ((1u << h->lsizenode) - 1u)];\n'
+        '                if (ZLUA_VM_LIKELY(ttisshrstring(gkey(n)) && tsvalue(gkey(n)) == tsvalue(rb) && !ttisnil(gval(n)))) {\n'
+        '                  setobj2t(L, gval(n), rc);\n'
+        '                  luaC_barrierback(L, h, rc);\n'
+        '                  vmbreak;\n'
+        '                }\n'
+        '              }\n'
+        '              const TValue *slot = luaH_getshortstr(h, tsvalue(rb));\n'
+        '              if (!ttisnil(slot)) {\n'
+        '                setobj2t(L, (TValue *)slot, rc);\n'
+        '                luaC_barrierback(L, h, rc);\n'
+        '                zlua_record_slot_hint(cl->p, (size_t)(ci->u.l.savedpc - codeStart - 1), h, slot);\n'
+        '                vmbreak;\n'
+        '              }\n'
+        '            }\n'
+        '          }\n'
+        '          if (ZLUA_VM_LIKELY(ttisinteger(rb) && !zlua_table_watches_mutation(h))) {',
+    )
     return vm
 
 
