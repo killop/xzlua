@@ -579,13 +579,13 @@
 +
 +        private volatile bool disposed = false;
 +
-+        public void DetachEvents()
++        public void DetachEvents(bool retryIndeterminate = true)
 +        {
 +#if THREAD_SAFE || HOTFIX_ENABLE
 +            lock (luaEnvLock)
 +            {
 +#endif
-+                if (!disposed && translator != null) translator.Events.DetachAll();
++                if (!disposed && translator != null) translator.Events.DetachAll(retryIndeterminate);
 +#if THREAD_SAFE || HOTFIX_ENABLE
 +            }
 +#endif
@@ -721,7 +721,7 @@
 +
 +                if (clearDelegateBridges)
 +                {
-+                    DetachEvents();
++                    DetachEvents(false);
 +                    translator.ClearDelegateBridges();
 +                }
  
@@ -730,7 +730,7 @@
                      throw new InvalidOperationException("try to dispose a LuaEnv with C# callback!");
                  }
                  
-+                DetachEvents();
++                DetachEvents(false);
 +                translator.ReleaseText(L);
                  ObjectTranslatorPool.Instance.Remove(L);
  

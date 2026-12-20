@@ -502,3 +502,28 @@ LUAMOD_API int luaopen_base (lua_State *L) {
   return 1;
 }
 
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+typedef struct ZLuaBaseFns {
+  lua_CFunction fn_type;
+  lua_CFunction fn_rawget;
+  lua_CFunction fn_pairs;
+  lua_CFunction fn_ipairs;
+  lua_CFunction fn_getmetatable;
+  lua_CFunction fn_next;
+  lua_CFunction fn_ipairsaux;
+} ZLuaBaseFns;
+
+extern "C" const ZLuaBaseFns *zlua_base_fns (void) {
+  static const ZLuaBaseFns fns = {
+    luaB_type,
+    luaB_rawget,
+    luaB_pairs,
+    luaB_ipairs,
+    luaB_getmetatable,
+    luaB_next,
+    ipairsaux,
+  };
+  return &fns;
+}
+#endif
+

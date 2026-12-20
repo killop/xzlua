@@ -3601,8 +3601,32 @@ static void suite16_memory_and_vm_0228(int expectInline) {
             "if js.enabled then assert(js.compiled_loops >= 5 and js.entries >= 5) end\n"
             "-- #36: memory_stats SwapHeap page-hook fields\n"
             "local ms36 = xlua.memory_stats()\n"
-            "assert(type(ms36.page_hook_active) == 'boolean' and type(ms36.large_page_count) == 'number' and type(ms36.large_page_bytes) == 'number')\n") == 0,
-            "16h #29/#36 memory_stats, #32/#33 JIT 3A+3B & #35 OP_NEWTABLE failed!");
+            "assert(type(ms36.page_hook_active) == 'boolean' and type(ms36.large_page_count) == 'number' and type(ms36.large_page_bytes) == 'number')\n"
+            "-- #37-1 / #38 / #41: OP_TFORCALL (pairs/ipairs), OP_CALL fast builtins (type/rawget/pairs/ipairs/getmetatable), inline Lua call/return\n"
+            "local t37 = { 10, 20, 30, a = 1, b = 2 }\n"
+            "local ipSum, ipCnt = 0, 0\n"
+            "for k, v in ipairs(t37) do ipSum = ipSum + k * v; ipCnt = ipCnt + 1 end\n"
+            "assert(ipCnt == 3 and ipSum == 140)\n"
+            "local pSum, pCnt = 0, 0\n"
+            "for k, v in pairs(t37) do pSum = pSum + v; pCnt = pCnt + 1 end\n"
+            "assert(pCnt == 5 and pSum == 63)\n"
+            "local mtP = setmetatable({ x = 9 }, { __pairs = function(t) return next, { z = 77 }, nil end, __metatable = 'locked' })\n"
+            "local mpSum = 0\n"
+            "for k, v in pairs(mtP) do mpSum = mpSum + v end\n"
+            "assert(mpSum == 77 and getmetatable(mtP) == 'locked' and getmetatable(t37) == nil)\n"
+            "assert(type(t37) == 'table' and type(1) == 'number' and type('hi') == 'string' and type(nil) == 'nil' and type(true) == 'boolean')\n"
+            "local t38a, t38b = type(1)\n"
+            "assert(t38a == 'number' and t38b == nil)\n"
+            "assert(rawget(t37, 'a') == 1 and rawget(t37, 'missing') == nil)\n"
+            "local function f41_one(a, b) return (a or 0) + (b or 5) end\n"
+            "local function f41_void(t) t.v = t.v + 1 end\n"
+            "local box41 = { v = 0 }\n"
+            "for i = 1, 200 do\n"
+            "  assert(f41_one(i) == i + 5 and f41_one(i, 2) == i + 2 and f41_one(i, 2, 99) == i + 2)\n"
+            "  f41_void(box41)\n"
+            "end\n"
+            "assert(box41.v == 200)\n") == 0,
+            "16h #29/#36 memory_stats, #32/#33 JIT 3A+3B, #35 OP_NEWTABLE & #37/#38/#41 fast call/iter failed!");
         env.destroy();
     }
 

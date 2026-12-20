@@ -146,7 +146,7 @@ namespace Rev19
             remove
             {
                 ++RemoveCalls;
-                throw new InvalidOperationException("opaque-fail");
+                if (opaque.Count > 0) throw new InvalidOperationException("opaque-fail");
             }
         }
         public void ClearManual() => opaque.Clear();

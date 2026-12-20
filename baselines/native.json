@@ -272,7 +272,7 @@
         "lbaselib.cpp": {
           "origin": "ZLua~/zlua-vm/lbaselib.cpp",
           "original": "82859824326ca8e74dcabcca73003c18cde1cad3109c143a980fd7dbf4c56d68",
-          "local": "7ea919a3f9584210f79679ab01a9fe8987fc66c647970367c3432d36adf14304",
+          "local": "740af2504761e931ecb137580ea1d4c53647c736ee9cf17e89813211e0efde18",
           "role": "verbatim"
         },
         "lbitlib.cpp": {
@@ -332,7 +332,7 @@
         "ldo.cpp": {
           "origin": "ZLua~/zlua-vm/ldo.cpp",
           "original": "ee1a9439a6516ce1077123b6211ec5a0937c7415b7bd1cd135c76db249e7e9dc",
-          "local": "bdcd765fa28c4cf357c5a4d208e6472b4893fabe34ae3b3527df8c55844c73df",
+          "local": "b53dff3594d322a7504026cd99f65e69d1b9692773e246b1f323780ab0d3c9e0",
           "role": "adapted"
         },
         "ldo.h": {
@@ -410,7 +410,7 @@
         "lmathlib.cpp": {
           "origin": "ZLua~/zlua-vm/lmathlib.cpp",
           "original": "40c2a16f918d640829042e5b1df5e2ffa20c5efe6bc2aa743b3cca9413f62d70",
-          "local": "40c2a16f918d640829042e5b1df5e2ffa20c5efe6bc2aa743b3cca9413f62d70",
+          "local": "16109d691979b55c6840f828ede4b3ad09c8944c588f1af24bee5ff15c00792b",
           "role": "verbatim"
         },
         "lmem.cpp": {
@@ -512,13 +512,13 @@
         "ltable.cpp": {
           "origin": "ZLua~/zlua-vm/ltable.cpp",
           "original": "411986fc21775b94fbf6971d10507fba596026792ecdc0e87124562ad146649e",
-          "local": "8f5e07ad5b1a7db13be26431248420e95b42d0712fd859e9fd8c4e3cc51c358b",
+          "local": "8a3f550df2e9c9983c58e6f23bae974c2b07f4d24b39111c0b993c127f74e3fa",
           "role": "adapted"
         },
         "ltable.h": {
           "origin": "ZLua~/zlua-vm/ltable.h",
           "original": "4b4a711a35a5e3e0ccc9f1a77b7fe1045b4e18bd0aa99be46a12c4bd45314bec",
-          "local": "0d4e90ac5c8df992eb703f16194085960a584e704f44f55ed17030e9f9296e9e",
+          "local": "845b7f58cff0fd3fee9b1fb306c150c7a6fcc9a9657c20b4b5ab7f0a29db8c51",
           "role": "adapted"
         },
         "ltablib.cpp": {

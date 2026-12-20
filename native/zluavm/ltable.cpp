@@ -624,6 +624,70 @@ void luaH_new_sized (lua_State *L, TValue *slot, unsigned int nasize,
 }
 
 
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+#if defined(_MSC_VER)
+__declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void luaH_clone_template (lua_State *L, TValue *slot, const Table *tmpl) {
+  Table *t = luaH_new(L);
+  sethvalue(L, slot, t);
+  const int size = sizenode(tmpl);
+  Node *nodes = luaM_newvector(L, size, Node);
+  memcpy(nodes, tmpl->node, (size_t)size * sizeof(Node));
+  t->node = nodes;
+  t->lsizenode = tmpl->lsizenode;
+  t->lastfree = nodes + (tmpl->lastfree - tmpl->node);
+}
+
+Table *luaH_build_template (lua_State *L, unsigned int nhsize, TString **keys, int nkeys) {
+  if (nkeys <= 0 || nkeys > 16 || nhsize == 0) return NULL;
+  /* Root templates in a private registry table (capped at 256 templates) so GC marks
+  ** both the template Table and its short-string keys and frees everything on lua_close. */
+  Table *reg = hvalue(&G(L)->l_registry);
+  TValue rk;
+  setpvalue(&rk, (void *)(uintptr_t)0x585A544Du); /* 'XZTM' private lightuserdata key */
+  const TValue *rslot = luaH_get(reg, &rk);
+  Table *pool = NULL;
+  if (ttistable(rslot)) {
+    pool = hvalue(rslot);
+    if (pool->sizearray >= 256u) return NULL;
+  }
+  else {
+    pool = luaH_new(L);
+    TValue pv;
+    sethvalue(L, &pv, pool);
+    TValue *dst = luaH_set(L, reg, &rk);
+    setobj2t(L, dst, &pv);
+    luaC_barrierback(L, reg, &pv);
+  }
+  Table *tmpl = luaH_new(L);
+  /* Anchor tmpl inside pool immediately so setnodevector/newkey OOM or GC stays 100% safe. */
+  lua_Integer nextSlot = (lua_Integer)pool->sizearray + 1;
+  TValue tv;
+  sethvalue(L, &tv, tmpl);
+  luaH_setint(L, pool, nextSlot, &tv);
+  luaC_barrierback(L, pool, &tv);
+  luaH_init_sized(L, tmpl, 0, nhsize);
+  for (int i = 0; i < nkeys; ++i) {
+    TValue kv;
+    setsvalue(L, &kv, keys[i]);
+    const TValue *existing = luaH_getshortstr(tmpl, keys[i]);
+    if (existing == luaO_nilobject) {
+      TValue *val = luaH_newkey(L, tmpl, &kv);
+      setbvalue(val, 1); /* temporary non-nil so subsequent keys see occupied slot */
+    }
+  }
+  /* Clear all values to nil while keeping the exact hash key & next-chain layout. */
+  const int size = sizenode(tmpl);
+  for (int i = 0; i < size; ++i)
+    setnilvalue(gval(gnode(tmpl, i)));
+  return tmpl;
+}
+#endif
+
+
 void luaH_free (lua_State *L, Table *t) {
 #if ZLUA_FAST_METATABLE
 #if defined(ZLUA_VM)

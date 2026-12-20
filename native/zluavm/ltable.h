@@ -112,6 +112,8 @@ LUAI_FUNC int luaH_next (lua_State *L, Table *t, StkId key);
 LUAI_FUNC lua_Unsigned luaH_getn (Table *t);
 #if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
 LUAI_FUNC void luaH_compact_frozen (lua_State *L, Table *t);
+LUAI_FUNC void luaH_clone_template (lua_State *L, TValue *slot, const Table *tmpl);
+LUAI_FUNC Table *luaH_build_template (lua_State *L, unsigned int nhsize, TString **keys, int nkeys);
 #endif
 
 

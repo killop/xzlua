@@ -898,6 +898,37 @@ namespace DiffOracle
         public static float VecDot(Vector3 a, Vector3 b) => a.x * b.x + a.y * b.y + a.z * b.z;
     }
 
+    // AE01: Custom event publisher with an opaque backing store (no delegate/list field visible
+    // to TryProbeCount -> returns Indeterminate when remove throws).
+    public class AE01OpaqueEventPub
+    {
+        private readonly Dictionary<int, Delegate> _opaque = new Dictionary<int, Delegate>();
+        private int _nextId;
+        public bool FailRemove = true;
+        public int RemoveCalls;
+        public int ListenerCount => _opaque.Count;
+        public event Action<int> Tick
+        {
+            add { if (value != null) _opaque[++_nextId] = value; }
+            remove
+            {
+                RemoveCalls++;
+                if (FailRemove) throw new InvalidOperationException("ae01-opaque-remove-fail");
+                int foundKey = -1;
+                foreach (var kv in _opaque)
+                {
+                    if (Equals(kv.Value, value)) { foundKey = kv.Key; break; }
+                }
+                if (foundKey >= 0) _opaque.Remove(foundKey);
+            }
+        }
+        public void Fire(int v)
+        {
+            foreach (var d in new List<Delegate>(_opaque.Values))
+                ((Action<int>)d)(v);
+        }
+    }
+
     public static class Program
     {
         [System.Runtime.InteropServices.DllImport("xlua", CallingConvention = System.Runtime.InteropServices.CallingConvention.Cdecl)]
@@ -2149,6 +2180,30 @@ namespace DiffOracle
                        Math.Abs(Convert.ToSingle(r34[6]) - 14f) < 1e-4f &&
                        Math.Abs(Convert.ToSingle(r34[7]) - 32f) < 1e-4f && !(bool)r34[8],
                     $"#34 CallFast expanded paths mismatch: {string.Join(",", r34)}");
+                // AE02: Instance CallFast with explicit same-type receiver, detached method proxy across
+                // two instances, wrong-type receiver rejection, and reentrant state mutation.
+                var inst34b = new CallFast34Inst { Flag = true };
+                env25.Global.Set("i34b", inst34b);
+                var ae02 = env25.DoString(@"
+                    local setFn = i34.SetFlag
+                    local strFn = i34.StrLen
+                    local sumFn = i34.Sum3
+                    setFn(i34, true)
+                    setFn(i34b, false)
+                    local a1, b1 = i34.Flag, i34b.Flag
+                    i34.SetFlag(i34b, true)
+                    local b2 = i34b.Flag
+                    local sl = strFn(i34b, 'abcdef')
+                    local sm = sumFn(i34b, 2.0, 3.0, 4.0)
+                    local bad1 = pcall(function() return setFn('wrong', true) end)
+                    local bad2 = pcall(function() return sumFn({}, 1, 2, 3) end)
+                    local bad3 = pcall(function() return strFn(123, 'hi') end)
+                    return a1, b1, b2, sl, sm, bad1, bad2, bad3
+                ");
+                Assert((bool)ae02[0] == true && (bool)ae02[1] == false && (bool)ae02[2] == true &&
+                       Convert.ToInt32(ae02[3]) == 6 && Math.Abs(Convert.ToSingle(ae02[4]) - 20f) < 1e-4f &&
+                       !(bool)ae02[5] && !(bool)ae02[6] && !(bool)ae02[7],
+                    $"AE02 instance CallFast receiver/proxy check failed: {string.Join(",", ae02)}");
                 // Dynamic RegisterCaster<bool> must rebind OneBool CallFast!
                 tr25.RegisterCaster<bool>((IntPtr L, int idx, out bool b) => { b = !LuaAPI.lua_toboolean(L, idx); });
                 env25.DoString("i34:SetFlag(false)");
@@ -2848,6 +2903,29 @@ namespace DiffOracle
                             $"AC03-direct(gc={withGcThrow}) lost outer business exception or order: {dAgg}");
                     }
 
+                    // AE01: Indeterminate event detach (opaque publisher + throwing remove) MUST retain
+                    // the subscription entry so a subsequent Dispose() can retry and detach cleanly!
+                    {
+                        var pubAE1 = new AE01OpaqueEventPub { FailRemove = true };
+                        var envAE1 = new LuaEnv();
+                        envAE1.Global.Set("pubAE1", pubAE1);
+                        envAE1.DoString("ae1_hits = 0; pubAE1:Tick('+', function(v) ae1_hits = ae1_hits + v end)");
+                        pubAE1.Fire(3);
+                        Assert(Convert.ToInt32(envAE1.Global.Get<int>("ae1_hits")) == 3, "AE01 initial event fire failed");
+                        Exception firstAE1 = null;
+                        try { envAE1.Dispose(); }
+                        catch (Exception ex) { firstAE1 = ex; }
+                        Assert(firstAE1 is InvalidOperationException && pubAE1.RemoveCalls == 1 && pubAE1.ListenerCount == 1,
+                            $"AE01 first Dispose expected Indeterminate error + retained listener, got ex={firstAE1}, rm={pubAE1.RemoveCalls}, cnt={pubAE1.ListenerCount}");
+                        // Retry after publisher recovers: retained entry MUST detach and close cleanly!
+                        pubAE1.FailRemove = false;
+                        envAE1.Dispose();
+                        Assert(pubAE1.RemoveCalls == 2 && pubAE1.ListenerCount == 0,
+                            $"AE01 retry Dispose did not re-detach retained Indeterminate entry: rm={pubAE1.RemoveCalls}, cnt={pubAE1.ListenerCount}");
+                        Assert(RawLField(envAE1) == IntPtr.Zero && envAE1.Global == null,
+                            "AE01 VM must close after retry Dispose succeeds!");
+                    }
+
                     // AC01: 2 consecutive throwing Lua __gc finalizers followed by 3rd finalizer releasing a C# delegate:
                     // FIRST default Dispose() MUST run all finalizers, collect the released delegate, close rawL cleanly,
                     // preserve primary 'fail-2' + secondary 'fail-1', and NOT falsely report an active callback!
@@ -3129,7 +3207,7 @@ def lint_architecture():
         assert 'public void Dispose(bool dispose, bool clearDelegateBridges)' in le, 'WorldX #7 LuaEnv missing opt-in Dispose(bool, bool)!'
         assert 'public bool ThrowOnUntrackedDelegatesOnDispose { get; set; } = true;' in le, '0.2.28 P0 #4 LuaEnv missing ThrowOnUntrackedDelegatesOnDispose!'
         assert 'public int MaxCheckPerTick' in le, '0.2.28 LuaEnv missing MaxCheckPerTick property!'
-        detach_pos = le.find('DetachEvents();\n                    translator.ClearDelegateBridges();')
+        detach_pos = le.find('DetachEvents(false);\n                    translator.ClearDelegateBridges();')
         assert detach_pos > 0, '0.2.28 P0 #4 Dispose(bool, bool) must run DetachEvents() BEFORE ClearDelegateBridges()!'
         assert '_G = null;' in le, '0.2.28 P0 #4 Dispose must clear _G = null!'
         assert 'ObjectTranslator_HasAnyCustomCaster' in ce, 'X03 CodeEmit missing HasAnyCustomCaster check!'

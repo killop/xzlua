@@ -436,14 +436,6 @@ int luaD_precall (lua_State *L, StkId func, int nresults) {
       checkstackp(L, LUA_MINSTACK, func);  /* ensure minimum stack size */
       ci = luaD_enterCframe(L, func, nresults);
       L->zlua_fast_yield = (prev_fy == 1) ? 2 : 0;
-#if defined(__cplusplus) && !defined(LUA_USE_LONGJMP) && !defined(__EMSCRIPTEN__)
-      struct FastYieldCGuard {
-        lua_State *L_;
-        lu_byte prev_;
-        ~FastYieldCGuard () { L_->zlua_fast_yield = prev_; }
-      } fyGuard = { L, prev_fy };
-      (void)fyGuard;
-#endif
       if (L->hookmask & LUA_MASKCALL)
         luaD_hook(L, LUA_HOOKCALL, -1);
       lua_unlock(L);

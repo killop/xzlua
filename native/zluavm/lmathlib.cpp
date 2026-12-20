@@ -408,3 +408,26 @@ LUAMOD_API int luaopen_math (lua_State *L) {
   return 1;
 }
 
+#if defined(ZLUA_VM) && ZLUA_FAST_METATABLE
+typedef struct ZLuaMathFns {
+  lua_CFunction fn_floor;
+  lua_CFunction fn_ceil;
+  lua_CFunction fn_abs;
+  lua_CFunction fn_sqrt;
+  lua_CFunction fn_min;
+  lua_CFunction fn_max;
+} ZLuaMathFns;
+
+extern "C" const ZLuaMathFns *zlua_math_fns (void) {
+  static const ZLuaMathFns fns = {
+    math_floor,
+    math_ceil,
+    math_abs,
+    math_sqrt,
+    math_min,
+    math_max,
+  };
+  return &fns;
+}
+#endif
+

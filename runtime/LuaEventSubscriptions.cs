@@ -338,6 +338,7 @@ namespace XLua
             internal object Batch;
             internal bool Singleton;
             internal FieldInfo SingletonField;
+            internal bool IndeterminateRetry;
 
             // Unity Mono can leave a one-element multicast wrapper. Its inner
             // delegate fails to unsubscribe. Pass the exact wrapper only while
@@ -408,6 +409,7 @@ namespace XLua
                     (_owner == null) != (owner == null))
                     return false;
                 if (!Identifies(remove,publisher,listener)) SetTargets(owner,handler,publisher,listener);
+                IndeterminateRetry = false;
                 Singleton = false;
                 SingletonField = null;
                 Count = 1;
@@ -761,7 +763,7 @@ namespace XLua
 
         internal bool Closing { get; private set; }
 
-        internal void DetachAll()
+        internal void DetachAll(bool retryIndeterminate = true)
         {
             if (Closing) throw new InvalidOperationException("Recursive event shutdown");
             Closing = true;
@@ -774,16 +776,33 @@ namespace XLua
                 for (int i = count - 1; i >= 0; --i)
                 {
                     var entry = Entries[i];
-                    var outcome = entry.Detach(out var err);
-                    if (outcome == Entry.DetachOutcome.RetainForRetry)
+                    if (!retryIndeterminate && entry.IndeterminateRetry)
                     {
                         if (retained == null) retained = new List<Entry>();
                         retained.Add(entry);
+                        continue;
                     }
-                    else if (outcome == Entry.DetachOutcome.Indeterminate && err != null)
+                    var outcome = entry.Detach(out var err);
+                    if (outcome == Entry.DetachOutcome.RetainForRetry)
                     {
-                        if (indeterminate == null) indeterminate = new List<Exception>();
-                        indeterminate.Add(err);
+                        entry.IndeterminateRetry = false;
+                        if (retained == null) retained = new List<Entry>();
+                        retained.Add(entry);
+                    }
+                    else if (outcome == Entry.DetachOutcome.Indeterminate)
+                    {
+                        entry.IndeterminateRetry = true;
+                        if (retained == null) retained = new List<Entry>();
+                        retained.Add(entry);
+                        if (err != null)
+                        {
+                            if (indeterminate == null) indeterminate = new List<Exception>();
+                            indeterminate.Add(err);
+                        }
+                    }
+                    else
+                    {
+                        entry.IndeterminateRetry = false;
                     }
                 }
                 Entries.Clear();
