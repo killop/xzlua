@@ -60,6 +60,17 @@ void xzlua_record_entry();
 #endif
 
 extern "C" {
+typedef struct ZLuaBaseFns {
+  lua_CFunction fn_type;
+  lua_CFunction fn_rawget;
+  lua_CFunction fn_pairs;
+  lua_CFunction fn_ipairs;
+  lua_CFunction fn_getmetatable;
+  lua_CFunction fn_next;
+  lua_CFunction fn_ipairsaux;
+} ZLuaBaseFns;
+const ZLuaBaseFns *zlua_base_fns (void);
+
 typedef struct ZLuaMathFns {
   lua_CFunction fn_floor;
   lua_CFunction fn_ceil;
@@ -731,6 +742,29 @@ struct LoopBuilder {
     return v;
   }
 
+  /* Allocate destination vreg for a Lua register write. Reuses luaReg when its
+  ** static type matches; for branch-free loop temporaries that change type
+  ** (e.g. math.floor(i64) -> + f64 reusing the same temp slot), allocates a
+  ** fresh temp vreg so both values stay strictly typed without conflict. */
+  int AllocDstVReg (int luaReg, ValType vt, int32_t fullTt = 0) {
+    if (luaReg < 0 || luaReg >= ir->maxLuaReg || !CheckNotFuncRef(luaReg))
+      return -1;
+    if (ir->vregType[luaReg] == JV_NONE ||
+        (ir->vregType[luaReg] == vt && (vt != JV_ZVEC3 || ir->vregFullTt[luaReg] == fullTt))) {
+      ir->vregType[luaReg] = vt;
+      if (vt == JV_ZVEC3) ir->vregFullTt[luaReg] = fullTt;
+      return luaReg;
+    }
+    if (!ir->hasBranch && luaReg >= ir->loopTempBase) {
+      int tv = AllocTempVReg(vt, fullTt);
+      if (tv >= 0) {
+        curLiveMask &= ~(1u << luaReg);
+        return tv;
+      }
+    }
+    return -1;
+  }
+
   bool EnsureLuaRegLoaded (int r) {
     if (r < 0 || r >= ir->maxLuaReg)
       return false;
@@ -871,9 +905,11 @@ struct LoopBuilder {
     if (ttisfunction(tv)) {
       if (ttislcf(tv)) {
         const ZLuaMathFns *mf = zlua_math_fns();
+        const ZLuaBaseFns *bf = zlua_base_fns();
         lua_CFunction cf = fvalue(tv);
         if (cf == mf->fn_floor || cf == mf->fn_abs || cf == mf->fn_sqrt ||
-            cf == mf->fn_min || cf == mf->fn_max) {
+            cf == mf->fn_min || cf == mf->fn_max ||
+            cf == bf->fn_type || cf == bf->fn_rawget) {
           EntryGuard g{};
           g.kind = JG_REG_LCF;
           g.vreg = 0xFF;
@@ -1305,11 +1341,14 @@ struct LoopBuilder {
       }
     }
 
-    if (!CheckAndSetVRegType(dst, type, tag) || !AddOp(out)) return false;
+    int dstV = AllocDstVReg(dst, type, tag);
+    if (dstV < 0) return false;
+    out.dst = (uint8_t)dstV;
+    if (!AddOp(out)) return false;
     regs[dst] = {};
     regs[dst].kind = RS_VREG;
     regs[dst].valType = type;
-    regs[dst].vreg = out.dst;
+    regs[dst].vreg = (uint8_t)dstV;
     regs[dst].fullTt = tag;
     regs[dst].originPc = out.luaPc;
     return true;
@@ -1385,6 +1424,17 @@ struct LoopBuilder {
         return true;
       }
       return false;
+    }
+
+    /* OP_EQ on compile-time known short strings (e.g. type(t) == 'table') */
+    if (op == OP_EQ && lhs.kind == RS_IMM_STR && rhs.kind == RS_IMM_STR) {
+      bool eq = (lhs.ptr == rhs.ptr);
+      if (eq == expectTrue) {
+        IROp j{}; j.op = JOP_JMP; j.dst = 0xFF; j.luaPc = j.deoptRestartPc = (uint32_t)pc; j.u32A = (uint32_t)targetPc;
+        if (!AddOp(j)) return false;
+        PropagateEdge(targetPc, curLiveMask);
+      }
+      return true;
     }
 
     /* OP_EQ on booleans */
@@ -2405,6 +2455,25 @@ struct LoopBuilder {
             regs[a].originPc = (uint32_t)pc;
             continue;
           }
+          if (ttislcf(sv)) {
+            const ZLuaMathFns *mf = zlua_math_fns();
+            const ZLuaBaseFns *bf = zlua_base_fns();
+            lua_CFunction cf = fvalue(sv);
+            if (cf == mf->fn_floor || cf == mf->fn_abs || cf == mf->fn_sqrt ||
+                cf == mf->fn_min || cf == mf->fn_max ||
+                cf == bf->fn_type || cf == bf->fn_rawget) {
+              if (a < forBaseReg) return Fail(op);
+              if (!GuardUpvalTable(uvIdx, ic->ptrA) || !GuardTableShape(hvalue(uv), ic->u32A))
+                return Fail(op);
+              hvalue(uv)->zlua_ic_cached |= ZLUA_WATCH_ADDRESS | ZLUA_WATCH_VERSION;
+              regs[a] = {};
+              regs[a].kind = RS_CONST_CCLOSURE;
+              regs[a].ptr = (const void *)(uintptr_t)cf;
+              regs[a].fullTt = 1;
+              regs[a].originPc = (uint32_t)pc;
+              continue;
+            }
+          }
           if (ttistable(sv)) {
             if (a < forBaseReg) return Fail(op);
             EntryGuard g{};
@@ -2806,12 +2875,60 @@ struct LoopBuilder {
             return Fail(op);
         }
         const RegAbs callee = regs[a];
-        /* Phase 3C: Builtin math LUA_TLCF hardware intrinsics (0 CallInfo, pure leaf). */
+        /* Phase 3C: Builtin math / type / rawget LUA_TLCF intrinsics (0 CallInfo, pure leaf). */
         if (callee.kind == RS_CONST_CCLOSURE && callee.fullTt == 1 && nres == 1) {
           const ZLuaMathFns *mf = zlua_math_fns();
+          const ZLuaBaseFns *bf = zlua_base_fns();
           lua_CFunction cf = (lua_CFunction)(uintptr_t)callee.ptr;
+          if (cf == bf->fn_type && b == 2) {
+            const RegAbs &arg = regs[a + 1];
+            const char *tname = NULL;
+            if (arg.valType == JV_TABLE) tname = "table";
+            else if (arg.valType == JV_I64 || arg.valType == JV_F64) tname = "number";
+            else if (arg.valType == JV_BOOL) tname = "boolean";
+            else if (arg.kind == RS_IMM_STR) tname = "string";
+            else if (arg.kind == RS_IMM_NIL) tname = "nil";
+            if (tname != NULL && a >= ir->loopTempBase) {
+              regs[a] = {};
+              regs[a].kind = RS_IMM_STR;
+              regs[a].ptr = luaS_new(L, tname);
+              regs[a].originPc = (uint32_t)pc;
+              continue;
+            }
+            return Fail(op);
+          }
+          if (cf == bf->fn_rawget && b == 3) {
+            const RegAbs &tbl = regs[a + 1], &key = regs[a + 2];
+            if (tbl.kind == RS_VREG && tbl.valType == JV_TABLE && tbl.ptr != NULL &&
+                key.kind == RS_IMM_STR && key.ptr != NULL && !hasTableWrites && !ir->hasExternalCalls) {
+              Table *ht = (Table *)tbl.ptr;
+              const TValue *sv = luaH_getshortstr(ht, (TString *)key.ptr);
+              ValType svt = (!ttisnil(sv)) ? ValTypeFromLuaTt(rttype(sv), false) : JV_NONE;
+              if (svt != JV_NONE && RequireTableIdentity(tbl.vreg, ht) && GuardTableShape(ht, ht->zlua_shape_ver)) {
+                ht->zlua_ic_cached |= ZLUA_WATCH_ADDRESS;
+                int dstV = AllocDstVReg(a, svt);
+                if (dstV < 0) return Fail(op);
+                IROp iop{};
+                iop.op = JOP_LUA_SLOT_GET;
+                iop.dst = (uint8_t)dstV;
+                iop.ptrA = sv;
+                iop.ptrB = ht;
+                iop.u32A = (uint32_t)rttype(sv);
+                iop.u32B = 0u;
+                iop.u32C = ht->zlua_shape_ver;
+                iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
+                if (!AddOp(iop)) return Fail(op);
+                regs[a] = {};
+                regs[a].kind = RS_VREG;
+                regs[a].valType = svt;
+                regs[a].vreg = (uint8_t)dstV;
+                regs[a].originPc = (uint32_t)pc;
+                continue;
+              }
+            }
+            return Fail(op);
+          }
           IROp iop{};
-          iop.dst = (uint8_t)a;
           iop.luaPc = iop.deoptRestartPc = (uint32_t)pc;
           ValType outType = JV_NONE;
           if (cf == mf->fn_sqrt && b == 2) {
@@ -2868,11 +2985,14 @@ struct LoopBuilder {
             else return Fail(op);
           }
           else return Fail(op);
-          if (!CheckAndSetVRegType(a, outType) || !AddOp(iop)) return Fail(op);
+          int dstV = AllocDstVReg(a, outType);
+          if (dstV < 0) return Fail(op);
+          iop.dst = (uint8_t)dstV;
+          if (!AddOp(iop)) return Fail(op);
           regs[a] = {};
           regs[a].kind = RS_VREG;
           regs[a].valType = outType;
-          regs[a].vreg = (uint8_t)a;
+          regs[a].vreg = (uint8_t)dstV;
           regs[a].originPc = (uint32_t)pc;
           continue;
         }

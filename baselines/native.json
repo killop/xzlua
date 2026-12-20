@@ -218,7 +218,7 @@
         "jit/zlua_jit.cpp": {
           "origin": "ZLua~/zlua-vm/jit/zlua_jit.cpp",
           "original": "f6118a301387132105f7174d2e350d9172f4396bdaff0904bb6c88661f4229f3",
-          "local": "63c87a37e11a2ae160704cd52ff196d84baf24da7225281412d06bfb833ea87c",
+          "local": "53d97979fbb23709461f62367418285f06ac63cf19307bcd891ec352bcf26e67",
           "role": "adapted"
         },
         "jit/zlua_jit.h": {
